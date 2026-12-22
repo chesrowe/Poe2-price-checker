@@ -239,9 +239,15 @@ the end of its row (and so do the Trader's picked listing and the build
 optimizer's bought rares). It does what the trade site's own "Travel to
 Hideout" does: your character, in the running game on the same account, is
 sent to the seller's hideout, where you buy the item from their shop. The
-trade site does this only for a logged-in account, so it needs your
-POESESSID, pasted in Settings under "pathofexile.com session" (until then
-the button is greyed out). GGG's terms don't allow giving it to tools, and
+trade site does this only for a logged-in account. The first press opens a
+small browser window on pathofexile.com: log in there, and it closes by
+itself. The app never sees your password, only the session (POESESSID) the
+site gives once you're in. When the site stops taking that session, the
+next press opens the window again; if the site still remembers you there,
+it closes without asking. Then press Travel once more. Settings has the
+same "Log in to pathofexile.com" button, under "pathofexile.com session".
+The window needs Microsoft Edge WebView2, which Windows 11 has.
+GGG's terms don't allow giving the session to tools, and
 GGG has reportedly locked an account over a tool that travelled this way:
 your account, your call. Each press sends three requests, all with the
 session: a search for that listing alone, a fetch of it (the site gives
@@ -611,17 +617,20 @@ After a trade search, "Live alert" in the panel
 watches it for new listings, which appear in Market at a glance's "Live"
 tab (newest first: price, item, seller; the menu button's dot counts
 them). The trade site only does this for a logged-in account, so it needs
-your **POESESSID** (the session cookie of pathofexile.com, from your
-browser): paste it in Settings' "pathofexile.com session", whose "How to get
-your POESESSID" walks through finding it (log in, F12, the cookie's value;
-Chrome, Edge and Firefox) and opens the login page. Anyone with it can
+your **POESESSID** (the session cookie of pathofexile.com). In Settings'
+"pathofexile.com session", "Log in to pathofexile.com" opens a small
+browser window that gets it once you've logged in. It is a browser of the
+app's own (its profile is the `browser` folder beside the cache folder): it
+never reads your Chrome's, Edge's or Firefox's. Or paste it by hand: "Or
+paste your POESESSID by hand" walks through finding it (log in, F12, the
+cookie's value). Anyone with it can
 act as you on pathofexile.com, and GGG's terms don't allow giving it to
 tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
 the config or the logs, and sent only to the trade site's live search (the
 socket, and the fetch of each listing it announces, which the site refuses
 without the session that received it) and with Travel to Hideout's
-presses; "Forget" deletes it and stops the alerts opened with it (so does saving a
+presses; "Forget" deletes it, with the login window's own login, and stops the alerts opened with it (so does saving a
 different session; "Reopen" uses the new one). "Live alert" again on a
 search being watched just shows it (on an ended one, it reopens it). At
 most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
@@ -1547,7 +1556,7 @@ every slot's results. "Open" by the picked listing shows that listing
 on the trade site (the site has no page for one listing, so the app
 sends one search, anonymously, for that seller's item of that base, item
 level and price, and opens its page). An instant-buyout listing has
-"Travel to hideout" in place of "Open" once your POESESSID is saved: it
+"Travel to hideout" in place of "Open" once you've logged in: it
 takes you to the seller's hideout (see the price panel's Travel to
 Hideout). "Open search" shows the whole
 search; "Put in build" does PoB's Import Item: the

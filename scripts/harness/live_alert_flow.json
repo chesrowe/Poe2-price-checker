@@ -145,6 +145,15 @@
       }
     },
     {
+      "click": "Or paste your POESESSID by hand"
+    },
+    {
+      "scroll": [
+        0,
+        -400
+      ]
+    },
+    {
       "click": {
         "role": "PasswordInput"
       }
@@ -190,6 +199,12 @@
       "scroll": [
         0,
         -500
+      ]
+    },
+    {
+      "scroll": [
+        0,
+        -400
       ]
     },
     {

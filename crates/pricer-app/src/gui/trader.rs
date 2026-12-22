@@ -1576,7 +1576,7 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         // Ches's ask (2026-12-19, and 2026-12-22 "instead of Open"): buy
         // what the Trader found without going to the trade site's page for
         // it. "Open" stays wherever travelling can't be done: a seller met
-        // in person, or no POESESSID saved.
+        // in person, or no POESESSID saved (the button logs in first then).
         let listing = &r.found[choice].result;
         if !super::travel::ready(ui.ctx(), listing) {
             let open = ui

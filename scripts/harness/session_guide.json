@@ -1,5 +1,5 @@
 {
-  "about": "The Settings' POESESSID guide: open while no session is saved (a harness run never has one), its steps shown, and its button opens the trade site's login page. Run as a \"live\" script: the section is hidden while live alerts are off.",
+  "about": "The Settings' session section: \"Log in to pathofexile.com\" is there, and the steps for pasting a POESESSID by hand unfold, with a button that opens the site's login page in the user's browser. Run as a \"live\" script, as live_alert_flow is.",
   "live": true,
   "steps": [
     "settings",
@@ -19,7 +19,16 @@
       ]
     },
     {
-      "expect_text": "How to get your POESESSID"
+      "expect_text": "Log in to pathofexile.com"
+    },
+    {
+      "click": "Or paste your POESESSID by hand"
+    },
+    {
+      "scroll": [
+        0,
+        -300
+      ]
     },
     {
       "expect_text": "Find the row whose Name is POESESSID"

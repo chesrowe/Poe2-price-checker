@@ -209,8 +209,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       press (`{"success": true}`, and when it asks "Teleport anyway?") is
       taken from other tools that press it, not yet seen by this app. Also
       check: a listing sold meanwhile says "no longer has this listing";
-      a logged-out session says to paste a new POESESSID.
+      see the login window below for a lapsed session.
       Not automated: needs the game running and a person.
+- [ ] **The login window** (Settings, "Log in to pathofexile.com"; or
+      Travel with a lapsed session): it opens over the game on
+      pathofexile.com, the title bar names the site shown, and once you've
+      logged in (by email, and by Steam or Epic if you use them) it closes
+      by itself, Settings says a session is saved, and Travel works on the
+      next press. Pressing the button again should open and close it
+      without asking you to log in. After "Forget" it asks again.
+      `scripts/harness/travel_login.json` does this at a stand-in page; the
+      real page's log-out link, which tells the app you're in, was seen
+      only in recordings of the site, and Cloudflare's check needs a person.
 - [ ] Live alerts on a second PC (the user had trouble on 2026-12-14; what
       happened not yet known). Since then: the socket tries the site's IPv6
       and IPv4 addresses together (it tried them one at a time, so a hung
@@ -571,8 +581,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       and the three announced listings are fetched and listed in the Live
       tab (2026-12-12). wiremock and a local socket test the cookie, the
       fetch and a refused session.
-- [ ] **The POESESSID guide** (Settings, "How to get your POESESSID";
-      open while no session is saved, closed once one is): follow its steps
+- [ ] **The POESESSID guide** (Settings, "Or paste your POESESSID by
+      hand"): follow its steps
       in your own browser (Chrome or Edge, and Firefox if you have it) and
       check each one matches what the browser shows; its button opens the
       pathofexile.com login page. The harness checks it is there and the

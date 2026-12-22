@@ -40,7 +40,14 @@ handed out so far; a fetch with a session (a Cookie) gives each instant
 buyout a made-up `hideout_token`; and `POST /api/trade2/whisper` answers
 `{"success": true}` to a request with a session (401 without), or, with the
 `travel` control set to `demand`, `{"success": false}` until the press says
-`continue` (the site's "Teleport anyway?").
+`continue` (the site's "Teleport anyway?"). A session whose id starts with
+`expired` is taken for none by fetches, as the real site takes a lapsed one.
+
+The login window: `/my-account` sends anyone without the login page's cookie
+to `/login`, whose form (sent by the page itself, there being nobody to type)
+sets a POESESSID that pages can't read, and `/my-account` then has the
+log-out link the app looks for. `/login` sets a visitor's POESESSID too, as
+the real site does, so taking that one by mistake would show.
 
 A live search (`/api/trade2/live/...`, a WebSocket) accepts any session,
 says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
@@ -714,8 +721,44 @@ class Mock:
                     return self.send(mock.static)
                 if "/fetch/" in p:
                     ids = p.rsplit("/", 1)[1].split(",")
-                    return self.send(mock.fetch(ids, bool(self.headers.get("Cookie"))))
+                    return self.send(mock.fetch(ids, self.signed_in()))
+                if p in ("/login", "/login/in", "/my-account"):
+                    return self.login(p)
                 self.send({"error": {"code": 1, "message": "not mocked"}}, 404)
+
+            def signed_in(self):
+                """Whether the request's session is one the site still
+                takes. Never what it is."""
+                cookie = self.headers.get("Cookie") or ""
+                return bool(cookie) and "POESESSID=expired" not in cookie
+
+            def login(self, p):
+                """The login window's pages (see the docstring)."""
+                logged_in = "POESESSID=mocklogin" in (self.headers.get("Cookie") or "")
+                to = cookie = None
+                page = ""
+                if p == "/login/in":
+                    to, cookie = "/my-account", "mocklogin1"
+                elif p == "/my-account" and not logged_in:
+                    to = "/login"
+                elif p == "/my-account":
+                    page = '<a href="/logout">Log Out</a>'
+                else:
+                    cookie = "expiredvisitor"
+                    page = ('<form action="/login/in"><button>Log in</button></form>'
+                            '<script>setTimeout(() => document.forms[0].submit(), 2000)'
+                            '</script>')
+                self.send_response(302 if to else 200)
+                if to:
+                    self.send_header("Location", to)
+                if cookie:
+                    self.send_header("Set-Cookie", f"POESESSID={cookie}; Path=/; "
+                                                   "HttpOnly; Max-Age=86400")
+                data = f"<!doctype html><title>Mock</title>{page}".encode()
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
 
             def live(self):
                 """A live search's socket: the WebSocket handshake by hand

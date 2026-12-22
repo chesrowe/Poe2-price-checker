@@ -50,7 +50,9 @@ pub enum Outcome {
     Price(String),
     /// Save this POESESSID (encrypted) for live search alerts.
     SaveSession(String),
-    /// Delete the saved POESESSID.
+    /// Open the login window, which brings a new POESESSID (`login.rs`).
+    LogIn,
+    /// Delete the saved POESESSID and the login window's own login.
     ForgetSession,
     /// Open this page (a release).
     OpenUrl(String),
@@ -528,50 +530,32 @@ pub(super) fn contents(
         ui.label(if live {
             "\"Travel\" by an instant-buyout listing takes you to the seller's hideout, and a \
              trade search's \"Live alert\" tells you as new listings appear. The trade site \
-             does both only for a logged-in account, so they need your POESESSID: the \
-             session cookie of pathofexile.com in your browser."
+             does both only for a logged-in account: log in below."
         } else {
             "\"Travel\" by an instant-buyout listing (price checks, the Trader, the build \
              optimizer) takes you to the seller's hideout, as the trade site's \"Travel to \
-             Hideout\" does. The site does that only for a logged-in account, so it needs \
-             your POESESSID: the session cookie of pathofexile.com in your browser."
+             Hideout\" does. The site does that only for a logged-in account: log in below."
         });
-        session_guide(ui, s.session_saved, &mut outcome);
-        ui.label(
-            RichText::new(
-                "Anyone with it can act as you on pathofexile.com, and GGG's terms don't allow \
-             giving it to tools: your account, your call. It is kept encrypted for your \
-             Windows account only, never in the config or the logs, and sent only to \
-             pathofexile.com, with Travel presses (and live searches).",
-            )
-            .small()
-            .color(egui::Color32::from_rgb(232, 196, 104)),
-        );
-        // Wrapped: on a narrow panel "Forget" goes to a second line, not under
-        // the scrollbar.
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Log in to pathofexile.com")
+                .on_hover_text(
+                    "Opens a small browser window on pathofexile.com. Log in there: the app \
+                     never sees your password, only the session (POESESSID) the site gives \
+                     once you're in. The window then closes by itself.",
+                )
+                .clicked()
+            {
+                outcome = Outcome::LogIn;
+            }
             ui.label(if s.session_saved {
                 "A session is saved."
             } else {
                 "No session saved."
             });
-            ui.add(
-                egui::TextEdit::singleline(&mut s.session_input)
-                    .password(true)
-                    .hint_text("paste POESESSID")
-                    .desired_width(200.0),
-            );
-            if ui
-                .add_enabled(
-                    !s.session_input.trim().is_empty(),
-                    egui::Button::new("Save session"),
-                )
-                .clicked()
-            {
-                outcome = Outcome::SaveSession(std::mem::take(&mut s.session_input));
-            }
             if ui
                 .add_enabled(s.session_saved, egui::Button::new("Forget"))
+                .on_hover_text("Deletes the session, and the login window's own login.")
                 .clicked()
             {
                 outcome = Outcome::ForgetSession;
@@ -580,6 +564,27 @@ pub(super) fn contents(
         if !s.session_status.is_empty() {
             ui.label(RichText::new(&s.session_status).small());
         }
+        ui.label(
+            RichText::new(
+                "When the site stops taking the session, pressing Travel opens that window by \
+                 itself.",
+            )
+            .small()
+            .weak(),
+        );
+        ui.label(
+            RichText::new(
+                "Anyone with the session can act as you on pathofexile.com, and GGG's terms don't allow \
+             giving it to tools: your account, your call. It is kept encrypted for your \
+             Windows account only, never in the config or the logs, and sent only to \
+             pathofexile.com, with Travel presses (and live searches).",
+            )
+            .small()
+            .color(egui::Color32::from_rgb(232, 196, 104)),
+        );
+        // By hand, for when the login window can't be used: folded, as the
+        // button above does it all.
+        session_guide(ui, &mut s.session_input, &mut outcome);
         // Looked at once while the Settings are open (it decrypts the file).
         let unreadable = !s.session_saved
             && *s.session_unreadable.get_or_insert_with(|| {
@@ -589,7 +594,7 @@ pub(super) fn contents(
             ui.label(
                 RichText::new(
                     "A POESESSID is saved, but this Windows account can't open it (it was saved on \
-                 another PC or account): paste it again.",
+                 another PC or account): log in again.",
                 )
                 .small()
                 .color(egui::Color32::from_rgb(232, 196, 104)),
@@ -648,10 +653,11 @@ const SESSION_STEPS: [&str; 5] = [
     "Click the box below, press Ctrl+V, then Save session. You can close the developer tools.",
 ];
 
-/// "How to get your POESESSID": the steps, open while no session is saved.
-fn session_guide(ui: &mut egui::Ui, session_saved: bool, outcome: &mut Outcome) {
-    egui::CollapsingHeader::new("How to get your POESESSID")
-        .default_open(!session_saved)
+/// "Or paste your POESESSID by hand": the steps for finding it in a
+/// browser, and the box for it.
+fn session_guide(ui: &mut egui::Ui, input: &mut String, outcome: &mut Outcome) {
+    egui::CollapsingHeader::new("Or paste your POESESSID by hand")
+        .default_open(false)
         .show(ui, |ui| {
             for (n, step) in SESSION_STEPS.iter().enumerate() {
                 ui.horizontal_top(|ui| {
@@ -671,6 +677,22 @@ fn session_guide(ui: &mut egui::Ui, session_saved: bool, outcome: &mut Outcome) 
                 .small()
                 .weak(),
             );
+            // Wrapped: on a narrow panel the button goes to a second line,
+            // not under the scrollbar.
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(input)
+                        .password(true)
+                        .hint_text("paste POESESSID")
+                        .desired_width(200.0),
+                );
+                if ui
+                    .add_enabled(!input.trim().is_empty(), egui::Button::new("Save session"))
+                    .clicked()
+                {
+                    *outcome = Outcome::SaveSession(std::mem::take(input));
+                }
+            });
         });
 }
 

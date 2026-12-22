@@ -22,6 +22,7 @@ mod gems;
 mod harness;
 mod inventory;
 mod items;
+pub mod login;
 mod look;
 mod loot_filter;
 mod market;
@@ -366,6 +367,12 @@ struct App {
     /// Every window's "Travel to Hideout" buttons (also kept in egui's
     /// context, where the buttons find it: `travel::shared`).
     travels: Arc<Mutex<travel::Travels>>,
+    /// The window that logs in to pathofexile.com for a new POESESSID.
+    login: login::Login,
+    /// When it last brought one. If the site still refuses soon after, the
+    /// session wasn't the trouble, and opening it again would only go round
+    /// in circles ([`RENEWED_LATELY`]).
+    renewed: Option<Instant>,
     next_alert: u64,
     /// The menu button's window and drag.
     menu_button: Floating,
@@ -607,6 +614,8 @@ impl App {
             checked_items: CheckedItems::default(),
             session,
             travels: travel::shared(&ctx),
+            login: login::Login::default(),
+            renewed: None,
             next_alert: 1,
             menu_button: Floating::default(),
             menu_open: false,
@@ -892,10 +901,126 @@ impl App {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .answered(
                         &press.result.id,
-                        Err("paste your POESESSID in Settings first".into()),
+                        Err("log in to pathofexile.com first (Settings)".into()),
                     ),
             }
         }
+    }
+
+    /// Says where the login window stands by the Travel buttons.
+    fn say_login(&self, state: travel::LoginState) {
+        self.travels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_login(state);
+    }
+
+    /// Opens the login window when a Travel press needs one (no session, or
+    /// the site no longer takes it), and takes what an open one brought.
+    fn follow_login(&mut self, ctx: &egui::Context) {
+        let asked = self
+            .travels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_login_ask();
+        if asked {
+            let just_renewed = self.renewed.is_some_and(|t| t.elapsed() < RENEWED_LATELY);
+            if self.session.is_some() && just_renewed {
+                self.say_login(travel::LoginState::Failed(
+                    "you just logged in, but the trade site still doesn't let you travel to \
+                     this listing. Try another, or \"Travel to Hideout\" on the site itself."
+                        .into(),
+                ));
+            } else {
+                self.open_login(ctx);
+            }
+        }
+        let Some(ended) = self.login.poll() else {
+            return;
+        };
+        let (state, status) = match ended {
+            login::Ended::LoggedIn(session) => match self.keep_session(session) {
+                Ok(kept) => {
+                    self.renewed = Some(Instant::now());
+                    (travel::LoginState::Renewed, format!("Logged in. {kept}"))
+                }
+                Err(e) => (travel::LoginState::Failed(e.clone()), e),
+            },
+            login::Ended::Closed => {
+                let why = "the login window was closed before you were logged in.";
+                (
+                    travel::LoginState::Failed(why.into()),
+                    "The login window was closed before you were logged in.".into(),
+                )
+            }
+            login::Ended::Failed(e) => {
+                let why = format!(
+                    "the login window couldn't be used ({e}). You can paste your POESESSID in \
+                     Settings instead."
+                );
+                (travel::LoginState::Failed(why.clone()), why)
+            }
+        };
+        self.say_login(state);
+        if let Some(settings) = &mut self.settings {
+            settings.session_status = status;
+        }
+    }
+
+    /// Opens the login window; what comes of it is taken by
+    /// [`Self::follow_login`].
+    fn open_login(&mut self, ctx: &egui::Context) {
+        // Only a `"live"` harness run, whose session stays in memory, logs
+        // in, and only at a stand-in; and never with the user's own browser
+        // profile, which sits beside the user's own cache.
+        let scripted = self.harness.is_some();
+        let allowed = !scripted
+            || self.harness.as_ref().is_some_and(Harness::live) && !self.paths.user_data_read_only;
+        let waker = ctx.clone();
+        let opened = if allowed {
+            self.login.open(&self.paths.cache_dir, scripted, move || {
+                waker.request_repaint();
+            })
+        } else {
+            Err(anyhow::anyhow!("not in a harness run"))
+        };
+        let (state, status) = match opened {
+            Ok(()) => (
+                travel::LoginState::Open,
+                "Log in in the window that opened: it closes by itself.".to_owned(),
+            ),
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "couldn't open the login window");
+                let why = format!("couldn't open the login window: {e:#}");
+                (travel::LoginState::Failed(why.clone()), why)
+            }
+        };
+        self.say_login(state);
+        if let Some(settings) = &mut self.settings {
+            settings.session_status = status;
+        }
+    }
+
+    /// Uses this session from now on, saved encrypted; in memory only in a
+    /// `"live"` harness run (a stand-in on this machine), which shows what
+    /// a new session does without touching the user's own. What to say.
+    fn keep_session(&mut self, session: pricer_net::live::Session) -> Result<String, String> {
+        let said = if self.harness.is_some() {
+            "Kept for this harness run only."
+        } else {
+            session::save(&session::file(&self.paths.cache_dir), &session)
+                .map_err(|e| format!("Could not save it: {e:#}"))?;
+            "Saved, encrypted for your Windows account."
+        };
+        if replaces(self.session.as_ref(), &session) {
+            self.stop_all_live("stopped: a new session was saved (Reopen uses it)");
+        }
+        self.session = Some(session);
+        if let Some(settings) = &mut self.settings {
+            settings.session_saved = true;
+            settings.session_unreadable = None;
+        }
+        Ok(said.into())
     }
 
     fn handle(&mut self, message: ToUi) {
@@ -2130,6 +2255,10 @@ fn asks_for_session(has_session: bool, refused: bool) -> bool {
     !has_session && !refused
 }
 
+/// How long after a login the site refusing Travel isn't taken for a lapsed
+/// session (they last for weeks), so the login window doesn't open again.
+const RENEWED_LATELY: Duration = Duration::from_secs(600);
+
 /// Whether saving `new` replaces the session running alerts were opened
 /// with (so they stop); saving the same one again changes nothing.
 fn replaces(old: Option<&pricer_net::live::Session>, new: &pricer_net::live::Session) -> bool {
@@ -2267,6 +2396,7 @@ impl eframe::App for App {
             self.handle(message);
         }
         self.send_travels();
+        self.follow_login(&ctx);
         // A build just imported: the open panel compares with it again.
         if self.importer.poll()
             && let Some(open) = self.open.as_mut()
@@ -4637,37 +4767,21 @@ impl App {
             )
         };
         match outcome {
-            // A `"live"` harness run (a stand-in on this machine) keeps a
-            // session in memory only, to see what saving and forgetting one
-            // do to live alerts.
-            settings::Outcome::SaveSession(text)
-                if self.harness.as_ref().is_some_and(Harness::live) =>
-            {
-                settings.session_status = match pricer_net::live::Session::new(&text) {
-                    None => "That doesn't look like a POESESSID (letters and digits).".into(),
-                    Some(s) => {
-                        if replaces(self.session.as_ref(), &s) {
-                            self.stop_all_live("stopped: a new session was saved (Reopen uses it)");
-                        }
-                        self.session = Some(s);
-                        settings.session_saved = true;
-                        "Kept for this harness run only.".into()
-                    }
-                };
-                self.settings = Some(settings);
-            }
             settings::Outcome::ForgetSession
                 if self.harness.as_ref().is_some_and(Harness::live) =>
             {
                 self.session = None;
+                self.login.kill();
                 self.stop_all_live("stopped: the session was forgotten");
                 settings.session_saved = false;
                 settings.session_status = "Forgotten for this harness run.".into();
                 self.settings = Some(settings);
             }
             // Any other harness run never stores or deletes a session.
-            settings::Outcome::SaveSession(_) | settings::Outcome::ForgetSession
-                if self.harness.is_some() =>
+            settings::Outcome::SaveSession(_)
+            | settings::Outcome::LogIn
+            | settings::Outcome::ForgetSession
+                if self.harness.as_ref().is_some_and(|h| !h.live()) =>
             {
                 settings.session_status = "Not in a harness run.".into();
                 self.settings = Some(settings);
@@ -4763,25 +4877,19 @@ impl App {
                 self.settings = Some(settings);
             }
             settings::Outcome::SaveSession(text) => {
-                let path = session::file(&self.paths.cache_dir);
-                settings.session_status = match pricer_net::live::Session::new(&text) {
-                    None => "That doesn't look like a POESESSID (letters and digits).".into(),
-                    Some(s) => match session::save(&path, &s) {
-                        Ok(()) => {
-                            if replaces(self.session.as_ref(), &s) {
-                                self.stop_all_live(
-                                    "stopped: a new session was saved (Reopen uses it)",
-                                );
-                            }
-                            self.session = Some(s);
-                            settings.session_saved = true;
-                            settings.session_unreadable = None;
-                            "Saved, encrypted for your Windows account.".into()
-                        }
-                        Err(e) => format!("Could not save it: {e:#}"),
-                    },
-                };
+                // Put back first: keeping it marks it saved there.
                 self.settings = Some(settings);
+                let status = match pricer_net::live::Session::new(&text) {
+                    None => "That doesn't look like a POESESSID (letters and digits).".into(),
+                    Some(s) => self.keep_session(s).unwrap_or_else(|e| e),
+                };
+                if let Some(settings) = &mut self.settings {
+                    settings.session_status = status;
+                }
+            }
+            settings::Outcome::LogIn => {
+                self.settings = Some(settings);
+                self.open_login(ctx);
             }
             settings::Outcome::PobUpdateNow => {
                 settings.update_note = Some((
@@ -4827,13 +4935,23 @@ impl App {
             settings::Outcome::ForgetSession => {
                 // Forgotten for this run whatever happens to the file.
                 self.session = None;
+                self.login.kill();
                 self.stop_all_live("stopped: the session was forgotten");
                 let path = session::file(&self.paths.cache_dir);
                 settings.session_status = match session::forget(&path) {
                     Ok(()) => {
                         settings.session_saved = false;
                         settings.session_unreadable = None;
-                        "Forgotten; live alerts using it are stopped.".into()
+                        // The login window's browser remembers the login
+                        // too: forgetting one without the other would leave
+                        // a way straight back in.
+                        match login::forget_profile(&self.paths.cache_dir) {
+                            Ok(()) => "Forgotten; live alerts using it are stopped.".into(),
+                            Err(e) => format!(
+                                "Forgotten, but the login window's own files couldn't be \
+                                 deleted ({e}): press Forget again in a moment."
+                            ),
+                        }
                     }
                     Err(e) => format!(
                         "Forgotten until the app restarts, and live alerts using it \

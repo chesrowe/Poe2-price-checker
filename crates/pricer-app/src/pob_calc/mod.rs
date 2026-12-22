@@ -2718,7 +2718,7 @@ fn prepare(
 /// Puts the helper in a job that ends with this program: the job's handle
 /// is ours alone and closes when we exit, killing what's in it.
 #[cfg(windows)]
-fn bind_to_us(child: &Child) -> Result<()> {
+pub(crate) fn bind_to_us(child: &Child) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::AssignProcessToJobObject;
@@ -2769,7 +2769,7 @@ fn our_job() -> Option<windows::Win32::Foundation::HANDLE> {
 /// The program to run as the helper: this one (its `pob-calc` mode). A
 /// test binary isn't the program: tests use the one built beside it
 /// (`cargo build` first).
-fn helper_exe() -> Result<PathBuf> {
+pub(crate) fn helper_exe() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("finding poe2-pricer")?;
     if cfg!(test) {
         let name = format!("poe2-pricer{}", std::env::consts::EXE_SUFFIX);
