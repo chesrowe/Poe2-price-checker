@@ -125,8 +125,88 @@ pub struct Preview {
     pub fitted: bool,
 }
 
+/// The character's import, as the window shows it (filled in by the app
+/// before each frame: the importer is shared with the panel and Settings).
+#[derive(Default)]
+pub struct Import {
+    /// Signed in to GGG: the button imports; else it opens the Settings,
+    /// where the sign-in is.
+    pub signed_in: bool,
+    /// An import (or a sign-in) is running, asked here or not.
+    pub busy: bool,
+    /// The importer's last word: what was imported and when, or why not.
+    pub status: String,
+}
+
+/// The re-import button's words. Each says what the press will do, so
+/// neither a needed sign-in nor a lost plan comes as a surprise.
+fn import_label(signed_in: bool, planned: bool) -> &'static str {
+    match (signed_in, planned) {
+        (false, _) => "Sign in to re-import",
+        // The plan was made on the passives the build's file had. Kept, it
+        // would go on hiding the ones just imported, and saving it is
+        // refused once the file has changed: so it goes first.
+        (true, true) => "Drop plan and re-import",
+        (true, false) => "Re-import character",
+    }
+}
+
+/// The re-import button (Ches, 2026-12-22: four points spent in game
+/// weren't on the tree). The import that runs by itself only looks at the
+/// clock when an item is priced, and waits while there's a plan, so the
+/// tree can be behind with nothing here to say so or put it right.
+/// True when pressed.
+fn import_button(ui: &mut Ui, import: &Import, planned: bool) -> bool {
+    if import.busy {
+        ui.spinner();
+        ui.label(RichText::new("Importing...").small().color(MUTED));
+        return false;
+    }
+    ui.small_button(import_label(import.signed_in, planned))
+        .on_hover_text(if import.signed_in {
+            "Bring in the passives you've spent in game, with your items and skills, from \
+             your GGG account"
+        } else {
+            "Opens the Settings: sign in to GGG there (Path of Building import) first"
+        })
+        .clicked()
+}
+
+/// How the re-import asked for here went, under the button.
+fn import_result(ui: &mut Ui, import: &Import) {
+    if import.busy || import.status.is_empty() {
+        return;
+    }
+    if import.status.starts_with("Imported") {
+        ui.label(RichText::new(&import.status).small().color(MUTED));
+        // GGG's account API gives the character as last saved, which lags
+        // the game (seen 2026-12-16 with a gem just put on). Without this
+        // a second press looks like a broken button.
+        ui.label(
+            RichText::new(
+                "Points still missing? GGG's copy can lag behind the game: change zone, then \
+                 re-import.",
+            )
+            .small()
+            .color(MUTED),
+        );
+    } else {
+        ui.colored_label(BAD, &import.status);
+    }
+}
+
 pub struct Tree {
     pub open: bool,
+    /// The character's import: what the button shows.
+    pub import: Import,
+    /// Re-import was pressed, for the app to do.
+    want_import: bool,
+    /// Pressed with a plan on the build: the import goes once PoB says the
+    /// plan is dropped (before that it would still cover the new points).
+    import_after_drop: bool,
+    /// Pressed since the window opened: only then is the outcome shown,
+    /// so the imports that run by themselves add no lines here.
+    import_asked: bool,
     /// The tree shown instead of the build's, if any.
     pub preview: Option<Preview>,
     layout: Option<Result<TreeLayout, String>>,
@@ -179,6 +259,10 @@ impl Tree {
     pub fn new() -> Tree {
         Tree {
             open: false,
+            import: Import::default(),
+            want_import: false,
+            import_after_drop: false,
+            import_asked: false,
             preview: None,
             layout: None,
             alloc: None,
@@ -312,6 +396,25 @@ impl Tree {
         std::mem::take(&mut self.asks)
     }
 
+    /// Re-import was pressed (and the plan, if any, is dropped).
+    pub fn take_import(&mut self) -> bool {
+        std::mem::take(&mut self.want_import)
+    }
+
+    /// The re-import button pressed: at once, or after the plan's drop.
+    fn press_import(&mut self, planned: bool) {
+        // Signed out, the press only opens the Settings: the plan stays.
+        if self.import.signed_in {
+            self.import_asked = true;
+            if planned {
+                self.import_after_drop = true;
+                self.edits.push(TraderAsk::DropPlan);
+                return;
+            }
+        }
+        self.want_import = true;
+    }
+
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
         std::mem::take(&mut self.edits)
     }
@@ -336,6 +439,16 @@ impl Tree {
     pub fn edit_answered(&mut self, answer: &Result<TraderAnswer, String>) {
         self.editing = self.editing.saturating_sub(1);
         self.failed = answer.as_ref().err().cloned();
+        // An edit still under way when the button was pressed answers
+        // first; only the drop itself lets the import go. A refusal ends
+        // it: the plan is still there.
+        match answer {
+            Ok(TraderAnswer::Dropped(_)) if std::mem::take(&mut self.import_after_drop) => {
+                self.want_import = true;
+            }
+            Err(_) => self.import_after_drop = false,
+            Ok(_) => {}
+        }
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
@@ -705,6 +818,16 @@ fn fill(node: &TreeNode) -> Color32 {
 pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     if let Some(problem) = &t.problem {
         ui.colored_label(BAD, problem);
+        // No build yet: the import makes the character one.
+        let pressed = ui
+            .horizontal(|ui| import_button(ui, &t.import, false))
+            .inner;
+        if t.import_asked {
+            import_result(ui, &t.import);
+        }
+        if pressed {
+            t.press_import(false);
+        }
         return;
     }
     let working = t.asking.is_some() || t.editing > 0;
@@ -728,6 +851,8 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         }
     };
     let mut edits: Vec<TraderAsk> = Vec::new();
+    let planned = alloc.edits.unsaved;
+    let mut reimport = false;
     ui.horizontal_wrapped(|ui| {
         if let Some(whose) = &t.whose {
             ui.label(RichText::new(format!("Path of Building's tree for {whose}.")).color(MUTED));
@@ -746,10 +871,14 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         if let (Some(dps), Some(life)) = (alloc.build.dps, alloc.build.life) {
             ui.label(RichText::new(format!("DPS {dps:.1}  Life {life:.0}")).color(MUTED));
         }
+        reimport = import_button(ui, &t.import, planned);
         if working {
             ui.spinner();
         }
     });
+    if t.import_asked {
+        import_result(ui, &t.import);
+    }
     if let Some(m) = &t.mismatch {
         ui.colored_label(BAD, m);
     }
@@ -1489,6 +1618,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             None => {}
         }
     }
+    if reimport {
+        t.press_import(planned);
+    }
     if want_power {
         t.refresh();
     }
@@ -1994,6 +2126,53 @@ impl Art {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn signed_in() -> Tree {
+        let mut t = Tree::new();
+        t.import.signed_in = true;
+        t
+    }
+
+    #[test]
+    fn re_import_goes_at_once_without_a_plan() {
+        let mut t = signed_in();
+        t.press_import(false);
+        assert!(t.take_edits().is_empty());
+        assert!(t.take_import());
+        // Once a press, never again by itself.
+        assert!(!t.take_import());
+    }
+
+    #[test]
+    fn re_import_with_a_plan_waits_for_its_drop() {
+        let mut t = signed_in();
+        t.press_import(true);
+        assert!(matches!(t.take_edits()[..], [TraderAsk::DropPlan]));
+        assert!(!t.take_import());
+        t.edit_answered(&Ok(TraderAnswer::Dropped(Default::default())));
+        assert!(t.take_import());
+        // A later drop by its own button imports nothing.
+        t.edit_answered(&Ok(TraderAnswer::Dropped(Default::default())));
+        assert!(!t.take_import());
+    }
+
+    #[test]
+    fn a_plan_that_could_not_be_dropped_stops_the_re_import() {
+        let mut t = signed_in();
+        t.press_import(true);
+        t.edit_answered(&Err("PoB stopped".into()));
+        t.edit_answered(&Ok(TraderAnswer::Dropped(Default::default())));
+        assert!(!t.take_import());
+    }
+
+    #[test]
+    fn signed_out_the_press_opens_the_settings_and_keeps_the_plan() {
+        let mut t = Tree::new();
+        t.press_import(true);
+        assert!(t.take_edits().is_empty());
+        assert!(t.take_import());
+        assert_eq!(import_label(false, true), "Sign in to re-import");
+    }
 
     #[test]
     fn screen_and_tree_points_go_both_ways() {
