@@ -1460,9 +1460,15 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     ui.horizontal(|ui| {
         let mut choice = picked;
         let shown = listing_text(&r.found[picked]);
-        // Room beside the list for the score and "Travel to hideout" (or,
-        // with no POESESSID saved, "Open" and it greyed out).
-        let width = ui.available_width() - 240.0;
+        // Room beside the list for the score and "Travel to hideout"; more
+        // while "Open" stands beside it (no POESESSID saved, or a seller
+        // met in person), or the row outgrows and widens the window.
+        let beside = if super::travel::ready(ui.ctx(), &r.found[picked].result) {
+            240.0
+        } else {
+            290.0
+        };
+        let width = ui.available_width() - beside;
         super::dropdown::combo(
             ui,
             ("trader-row", &r.slot),
