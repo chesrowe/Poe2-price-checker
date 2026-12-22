@@ -35,7 +35,7 @@ use pricer_core::pob::{
 use pricer_core::pob_config::ConfigInfo;
 use pricer_core::pob_items::{ItemAnoints, ItemDb, ItemMods, ItemRunes, ItemsInfo};
 use pricer_core::pob_skills::SkillsInfo;
-use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout};
+use pricer_core::pob_tree::{NodeTip, RotationChange, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
@@ -280,6 +280,31 @@ pub struct Calc {
     patches_off: String,
     /// Edits are never kept as a plan on disk ([`Calc::scratch`]).
     scratch: bool,
+    /// The rotation last settled on the build as it is, kept while only
+    /// asks in [`KEEPS_SETTLED`] follow: settling takes PoB a few rounds,
+    /// which each passive hovered would otherwise wait for again.
+    settled: Option<Settled>,
+}
+
+/// The helper's asks that leave the build as it was, after which a settled
+/// rotation still holds. Named rather than the ones that change it: an op
+/// forgotten here costs a second, one forgotten there gives wrong numbers.
+const KEEPS_SETTLED: [&str; 5] = [
+    "node_rotation",
+    "node_tooltip",
+    "rotation",
+    "tree",
+    "tree_alloc",
+];
+
+/// A rotation settled on the loaded build ([`Calc::settled_rotation`]).
+#[derive(Clone)]
+struct Settled {
+    /// The skill the build was worked out for.
+    main: Option<SkillAt>,
+    rotating: Rotating,
+    /// Its DPS as the build is, as [`rotation_dps`] counts it.
+    dps: f64,
 }
 
 impl Calc {
@@ -365,6 +390,7 @@ impl Calc {
             edits: Edits::default(),
             patches_off: patches_off.clone(),
             scratch: false,
+            settled: None,
         };
         calc.answer(START_TIMEOUT)
             .context("Path of Building didn't start")?;
@@ -423,6 +449,10 @@ impl Calc {
     }
 
     fn ask(&mut self, request: Value, timeout: Duration) -> Result<Value> {
+        let op = request["op"].as_str().unwrap_or_default();
+        if !KEEPS_SETTLED.contains(&op) {
+            self.settled = None;
+        }
         let mut line = request.to_string();
         line.push('\n');
         self.stdin
@@ -698,39 +728,51 @@ impl Calc {
         timeout: Duration,
         rotating: Option<Rotating>,
     ) -> Result<Value> {
+        let (v, base) = self.ask_playing(request, timeout, rotating.as_ref())?;
+        match base {
+            Some(Err(why)) => bail!("the skill rotation: {why}"),
+            Some(Ok(dps)) if dps <= 0.0 => bail!("the skill rotation: {NO_ROTATION_DAMAGE}"),
+            _ => Ok(v),
+        }
+    }
+
+    /// Sends `request` and answers each rotation DPS the helper asks for
+    /// on the way (0 for one that can't be played out: a line must always
+    /// go back). The helper's answer, and what its first ask came to.
+    fn ask_playing(
+        &mut self,
+        request: Value,
+        timeout: Duration,
+        rotating: Option<&Rotating>,
+    ) -> Result<(Value, Option<Result<f64, String>>)> {
         let mut line = request.to_string();
         line.push('\n');
         self.stdin
             .write_all(line.as_bytes())
             .and_then(|()| self.stdin.flush())
             .context("the helper isn't listening")?;
-        let mut base: Option<Result<f64, String>> = None;
-        let v = loop {
+        let mut first: Option<Result<f64, String>> = None;
+        loop {
             // Each line back is its own wait: a long search's many tries
             // aren't held to one answer's time.
             let v = self.answer(timeout)?;
             if v["rotation_numbers"].as_bool() != Some(true) {
-                break v;
+                return Ok((v, first));
             }
-            let worked = match &rotating {
+            let worked = match rotating {
                 Some((rotation, played, steps)) => {
                     rotation_dps(rotation, played, steps, &v["steps"])
                 }
                 None => Err("no rotation was sent".to_owned()),
             };
             let dps = worked.clone().unwrap_or(0.0);
-            base.get_or_insert(worked);
+            first.get_or_insert(worked);
             let mut back = json!({ "dps": dps }).to_string();
             back.push('\n');
             self.stdin
                 .write_all(back.as_bytes())
                 .and_then(|()| self.stdin.flush())
                 .context("the helper isn't listening")?;
-        };
-        match base {
-            Some(Err(why)) => bail!("the skill rotation: {why}"),
-            Some(Ok(dps)) if dps <= 0.0 => bail!("the skill rotation: {NO_ROTATION_DAMAGE}"),
-            _ => Ok(v),
         }
     }
 
@@ -762,56 +804,23 @@ impl Calc {
         let mut rotating = None;
         let mut problem = None;
         if let Some((rotation, small)) = rotation.filter(|(r, _)| !r.steps.is_empty()) {
-            let build = self.build.clone().context("no build loaded")?;
-            match self.settle_rotation(&build, rotation, main, None) {
-                Ok((worked, _)) if worked.problem.is_some() => problem = worked.problem,
-                Ok((_, steps)) => {
-                    request["rotation_steps"] = json!(steps);
+            match self.settled_rotation(rotation, main) {
+                Ok(settled) => {
+                    request["rotation_steps"] = json!(settled.rotating.2);
                     request["rotation_small"] = json!(small == SmallRotation::WithWay);
                     request["rotation_small_own"] = json!(small != SmallRotation::No);
-                    rotating = Some((rotation.clone(), rotation.played_with(&build), steps));
+                    rotating = Some(settled.rotating);
                 }
                 Err(e) => problem = Some(e.to_string()),
             }
         }
-        let mut line = request.to_string();
-        line.push('\n');
-        self.stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| self.stdin.flush())
-            .context("the helper isn't listening")?;
         // Why the build's own rotation (the first numbers the helper asks
         // for: driver.lua works the build out as it is before any passive)
         // came to nothing. The helper only hears 0 and says "the rotation
         // deals no damage", which told Ches nothing (2026-12-21); the
         // simulation's own reason is put in its place below.
-        let mut base_problem: Option<String> = None;
-        let mut asked_base = false;
-        let v = loop {
-            let v = self.answer(PASSIVES_TIMEOUT)?;
-            // A passive's rotation numbers (driver.lua make_rotation_dps):
-            // the helper waits for one line back, 0 when they don't read.
-            if v["rotation_numbers"].as_bool() == Some(true) {
-                let worked = match &rotating {
-                    Some((rotation, played, steps)) => {
-                        rotation_dps(rotation, played, steps, &v["steps"])
-                    }
-                    None => Err("no rotation was sent".to_owned()),
-                };
-                if !std::mem::replace(&mut asked_base, true) {
-                    base_problem = worked.as_ref().err().cloned();
-                }
-                let dps = worked.unwrap_or(0.0);
-                let mut back = json!({ "dps": dps }).to_string();
-                back.push('\n');
-                self.stdin
-                    .write_all(back.as_bytes())
-                    .and_then(|()| self.stdin.flush())
-                    .context("the helper isn't listening")?;
-                continue;
-            }
-            break v;
-        };
+        let (v, base) = self.ask_playing(request, PASSIVES_TIMEOUT, rotating.as_ref())?;
+        let base_problem = base.and_then(Result::err);
         let mut info: PassivesInfo = serde_json::from_value(v).context("PoB's passives answer")?;
         if info.rotation_problem.is_none() {
             info.rotation_problem = problem;
@@ -822,6 +831,90 @@ impl Calc {
             info.rotation_problem = Some(why);
         }
         Ok(info)
+    }
+
+    /// `rotation` settled on the build as it is, or the one kept from the
+    /// last ask when it is the same. An error says why it can't be.
+    fn settled_rotation(
+        &mut self,
+        rotation: &pricer_core::rotation::Rotation,
+        main: Option<SkillAt>,
+    ) -> Result<Settled> {
+        if let Some(s) = &self.settled
+            && s.main == main
+            && s.rotating.0 == *rotation
+        {
+            return Ok(s.clone());
+        }
+        let build = self.build.clone().context("no build loaded")?;
+        let (worked, steps) = self.settle_rotation(&build, rotation, main, None)?;
+        if let Some(problem) = worked.problem {
+            bail!(problem);
+        }
+        let settled = Settled {
+            main,
+            rotating: (rotation.clone(), rotation.played_with(&build), steps),
+            dps: worked.result.map_or(0.0, |r| headline_dps(rotation, &r)),
+        };
+        self.settled = Some(settled.clone());
+        Ok(settled)
+    }
+
+    /// What passive `id` does to `rotation`'s DPS, for its tooltip; `None`
+    /// for a node it says nothing of (a jewel socket, a class start). A
+    /// rotation that can't be worked out is said in the answer
+    /// (`problem`), so the rest of the tooltip still shows.
+    pub fn node_rotation(
+        &mut self,
+        id: u32,
+        main: Option<SkillAt>,
+        rotation: &pricer_core::rotation::Rotation,
+    ) -> Option<RotationChange> {
+        let about = RotationChange {
+            name: rotation.shown_name(),
+            kills: rotation.kills,
+            ..RotationChange::default()
+        };
+        let mut work = || -> Result<Option<RotationChange>> {
+            if rotation.steps.is_empty() {
+                bail!("it has no steps: add some in the Skill rotation window");
+            }
+            let settled = self.settled_rotation(rotation, main)?;
+            if settled.dps <= 0.0 {
+                bail!(NO_ROTATION_DAMAGE);
+            }
+            let mut request = json!({
+                "op": "node_rotation",
+                "id": id,
+                "rotation_steps": settled.rotating.2,
+            });
+            if let Some(at) = main {
+                request["main"] = json!(at);
+            }
+            let (v, first) = self.ask_playing(request, COMPARE_TIMEOUT, Some(&settled.rotating))?;
+            // The helper only hears 0 for a play-out that failed, which
+            // would read as the passive losing all the damage.
+            if let Some(Err(why)) = first {
+                bail!(why);
+            }
+            if v["skip"].as_bool() == Some(true) {
+                return Ok(None);
+            }
+            Ok(Some(RotationChange {
+                base: settled.dps,
+                after: v["after"].as_f64(),
+                with_way: v["with_way"].as_f64(),
+                points: v["points"].as_u64().unwrap_or(0) as u32,
+                taking_back: v["taking_back"].as_bool() == Some(true),
+                ..about.clone()
+            }))
+        };
+        work().unwrap_or_else(|e| {
+            Some(RotationChange {
+                problem: Some(format!("{e:#}")),
+                ..about.clone()
+            })
+        })
     }
 
     /// PoB's sidebar for the loaded build (plan included), for the skill
@@ -2141,10 +2234,25 @@ fn run_trader(
             .and_then(|made| crate::planner::write(&made, None))
             .map(TraderAnswer::Planner),
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
-        TraderAsk::TreeAlloc => c
-            .tree_alloc(main)
-            .map(|t| TraderAnswer::TreeAlloc(Box::new(t))),
-        TraderAsk::NodeTooltip { id } => c.node_tooltip(*id, main).map(TraderAnswer::NodeTooltip),
+        TraderAsk::TreeAlloc => c.tree_alloc(main).map(|mut t| {
+            // To pick one for the tree's numbers, before any was asked.
+            t.rotations = rotation_choices(job.cache_dir(), &job.build)
+                .into_iter()
+                .map(|r| r.name)
+                .collect();
+            TraderAnswer::TreeAlloc(Box::new(t))
+        }),
+        TraderAsk::NodeTooltip { id, rotation } => c.node_tooltip(*id, main).map(|mut tip| {
+            if let Some(name) = rotation {
+                let kept = crate::rotation::read_kept(&crate::rotation::store(job.cache_dir()));
+                let key = crate::rotation::build_key(&job.build);
+                let name = Some(name.as_str()).filter(|n| !n.is_empty());
+                tip.rotation = kept
+                    .named(&key, name)
+                    .and_then(|r| c.node_rotation(*id, main, r));
+            }
+            TraderAnswer::NodeTooltip(tip)
+        }),
         TraderAsk::SetConfig(change) => c
             .set_config(change, main)
             .map(|(edited, backup)| TraderAnswer::Configured { edited, backup }),
@@ -2239,13 +2347,19 @@ fn rotation_dps(
     // Played out, it is an error rather than a 0 (the passive's numbers
     // still go back to the helper as 0): the caller keeps the build's own
     // rotation's reason to show instead of "deals no damage".
-    simulate_rotation(rotation, played, &known).map(|r| {
-        if rotation.pack() > 1 {
-            r.pack_dps
-        } else {
-            r.dps
-        }
-    })
+    simulate_rotation(rotation, played, &known).map(|r| headline_dps(rotation, &r))
+}
+
+/// The DPS a rotation is told by: the whole pack's when it has one.
+fn headline_dps(
+    rotation: &pricer_core::rotation::Rotation,
+    result: &pricer_core::rotation::RotationResult,
+) -> f64 {
+    if rotation.pack() > 1 {
+        result.pack_dps
+    } else {
+        result.dps
+    }
 }
 
 /// What driver.lua's passives op says when the build's own rotation
@@ -2531,6 +2645,9 @@ pub enum TraderAsk {
     /// PoB's tooltip for a passive.
     NodeTooltip {
         id: u32,
+        /// What it does to a skill rotation's DPS too, when the tree is
+        /// ranked by one: its name ("": the Skill rotation window's pick).
+        rotation: Option<String>,
     },
     /// A Configuration option set and kept (saved, or in the open plan).
     SetConfig(pricer_core::pob::Change),
@@ -3004,6 +3121,7 @@ mod tests {
             edits: Edits::default(),
             patches_off: String::new(),
             scratch: false,
+            settled: None,
         }
     }
 
@@ -8423,6 +8541,98 @@ mod tests {
         // The helper is still in step after the passives' asks: another
         // ask answers.
         assert!(calc.passives(1, None).is_ok());
+    }
+
+    /// (Ches, 2026-12-22: "the hover tooltips should show me THAT DPS not
+    /// some other DPS") A passive's tooltip tells the rotation the tree is
+    /// ranked by, in the same numbers as the list; taking an allocated one
+    /// back is the reverse of taking it; and PoB's guess of "crit
+    /// recently" for the list doesn't leak into the rotation.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_tells_a_passives_change_to_the_rotation() {
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&build).unwrap();
+        let rotation = Rotation {
+            name: "Clear".into(),
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * b.abs();
+        let info = calc
+            .passives_with(6, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        let base = info.rotation_base.unwrap();
+        let far = info
+            .nodes
+            .iter()
+            .find(|n| n.points > 1 && info.rotation_pct(n).is_some_and(|p| p > 0.5))
+            .expect("a passive that helps the rotation");
+        let id = far.id.unwrap() as u32;
+        let change = calc.node_rotation(id, None, &rotation).unwrap();
+        assert_eq!(change.problem, None);
+        assert_eq!(change.name, "Clear");
+        assert!(!change.taking_back && change.points == far.points);
+        assert!(near(change.base, base), "{} vs {base}", change.base);
+        let own = far.own.as_ref().unwrap().rotation_after.unwrap();
+        assert!(near(change.after.unwrap(), own));
+        assert!(near(change.with_way.unwrap(), far.rotation_after.unwrap()));
+        // A tooltip is quick once the rotation is settled.
+        let started = std::time::Instant::now();
+        calc.node_rotation(id, None, &rotation).unwrap();
+        println!("a tooltip's rotation: {:?}", started.elapsed());
+        // The plan changes the build: settled anew, not the old numbers.
+        calc.edit(
+            &Change::Alloc {
+                node: id,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        let back = calc.node_rotation(id, None, &rotation).unwrap();
+        assert!(back.taking_back);
+        assert!(near(back.base, far.rotation_after.unwrap()));
+        assert!(back.after.unwrap() <= back.base);
+        // A step the build has no skill for: said, not a wrong number.
+        let gone = Rotation {
+            steps: vec![Step::new("Not A Skill")],
+            ..Rotation::default()
+        };
+        let change = calc.node_rotation(id, None, &gone).unwrap();
+        assert!(change.problem.is_some() && change.after.is_none());
+        // On a build that crits often the list guesses "crit recently" for
+        // PoB's own numbers; the rotation's base stays the rotation's.
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "Crits".into(),
+                    enabled: true,
+                    text: "+60% to Critical Hit Chance\n50% increased Damage if you've dealt a \
+                           Critical Hit Recently"
+                        .into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let alone = calc.node_rotation(id, None, &rotation).unwrap().base;
+        let info = calc
+            .passives_with(1, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        assert!(info.crit_recently.as_ref().unwrap().assumed);
+        let base = info.rotation_base.unwrap();
+        assert!(near(base, alone), "{base} vs {alone}");
     }
 
     /// (Ches, 2026-12-21) Next passives said "the rotation deals no

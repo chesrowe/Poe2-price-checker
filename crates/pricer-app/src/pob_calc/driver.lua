@@ -3834,24 +3834,75 @@ local function crit_recently_for_list(b)
 		input.conditionCritRecently = was
 		b.configTab:BuildModList()
 		recalc(b)
+	end, function(fn)
+		-- `fn` with the build's own setting: the skill rotation decides
+		-- "crit recently" use by use and only names it for a step when it
+		-- holds, so the list's guess leaking into the other steps gave
+		-- them crits they haven't made yet. No recalc: the rotation works
+		-- out each step from the Configuration's mods itself.
+		return function(...)
+			input.conditionCritRecently = was
+			b.configTab:BuildModList()
+			local ok, got = pcall(fn, ...)
+			input.conditionCritRecently = true
+			b.configTab:BuildModList()
+			if not ok then error(got, 0) end
+			return got
+		end
 	end
+end
+
+-- What passive `req.id` does to the skill rotation's DPS, for its tooltip
+-- when the tree is ranked by a rotation: alone, and with the passives on
+-- the way (or, for one allocated, taken back alone and with those that
+-- hang on it), the same two asks as PoB's own tooltip makes. Asked for the
+-- passive hovered rather than read from the Next passives list, which has
+-- only the unallocated ones within a few points, and small ones' ways only
+-- when they are listed. `skip` for one that isn't a passive with mods (a
+-- socket, a class start) or that an item grants.
+function ops.node_rotation(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local node = node_of(b, req.id)
+	local granted = (b.calcsTab.mainEnv and b.calcsTab.mainEnv.grantedPassives) or {}
+	if not PASSIVE_KINDS[node.type] or not node.modKey or node.modKey == "" or granted[node.id] then
+		return { ok = true, skip = true }
+	end
+	local rotation = make_rotation_dps(b, req.rotation_steps)
+	local what = node.alloc and "removeNodes" or "addNodes"
+	local set, points = {}, 0
+	for _, n in ipairs(node.alloc and (node.depends or {}) or (node.path or {})) do
+		-- On the way: only what a point still has to buy.
+		if node.alloc or not n.alloc then
+			set[n] = true
+			points = points + 1
+		end
+	end
+	local after = rotation({ [what] = { [node] = true } })
+	return {
+		ok = true,
+		after = after,
+		with_way = points > 1 and rotation({ [what] = set }) or nil,
+		points = points,
+		taking_back = node.alloc and true or false,
+	}
 end
 
 function ops.passives(req)
 	local b = build()
 	pick_main(b, main_asked(req))
-	local crit_recently, put_back = crit_recently_for_list(b)
+	local crit_recently, put_back, without = crit_recently_for_list(b)
 	-- Whatever goes wrong below, the build's own setting is put back
 	-- before the error is passed on: the helper keeps the build loaded for
 	-- every later ask.
-	local ok, answer = pcall(passives_of, b, req)
+	local ok, answer = pcall(passives_of, b, req, without)
 	put_back()
 	if not ok then error(answer, 0) end
 	answer.crit_recently = crit_recently
 	return build_facts(b, answer)
 end
 
-passives_of = function(b, req)
+passives_of = function(b, req, without_crit_guess)
 	local spec = b.spec
 	local depth = math.max(1, math.min(tonumber(req.depth) or 5, 10))
 	local granted = (b.calcsTab.mainEnv and b.calcsTab.mainEnv.grantedPassives) or {}
@@ -3883,6 +3934,7 @@ passives_of = function(b, req)
 	if type(req.rotation_steps) == "table" and #req.rotation_steps > 0 then
 		local ok, got = pcall(make_rotation_dps, b, req.rotation_steps)
 		if ok then
+			if without_crit_guess then got = without_crit_guess(got) end
 			local ok_base, base = pcall(got, nil)
 			if ok_base and base > 0 then
 				rotation, rotation_base = got, base

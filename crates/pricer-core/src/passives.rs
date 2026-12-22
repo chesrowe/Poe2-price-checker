@@ -223,6 +223,15 @@ impl PassivesInfo {
         pct(self.rotation_base, node.rotation_after)
     }
 
+    /// `48,000 -> 49,480`, the rotation's DPS before and after.
+    pub fn rotation_before_after(&self, node: &NextPassive) -> Option<String> {
+        Some(format!(
+            "Rotation DPS {} -> {}",
+            dps_number(self.rotation_base?),
+            dps_number(node.rotation_after?)
+        ))
+    }
+
     /// Whether the passive itself adds to what `by` ranks, the passives on
     /// the way aside. One that doesn't is never the best next point: its
     /// way without it gives the same for a point less. (Ches, 2026-12-22:
@@ -303,7 +312,18 @@ impl PassivesInfo {
             let sign = if r >= 0.0 { "+" } else { "-" };
             out.push((format!("{sign}{:.1}% rotation", r.abs()), r > 0.0));
         }
-        out.extend(node.changes(&self.build));
+        // One skill's DPS beside the rotation's only contradicts it (Ches,
+        // 2026-12-22: "THAT DPS not some other DPS"), so it is left out.
+        let one_dps = *by == RankBy::Rotation && self.has_rotation();
+        if one_dps {
+            let defences = NextPassive {
+                dps_after: None,
+                ..node.clone()
+            };
+            out.extend(defences.changes(&self.build));
+        } else {
+            out.extend(node.changes(&self.build));
+        }
         out
     }
 }
@@ -687,6 +707,26 @@ mod tests {
             info.changes(&info.nodes[0], &RankBy::Rotation)[0],
             ("+5.0% rotation".to_owned(), true)
         );
+        // Not one skill's DPS beside it, but its defences still.
+        let both = NextPassive {
+            dps_after: Some(120.0),
+            ehp_after: Some(110.0),
+            ..node("E", 1, Some(1050.0))
+        };
+        let info = PassivesInfo {
+            build: CalcBuild {
+                dps: Some(100.0),
+                ehp: Some(100.0),
+                ..CalcBuild::default()
+            },
+            ..info
+        };
+        let words = |by| {
+            let changes = info.changes(&both, by).into_iter();
+            changes.map(|c| c.0).collect::<Vec<_>>()
+        };
+        assert_eq!(words(&RankBy::Rotation), ["+5.0% rotation", "+10.0% EHP"]);
+        assert!(words(&RankBy::Damage).contains(&"+20.0% DPS".to_owned()));
         assert_eq!(RankBy::parse("rotation"), RankBy::Rotation);
         assert_eq!(RankBy::Rotation.word(), "rotation");
     }

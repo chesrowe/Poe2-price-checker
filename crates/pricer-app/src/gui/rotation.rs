@@ -57,6 +57,8 @@ pub struct RotationWindow {
     /// ([`RotationWindow::set_store`]).
     kept_changed: Option<SystemTime>,
     kept_looked: Option<Instant>,
+    /// Times it was kept ([`RotationWindow::kept_times`]).
+    kept_times: u64,
     /// The name box's text while it's being typed in.
     name_edit: String,
     /// A text box (the name box) has the keyboard focus. The window is
@@ -108,6 +110,7 @@ impl RotationWindow {
             kept: Kept::default(),
             kept_changed: None,
             kept_looked: None,
+            kept_times: 0,
             name_edit: String::new(),
             typing: false,
             keyboard: false,
@@ -148,6 +151,12 @@ impl RotationWindow {
         self.kept_changed = changed_at(&path);
         self.kept_looked = Some(Instant::now());
         self.kept = crate::rotation::read_kept(&path);
+        // Read again, not for the first time: something else kept a
+        // rotation, so the passive tree's numbers are as old as after a
+        // change made here.
+        if self.store.is_some() {
+            self.kept_times += 1;
+        }
         self.store = Some(path);
         let Some(build) = &self.build else {
             return;
@@ -224,6 +233,13 @@ impl RotationWindow {
         }
         // Its own write isn't news.
         self.kept_changed = changed_at(store);
+        self.kept_times += 1;
+    }
+
+    /// How many times a rotation was kept (changed, renamed, picked,
+    /// removed): the passive tree looks at it to know its numbers are old.
+    pub fn kept_times(&self) -> u64 {
+        self.kept_times
     }
 
     /// The build's rotations' names, the one shown first.
@@ -1901,5 +1917,7 @@ mod tests {
         w.set_store(store.clone());
         assert_eq!(w.rotation.name, "Third");
         assert_eq!(w.names().len(), 3);
+        // The passive tree is told: one edit here, one write elsewhere.
+        assert_eq!(w.kept_times(), 2);
     }
 }

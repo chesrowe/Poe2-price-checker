@@ -1,5 +1,5 @@
 {
-  "about": "Next passives ranked by the skill rotation (Ches, 2026-12-20), on the fixture build: a rotation made in the Skill rotation window; Rank by \"Skill rotation DPS\" asks PoB again with the rotation, the list shows each notable's rotation change, best per point first; Power \"Rotation DPS\" colours the tree by what each passive adds itself, small ones too (asked again for those).",
+  "about": "Next passives ranked by the skill rotation (Ches, 2026-12-20), on the fixture build: a rotation made in the Skill rotation window; Rank by \"Skill rotation DPS\" asks PoB again with the rotation, the list shows each notable's rotation change, best per point first; Power \"Rotation DPS\" colours the tree by what each passive adds itself, small ones too (asked again for those); a passive's tooltip tells the rotation's DPS (Ches, 2026-12-22), not one skill's.",
   "needs": [
     "pob"
   ],
@@ -95,6 +95,62 @@
     },
     {
       "shot": "passives-rotation-power.png"
+    },
+    {
+      "click": {
+        "role": "TextInput"
+      }
+    },
+    {
+      "type": "fast acting toxins"
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "click": "Show"
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "hover": {
+        "label": "The passive tree",
+        "role": "Canvas"
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/hovered",
+        "equals": 55
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/tips/55/rotation/points",
+        "equals": 16
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/tips/55/rotation_lines/1",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": "Skill rotation \"Rotation\":"
+    },
+    {
+      "expect_text": "16 points to node"
+    },
+    {
+      "shot": "passives-rotation-tooltip.png"
     }
   ]
 }

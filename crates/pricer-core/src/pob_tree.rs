@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::pob::{CalcBuild, Edits};
+use crate::pob::{CalcBuild, Edits, dps_number};
 
 /// The tree's layout: the same for every build of a tree version, class
 /// and ascendancy.
@@ -163,6 +163,11 @@ pub struct TreeAlloc {
     pub jewels: Vec<crate::pob_items::BuildItem>,
     #[serde(default)]
     pub edits: Edits,
+    /// The build's kept skill rotations' names, the Skill rotation
+    /// window's picked one first: to pick one for the tree's numbers. Put
+    /// in by the app, not PoB; empty when it has none with steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rotations: Vec<String>,
 }
 
 /// An allocated jewel socket: its item slot (`Jewel <node>`), the jewel in
@@ -187,6 +192,161 @@ pub struct NodeTip {
     pub lines: Vec<String>,
     #[serde(default)]
     pub path: Vec<u32>,
+    /// What the passive does for the skill rotation the tree is ranked by,
+    /// when it is ranked by one (put in by the app, not PoB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<RotationChange>,
+}
+
+/// What taking a passive (or taking it back) does to the skill rotation's
+/// DPS, for its tooltip. Ches (2026-12-22) had the tree ranked by his
+/// rotation while the tooltips told one skill's DPS: the two disagreed on
+/// which passive was better, with nothing on screen to say why.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RotationChange {
+    /// The rotation's name.
+    pub name: String,
+    /// Its enemies die: said beside the name, since that decides which
+    /// passives look good (a longer poison is wasted on a dead enemy).
+    pub kills: bool,
+    /// The rotation's DPS as the build is.
+    pub base: f64,
+    /// Its DPS with this passive alone changed.
+    pub after: Option<f64>,
+    /// And with every passive on the way (or that hangs on it) too; none
+    /// when there are no others.
+    pub with_way: Option<f64>,
+    /// The points `with_way` takes.
+    pub points: u32,
+    /// The passive is allocated: the numbers are for taking it back.
+    pub taking_back: bool,
+    /// Why there are no numbers.
+    pub problem: Option<String>,
+}
+
+/// The least change in percent worth telling, as the Next passives list's.
+const WORTH: f64 = 0.05;
+
+impl RotationChange {
+    /// `Skill rotation "Mapping" (enemies die):`
+    pub fn heading(&self) -> String {
+        let kills = if self.kills { " (enemies die)" } else { "" };
+        format!("Skill rotation \"{}\"{kills}:", self.name)
+    }
+
+    /// The changes to show under the heading, each with whether it is a
+    /// gain (`None`: no change).
+    pub fn lines(&self) -> Vec<(String, Option<bool>)> {
+        // `+1,846 DPS (+3.2%)`, or nothing for what rounds to no change.
+        let change = |after: f64| {
+            let gain = after - self.base;
+            let pct = if self.base > 0.0 {
+                gain / self.base * 100.0
+            } else {
+                0.0
+            };
+            (pct.abs() >= WORTH).then(|| {
+                let sign = if gain >= 0.0 { "+" } else { "-" };
+                let text = format!("{sign}{} DPS ({pct:+.1}%)", dps_number(gain.abs()));
+                (text, gain, pct)
+            })
+        };
+        let mut out = Vec::new();
+        if let Some(after) = self.after {
+            out.push(match change(after) {
+                Some((text, gain, _)) => (text, Some(gain > 0.0)),
+                None => ("No change by itself".to_owned(), None),
+            });
+        }
+        if let Some(after) = self.with_way {
+            let way = if self.taking_back {
+                "with the passives that depend on it"
+            } else {
+                "with the passives on the way"
+            };
+            out.push(match change(after) {
+                Some((text, gain, pct)) => {
+                    let each = pct / f64::from(self.points.max(1));
+                    (
+                        format!("{text} {way} [{each:+.1}% per point]"),
+                        Some(gain > 0.0),
+                    )
+                }
+                None => (format!("No change {way}"), None),
+            });
+        }
+        out
+    }
+}
+
+/// Whether a line of PoB's comparison (its colour codes gone) tells one
+/// skill's damage: `+2,014.5 Poison DPS (+5.0%)`. Left out where the skill
+/// rotation's DPS is shown instead. Rates, costs and defences stay: they
+/// are true whatever is ranked by.
+pub fn is_skill_damage(line: &str) -> bool {
+    let line = line.trim();
+    if !line.starts_with(['+', '-']) {
+        return false;
+    }
+    let words = line.trim_start_matches(|c: char| !c.is_alphabetic());
+    let label = words.split(['(', '[']).next().unwrap_or(words);
+    [
+        "DPS",
+        "Average Hit",
+        "Average Damage",
+        "Average Burst",
+        "Total Damage",
+        "Total DoT",
+    ]
+    .iter()
+    .any(|w| label.contains(w))
+}
+
+impl NodeTip {
+    /// PoB's lines around the skill rotation's change: the passive's own
+    /// (name, what it gives), then PoB's comparison with one skill's
+    /// damage left out. A heading left with nothing under it goes too, and
+    /// so does "No changes from...": the rotation's part has said so.
+    pub fn around_rotation(&self) -> (Vec<String>, Vec<String>) {
+        let plain = |l: &String| crate::sheet::plain(l).trim().to_owned();
+        // PoB's headings: "Allocating this node will give you:", and for
+        // a minion build "Player:" and "Minion:" under it.
+        let heading = |p: &str| p.ends_with("give you:");
+        let part = |p: &str| p == "Player:" || p == "Minion:";
+        let nothing = |p: &str| p.starts_with("No changes from");
+        let at = self
+            .lines
+            .iter()
+            .position(|l| heading(&plain(l)) || nothing(&plain(l)))
+            .unwrap_or(self.lines.len());
+        let (head, rest) = self.lines.split_at(at);
+        // Backwards, so each heading knows what is left under it.
+        let mut kept: Vec<String> = Vec::new();
+        let mut under: Option<String> = None;
+        for line in rest.iter().rev() {
+            let p = plain(line);
+            let empty = |under: &Option<String>| under.as_deref().is_none_or(str::is_empty);
+            let drop = nothing(&p)
+                || is_skill_damage(&p)
+                || p.is_empty() && empty(&under)
+                || heading(&p) && (empty(&under) || under.as_deref().is_some_and(heading))
+                || part(&p)
+                    && (empty(&under) || under.as_deref().is_some_and(|u| heading(u) || part(u)));
+            if !drop {
+                kept.push(line.clone());
+                under = Some(p);
+            }
+        }
+        kept.reverse();
+        let start = kept.iter().take_while(|l| plain(l).is_empty()).count();
+        kept.drain(..start);
+        let mut head = head.to_vec();
+        while head.last().is_some_and(|l| plain(l).is_empty()) {
+            head.pop();
+        }
+        (head, kept)
+    }
 }
 
 impl TreeLayout {
@@ -313,6 +473,103 @@ impl TreeAlloc {
 
 #[cfg(test)]
 mod tests {
+    /// Ches's Infused Edge tooltip (2026-12-22), ranked by a rotation: one
+    /// skill's damage goes, the rotation's takes its place, and headings
+    /// with nothing left under them go too.
+    #[test]
+    fn a_rotations_tooltip_leaves_one_skills_damage_out() {
+        let tip = |lines: &[&str]| NodeTip {
+            lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+            ..NodeTip::default()
+        };
+        let (head, rest) = tip(&[
+            "Infused Edge",
+            "",
+            "^x8888FF15% increased Poison Duration",
+            "",
+            "^7Allocating this node will give you:",
+            "^x33FF77+2,014.5 Poison DPS (+5.0%)",
+            "^x33FF77+27,018.0 Total Damage per Poison (+15.3%)",
+            "^x33FF77+27,018.0 Combined Total Damage (+15.2%)",
+            "^7Allocating this node and all nodes leading to it will give you:",
+            "^x33FF77+3,282.1 Poison DPS (+8.2%) ^7[+1641.1 (+4.1%) per point]",
+            "",
+            "2 points to node",
+        ])
+        .around_rotation();
+        assert_eq!(head.len(), 3);
+        assert_eq!(rest, ["2 points to node"]);
+        // What isn't damage stays, under its own heading only.
+        let (_, rest) = tip(&[
+            "Chakra of Thought",
+            "",
+            "Allocating this node will give you:",
+            "Player:",
+            "+2,484.9 Poison DPS (+6.2%)",
+            "Minion:",
+            "+0.23 Attack Rate (+12.2%)",
+            "Allocating this node and all nodes leading to it will give you:",
+            "+3,112.3 Poison DPS (+7.8%)",
+            "+280 Effective Hit Pool (+7.0%) [+56 (+1.4%) per point]",
+        ])
+        .around_rotation();
+        assert_eq!(
+            rest,
+            [
+                "Allocating this node will give you:",
+                "Minion:",
+                "+0.23 Attack Rate (+12.2%)",
+                "Allocating this node and all nodes leading to it will give you:",
+                "+280 Effective Hit Pool (+7.0%) [+56 (+1.4%) per point]",
+            ]
+        );
+        let (head, rest) =
+            tip(&["Resolve", "", "No changes from allocating this node."]).around_rotation();
+        assert_eq!((head.len(), rest.len()), (1, 0));
+        // A passive's own line isn't PoB's comparison.
+        assert!(!is_skill_damage("20% increased Damage"));
+        assert!(!is_skill_damage("+8.49 Mana Cost per second (+12.2%)"));
+    }
+
+    #[test]
+    fn a_rotations_change_in_words() {
+        let mut change = RotationChange {
+            name: "Mapping".into(),
+            kills: true,
+            base: 50_000.0,
+            after: Some(51_846.4),
+            with_way: Some(52_500.0),
+            points: 5,
+            ..RotationChange::default()
+        };
+        assert_eq!(
+            change.heading(),
+            "Skill rotation \"Mapping\" (enemies die):"
+        );
+        assert_eq!(
+            change.lines(),
+            [
+                ("+1,846 DPS (+3.7%)".to_owned(), Some(true)),
+                (
+                    "+2,500 DPS (+5.0%) with the passives on the way [+1.0% per point]".to_owned(),
+                    Some(true)
+                ),
+            ]
+        );
+        change.taking_back = true;
+        change.after = Some(49_000.0);
+        change.with_way = Some(50_001.0);
+        assert_eq!(
+            change.lines(),
+            [
+                ("-1,000 DPS (-2.0%)".to_owned(), Some(false)),
+                (
+                    "No change with the passives that depend on it".to_owned(),
+                    None
+                ),
+            ]
+        );
+    }
 
     /// Ches (2026-12-19): a jewel past its "Limited to" is greyed out in
     /// the tree's socket picker. Timeless jewels share "1 Historic";
