@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::alerts::{Baselines, Move};
 use pricer_core::history::{Entry, History, ago};
+use pricer_core::kalguuran;
 use pricer_core::market::{self, KeyRates, Row, TABS, Tab};
 use pricer_core::price::{Money, age_text};
 use pricer_net::pricer::MarketQuote;
@@ -469,6 +470,25 @@ impl Market {
             }
         }
         Some(tab)
+    }
+
+    /// Whether the Kalguuran gems are in use: their tab is shown, or one is
+    /// a favourite. (A search over every tab isn't a reason to start pricing
+    /// them on the trade site.)
+    pub fn uses_gems(&self) -> bool {
+        let gems = |tab: &Tab| tab.kind == kalguuran::KIND;
+        let shown = self.open && !self.searching() && TABS.get(self.tab).is_some_and(gems);
+        shown || self.favourite_tabs().into_iter().any(gems)
+    }
+
+    /// Whether the Kalguuran gems' tab has an answer that a newly found
+    /// price should replace. While one is on its way it may have missed the
+    /// price, so the caller waits.
+    pub fn can_remake_gems(&self) -> bool {
+        matches!(
+            self.boards.get(kalguuran::KIND),
+            Some(Loaded::Got { asking: false, .. })
+        )
     }
 
     /// The tabs the favourites are on, once each.
@@ -1184,6 +1204,9 @@ fn board_age(fetched: Duration, got: Instant, now: Instant) -> Duration {
 /// the time since (a board is kept while it refreshes, and after a failed
 /// refresh).
 fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
+    if let Some(gems) = &quote.gems {
+        return gems_header(ui, quote, gems, age);
+    }
     ui.label(
         RichText::new(format!(
             "poe.ninja, {}, {} · price of one · 7 days",
@@ -1195,6 +1218,45 @@ fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
         ))
         .small()
         .color(MUTED),
+    );
+}
+
+/// The Kalguuran gems' source, and which have no price: poe.ninja doesn't
+/// list most of them, so they are looked up on the trade site one by one.
+fn gems_header(ui: &mut Ui, quote: &MarketQuote, gems: &kalguuran::Status, age: Duration) {
+    let mut text = format!("trade site's cheapest listings, {}", quote.league);
+    if age >= Duration::from_secs(3600) {
+        text += &format!(", up to {} old", age_text(age));
+    }
+    ui.label(RichText::new(text).small().color(MUTED))
+        .on_hover_text(
+            "What the cheapest instant buyouts ask, at any gem level, without the very \
+             lowest. Looked up again once a day while you use this tab.",
+        );
+    // Folded: at first it is every gem, which would push the prices away.
+    let mut list = |id: &str, title: String, names: &[String]| {
+        if names.is_empty() {
+            return;
+        }
+        egui::CollapsingHeader::new(RichText::new(title).small().color(MUTED))
+            .id_salt(id)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for name in names {
+                        super::gem_icons::skill_label_small(ui, name, RichText::new(name).small());
+                    }
+                });
+            });
+    };
+    list(
+        "gems unpriced",
+        format!("{} still to price, about one a minute", gems.unpriced.len()),
+        &gems.unpriced,
+    );
+    list(
+        "gems none listed",
+        format!("{} with none on sale", gems.none_listed.len()),
+        &gems.none_listed,
     );
 }
 
@@ -1266,7 +1328,10 @@ fn board_grid(
                 if star.on_hover_text(hint).clicked() {
                     used = Some(MarketUse::ToggleFavourite(key));
                 }
+                let gem = tab.kind == kalguuran::KIND;
                 match icons.get(ui.ctx(), &r.id) {
+                    // A gem's picture is the game's, by its name.
+                    _ if gem => super::gem_icons::show(ui, &r.name, ICON),
                     Some(icon) => {
                         ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(ICON, ICON)));
                     }
@@ -1279,8 +1344,12 @@ fn board_grid(
                     ui.label(RichText::new(tab.label).small().color(MUTED));
                 }
                 if r.thin {
-                    money(ui, icons, &r.price, MUTED, None)
-                        .on_hover_text("Rarely traded lately on poe.ninja: the price may be off");
+                    let why = if gem {
+                        "Few on sale or rarely traded: the price may be off"
+                    } else {
+                        "Rarely traded lately on poe.ninja: the price may be off"
+                    };
+                    money(ui, icons, &r.price, MUTED, None).on_hover_text(why);
                 } else {
                     money(ui, icons, &r.price, PRICE, None);
                 }
@@ -1580,6 +1649,7 @@ mod tests {
             },
             key_rates: None,
             age: Duration::ZERO,
+            gems: None,
         })
     }
 

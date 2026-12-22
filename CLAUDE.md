@@ -127,6 +127,8 @@ crates/
                                        scan read, our own scan's search and sums), the in-game
                                        reload's timing (reload.rs)
     market.rs                          Market at a glance: tabs, boards, key rates
+    kalguuran.rs                       the Market's Kalguuran gems: the search, the price, which is
+                                       due, the kept scan (gui/gem_scan.rs looks one up a minute)
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
     debuffs.rs                         enemy debuffs and the game's symbol for each (drawn

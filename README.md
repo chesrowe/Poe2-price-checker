@@ -137,7 +137,7 @@ game the keyboard; only typing in a box (a min or max) takes it, and it goes
 back to the game as soon as you click anything that isn't a box. As in EE2 ("smart initial search"), a rare or magic item or a gem
 isn't searched straight away: the panel shows its Search filters and a Search
 button, so a glance at one costs no trade requests. Uniques, unidentified
-items, charms and normal bases are searched at once, and poe.ninja's prices (currency,
+items, charms, normal bases and Kalguuran gems (skills and supports: "Remnants of Kalguur", "Runic Infusion") are searched at once, and poe.ninja's prices (currency,
 stackables, most uniques) show at once as before. `wait_for_search = false`
 searches everything at once; the `check` command always searches.
 
@@ -474,7 +474,7 @@ same windows except the simulator.
 the tray's) opens a window with the rates between divine, exalted
 and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
 Soul Cores, Runes, Essences, Abyss, Forgemarks (Forgemarks & Bloodmarks),
-Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
+Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium, plus one for Kalguuran gems (below). Each lists what one of an item is worth,
 dearest first, with its icon, its change over the week and a small chart of
 it, and a box filters by name. A tab asks poe.ninja once when first shown and
 again when its answer is an hour old (answers are kept on disk, as for
@@ -498,6 +498,16 @@ every word typed stay (in any order, ignoring case and punctuation, so
 
 **Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
 gems apart, each under its heading and dearest first within it.
+
+**Kalguuran gems:** the Kalguuran Gems tab prices the league's rune-made
+skills and supports, the ones the game's Runeshape Combinations page names
+("Rain of Blades", "Runic Infusion"), so you can see which is worth making.
+poe.ninja lists only Olroth's two, so the app looks the others up on the
+trade site itself: one gem a minute in the background, from when you first
+open the tab (about half an hour for all of them), then once a day for as
+long as you have opened the tab in the last week or starred one of its
+rows. A price is what the cheapest instant buyouts ask at any gem level,
+leaving out the very lowest. Prices are kept between runs.
 
 **Search:** the box under the tabs searches every tab at once: type part of
 a name ("omen", "rune") and the rows of every tab that hold it are listed,
@@ -1810,7 +1820,7 @@ key (`alert_move_pct: invalid type …`).
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
-| `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
+| `wait_for_search` | `true` | Rare and magic items and most gems wait for Search (EE2's smart initial search) |
 | `menu_button` | `true` | Show the menu button, which opens the app's windows |
 | `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |
 | `ui_scale_pct` | `100` | How big the panel, the Settings, the Market (and its button) and the crafting window are drawn, 50 to 300 percent; "UI scale" in Settings |

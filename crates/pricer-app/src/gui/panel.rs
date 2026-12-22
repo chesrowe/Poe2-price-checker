@@ -1173,7 +1173,7 @@ fn planned(
         RichText::new("Not searched yet: check the Search filters, then Search.").color(MUTED),
     )
     .on_hover_text(
-        "Rare, magic and normal items and gems wait for Search, so a look at one costs no \
+        "Rare and magic items and most gems wait for Search, so a look at one costs no \
          trade requests (wait_for_search in Settings)",
     );
     failure(ui, failed);

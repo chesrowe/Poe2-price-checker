@@ -1440,3 +1440,102 @@ async fn a_listing_there_without_a_token_is_not_said_to_be_gone() {
         "nothing to press without a token"
     );
 }
+
+/// A Kalguuran gem for the Market: one anonymous search by the site's own
+/// spelling and one fetch; the tab then shows the kept price. A gem
+/// poe.ninja lists costs the trade site nothing.
+#[tokio::test]
+async fn a_kalguuran_gem_is_one_search_and_one_fetch_then_on_the_tab() {
+    use pricer_core::kalguuran::{FILE, KIND, Scan};
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("type", "LineageSupportGems"))
+        .respond_with(json(
+            r#"{"core":{"primary":"divine","secondary":"chaos","rates":{},"items":[]},
+                "items":[{"id":"olroths-hubris","name":"Olroth's Hubris"}],
+                "lines":[{"id":"olroths-hubris","primaryValue":2.0}]}"#,
+        ))
+        .mount(&sites.ninja)
+        .await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/items"))
+        .respond_with(json(
+            r#"{"result":[{"id":"gem","entries":[{"type":"Fragments of the Past"}]}]}"#,
+        ))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""type":"Fragments of the Past""#))
+        .respond_with(json(r#"{"id":"Q1","total":40,"result":["a","b","c"]}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/a,b,c"))
+        .respond_with(json(
+            r#"{"result":[
+                {"id":"a","listing":{"account":{"name":"A"},"price":{"type":"~price","amount":4,"currency":"exalted"}},"item":{}},
+                {"id":"b","listing":{"account":{"name":"B"},"price":{"type":"~price","amount":6,"currency":"exalted"}},"item":{}},
+                {"id":"c","listing":{"account":{"name":"C"}},"item":{}}
+            ]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer_with(|c| c.league = "Standard".into());
+    let none = std::time::Duration::ZERO;
+
+    let (_, listed) = pricer.price_gem("Olroth's Hubris", none).await.unwrap();
+    assert_eq!(listed, None, "poe.ninja lists it");
+    let (league, price) = pricer
+        .price_gem("Fragments Of The Past", none)
+        .await
+        .unwrap();
+    let price = price.unwrap();
+    assert_eq!((league.as_str(), price.listings), ("Standard", 40));
+    assert!((price.exalted.unwrap() - 5.0).abs() < 1e-9, "{price:?}");
+
+    let mut scan = Scan::default();
+    scan.record("Standard", &league, "Fragments Of The Past", price);
+    std::fs::write(
+        sites.cache.path().join(FILE),
+        serde_json::to_vec(&scan).unwrap(),
+    )
+    .unwrap();
+    let tab = pricer_core::market::tab(KIND).unwrap();
+    let quote = pricer.market(tab).await.unwrap();
+    let names: Vec<_> = quote.board.rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Olroth's Hubris", "Fragments Of The Past"]);
+    assert!(!quote.gems.unwrap().unpriced.is_empty());
+}
+
+/// A refused item list is asked for once, not again for every gem (seen in
+/// the harness run of 2026-12-22: 32 asks), and the gems are priced anyway.
+#[tokio::test]
+async fn a_refused_item_list_isnt_asked_for_with_every_gem() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/items"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"Q1","total":0,"result":[]}"#))
+        .expect(2)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer_with(|c| c.league = "Standard".into());
+    for gem in ["Skyfall", "Leylines"] {
+        let (_, price) = pricer
+            .price_gem(gem, std::time::Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(price.unwrap().exalted, None);
+    }
+}

@@ -27,6 +27,7 @@ pub mod history;
 pub mod inventory;
 pub mod item;
 pub mod items;
+pub mod kalguuran;
 pub mod links;
 pub mod live;
 pub mod long_search;

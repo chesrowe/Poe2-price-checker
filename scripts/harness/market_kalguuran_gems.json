@@ -1,0 +1,18 @@
+{
+  "about": "The Kalguuran Gems tab: opening it looks the gems up on the trade site one by one (no pause against the stand-in), the rows come in as they are priced, skills and supports apart, and a search over every tab finds one.",
+  "steps": [
+    {"market": "Currency"},
+    {"wait": "ready"},
+    {"wait_ms": 1000},
+    {"expect_state": {"path": "/market/gem_scan/looked_up", "equals": 0}},
+    {"market": "Kalguuran Gems"},
+    {"wait": "ready"},
+    {"wait_for": "Skill gems"},
+    {"wait_for": "Animus Exchange"},
+    {"wait_ms": 20000},
+    {"tree": "kalguuran.txt"},
+    {"state": "kalguuran.json"},
+    {"shot": "kalguuran-gems.png"},
+    {"wait_for": "Support gems"}
+  ]
+}

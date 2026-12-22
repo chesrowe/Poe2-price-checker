@@ -2399,6 +2399,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "boards": m.boards.keys().collect::<Vec<_>>(),
             // The tabs whose last answer was an error, with it.
             "board_errors": m.board_errors(),
+            // The Kalguuran gems' background look-ups.
+            "gem_scan": app.gem_scan.state(),
             "live_alerts": m.live.len(),
             "live": live,
             "session": app.session.is_some(),

@@ -77,8 +77,14 @@ pub fn describe_market(q: &pricer_net::pricer::MarketQuote, top: usize) -> Strin
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{} on poe.ninja ({}, {})",
+        "{} on {} ({}, {})",
         q.tab.label,
+        // The Kalguuran gems' prices are the overlay's own look-ups.
+        if q.gems.is_some() {
+            "the trade site"
+        } else {
+            "poe.ninja"
+        },
         q.league,
         age_text(q.age)
     );
@@ -105,6 +111,16 @@ pub fn describe_market(q: &pricer_net::pricer::MarketQuote, top: usize) -> Strin
     }
     if q.board.rows.len() > top {
         let _ = writeln!(out, "  ... {} more", q.board.rows.len() - top);
+    }
+    if let Some(gems) = &q.gems {
+        for (what, names) in [
+            ("not priced yet", &gems.unpriced),
+            ("none on sale", &gems.none_listed),
+        ] {
+            if !names.is_empty() {
+                let _ = writeln!(out, "  {what}: {}", names.join(", "));
+            }
+        }
     }
     out
 }

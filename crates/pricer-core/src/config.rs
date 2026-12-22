@@ -382,7 +382,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "wait_for_search",
-        "rare/magic/normal items and gems wait for Search",
+        "rare/magic items and most gems wait for Search",
     ),
     (
         "menu_button",

@@ -32,6 +32,8 @@ ee2_unidentified_base.txt: Trade
 ee2_unidentified_tier.txt: Trade
 ee2_unique_item.txt: Unique { name: "The Eternal Spark", base: Some("Crystal Focus"), types: ["UniqueArmours"] }
 ee2_wand_rare_item.txt: Trade
+kalguuran_skill_gem.txt: Trade
+kalguuran_support_gem.txt: Trade
 magic_low_level_dagger.txt: Trade
 rare_blood_mantle_cuirass.txt: Trade
 rare_cultist_gauntlets.txt: Trade

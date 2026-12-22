@@ -247,8 +247,17 @@ pub fn route(item: &ParsedItem) -> Route {
 /// or an item with no trade category). A rare, magic or normal item, or a
 /// gem, waits, so a glance at one costs no trade requests. Items poe.ninja
 /// prices never wait.
+///
+/// Kalguuran gems don't wait either (Ches asked for it, 2026-12-22). Unlike
+/// the gems anyone cuts from an uncut one, they are found and sold as they
+/// are, so a price is what a look at one is for. poe.ninja lists only two of
+/// them (Olroth's, with the lineage supports: looked up 2026-12-22), so the
+/// others' quick price has to be a trade search.
 pub fn waits_for_search(item: &ParsedItem) -> bool {
     if route(item) != Route::Trade || item.rarity == Rarity::Unique || item.flags.unidentified {
+        return false;
+    }
+    if item.rarity == Rarity::Gem && items::index().is_kalguuran_gem(&item.name) {
         return false;
     }
     match category::trade_category(item) {
@@ -385,10 +394,51 @@ mod tests {
             // A normal base: good-base detection prices it at once.
             "ee2_normal_item.txt",
             "ee2_normal_shield.txt",
+            // Kalguuran gems: found and sold as they are.
+            "kalguuran_skill_gem.txt",
+            "kalguuran_support_gem.txt",
             // poe.ninja prices it: no trade search to wait for.
             "currency_exalted_stack.txt",
         ] {
             assert!(!waits_for_search(&fixture(name)), "{name} doesn't wait");
+        }
+    }
+
+    /// Every kind of Kalguuran gem is priced at once, however its name is
+    /// capitalised; an ordinary gem and an unknown one still wait. Olroth's
+    /// supports go to poe.ninja, which lists them with the lineage ones.
+    #[test]
+    fn kalguuran_gems_are_priced_at_once() {
+        let gem = |class: &str, name: &str| {
+            item(&format!(
+                "Item Class: {class}\nRarity: Gem\n{name}\n--------\nLevel: 14\n"
+            ))
+        };
+        for (class, name) in [
+            ("Skill Gems", "Remnants of Kalguur"),
+            ("Skill Gems", "Fragments Of The Past"),
+            ("Skill Gems", "Fragments of the Past"),
+            ("Meta Gems", "Animus Splinters"),
+            ("Support Gems", "Runic Infusion"),
+        ] {
+            let g = gem(class, name);
+            assert_eq!(route(&g), Route::Trade, "{name}");
+            assert!(!waits_for_search(&g), "{name} doesn't wait");
+        }
+        for (class, name) in [
+            ("Skill Gems", "Fireball"),
+            ("Support Gems", "No Such Support"),
+        ] {
+            assert!(waits_for_search(&gem(class, name)), "{name} waits");
+        }
+        for name in ["Olroth's Hubris", "Olroth's Conviction"] {
+            assert_eq!(
+                route(&gem("Support Gems", name)),
+                Route::Exchange {
+                    name: name.into(),
+                    types: vec!["LineageSupportGems"],
+                }
+            );
         }
     }
 

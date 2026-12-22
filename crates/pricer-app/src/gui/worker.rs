@@ -78,6 +78,13 @@ pub enum ToUi {
         made_for: Option<super::market::BoardsFor>,
         result: Result<Box<MarketQuote>, String>,
     },
+    /// A Kalguuran gem looked up for the Market (`gem_scan`), with the
+    /// `league` setting it was asked with.
+    GemPriced {
+        name: String,
+        setting: String,
+        result: Result<(String, Option<pricer_core::kalguuran::GemPrice>), NetError>,
+    },
     /// poe.ninja's price of one of each socketable found in the check
     /// `id`'s item, in `socketables::Socketed::filled`'s order.
     SocketPrices {
@@ -524,6 +531,24 @@ impl Worker {
             worker.send(ToUi::Market {
                 tab,
                 made_for,
+                result,
+            });
+        });
+    }
+
+    /// Looks up one Kalguuran gem on the trade site, beside any check
+    /// (`gem_scan` decides when).
+    pub fn price_gem(self: &Arc<Self>, name: String, setting: String, pause: std::time::Duration) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p.price_gem(&name, pause).await,
+                Err(message) => Err(NetError::NotReady(message)),
+            };
+            worker.send(ToUi::GemPriced {
+                name,
+                setting,
                 result,
             });
         });

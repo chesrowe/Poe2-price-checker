@@ -1,0 +1,27 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/kalguuran_skill_gem.txt
+---
+{
+  "class": "Skill Gems",
+  "rarity": "Gem",
+  "name": "Remnants of Kalguur",
+  "base_type": "Remnants of Kalguur",
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "gem_level": 14
+  },
+  "requirements": {
+    "level": 58
+  }
+}

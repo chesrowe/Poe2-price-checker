@@ -34,3 +34,5 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   it for the Orb of Chance's harness script.
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).
+- `kalguuran_skill_gem.txt` and `kalguuran_support_gem.txt` are
+  **hand-written** (no real copy of a Kalguuran gem was at hand).

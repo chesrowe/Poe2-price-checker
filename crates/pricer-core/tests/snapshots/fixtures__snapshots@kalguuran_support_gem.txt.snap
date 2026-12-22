@@ -1,0 +1,26 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/kalguuran_support_gem.txt
+---
+{
+  "class": "Support Gems",
+  "rarity": "Gem",
+  "name": "Fist Of Kalguur",
+  "base_type": "Fist Of Kalguur",
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "gem_tags": [
+      "Support"
+    ]
+  }
+}

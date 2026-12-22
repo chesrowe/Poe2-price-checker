@@ -18,6 +18,7 @@ mod clip;
 mod craft;
 mod dropdown;
 mod gem_icons;
+mod gem_scan;
 mod gems;
 mod harness;
 mod inventory;
@@ -284,6 +285,8 @@ struct App {
     harness: Option<Harness>,
     /// "Market at a glance": its window's state.
     market: market::Market,
+    /// The Market's Kalguuran gems, looked up in the background.
+    gem_scan: gem_scan::GemScan,
     /// The crafting simulator: its window's state.
     craft: craft::Craft,
     /// The simulator's window has the exe's icon.
@@ -446,6 +449,7 @@ impl App {
             scripted,
             Arc::clone(&clip),
         );
+        let gem_scan = gem_scan::GemScan::new(&paths.cache_dir, scripted);
         let stage = job
             .as_ref()
             .map(|j| j.screen)
@@ -563,6 +567,7 @@ impl App {
             harness: None,
             stage,
             market: market::Market::new(),
+            gem_scan,
             craft: craft::Craft::new(),
             craft_iconed: false,
             campaign: campaign::Campaign::new(config.campaign_hide_done),
@@ -1137,6 +1142,11 @@ impl App {
                 made_for,
                 result,
             } => self.market.answered_for(tab, made_for, result),
+            ToUi::GemPriced {
+                name,
+                setting,
+                result,
+            } => self.gem_scan.answered(&name, &setting, result),
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::TraderStats(result) => self.trader.stats_answered(result),
             ToUi::TraderListingPage { slot, result } if slot == OPTIMIZER_LISTING => match result {
@@ -4253,6 +4263,22 @@ impl App {
         // harness step): the boards loaded are of the old one.
         self.market.use_settings(market::BoardsFor::of(&config));
         if let Some(tab) = self.market.wanted() {
+            self.worker.market(tab);
+        }
+        // The Kalguuran gems: the next one due is looked up, and the tab is
+        // made again when a price came (no request: its poe.ninja answers
+        // are kept an hour).
+        if let Some(gem) = self.gem_scan.next(self.market.uses_gems(), &config.league) {
+            self.worker
+                .price_gem(gem, config.league.clone(), self.gem_scan.pause);
+        }
+        if let Some(wake) = self.gem_scan.wake() {
+            ctx.request_repaint_after(wake);
+        }
+        if self.market.can_remake_gems()
+            && self.gem_scan.take_changed()
+            && let Some(tab) = pricer_core::market::tab(pricer_core::kalguuran::KIND)
+        {
             self.worker.market(tab);
         }
         self.save_baselines();
