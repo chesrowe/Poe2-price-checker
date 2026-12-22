@@ -132,6 +132,12 @@ impl RotationWorked {
 /// What one step came to over the measured cycles.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StepResult {
+    /// Its place among the steps played (the rotation's, the fillers', the
+    /// triggered ones): which step it is when outcomes at several lives
+    /// are made one ([`super::lives`]). Of no use outside that, so not in
+    /// the JSON.
+    #[serde(skip)]
+    pub place: usize,
     pub label: String,
     /// The skill PoB worked out (its display name).
     pub name: String,
@@ -207,11 +213,16 @@ pub struct RotationResult {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kills {
-    /// Each enemy's life.
+    /// Each enemy's life: the rotation's own, in the middle of `lives`.
     pub life: f64,
+    /// The least and the most life the outcome is averaged over
+    /// ([`super::lives`]); none: played at `life` alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lives: Option<(f64, f64)>,
     /// Enemies killed a second.
     pub killed_per_second: f64,
-    /// Seconds to kill a whole pack (none: no enemy died).
+    /// Seconds to kill a whole pack, on average over the lives (none: no
+    /// enemy died).
     pub pack_seconds: Option<f64>,
     /// Plague Bursts a pack (none: no enemy died).
     pub bursts_per_pack: Option<f64>,

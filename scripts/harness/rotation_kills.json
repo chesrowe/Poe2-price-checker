@@ -76,6 +76,15 @@
       }
     },
     {
+      "expect_state": {
+        "path": "/rotation/result_kills/lives/0",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": "life on average ("
+    },
+    {
       "expect_text": "each with"
     },
     {

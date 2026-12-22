@@ -859,6 +859,10 @@ impl<'a> Play<'a> {
     }
 }
 
+/// Seconds of play by which the ailments have long settled on an enemy
+/// that never dies.
+const SETTLED: f64 = 90.0;
+
 /// Plays the rotation out: `numbers[i]` is PoB's answer for step `i`
 /// (one variant, or with `Poisoned::Auto` the enemy not Poisoned then
 /// Poisoned). The cycle is the first `cycle` steps; while one waits for
@@ -925,38 +929,43 @@ pub fn simulate_on(
 
 /// `rotation` played out ([`Rotation::played_with`] gives `played`) with
 /// PoB's numbers `known`: its pack, and its enemies dying when it says
-/// so ([`Rotation::kills`]), at its own life or PoB's.
+/// so ([`Rotation::kills`]), at a range of lives around its own or PoB's,
+/// the outcomes made one ([`super::lives`] says why).
 pub fn simulate_rotation(
     rotation: &Rotation,
     played: &Played,
     known: &[StepAnswer],
 ) -> Result<RotationResult, String> {
-    let life = if rotation.kills {
-        let life = rotation.life_given().or_else(|| {
+    let at = |life: Option<f64>, seconds: f64| {
+        simulate_enemies(
+            &played.steps,
+            known,
+            rotation.steps.len(),
+            played.filler,
+            played.filler_unpoisoned,
+            rotation.layout(),
+            &played.triggered,
+            life,
+            rotation.tough_given(),
+            rotation.enemy,
+            seconds,
+        )
+    };
+    if !rotation.kills {
+        // Life changes nothing on an enemy that never dies.
+        return at(None, SETTLED);
+    }
+    let life = rotation
+        .life_given()
+        .or_else(|| {
             known
                 .iter()
                 .flat_map(|a| &a.variants)
                 .find_map(|v| v.enemy_life)
                 .filter(|l| l.is_finite() && *l > 0.0)
-        });
-        Some(life.ok_or(
-            "the enemies die, but no life is given for them and Path of Building has none",
-        )?)
-    } else {
-        None
-    };
-    simulate_enemies(
-        &played.steps,
-        known,
-        rotation.steps.len(),
-        played.filler,
-        played.filler_unpoisoned,
-        rotation.layout(),
-        &played.triggered,
-        life,
-        rotation.tough_given(),
-        rotation.enemy,
-    )
+        })
+        .ok_or("the enemies die, but no life is given for them and Path of Building has none")?;
+    over_lives(life, |life, seconds| at(Some(life), seconds))
 }
 
 /// [`simulate_fillers`], the enemies dying at `life` each (none: never).
@@ -982,13 +991,14 @@ pub(super) fn simulate_all(
         life,
         None,
         None,
+        SETTLED,
     )
 }
 
 /// [`simulate_all`], one enemy of each pack `tough` times as hard to kill
 /// ([`Rotation::tough`]; only counts with a `life`). Kept apart so the
 /// many callers that never have a tough enemy (the tests, the skills used
-/// alone) keep their arguments.
+/// alone) keep their arguments. Played for at least `seconds`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn simulate_enemies(
     steps: &[Step],
@@ -1001,6 +1011,7 @@ pub(super) fn simulate_enemies(
     life: Option<f64>,
     tough: Option<f64>,
     enemy: Option<Enemy>,
+    seconds: f64,
 ) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
@@ -1090,8 +1101,8 @@ pub(super) fn simulate_enemies(
         ending_stealth: false,
     };
     play.enemies = play.fresh_pack();
-    // Cycles: until the ailments have long settled (a minute and a half,
-    // and at least 6), measured over the second half.
+    // Cycles: until the ailments have long settled (`seconds`, and at
+    // least 6), measured over the second half.
     let mut cycle_starts = vec![0.0];
     let mut marks: Vec<Mark> = vec![play.mark()];
     let mut first_cycle_damage = 0.0;
@@ -1107,7 +1118,7 @@ pub(super) fn simulate_enemies(
     // on Ches's PC, 2026-12-21, at 5x a stand-in build's life).
     let tough_pending =
         |play: &Play| play.tough.is_some() && play.pack_starts.len() < 3 && play.now < 1800.0;
-    while (cycles < 6 || play.now < 90.0 || tough_pending(&play)) && cycles < 1000 {
+    while (cycles < 6 || play.now < seconds || tough_pending(&play)) && cycles < 1000 {
         let cycle_began = play.now;
         for (i, step) in steps[..cycle].iter().enumerate() {
             for _ in 0..step.times.max(1) {
@@ -1219,6 +1230,7 @@ pub(super) fn simulate_enemies(
         }
         let by_itself = triggered.iter().find(|t| t.step == i);
         let r = StepResult {
+            place: i,
             label: match by_itself {
                 Some(t) => format!("{} ({})", step.skill, t.kind.label(&t.by)),
                 None if Some(i) == filler_unpoisoned => format!(
@@ -1284,6 +1296,7 @@ pub(super) fn simulate_enemies(
         }
         result.kills = Some(Kills {
             life,
+            lives: None,
             killed_per_second: killed / span,
             // With a tough one that never died, no pack was cleared: the
             // adds' deaths alone would read as a (slow) pack.

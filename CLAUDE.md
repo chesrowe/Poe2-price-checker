@@ -149,7 +149,8 @@ crates/
                                        Necrotic, deaths); mechanics/: one plug-in per mechanic
                                        (Darkness, traps, Impale, Plague Burst, Herald of Plague,
                                        Whispers...) behind the Mechanic trait's hooks
-                                       (opening.rs: Opening Blows, by each enemy's life)
+                                       (opening.rs: Opening Blows, by each enemy's life;
+                                       lives.rs: enemies that die, averaged over a range of lives)
     pack_layout.rs                     where the enemies stand: preset layouts in metres,
                                        who's within a radius, area modifiers on a radius
     planner.rs                         PoE2's in-game Build Planner file (`*.build`, GGG's

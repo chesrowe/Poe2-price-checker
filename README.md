@@ -1019,7 +1019,13 @@ die" gives each enemy a life (PoB's normal monster at its enemy level, or
 the life you type): an enemy drops when the rotation's damage reaches it,
 a fresh pack stands in the same places once the whole pack is dead, and the window
 says how often a pack dies ("A pack of 5 dies every 3.20 s"). That's the
-number for mapping. With it on, "The boss is tougher" (on Boss + adds; "One
+number for mapping. A kill takes whole uses of a skill, so at any one life
+a little more damage does nothing or saves a whole use: every number is
+averaged over enemies with half to one and a half times that life, and so
+are the scores of everything ranked by the rotation (Next passives, the
+tree's Power and tooltips, support gems, the optimizer, the Trader). An
+enemy too tough to die within half an hour of play is played at its own
+life alone. With it on, "The boss is tougher" (on Boss + adds; "One
 enemy (a rare) is tougher" on other layouts) gives the enemy nearest you
 some times the others' life (5 to start; the game doesn't publish rare or
 boss life, so you pick it): the rest die fast and it's left standing, and
@@ -1559,8 +1565,8 @@ beside it (the Skill rotation window's at first) is played out for every
 mod PoB weighs and
 every listing it scores, so a search can look for what raises the damage
 of the skills you actually use in turn, which is slower than PoB's own
-stats; a rotation whose enemies die measures clear speed, so once a hit
-kills, more damage adds nothing and its searches weigh mostly speed), whether your
+stats; a rotation whose enemies die measures how fast packs die, not a
+long fight), whether your
 item's runes and anoint are put on each listing before it's scored (PoB's
 default), corruption mods, mirrored items and the most to pay. "Highest
 level" starts at your character's level in the build (change it, or

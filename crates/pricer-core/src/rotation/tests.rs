@@ -1185,6 +1185,9 @@ fn a_rotation_whose_enemies_die_takes_pobs_life_unless_given() {
     let r = simulate_rotation(&given, &played, &all).unwrap();
     let k = r.kills.unwrap();
     assert!(close(k.life, 200.0));
+    // Averaged from half that life to one and a half times it.
+    assert_eq!(k.lives, Some((100.0, 300.0)));
+    let k = at_one_life(&given, &played, &all).kills.unwrap();
     assert!(close(k.pack_seconds.unwrap(), 2.0), "{:?}", k);
     // No life anywhere: said, not guessed.
     let none = vec![one(numbers(1.0, 1.0, vec![])); played.steps.len()];
@@ -3067,24 +3070,38 @@ fn boss_with_adds(tough: Option<f64>) -> (Rotation, Played, Vec<StepAnswer>) {
     (rotation, played, all)
 }
 
+/// `rotation` at its enemies' own life alone, not the range of them
+/// [`simulate_rotation`] averages over: for what a kill takes, counted in
+/// whole uses.
+fn at_one_life(rotation: &Rotation, played: &Played, known: &[StepAnswer]) -> RotationResult {
+    simulate_enemies(
+        &played.steps,
+        known,
+        rotation.steps.len(),
+        played.filler,
+        played.filler_unpoisoned,
+        rotation.layout(),
+        &played.triggered,
+        rotation.life_given(),
+        rotation.tough_given(),
+        rotation.enemy,
+        90.0,
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_tough_enemy_has_its_multiple_of_the_others_life() {
     // All alike: the boss and its four adds die one a hit, a pack of 5
     // every 5 s, and no tough one is timed.
     let (rotation, played, all) = boss_with_adds(None);
-    let k = simulate_rotation(&rotation, &played, &all)
-        .unwrap()
-        .kills
-        .unwrap();
+    let k = at_one_life(&rotation, &played, &all).kills.unwrap();
     assert!(close(k.pack_seconds.unwrap(), 5.0), "{k:?}");
     assert_eq!((k.tough_life, k.tough_seconds), (None, None));
     // The boss 5 times as tough: 5 hits for it, then 4 for the adds, a
     // pack every 9 s; the boss (struck first, nearest) dies 5 s in.
     let (rotation, played, all) = boss_with_adds(Some(5.0));
-    let k = simulate_rotation(&rotation, &played, &all)
-        .unwrap()
-        .kills
-        .unwrap();
+    let k = at_one_life(&rotation, &played, &all).kills.unwrap();
     assert!(close(k.pack_seconds.unwrap(), 9.0), "{k:?}");
     assert_eq!(k.tough_life, Some(500.0));
     assert!(close(k.tough_seconds.unwrap(), 5.0), "{k:?}");
@@ -3143,8 +3160,9 @@ fn a_pack_is_set_beside_the_same_rotation_on_one_target() {
     let one = r.one_target.unwrap();
     assert!(close(one.dps, 100.0), "{one:?}");
     assert_eq!((one.life, one.seconds), (None, None));
-    // With deaths and a tough boss: alone, the boss (500 life) dies every
-    // 5 s, the time it takes in the pack too, since the step hits all.
+    // With deaths and a tough boss: alone, the boss (500 life, played from
+    // 250 to 750: 3 to 8 hits, 5.5 on average) takes the time it takes in
+    // the pack too, since the step hits all.
     let tough = Rotation {
         kills: true,
         enemy_life: Some(100.0),
@@ -3158,7 +3176,10 @@ fn a_pack_is_set_beside_the_same_rotation_on_one_target() {
         .unwrap();
     let one = r.one_target.unwrap();
     assert_eq!(one.life, Some(500.0));
-    assert!(close(one.seconds.unwrap(), 5.0), "{one:?}");
+    let hits: f64 = (0..41).map(|k| (2.5 + 5.0 * k as f64 / 40.0).ceil()).sum();
+    assert!((one.seconds.unwrap() - hits / 41.0).abs() < 0.05, "{one:?}");
+    let in_pack = r.kills.unwrap().pack_seconds.unwrap();
+    assert!(close(one.seconds.unwrap(), in_pack), "{one:?} {in_pack}");
     // One target already: nothing to set beside it.
     let single = Rotation {
         layout: Some(Layout::of(Preset::BossAlone)),
@@ -3180,10 +3201,7 @@ fn a_boss_needing_minutes_is_played_until_it_dies() {
     // 90 s play-out. It must still be seen dying, and the pack (boss then
     // 4 adds, 304 s) counted whole, not from its adds' deaths alone.
     let (rotation, played, all) = boss_with_adds(Some(300.0));
-    let k = simulate_rotation(&rotation, &played, &all)
-        .unwrap()
-        .kills
-        .unwrap();
+    let k = at_one_life(&rotation, &played, &all).kills.unwrap();
     assert!(close(k.tough_seconds.unwrap(), 300.0), "{k:?}");
     assert!(close(k.pack_seconds.unwrap(), 304.0), "{k:?}");
 }
@@ -3325,6 +3343,7 @@ fn opening_fight(
         life,
         tough,
         enemy,
+        90.0,
     )
     .unwrap()
 }
@@ -3388,6 +3407,7 @@ fn each_enemy_of_a_pack_has_its_own_opening_blow() {
         Some(1000.0),
         None,
         None,
+        90.0,
     )
     .unwrap();
     // First cycle: 500, then 10 to the main target and 1,000 to each of
@@ -3432,6 +3452,7 @@ fn the_other_enemies_opening_blow_is_asked_for() {
         Some(1000.0),
         None,
         None,
+        90.0,
     )
     .unwrap();
     for i in [0, 1] {
@@ -3488,4 +3509,116 @@ fn an_opening_blow_ticked_in_the_configuration_doesnt_leak_in() {
     for s in step("A").variants() {
         assert_eq!(s.get(OPENING_BLOW), Some(&false.into()));
     }
+}
+
+/// One hit a second for `hit` on enemies of 1,000 life, dying.
+fn hits_of(hit: f64) -> RotationResult {
+    let rotation = Rotation {
+        steps: vec![step("A")],
+        kills: true,
+        enemy_life: Some(1000.0),
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&CalcBuild::default());
+    let all = vec![one(numbers(1.0, hit, vec![])); played.steps.len()];
+    simulate_rotation(&rotation, &played, &all).unwrap()
+}
+
+#[test]
+fn a_little_more_damage_kills_a_little_faster_not_a_whole_use() {
+    // 3 hits of 333 leave 1 life: a fourth is needed. 334 kills in 3. At
+    // that one life, 0.3% more damage is a third more kills; over the
+    // range of lives it is worth next to nothing (this is the +45% First
+    // Approach read on Ches's Mapping rotation, 2026-12-22).
+    let before = hits_of(333.0).kills.unwrap();
+    let after = hits_of(334.0).kills.unwrap();
+    let gain = before.pack_seconds.unwrap() / after.pack_seconds.unwrap() - 1.0;
+    assert!((0.0..0.03).contains(&gain), "{gain}");
+    // And 20% more damage is worth something like 20%, never the nothing
+    // one life can say (400 and 480 both take 3 hits at 1,000).
+    let gain = hits_of(400.0).kills.unwrap().pack_seconds.unwrap()
+        / hits_of(480.0).kills.unwrap().pack_seconds.unwrap()
+        - 1.0;
+    assert!((0.08..0.25).contains(&gain), "{gain}");
+}
+
+#[test]
+fn the_same_rotation_averages_to_the_same_number_exactly() {
+    // The lives are played on several threads; a passive that changes
+    // nothing must read as exactly nothing.
+    assert_eq!(hits_of(333.0), hits_of(333.0));
+}
+
+#[test]
+fn the_steps_averaged_over_lives_still_add_up_to_the_whole() {
+    // B poisons, A hits: the two steps' shares, and the hits and
+    // ailments, each come to the averaged DPS.
+    let rotation = Rotation {
+        steps: vec![step("B"), step("A")],
+        kills: true,
+        enemy_life: Some(1000.0),
+        pack: 3,
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&CalcBuild::default());
+    let all: Vec<StepAnswer> = played
+        .steps
+        .iter()
+        .map(|s| match s.skill.as_str() {
+            "B" => one(numbers(0.7, 50.0, vec![poison(1.0, 90.0, 2.0, None)])),
+            _ => one(numbers(1.0, 170.0, vec![])),
+        })
+        .collect();
+    let r = simulate_rotation(&rotation, &played, &all).unwrap();
+    let steps: f64 = r.steps.iter().map(|s| s.pack_dps).sum();
+    assert!(close(steps, r.pack_dps), "{steps} {}", r.pack_dps);
+    let parts = r.hit_dps + r.ailment_dps.values().sum::<f64>();
+    assert!(close(parts, r.dps), "{parts} {}", r.dps);
+    assert!(r.ailment_dps["Poison"] > 0.0);
+    // Each step is used once a cycle, whatever the life.
+    for s in &r.steps[..2] {
+        assert!(close(s.uses_per_cycle, 1.0), "{s:?}");
+    }
+}
+
+#[test]
+fn settings_met_at_any_of_the_lives_are_asked_for() {
+    // 400 life, hits of 100: after one hit 75% is left, an Opening Blow
+    // still (65%). At 200 life half is left, and it isn't one. Both
+    // settings are met over the range, so both are missing.
+    let a = step("A");
+    let rotation = Rotation {
+        steps: vec![a.clone()],
+        kills: true,
+        enemy_life: Some(400.0),
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&CalcBuild::default());
+    let known = StepAnswer {
+        asked: vec![Settings::new()],
+        variants: vec![numbers(1.0, 100.0, vec![])],
+    };
+    let r = simulate_rotation(&rotation, &played, &vec![known; played.steps.len()]).unwrap();
+    for on in [true, false] {
+        assert!(
+            r.missing
+                .iter()
+                .any(|(_, s)| s.get(OPENING_BLOW) == Some(&on.into())),
+            "{on}: {:?}",
+            r.missing
+        );
+    }
+}
+
+#[test]
+fn enemies_that_never_die_are_played_once() {
+    // A boss that outlasts the longest play has no kill time to average,
+    // and one that can't die has no life at all.
+    let (rotation, played, all) = boss_with_adds(Some(100_000.0));
+    let r = simulate_rotation(&rotation, &played, &all).unwrap();
+    assert_eq!(r.kills.unwrap().lives, None);
+    let (mut rotation, played, all) = boss_with_adds(None);
+    rotation.kills = false;
+    let r = simulate_rotation(&rotation, &played, &all).unwrap();
+    assert!(close(r.dps, 100.0) && r.kills.is_none());
 }
