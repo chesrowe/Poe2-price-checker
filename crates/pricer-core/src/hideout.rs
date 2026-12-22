@@ -73,6 +73,33 @@ pub fn read_answer(body: &str) -> Answer {
     }
 }
 
+/// What looking a listing up again, with the session, came to.
+///
+/// Three answers, not an optional token: "not found" and "found, but no
+/// token" were one at first, so a lapsed POESESSID told Ches that every
+/// listing had sold (2026-12-22). The site doesn't refuse a session it no
+/// longer takes; it answers as to anyone not signed in, without the token.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Lookup {
+    /// The listing's hideout token.
+    Token(String),
+    /// The listing is there, but came without a token.
+    NoToken,
+    /// The search no longer finds the listing.
+    Gone,
+}
+
+// By hand: a token acts for the user's account while it lasts.
+impl std::fmt::Debug for Lookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Lookup::Token(_) => "Token(hidden)",
+            Lookup::NoToken => "NoToken",
+            Lookup::Gone => "Gone",
+        })
+    }
+}
+
 /// What a press came to, for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -82,8 +109,11 @@ pub enum Outcome {
     /// own page asks "Teleport anyway?"; so does the app.
     InDemand,
     /// The site won't do it for this listing any more (sold, delisted, the
-    /// seller left), or no token came for it.
+    /// seller left).
     Gone,
+    /// The listing is there but the site gave no token for it, so nothing
+    /// was pressed: it didn't take the session ([`Lookup::NoToken`]).
+    NoToken,
 }
 
 impl Outcome {

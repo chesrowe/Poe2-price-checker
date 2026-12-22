@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use pricer_core::Config;
+use pricer_core::hideout::Lookup;
 use pricer_core::query::{QueryOptions, build};
 use pricer_core::trade::TradeRequest;
 use pricer_net::cache::DiskCache;
@@ -869,7 +870,7 @@ async fn travel_finds_the_listing_with_the_session_and_presses_its_token() {
         .hideout_token("Standard", &instant_listing("L1"), &session)
         .await
         .unwrap();
-    assert_eq!(token.as_deref(), Some("aaa.bbb.ccc"));
+    assert_eq!(token, Lookup::Token("aaa.bbb.ccc".into()));
     let answer = trade.travel("aaa.bbb.ccc", false, &session).await.unwrap();
     assert_eq!(answer, pricer_core::hideout::Answer::Done);
     let sent = server.received_requests().await.unwrap();
@@ -900,7 +901,7 @@ async fn a_listing_no_longer_there_is_not_fetched_or_pressed() {
         .hideout_token("Standard", &instant_listing("L1"), &session)
         .await
         .unwrap();
-    assert_eq!(token, None);
+    assert_eq!(token, Lookup::Gone);
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 

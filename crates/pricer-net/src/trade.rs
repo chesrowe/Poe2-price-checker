@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
+use pricer_core::hideout::Lookup;
 use pricer_core::trade::{
     CurrencyList, ErrorBody, ExchangeRequest, ExchangeResponse, FetchResponse, FetchResult, League,
     LeaguesResponse, SearchResult, TradeRequest, TradeStatList, TradeTags,
@@ -864,8 +865,7 @@ impl HttpTradeClient {
     /// listing alone (`trader::listing_search`: its seller, base, item
     /// level and price) and one fetch of it, both with the session; neither
     /// kept (the token lapses in five minutes, and a session's answer is
-    /// never handed to an anonymous caller). `None`: the listing isn't
-    /// there as it was, or the site gave no token for it.
+    /// never handed to an anonymous caller).
     ///
     /// A new search rather than the one that found it: the optimizer's and
     /// the Trader's searches may be hours old, long past the site keeping
@@ -875,7 +875,7 @@ impl HttpTradeClient {
         league: &str,
         result: &FetchResult,
         session: &Session,
-    ) -> Result<Option<String>, NetError> {
+    ) -> Result<Lookup, NetError> {
         let body = pricer_core::trader::listing_search(result).to_string();
         let found: SearchResult = self
             .send_as(
@@ -887,7 +887,7 @@ impl HttpTradeClient {
             )
             .await?;
         let Some(id) = pricer_core::hideout::find_listing(&found.result, &result.id) else {
-            return Ok(None);
+            return Ok(Lookup::Gone);
         };
         let mut url = self.url(FETCH_PATH, &[id]);
         url.query_pairs_mut()
@@ -902,13 +902,21 @@ impl HttpTradeClient {
                 Auth::Session(session),
             )
             .await?;
-        Ok(response
+        // A listing taken down between the two requests comes back null.
+        let Some(fetched) = response
             .result
             .into_iter()
             .flatten()
             .find(|r| r.id == result.id)
-            .and_then(|r| r.listing.hideout_token)
-            .filter(|token| !token.is_empty()))
+        else {
+            return Ok(Lookup::Gone);
+        };
+        Ok(match fetched.listing.hideout_token {
+            Some(token) if !token.is_empty() => Lookup::Token(token),
+            // Bought in person now: no hideout to go to, whoever asks.
+            _ if fetched.listing.fee.is_none() => Lookup::Gone,
+            _ => Lookup::NoToken,
+        })
     }
 
     /// "Travel to Hideout"'s press: `token` sent to the whisper endpoint
