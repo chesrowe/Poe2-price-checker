@@ -77,6 +77,8 @@ pub struct Request {
     pub kills: Option<String>,
     /// One enemy's life as a multiple of the others' ([`Overrides::tough`]).
     pub tough: Option<String>,
+    /// The kind of enemy ([`Overrides::enemy`]).
+    pub enemy: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -143,6 +145,7 @@ pub fn run(req: Request) -> Result<()> {
         serpent_targets: req.serpent_targets.clone(),
         kills: req.kills.clone(),
         tough: req.tough.clone(),
+        enemy: req.enemy.clone(),
     }
     .apply(&mut rotation)?;
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
@@ -167,6 +170,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.serpent_targets.is_some()
         || req.kills.is_some()
         || req.tough.is_some()
+        || req.enemy.is_some()
         || req.no_triggers;
     let changed = changed || picked_other;
     if req.save && changed {
@@ -216,6 +220,9 @@ pub struct Overrides {
     /// (Rotation::tough; a rare, or the boss among adds), or `off`. Only
     /// counts when the enemies die.
     pub tough: Option<String>,
+    /// The kind of enemy (Rotation::enemy): `normal`, `rare`, `boss`,
+    /// `pinnacle`, or `config` for the build's Configuration.
+    pub enemy: Option<String>,
 }
 
 impl Overrides {
@@ -294,6 +301,15 @@ impl Overrides {
                 ),
             };
         }
+        if let Some(e) = &self.enemy {
+            rotation.enemy = if e.trim().eq_ignore_ascii_case("config") {
+                None
+            } else {
+                Some(pricer_core::rotation::Enemy::parse(e).ok_or_else(|| {
+                    anyhow::anyhow!("--enemy: normal, rare, boss, pinnacle or config")
+                })?)
+            };
+        }
         if let Some(n) = &self.serpent_targets {
             rotation.serpent_targets = match n.trim() {
                 "all" | "pack" => 0,
@@ -355,6 +371,9 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     }
     if rotation.wait {
         let _ = writeln!(out, "  cooldowns are waited out");
+    }
+    if let Some(e) = rotation.enemy {
+        let _ = writeln!(out, "  against: {}", e.label());
     }
     let _ = writeln!(
         out,

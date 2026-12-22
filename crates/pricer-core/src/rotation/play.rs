@@ -1116,6 +1116,9 @@ pub(super) fn simulate_enemies(
                 settings
                     .iter()
                     .filter(|(_, v)| **v == serde_json::Value::Bool(true))
+                    // The kind of enemy is the rotation's, the same on
+                    // every step: said once with the fight, not per step.
+                    .filter(|(k, _)| k.as_str() != ENEMY_IS_RARE)
                     .map(|(k, _)| setting_label(k))
                     .collect::<Vec<_>>(),
             ),

@@ -245,12 +245,92 @@ pub struct Rotation {
     /// typed): the game's rarity life multipliers aren't in PoB, and
     /// GGG doesn't publish them, so the player picks how tough.
     ///
-    /// PoB still works every step out against the same enemy (map
-    /// monsters: [`Rotation::kills`] asks without "Is the enemy a Boss"),
-    /// so damage "against Rare or Unique enemies" doesn't count on the
-    /// tough one: it is tougher, not a different kind of enemy.
+    /// PoB still works every step out against one kind of enemy
+    /// ([`Rotation::enemy`]; map monsters unless one is picked, as
+    /// [`Rotation::kills`] asks), so damage "against Rare or Unique
+    /// enemies" doesn't count on the tough one alone: it is tougher, not a
+    /// different kind of enemy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tough: Option<f64>,
+    /// What kind of enemy every step is worked out against. None (the
+    /// default, and every rotation kept before 2026-12-22): whatever the
+    /// build's Configuration says, or map monsters when the enemies die
+    /// ([`Rotation::kills`]).
+    ///
+    /// Ches asked (2026-12-22), having taken Honed Blade ("50% increased
+    /// Damage with Hits against Rare and Unique Enemies"), to see the
+    /// passive tree's suggestions for single rare and unique enemies. His
+    /// only rotation was a mapping one, whose enemies die, so every such
+    /// passive counted for nothing. The choice belongs to the rotation
+    /// rather than to the tree or the build's Configuration: a build is
+    /// played against both, each with its own rotation, and everything
+    /// that ranks by a rotation (Next passives, the tree's Power, the
+    /// optimizer, support gems, the Trader) then follows the one picked,
+    /// with the build's Configuration left alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enemy: Option<Enemy>,
+}
+
+/// The kinds of enemy a rotation can be worked out against
+/// ([`Rotation::enemy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Enemy {
+    /// A map's normal monster.
+    Normal,
+    /// A rare: a normal monster's resistances and armour in PoB (it has
+    /// no numbers of its own for rares), but one "against Rare or Unique
+    /// Enemies" counts on.
+    Rare,
+    /// A unique: PoB's "Standard Boss" (campaign and map bosses), at the
+    /// character's own level, with 30% elemental resistances.
+    Boss,
+    /// PoB's "Guardian/Pinnacle Boss": level 82 whatever the character's,
+    /// 50% elemental resistances, more armour. It's also what PoB takes
+    /// when nothing is picked in the Configuration, which undersells a
+    /// character still levelling: hence [`Enemy::Boss`] beside it.
+    Pinnacle,
+}
+
+impl Enemy {
+    pub const ALL: [Enemy; 4] = [Enemy::Normal, Enemy::Rare, Enemy::Boss, Enemy::Pinnacle];
+
+    /// How the Skill rotation window names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Enemy::Normal => "Normal monster",
+            Enemy::Rare => "Rare monster",
+            Enemy::Boss => "Boss (unique)",
+            Enemy::Pinnacle => "Pinnacle boss",
+        }
+    }
+
+    /// Its name on the command line (and in the kept file).
+    pub fn parse(s: &str) -> Option<Enemy> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "normal" => Some(Enemy::Normal),
+            "rare" => Some(Enemy::Rare),
+            "boss" | "unique" => Some(Enemy::Boss),
+            "pinnacle" => Some(Enemy::Pinnacle),
+            _ => None,
+        }
+    }
+
+    /// PoB's settings for it. Each kind says both what it is and what it
+    /// isn't, so nothing ticked in the build's Configuration leaks in.
+    fn settings(self) -> [(&'static str, serde_json::Value); 3] {
+        let boss = match self {
+            Enemy::Normal | Enemy::Rare => "None",
+            Enemy::Boss => "Boss",
+            Enemy::Pinnacle => "Pinnacle",
+        };
+        let special = self != Enemy::Normal;
+        [
+            (ENEMY_IS_BOSS, boss.into()),
+            (ENEMY_IS_RARE, special.into()),
+            (RARES_NEARBY, u32::from(special).into()),
+        ]
+    }
 }
 
 pub(super) fn is_zero(n: &u32) -> bool {
@@ -480,7 +560,15 @@ impl Rotation {
         // taken). Found on Ches's build (2026-12-20): his pack of 5 took
         // 8.31 s against PoB's default, 2.91 s against map monsters. A
         // step that sets it itself keeps its own.
-        if self.kills {
+        // A kind of enemy picked for the rotation wins over that guess: a
+        // rare or a boss can die too.
+        if let Some(enemy) = self.enemy {
+            for step in &mut steps {
+                for (setting, value) in enemy.settings() {
+                    step.settings.entry(setting.to_owned()).or_insert(value);
+                }
+            }
+        } else if self.kills {
             for step in &mut steps {
                 step.settings
                     .entry(ENEMY_IS_BOSS.to_owned())

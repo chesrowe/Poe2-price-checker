@@ -13,12 +13,13 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::pack_layout::Preset;
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
-    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationResult, RotationWorked,
+    EFFECT_CHOICES, Effect, Enemy, Kept, Lasts, Poisoned, Rotation, RotationResult, RotationWorked,
     SERPENT_PARTS, Step, setting_label,
 };
 use serde_json::{Value, json};
@@ -51,6 +52,11 @@ pub struct RotationWindow {
     build: Option<PathBuf>,
     store: Option<PathBuf>,
     kept: Kept,
+    /// When the kept file was last changed, as it was when read or
+    /// written here, and when that was last looked at
+    /// ([`RotationWindow::set_store`]).
+    kept_changed: Option<SystemTime>,
+    kept_looked: Option<Instant>,
     /// Times it was kept ([`RotationWindow::kept_times`]).
     kept_times: u64,
     /// The name box's text while it's being typed in.
@@ -81,6 +87,11 @@ pub struct RotationWindow {
     renaming: bool,
 }
 
+/// When a file was last written (none: it isn't there).
+fn changed_at(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 impl RotationWindow {
     pub fn new() -> RotationWindow {
         RotationWindow {
@@ -97,6 +108,8 @@ impl RotationWindow {
             build: None,
             store: None,
             kept: Kept::default(),
+            kept_changed: None,
+            kept_looked: None,
             kept_times: 0,
             name_edit: String::new(),
             typing: false,
@@ -107,13 +120,60 @@ impl RotationWindow {
         }
     }
 
-    /// Where the rotations are kept (read the first time).
+    /// Where the rotations are kept: read the first time, and again
+    /// whenever something else wrote it (`poe2-pricer rotation --save`).
+    /// This window writes every rotation it holds on any edit, so without
+    /// the second read a rotation saved from the command line while the
+    /// overlay ran didn't show, and was lost at the next edit here (found
+    /// 2026-12-22, about to save Ches's bossing rotation that way).
+    ///
+    /// Called every frame: the file's time is looked at once a second.
     pub fn set_store(&mut self, path: PathBuf) {
         if self.store.as_ref() == Some(&path) {
-            return;
+            if self
+                .kept_looked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+            {
+                return;
+            }
+            self.kept_looked = Some(Instant::now());
+            if changed_at(&path) == self.kept_changed {
+                return;
+            }
         }
+        self.reread(path);
+    }
+
+    /// The kept file read; the rotation shown is the build's picked one in
+    /// it, worked out again if that isn't what was showing.
+    fn reread(&mut self, path: PathBuf) {
+        // The time first: a write between the two is then seen next time.
+        self.kept_changed = changed_at(&path);
+        self.kept_looked = Some(Instant::now());
         self.kept = crate::rotation::read_kept(&path);
+        // Read again, not for the first time: something else kept a
+        // rotation, so the passive tree's numbers are as old as after a
+        // change made here.
+        if self.store.is_some() {
+            self.kept_times += 1;
+        }
         self.store = Some(path);
+        let Some(build) = &self.build else {
+            return;
+        };
+        let now = self
+            .kept
+            .builds
+            .get(&crate::rotation::build_key(build))
+            .cloned()
+            .unwrap_or_default();
+        if now != self.rotation {
+            self.rotation = now;
+            self.open_steps.clear();
+            self.picked_step = None;
+            self.renaming = false;
+            self.build_changed();
+        }
     }
 
     /// The rotation picked for the build at `build`, if it has steps (the
@@ -140,7 +200,29 @@ impl RotationWindow {
             .unwrap_or_default();
     }
 
+    /// Something else's write since the last look ([`Self::set_store`]
+    /// looks once a second) read before this window writes, so keeping
+    /// this rotation doesn't drop one just saved. The rotation shown stays
+    /// the picked one: if the write picked another, that one goes back
+    /// among the others, rather than being written over.
+    fn catch_up(&mut self) {
+        let (Some(build), Some(store)) = (&self.build, &self.store) else {
+            return;
+        };
+        let changed = changed_at(store);
+        if changed == self.kept_changed {
+            return;
+        }
+        self.kept_changed = changed;
+        self.kept = crate::rotation::read_kept(store);
+        self.kept.pick(
+            &crate::rotation::build_key(build),
+            &self.rotation.shown_name(),
+        );
+    }
+
     fn keep(&mut self) {
+        self.catch_up();
         let (Some(build), Some(store)) = (&self.build, &self.store) else {
             return;
         };
@@ -149,6 +231,8 @@ impl RotationWindow {
         if let Err(e) = crate::rotation::write_kept(store, &self.kept) {
             tracing::warn!(error = format!("{e:#}"), "the rotation not kept");
         }
+        // Its own write isn't news.
+        self.kept_changed = changed_at(store);
         self.kept_times += 1;
     }
 
@@ -169,6 +253,8 @@ impl RotationWindow {
     /// Another of the build's rotations shown (`New`: a new empty one;
     /// `Remove`: the shown one dropped), kept, and worked out.
     fn switch(&mut self, to: Switch) {
+        // Before the switch: read after it, the file would undo it.
+        self.catch_up();
         let Some(build) = &self.build else {
             return;
         };
@@ -273,6 +359,7 @@ impl RotationWindow {
             "kills": self.rotation.kills,
             "enemy_life": self.rotation.enemy_life,
             "tough": self.rotation.tough,
+            "enemy": self.rotation.enemy,
             "typing": self.typing,
         });
         match &self.info {
@@ -1029,6 +1116,9 @@ fn fight_summary(r: &Rotation) -> String {
             parts.push(format!("a tougher one (x{t:.1} life)"));
         }
     }
+    if let Some(e) = r.enemy {
+        parts.push(format!("against: {}", e.label().to_lowercase()));
+    }
     parts.push(if r.wait {
         "waits out cooldowns".to_owned()
     } else {
@@ -1041,6 +1131,39 @@ fn fight_summary(r: &Rotation) -> String {
         parts.push("triggered skills not counted".to_owned());
     }
     parts.join(" · ")
+}
+
+/// "Fighting:": the kind of enemy the rotation is worked out against
+/// ([`Rotation::enemy`]). True if another was picked.
+fn enemy_row(ui: &mut Ui, rotation: &mut Rotation) -> bool {
+    // With none picked, what it comes to depends on "Enemies die"
+    // (Rotation::played_with), so the choice says which it is now.
+    let unset = if rotation.kills {
+        "Normal monsters (as they die)"
+    } else {
+        "As in Configuration"
+    };
+    let label = |e: Option<Enemy>| e.map_or(unset, Enemy::label);
+    let before = rotation.enemy;
+    ui.horizontal(|ui| {
+        ui.label("Fighting:");
+        egui::ComboBox::from_id_salt("rotation-enemy")
+            .selected_text(label(rotation.enemy))
+            .show_ui(ui, |ui| {
+                for e in std::iter::once(None).chain(Enemy::ALL.into_iter().map(Some)) {
+                    ui.selectable_value(&mut rotation.enemy, e, label(e));
+                }
+            })
+            .response
+            .on_hover_text(
+                "What every step is worked out against. Damage against Rare and Unique \
+                 enemies (Honed Blade) counts for all but a normal monster. A boss is taken \
+                 at your own level, a pinnacle boss at level 82 with more armour and \
+                 resistances. Next passives and the tree's Power follow it when they rank by \
+                 this rotation.",
+            );
+    });
+    rotation.enemy != before
 }
 
 /// "The fight": everything about the enemies and the time between steps,
@@ -1056,6 +1179,9 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
     // a preset and its spacing, and a picture of it with a
     // step's area drawn round the main target.
     if super::pack_grid::picker(ui, &mut r.rotation) {
+        edited = true;
+    }
+    if enemy_row(ui, &mut r.rotation) {
         edited = true;
     }
     // The grid itself is drawn with the result, always (Ches,
@@ -1076,7 +1202,7 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
                  whole pack is dead a fresh one stands there (mapping, no walk between \
                  packs). Bursting Plague's Plague Burst goes off only when an enemy \
                  dies, so it counts only with this on. The enemies are worked out as \
-                 map monsters, not a boss.",
+                 map monsters unless \"Fighting\" says otherwise.",
             )
             .changed()
         {
@@ -1152,7 +1278,7 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
             if ui
                 .checkbox(&mut on, format!("{whose} is tougher"))
                 .on_hover_text(
-                    "Gives one enemy more life than the rest: the one nearest you, struck first (on Boss + adds, the boss). The rest die fast and it's left standing alone, as a rare's pack plays. The outcome says how long it takes to die. Path of Building still works every hit out against a map monster, so damage against Rare or Unique enemies doesn't count on it.",
+                    "Gives one enemy more life than the rest: the one nearest you, struck first (on Boss + adds, the boss). The rest die fast and it's left standing alone, as a rare's pack plays. The outcome says how long it takes to die. Path of Building still works every hit out against the kind of enemy picked in \"Fighting\", so damage against Rare or Unique enemies counts on all of them or none.",
                 )
                 .changed()
             {
@@ -1734,4 +1860,64 @@ fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
         .small()
         .color(MUTED),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rotation saved by something else while the window holds the
+    /// build's rotations (the command line, 2026-12-22): it is shown at
+    /// the next look, and an edit made before that look doesn't drop it.
+    #[test]
+    fn a_rotation_saved_elsewhere_is_picked_up_and_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::rotation::store(dir.path());
+        let build = Path::new("Poison Shadow.xml");
+        let key = crate::rotation::build_key(build);
+        let named = |name: &str| Rotation {
+            name: name.into(),
+            steps: vec![Step::new("Viper Strike")],
+            ..Rotation::default()
+        };
+        let mut kept = Kept::default();
+        kept.set_picked(&key, &named("Mapping"));
+        crate::rotation::write_kept(&store, &kept).unwrap();
+        let mut w = RotationWindow::new();
+        w.set_store(store.clone());
+        w.set_build(build);
+
+        // Saved elsewhere, and picked there. File times can be coarse, so
+        // the write is given one of its own rather than slept for.
+        let elsewhere = |name: &str, ahead: u64| {
+            let mut kept = crate::rotation::read_kept(&store);
+            kept.add(&key);
+            kept.set_picked(&key, &named(name));
+            crate::rotation::write_kept(&store, &kept).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&store)
+                .unwrap()
+                .set_modified(SystemTime::now() + Duration::from_secs(ahead))
+                .unwrap();
+        };
+        elsewhere("Bossing", 10);
+        // An edit before the next look: Mapping stays the one shown, and
+        // Bossing is still there.
+        w.rotation.wait = true;
+        w.edited();
+        assert_eq!(w.names(), ["Mapping", "Bossing"]);
+        let kept = crate::rotation::read_kept(&store);
+        assert_eq!(kept.names(&key), ["Mapping", "Bossing"]);
+        assert!(kept.builds[&key].wait);
+
+        // A look with nothing edited shows what was picked elsewhere.
+        elsewhere("Third", 20);
+        w.kept_looked = None;
+        w.set_store(store.clone());
+        assert_eq!(w.rotation.name, "Third");
+        assert_eq!(w.names().len(), 3);
+        // The passive tree is told: one edit here, one write elsewhere.
+        assert_eq!(w.kept_times(), 2);
+    }
 }

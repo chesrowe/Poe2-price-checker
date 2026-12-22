@@ -722,6 +722,13 @@ enum Command {
         /// and on a pack the same rotation on it alone.
         #[arg(long, value_name = "N|off")]
         tough: Option<String>,
+        /// What every step is worked out against: `normal`, `rare`, `boss`
+        /// (a unique at the character's level), `pinnacle` (level 82), or
+        /// `config` (the default: the build's Configuration, or map
+        /// monsters with --kills). "Against Rare or Unique Enemies" counts
+        /// on all but `normal`.
+        #[arg(long, value_name = "KIND")]
+        enemy: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -747,7 +754,7 @@ enum Command {
     /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
     /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
     /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off",
-    /// "tough":8|"off"}. Exits 1 if a variant
+    /// "tough":8|"off","enemy":"rare"}. Exits 1 if a variant
     /// failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: the config's pob_build, else the
@@ -809,6 +816,9 @@ enum Command {
         /// As `rotation --tough`.
         #[arg(long, value_name = "N|off")]
         tough: Option<String>,
+        /// As `rotation --enemy`.
+        #[arg(long, value_name = "KIND")]
+        enemy: Option<String>,
         /// Only PoB's stats: leave the rotation out (quicker).
         #[arg(long, conflicts_with_all = ["step", "name"])]
         no_rotation: bool,
@@ -1587,6 +1597,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             serpent_targets,
             kills,
             tough,
+            enemy,
             name,
             save,
             json,
@@ -1606,6 +1617,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 serpent_targets,
                 kills,
                 tough,
+                enemy,
                 name,
                 save,
                 json,
@@ -1630,6 +1642,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             serpent_targets,
             kills,
             tough,
+            enemy,
             no_rotation,
             saved,
             json,
@@ -1656,6 +1669,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     serpent_targets,
                     kills,
                     tough,
+                    enemy,
                 },
                 no_rotation,
                 saved,
