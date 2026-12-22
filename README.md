@@ -1223,7 +1223,11 @@ you're playing, laid out and drawn by PoB's own art (each passive's icon,
 its frame lit when allocated or on the way, notables' and keystones'
 glow; plain circles when zoomed far out), with PoB's
 points line (passives, weapon sets, ascendancy) and the build's DPS and
-life above it. Drag to move it, the mouse wheel zooms, "Fit" shows it
+life above it. "Re-import character" brings in the points you've just spent
+in game (with your items and skills) without waiting for the automatic
+import; with a plan on the build it reads "Drop plan and re-import" and does
+both. GGG's copy of the character can lag behind the game: if points are
+still missing, change zone and press it again. Drag to move it, the mouse wheel zooms, "Fit" shows it
 all. Hover a passive for PoB's own tooltip (what taking it and the
 passives on the way would change; the way is lit green, or red for what
 taking an allocated one back would drop). A click plans it and the way to
