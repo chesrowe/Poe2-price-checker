@@ -1240,7 +1240,17 @@ open plan. "Build code" makes Path of Building's own code for the build as
 the app has it (a plan included), to copy into PoB's Import. "Share" sends
 that code to pobb.in or poe.ninja, as PoB's own Share does, and gives the
 link: the build is public there, and nothing is sent until you press it.
-Optional hotkey: `build_hotkey`.
+"Send to in-game planner" writes the build (a plan included) for PoE2's own
+Build Planner: in game, open the passive tree, press "Build Planner" (top
+left) and pick it, and the game highlights its passives (ascendancy and
+weapon-set ones too), lists its skill gems with their supports, and marks
+each gear slot with its unique, or a rare's base and mods. The file goes to
+`Documents\My Games\Path of Exile 2\BuildPlanner` as `<build>.build`, in
+the format GGG documents for tools like this; the game notices it while
+running, and sending again replaces it. "Clear from in-game planner" takes
+every build the app sent off the game's list at any time (only files the app
+wrote: a poe.ninja export there stays). Nothing of the game's is read or
+changed. Optional hotkey: `build_hotkey`.
 
 **Build optimizer:** "Build optimizer and support gems (PoB)" in the menu
 button's list or the tray opens a window with two tabs: "Optimize build"
@@ -1370,7 +1380,12 @@ tree" opens the passive tree window with the search's tree in place of
 your build's: passives to take ringed in green, to refund in red, and
 listed by name above it, to copy in game with the window beside the game's
 tree. Nothing is planned or saved; "Back to your build" shows your own
-tree again. When the search picks uniques, the results show your gear as
+tree again. "Send to in-game planner" puts the ticked changes in the
+plan (if they aren't in yet) and sends the build with them to the game's
+own Build Planner (see Build above), as `<build> (optimizer)`, beside the
+build itself: pick it in the passive tree's "Build Planner" and the game
+highlights the passives to take. "Remove from in-game planner" takes it
+off the game's list again ("Drop plan" drops the changes in the app). When the search picks uniques, the results show your gear as
 the game's inventory does, on the game's own equipment panel: each item's
 picture in its slot, its sockets with their runes and soul cores, and the
 slots the search would change lit green with the new unique and what it
@@ -1677,6 +1692,8 @@ poe2-pricer passives                    # where to spend the next passive points
 poe2-pricer gems                        # the skill gem planner: supports ranked by PoB's numbers
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
+poe2-pricer planner                     # send the PoB build (with its plan) to the game's own Build Planner
+poe2-pricer planner --remove-all        # take every build the app sent off the game's Build Planner
 poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques, rares (bought; --craft-rares to make them) and passives (--only rares: one kind)
 poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had

@@ -2276,6 +2276,165 @@ function ops.build_code(req)
 	return { ok = true, code = code }
 end
 
+-- PoE2's in-game Build Planner (the passive tree's "Build Planner"
+-- button) reads `*.build` files: JSON in GGG's documented format
+-- (developer docs, "File Formats", Build Planner, version 1). It names
+-- everything by the game's own ids, which PoB's data already carries:
+-- a passive by its PassiveSkills id (the tree's `stringId`), a gem by
+-- its BaseItemTypes id (the gem's `gameId`), the ascendancy by its
+-- `internalId` ("Warrior1"), a gear slot by its Inventories id. So the
+-- file is made from the build alone, with nothing read from the game.
+--
+-- The slots the planner can mark, PoB's name -> the game's inventory id.
+-- GGG's example names Weapon1, BodyArmour1, Boots1, Helm1, Gloves1,
+-- Belt1, Ring1, Ring2 and Amulet1; the off hand and the second weapon
+-- set follow the game's inventory names (Offhand1, Weapon2, Offhand2).
+-- Flasks and charms are left out: their slots are a row of one inventory
+-- each (slot_x), which the docs don't spell out.
+local PLANNER_SLOTS = {
+	{ "Weapon 1", "Weapon1" },
+	{ "Weapon 2", "Offhand1" },
+	{ "Weapon 1 Swap", "Weapon2" },
+	{ "Weapon 2 Swap", "Offhand2" },
+	{ "Helmet", "Helm1" },
+	{ "Body Armour", "BodyArmour1" },
+	{ "Gloves", "Gloves1" },
+	{ "Boots", "Boots1" },
+	{ "Amulet", "Amulet1" },
+	{ "Ring 1", "Ring1" },
+	{ "Ring 2", "Ring2" },
+	{ "Belt", "Belt1" },
+}
+-- How many of a rare's mods its slot's note lists: enough to say what to
+-- look for, few enough for a tooltip.
+local PLANNER_MODS = 8
+
+-- Text for the planner's hover notes. They take the game's markup
+-- (`<b>{...}`, `<silver>{...}`), so a line that held `<`, `>`, `{` or `}`
+-- would be read as markup: those are dropped (PoB's mod lines have none
+-- in practice; this only keeps a stray one from breaking the note).
+local function planner_text(text)
+	return (StripEscapes(tostring(text or "")):gsub("[<>{}]", ""))
+end
+
+function ops.planner(req)
+	local b = build()
+	local spec = b.spec
+	local tree = spec.tree
+
+	-- Passives: every allocated node but the class's and the ascendancy's
+	-- starts (the game gives those). The id is the base tree's node's: an
+	-- attribute passive PoB has switched to Strength (and the like) is an
+	-- override node, which may not carry the id; the choice goes in the
+	-- hover note instead, as GGG's example does for attribute picks. A
+	-- weapon-set passive keeps its set (PoB's allocMode 1 or 2 is the
+	-- game's weapon_set). Sorted by node number, so the same build always
+	-- writes the same file.
+	local ids = {}
+	for id in pairs(spec.allocNodes) do ids[#ids + 1] = id end
+	table.sort(ids)
+	local passives = setmetatable({}, { __jsontype = "array" })
+	local missing = 0
+	for _, id in ipairs(ids) do
+		local node = spec.allocNodes[id]
+		local base = tree.nodes[id] or node
+		if node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			local string_id = base.stringId or node.stringId
+			if not string_id or string_id == "" then
+				-- A node PoB's tree data has no game id for: it can't be
+				-- named to the game, so it's counted (the app says so).
+				missing = missing + 1
+			else
+				local entry = { id = string_id }
+				local mode = tonumber(node.allocMode) or 0
+				if mode > 0 then entry.weapon_set = mode end
+				local override = spec.hashOverrides and spec.hashOverrides[id]
+				if (base.isAttribute or node.isAttribute) and override and override.dn then
+					entry.additional_text = "<b>{" .. planner_text(override.dn) .. "}"
+				end
+				-- A jewel socket says which jewel the build puts in it.
+				local jewel_id = spec.jewels and spec.jewels[id]
+				local jewel = jewel_id and b.itemsTab.items[jewel_id]
+				if jewel then
+					entry.additional_text = "<b>{" .. planner_text(jewel.name) .. "}"
+				end
+				passives[#passives + 1] = entry
+			end
+		end
+	end
+
+	-- Skills: each enabled gem the build socketed (not those an item or a
+	-- passive grants: there is no gem to plan), with the supports of its
+	-- group. Meta gems aren't taken by the planner (GGG's docs), so they
+	-- are left out and the skills socketed in them stand on their own.
+	-- A skill in two groups is listed once (its first group's supports).
+	local skills = setmetatable({}, { __jsontype = "array" })
+	local seen = {}
+	for _, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		if group.enabled ~= false and not group.source then
+			local actives, supports = {}, setmetatable({}, { __jsontype = "array" })
+			for _, gem in ipairs(group.gemList or {}) do
+				local gd = gem.gemData
+				local ge = gd and gd.grantedEffect
+				if gem.enabled ~= false and gd and gd.gameId and ge then
+					if ge.support then
+						supports[#supports + 1] = { id = gd.gameId }
+					elseif not (gd.tags and gd.tags.meta) then
+						actives[#actives + 1] = gd.gameId
+					end
+				end
+			end
+			for _, id in ipairs(actives) do
+				if not seen[id] then
+					seen[id] = true
+					local skill = { id = id }
+					if #supports > 0 then skill.support_skills = supports end
+					skills[#skills + 1] = skill
+				end
+			end
+		end
+	end
+
+	-- Gear: a unique by its name (the game shows it in the slot); a rare
+	-- or magic item as a note of its base and its mods, to look for.
+	local slots = setmetatable({}, { __jsontype = "array" })
+	local itemsTab = b.itemsTab
+	for _, pair in ipairs(PLANNER_SLOTS) do
+		local slot = itemsTab.slots[pair[1]]
+		local item = slot and (slot.selItemId or 0) ~= 0 and itemsTab.items[slot.selItemId]
+		if item then
+			local entry = { inventory_id = pair[2] }
+			if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
+				entry.unique_name = item.title
+			else
+				local lines = { "<silver>{" .. planner_text(item.baseName or item.name) .. "}" }
+				for _, l in ipairs(item.explicitModLines or {}) do
+					if #lines > PLANNER_MODS then break end
+					local text = planner_text(l.line)
+					if text ~= "" then lines[#lines + 1] = text end
+				end
+				entry.additional_text = table.concat(lines, "\n")
+			end
+			slots[#slots + 1] = entry
+		end
+	end
+
+	local class = tree.classes[spec.curClassId]
+	local asc = class and class.classes and class.classes[spec.curAscendClassId]
+	return {
+		ok = true,
+		missing = missing,
+		build = {
+			name = req.name or b.buildName or "Build",
+			description = "Path of Building's build, as poe2-pricer had it.",
+			ascendancy = asc and asc.internalId or nil,
+			passives = passives,
+			skills = skills,
+			inventory_slots = slots,
+		},
+	}
+end
+
 function ops.save(req)
 	local b = build()
 	pick_main(b, own_main)

@@ -143,6 +143,8 @@ crates/
                                        Whispers...) behind the Mechanic trait's hooks
     pack_layout.rs                     where the enemies stand: preset layouts in metres,
                                        who's within a radius, area modifiers on a radius
+    planner.rs                         PoE2's in-game Build Planner file (`*.build`, GGG's
+                                       documented JSON): its shape, checks, file name
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -205,6 +207,8 @@ crates/
                                        patches/*.lua: lines PoB doesn't read yet
                                        (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
                                        once PoB reads them (`pob_patches_off`)
+    planner.rs                         the build (plan included) sent to the game's
+                                       Documents\...\BuildPlanner folder; `planner`
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
     long_search.rs                     `optimize --long`: the long search (workers at low

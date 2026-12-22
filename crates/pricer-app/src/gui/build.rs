@@ -4,7 +4,10 @@
 //! is. "Build code" is PoB's own code for the build as the app has it
 //! (plan included); "Share" sends that code to pobb.in or poe.ninja, as
 //! PoB's own "Share" does, and gives the link. Nothing leaves the PC
-//! until Share is pressed.
+//! until Share is pressed. "Send to in-game planner" writes the build
+//! (plan included) as a PoE2 Build Planner file in the game's Documents
+//! folder (`crate::planner`), where the passive tree's "Build Planner"
+//! lists it: a file on the PC, sent nowhere.
 //!
 //! The window asks; the app does: [`BuildWindow::take_asks`] are the
 //! helper's jobs, [`BuildWindow::take_sets`] the notes saved,
@@ -32,6 +35,10 @@ pub struct BuildWindow {
     notes: Option<Result<NotesInfo, String>>,
     asking: Option<u64>,
     asking_code: Option<u64>,
+    /// The in-game planner's file being written, and what came of it (the
+    /// line to show: where it went, or why it didn't).
+    asking_planner: Option<u64>,
+    planner: Option<Result<String, String>>,
     next: u64,
     asks: Vec<(u64, TraderAsk)>,
     /// The notes as typed, and as the build had them when typing began.
@@ -65,6 +72,8 @@ impl BuildWindow {
             notes: None,
             asking: None,
             asking_code: None,
+            asking_planner: None,
+            planner: None,
             next: 0,
             asks: Vec::new(),
             draft: String::new(),
@@ -118,6 +127,9 @@ impl BuildWindow {
         self.stale = self.asking.is_some();
         self.code = None;
         self.link = None;
+        // "Sent" was the old build's (or the old plan's): sending again is
+        // up to the player.
+        self.planner = None;
         if self.open {
             self.refresh();
         } else {
@@ -154,6 +166,15 @@ impl BuildWindow {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking_planner == Some(id) {
+            self.asking_planner = None;
+            self.planner = Some(match answer {
+                Ok(TraderAnswer::Planner(sent)) => Ok(sent.line()),
+                Ok(other) => Err(format!("unexpected answer {other:?}")),
+                Err(e) => Err(e),
+            });
+            return;
+        }
         if self.asking_code == Some(id) {
             self.asking_code = None;
             self.code = Some(match answer {
@@ -190,6 +211,7 @@ impl BuildWindow {
     pub fn settled(&self) -> bool {
         self.asking.is_none()
             && self.asking_code.is_none()
+            && self.asking_planner.is_none()
             && self.asks.is_empty()
             && self.sets.is_empty()
             && self.setting == 0
@@ -222,6 +244,11 @@ impl BuildWindow {
         match &self.code {
             Some(Ok(code)) => v["code"] = json!(code),
             Some(Err(e)) => v["code_error"] = json!(e),
+            None => {}
+        }
+        match &self.planner {
+            Some(Ok(line)) => v["planner"] = json!(line),
+            Some(Err(e)) => v["planner_error"] = json!(e),
             None => {}
         }
         match &self.link {
@@ -395,6 +422,8 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                 ui.ctx().copy_text(text);
             }
             super::look::separator(ui);
+            planner_section(ui, b, notes.edits.unsaved);
+            super::look::separator(ui);
             ui.label(RichText::new("Notes").strong());
             ui.label(
                 RichText::new(
@@ -434,6 +463,79 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
         });
 }
 
+/// "In-game planner": the build sent to PoE2's Build Planner (the passive
+/// tree's button, top left), which highlights its passives in game.
+fn planner_section(ui: &mut Ui, b: &mut BuildWindow, planned: bool) {
+    ui.label(RichText::new("In-game planner").strong());
+    ui.label(
+        RichText::new(if planned {
+            "The build with its planned changes, for the game's Build Planner \
+             (passive tree, top left): it highlights the passives to take."
+        } else {
+            "The build for the game's Build Planner (passive tree, top left): \
+             it highlights the passives to take."
+        })
+        .small()
+        .color(MUTED),
+    );
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                b.asking_planner.is_none(),
+                egui::Button::new("Send to in-game planner"),
+            )
+            .on_hover_text(
+                "Write it to Documents\\My Games\\Path of Exile 2\\BuildPlanner, where \
+                 the game lists planner builds (sending it again replaces it)",
+            )
+            .clicked()
+        {
+            b.planner = None;
+            b.asking_planner = Some(b.ask(TraderAsk::Planner { name: None }));
+        }
+        if b.asking_planner.is_some() {
+            ui.spinner();
+        }
+        // Clearable at any time (Ches, 2026-12-19): every build the app
+        // sent comes off the game's list, the optimizer's too; files the
+        // app didn't write (poe.ninja's) stay. Plain file deletes, done
+        // here: no Path of Building needed, so it works even while the
+        // build can't be read.
+        if ui
+            .button("Clear from in-game planner")
+            .on_hover_text(
+                "Take every build this app sent off the game's Build Planner list \
+                 (builds from elsewhere, like poe.ninja's, stay)",
+            )
+            .clicked()
+        {
+            b.planner = Some(match crate::planner::remove_all(None) {
+                Ok(gone) if gone.is_empty() => {
+                    Ok("Nothing of this app's was in the in-game planner.".to_owned())
+                }
+                Ok(gone) => Ok(format!(
+                    "Cleared from the in-game planner: {}",
+                    gone.iter()
+                        .filter_map(|p| p.file_stem())
+                        .map(|n| n.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                Err(e) => Err(format!("{e:#}")),
+            });
+        }
+    });
+    match &b.planner {
+        Some(Ok(line)) => {
+            ui.label(RichText::new(line).color(super::panel::RISING));
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Not sent: {e}"));
+        }
+        None => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +571,29 @@ mod tests {
         b.build_changed(true);
         answer(&mut b, "build B's notes");
         assert_eq!(b.draft, "build B's notes");
+    }
+
+    /// "Sent to the in-game planner" says where it went, and goes once the
+    /// build (or its plan) changes: what was sent is no longer the build.
+    #[test]
+    fn a_send_to_the_planner_is_shown_until_the_build_changes() {
+        let mut b = BuildWindow::new();
+        let id = b.ask(TraderAsk::Planner { name: None });
+        b.asking_planner = Some(id);
+        assert!(!b.settled());
+        b.answered(
+            id,
+            Ok(TraderAnswer::Planner(crate::planner::Sent {
+                path: "BuildPlanner/A.build".into(),
+                summary: "3 passives, 1 skill, 0 gear slots".into(),
+                missing: 0,
+            })),
+        );
+        assert_eq!(
+            b.state()["planner"],
+            "Sent to the in-game planner as A.build (3 passives, 1 skill, 0 gear slots)"
+        );
+        b.build_changed(false);
+        assert!(b.state().get("planner").is_none());
     }
 }
