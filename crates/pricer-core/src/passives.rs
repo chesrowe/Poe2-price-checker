@@ -268,7 +268,10 @@ impl PassivesInfo {
                 } else {
                     gain(&n.alone()?)
                 }?;
-                (own > 1e-9).then_some((
+                // What rounds to nothing stays dark, as the list leaves it
+                // out: +0.004 DPS lit two passives on Ches's build. Any
+                // gain counts where there was none before.
+                (own > 1e-9 && own >= base * WORTH / 100.0).then_some((
                     id,
                     OwnGain {
                         gain: own,
@@ -713,6 +716,7 @@ mod tests {
                 node(2, "Far small", "Normal", 2, None, Some(1040.0)),
                 node(3, "Debt", "Notable", 5, Some(1197.0), Some(1000.0)),
                 node(4, "Useful", "Notable", 5, Some(1100.0), Some(1010.0)),
+                node(5, "Next to nothing", "Normal", 1, Some(1000.004), None),
             ],
             ..PassivesInfo::default()
         };
