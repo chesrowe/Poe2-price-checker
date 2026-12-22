@@ -1204,8 +1204,10 @@ it, a click on an allocated one takes it back; "Attributes give" picks
 what attribute passives planned give, and a right-click on an allocated
 attribute passive switches it. "Find" rings passives by name or line, and
 "Show" centres on each in turn. "Power" colours the passives within a few
-points by what each adds per point spent (DPS or effective HP, as Next
-passives ranks them), and hovering one says how much. "Jewels" lists each
+points by what each adds itself (DPS, effective HP or your skill
+rotation's DPS), so the glow is on the passives that give it, small ones
+too, and a passive that adds nothing stays dark; hovering one says how much,
+alone and with the passives on the way. "Jewels" lists each
 jewel socket you've allocated: "Socket N" centres on it, and its picker puts
 one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
@@ -1443,7 +1445,8 @@ Armour...; kept in `passives_rank`).
 Each row shows the DPS, EHP, life and energy shield change; hover it for
 the passive's lines, the passives on the way and PoB's full comparison.
 Click its name to centre the tree on it, or "Plan" to plan it and the way
-to it. Small passives are left out unless ticked. The game's own tree
+to it. Small passives are left out unless ticked, and so is a passive that
+adds nothing itself, however good the small ones on the way to it are. The game's own tree
 key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.

@@ -1401,8 +1401,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       WebP sheets): the same, the icons the right ones (lightning on
       Shock Chance), quest rewards (Uhtred's Boon...) in their round
       bonus frames; Next passives never lists a quest reward.
-- [ ] On your own character: Power DPS lights the same passives Next
-      passives ranks top, brightest first.
+- [ ] On your own character: Power Rotation DPS lights the small
+      passives that add damage, and not a notable whose tooltip says
+      "No changes from allocating this node" (A Debt to Darkness on a
+      build its Darkness does nothing for); Next passives leaves it out.
 - [ ] On your own character: the allocated passives match PoB's tree;
       dragging and the mouse wheel move and zoom smoothly; a planned
       passive changes the Character window's numbers as PoB does;

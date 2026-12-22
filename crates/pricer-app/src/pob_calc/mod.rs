@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
-use pricer_core::passives::PassivesInfo;
+use pricer_core::passives::{PassivesInfo, SmallRotation};
 use pricer_core::pob::{
     CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NewItem, NotesInfo, SkillAt,
 };
@@ -742,9 +742,8 @@ impl Calc {
     }
 
     /// [`Calc::passives`], each passive's skill rotation DPS too when
-    /// `rotation` is given (the build's kept rotation; `small`: small
-    /// passives too, else notables and keystones only, as the list shows
-    /// them). The rotation is settled once for the build as it is, as the
+    /// `rotation` is given (the build's kept rotation, and which small
+    /// passives get it: [`SmallRotation`]). The rotation is settled once for the build as it is, as the
     /// optimizer's rotation goal does, and the helper asks for each
     /// passive's DPS as it goes ([`rotation_dps`]: the playing out is
     /// pricer-core's). A rotation that can't be settled leaves the list
@@ -754,7 +753,7 @@ impl Calc {
         &mut self,
         depth: u32,
         main: Option<SkillAt>,
-        rotation: Option<(&pricer_core::rotation::Rotation, bool)>,
+        rotation: Option<(&pricer_core::rotation::Rotation, SmallRotation)>,
     ) -> Result<PassivesInfo> {
         let mut request = json!({ "op": "passives", "depth": depth });
         if let Some(at) = main {
@@ -768,7 +767,8 @@ impl Calc {
                 Ok((worked, _)) if worked.problem.is_some() => problem = worked.problem,
                 Ok((_, steps)) => {
                     request["rotation_steps"] = json!(steps);
-                    request["rotation_small"] = json!(small);
+                    request["rotation_small"] = json!(small == SmallRotation::WithWay);
+                    request["rotation_small_own"] = json!(small != SmallRotation::No);
                     rotating = Some((rotation.clone(), rotation.played_with(&build), steps));
                 }
                 Err(e) => problem = Some(e.to_string()),
@@ -2433,8 +2433,9 @@ pub enum TraderAsk {
         /// (none, or a name it no longer has: the Skill rotation window's
         /// picked one).
         rotation_name: Option<String>,
-        /// With `rotation`: small passives' too (the list shows them).
-        small: bool,
+        /// With `rotation`: which small passives' too (the list shows
+        /// them, or the tree glows by it).
+        small: SmallRotation,
     },
     /// The skill gem planner's numbers (the Skills window's support
     /// gems), for `group`'s skill (from 1), or the main skill.
@@ -8330,7 +8331,7 @@ mod tests {
         assert!(!plain.has_rotation());
         // Six points: the fixture's nearest notables.
         let info = calc
-            .passives_with(6, None, Some((&rotation, false)))
+            .passives_with(6, None, Some((&rotation, SmallRotation::No)))
             .unwrap();
         assert!(info.nodes.iter().any(|n| n.kind == "Notable"));
         assert_eq!(info.rotation_problem, None);
@@ -8357,10 +8358,43 @@ mod tests {
         );
         // Small passives too when asked.
         let small = calc
-            .passives_with(1, None, Some((&rotation, true)))
+            .passives_with(1, None, Some((&rotation, SmallRotation::WithWay)))
             .unwrap();
         assert!(small.rotation_small);
         assert!(small.nodes.iter().all(|n| n.rotation_after.is_some()));
+        // For the tree's glow: what every passive adds itself, without the
+        // slower way to the small ones. A passive's own numbers are those
+        // of the passive alone, so runs of small ones with the same words
+        // (kept by them in the helper) come out the same.
+        let glow = calc
+            .passives_with(6, None, Some((&rotation, SmallRotation::Own)))
+            .unwrap();
+        assert!(glow.rotation_small_own && !glow.rotation_small);
+        let mut by_words = std::collections::HashMap::new();
+        for n in &glow.nodes {
+            let own = match n.points {
+                1 => n.rotation_after,
+                _ => n.own.as_ref().and_then(|o| o.rotation_after),
+            };
+            let own = own.unwrap_or_else(|| panic!("{} has no rotation of its own", n.name));
+            let first = *by_words.entry((&n.kind, &n.stats)).or_insert(own);
+            assert!((first - own).abs() <= 1e-6 * base, "{}", n.name);
+            assert!(n.points == 1 || n.kind != "Normal" || n.rotation_after.is_none());
+        }
+        // Some far notable or keystone is only as good as its way: neither
+        // lit nor listed.
+        let lit = glow.own_gains(&RankBy::Rotation);
+        assert!(!lit.is_empty());
+        let listed = ranked(&glow, &RankBy::Rotation, false);
+        let useless: Vec<_> = glow
+            .nodes
+            .iter()
+            .filter(|n| n.kind != "Normal" && glow.rank(n, &RankBy::Rotation) > 0.0)
+            .filter(|n| !lit.contains_key(&(n.id.unwrap() as u32)))
+            .collect();
+        assert!(!useless.is_empty(), "the fixture has no such passive");
+        assert!(useless.iter().all(|n| listed.iter().all(|l| l.id != n.id)));
+        println!("lit {}, left out {}", lit.len(), useless.len());
         // The helper is still in step after the passives' asks: another
         // ask answers.
         assert!(calc.passives(1, None).is_ok());
@@ -8403,7 +8437,7 @@ mod tests {
             .pack_dps;
         assert!(base > 0.0);
         let info = calc
-            .passives_with(3, None, Some((&rotation, false)))
+            .passives_with(3, None, Some((&rotation, SmallRotation::No)))
             .unwrap();
         assert_eq!(info.rotation_problem, None);
         let got = info.rotation_base.unwrap();
