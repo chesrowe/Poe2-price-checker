@@ -403,11 +403,11 @@ pub(super) fn contents(
             ui.label("");
             ui.checkbox(
                 &mut c.wait_for_search,
-                "Rares, magic items and gems wait for Search",
+                "Rares, magic items and most gems wait for Search",
             )
             .on_hover_text(
-                "EE2's smart initial search: uniques, unidentified items, charms and \
-                 normal bases are still searched at once. Off: every item is searched at once.",
+                "EE2's smart initial search: uniques, unidentified items, charms, \
+                 normal bases and Kalguuran gems are still searched at once. Off: every item is searched at once.",
             );
             ui.end_row();
             ui.label("");

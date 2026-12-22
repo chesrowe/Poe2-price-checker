@@ -35,6 +35,10 @@ pub struct ItemInfo {
     /// Its picture in the game's files (`Art/2DItems/...dds`), when EE2's
     /// list has one.
     pub art: Option<String>,
+    /// Tagged `runeforged`: made by the Kalguur. On a gem it marks the
+    /// league's Kalguuran skills and supports ([`ItemIndex::is_kalguuran_gem`]);
+    /// gear made with Verisium has the tag too.
+    pub runeforged: bool,
 }
 
 pub struct ItemIndex {
@@ -177,6 +181,8 @@ struct RawItem {
     unique: Option<RawUnique>,
     /// A link on GGG's image server, or `%NOT_FOUND%`.
     icon: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +214,7 @@ impl ItemIndex {
                     category: raw.craftable.map(|c| c.category),
                     unique_base: raw.unique.map(|u| u.base),
                     art: raw.icon.as_deref().and_then(art_path),
+                    runeforged: raw.tags.iter().any(|t| t == "runeforged"),
                 })
             })
             .collect();
@@ -244,6 +251,26 @@ impl ItemIndex {
             .into_iter()
             .flatten()
             .map(|&i| &self.items[i])
+    }
+
+    /// Whether `name` is a Kalguuran gem, skill or support ("Remnants of
+    /// Kalguur", "Runic Infusion").
+    ///
+    /// Read from the list's tag rather than a list of names here, so a
+    /// refresh of EE2's data brings new ones by itself. Upper and lower case
+    /// count as the same: the game's own tables don't agree on it ("Fragments
+    /// Of The Past" is the gem, "Fragments of the Past" its base type), and
+    /// which one a copied item shows hasn't been seen.
+    pub fn is_kalguuran_gem(&self, name: &str) -> bool {
+        self.kalguuran_gems()
+            .any(|i| i.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The list's Kalguuran gems (a name can come more than once).
+    pub fn kalguuran_gems(&self) -> impl Iterator<Item = &ItemInfo> {
+        self.items
+            .iter()
+            .filter(|i| i.runeforged && i.namespace == Namespace::Gem)
     }
 
     /// The uniques made on this base, by name, once each, in order.

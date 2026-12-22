@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 use pricer_core::bulk::{self, BulkBook};
 use pricer_core::estimate::SearchFacts;
 use pricer_core::item::ParsedItem;
+use pricer_core::kalguuran;
 use pricer_core::market;
 use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
@@ -167,9 +168,12 @@ pub struct MarketQuote {
     pub tab: &'static market::Tab,
     pub board: market::Board,
     pub key_rates: Option<market::KeyRates>,
-    /// How old poe.ninja's answer is.
+    /// How old poe.ninja's answer is (the Kalguuran gems: the oldest price).
     #[serde(skip)]
     pub age: Duration,
+    /// On the Kalguuran gems' tab: which have no price yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gems: Option<kalguuran::Status>,
 }
 
 /// What the Trader's search found for a slot.
@@ -190,6 +194,13 @@ pub struct TraderFound {
 
 /// Why the Trader can't search the real site: the sign-in it needs.
 pub const TRADER_SIGN_IN: &str = "the trade site only takes these searches signed in: sign in again under Settings > Path of Building import to give the Trader trade access";
+
+/// Now, in Unix seconds.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 /// Whether `base` is the real trade site.
 fn is_real(base: &str) -> bool {
@@ -223,6 +234,9 @@ pub struct Pricer {
     /// Where listings this pricer fetched for rares are kept for the
     /// backtest (`<cache>/backtest/observed`), or `None` (tests, stand-ins).
     observed: Option<std::path::PathBuf>,
+    /// The Kalguuran gems' kept prices. Only read here: the overlay, which
+    /// decides when to look one up, is the one writer.
+    gem_scan: std::path::PathBuf,
 }
 
 /// The most the observed listings file may grow to: past it, nothing more
@@ -255,6 +269,7 @@ impl Pricer {
             // Only listings from the real site are worth a backtest.
             observed: is_real(&endpoints.trade)
                 .then(|| cache_dir.join("backtest").join("observed")),
+            gem_scan: cache_dir.join(kalguuran::FILE),
         })
     }
 
@@ -931,10 +946,15 @@ impl Pricer {
     /// kept an hour), plus the Currency overview for the rates.
     pub async fn market(&self, tab: &'static market::Tab) -> Result<MarketQuote, NetError> {
         let league = self.league().await?;
-        let ninja_league = self
-            .ninja_league(&league)
-            .await?
-            .ok_or(NetError::NoNinjaLeague { league })?;
+        let ninja_league =
+            self.ninja_league(&league)
+                .await?
+                .ok_or_else(|| NetError::NoNinjaLeague {
+                    league: league.clone(),
+                })?;
+        if tab.kind == kalguuran::KIND {
+            return self.gem_market(tab, league, ninja_league).await;
+        }
         let overview = self.ninja.exchange(&ninja_league, tab.kind).await?;
         let rates = self.rates_for(&ninja_league).await;
         Ok(MarketQuote {
@@ -947,7 +967,98 @@ impl Pricer {
             age: overview.age(),
             league: ninja_league,
             tab,
+            gems: None,
         })
+    }
+
+    /// The Kalguuran gems' tab, from the prices kept so far: no trade
+    /// request, and at most two poe.ninja overviews (the rates, and the
+    /// lineage supports for the gems it lists there).
+    async fn gem_market(
+        &self,
+        tab: &'static market::Tab,
+        league: String,
+        ninja_league: String,
+    ) -> Result<MarketQuote, NetError> {
+        let rates = self
+            .rates_for(&ninja_league)
+            .await
+            .ok_or_else(|| NetError::NotReady("no currency rates from poe.ninja yet".into()))?;
+        let scan = std::fs::read_to_string(&self.gem_scan)
+            .map(|json| kalguuran::Scan::from_json(&json))
+            .unwrap_or_default();
+        // Without it only its two gems are missing (or the scan's), so the
+        // rest are still shown.
+        let ninja = self
+            .ninja
+            .exchange(&ninja_league, kalguuran::NINJA_KIND)
+            .await
+            .ok();
+        let (board, status) = kalguuran::board(
+            &scan,
+            &league,
+            ninja.as_ref().map(|o| &o.value),
+            &rates,
+            &self.config.display_currency,
+        );
+        let oldest = (scan.league == league)
+            .then(|| scan.prices.values().map(|p| p.at).min())
+            .flatten();
+        Ok(MarketQuote {
+            board,
+            key_rates: Some(market::KeyRates::of(&rates)),
+            age: oldest.map_or(Duration::ZERO, |at| {
+                Duration::from_secs(unix_now().saturating_sub(at))
+            }),
+            league: ninja_league,
+            tab,
+            gems: Some(status),
+        })
+    }
+
+    /// Looks up one Kalguuran gem on the trade site: one search, `pause`,
+    /// then one fetch of the cheapest ten. Anonymous, like a price check.
+    /// The price is `None` for a gem poe.ninja lists: nothing is sent to
+    /// the trade site for it. The league it is of comes with it.
+    pub async fn price_gem(
+        &self,
+        name: &str,
+        pause: Duration,
+    ) -> Result<(String, Option<kalguuran::GemPrice>), NetError> {
+        let league = self.league().await?;
+        // The rates first: without them the listings couldn't be read, and
+        // the search would be spent for nothing.
+        let no_rates = || NetError::NotReady("no currency rates from poe.ninja yet".into());
+        let ninja_league = self.ninja_league(&league).await?.ok_or_else(no_rates)?;
+        let rates = self.rates_for(&ninja_league).await.ok_or_else(no_rates)?;
+        if let Ok(o) = self
+            .ninja
+            .exchange(&ninja_league, kalguuran::NINJA_KIND)
+            .await
+            && price::exchange_price(&o.value, name).is_some()
+        {
+            return Ok((league, None));
+        }
+        // The site takes only its own spelling, and the game's tables have
+        // two for some ("Fragments Of The Past" / "of the Past"). Its list
+        // is kept a day; without it, the gem's own name is tried.
+        let spelled = match self.trade.item_list().await {
+            Ok(list) => list.base(name).unwrap_or_else(|_| name.to_owned()),
+            Err(_) => name.to_owned(),
+        };
+        let found = self
+            .trade
+            .search_value(&league, &kalguuran::search_request(&spelled), None)
+            .await?;
+        let listings = if found.result.is_empty() {
+            Vec::new()
+        } else {
+            tokio::time::sleep(pause).await;
+            let ids = &found.result[..found.result.len().min(FETCH_BATCH)];
+            self.trade.fetch_signed_in(&found.id, ids, None).await?
+        };
+        let price = kalguuran::price(&listings, found.total, &rates, unix_now());
+        Ok((league, Some(price)))
     }
 
     /// The trade site's page for one listing the Trader found: a search for

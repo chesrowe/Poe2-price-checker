@@ -1,0 +1,7 @@
+Item Class: Skill Gems
+Rarity: Gem
+Remnants of Kalguur
+--------
+Level: 14
+--------
+Requires: Level 58

@@ -3,10 +3,12 @@
 
 use serde::Serialize;
 
+use crate::kalguuran;
 use crate::ninja::{ExchangeOverview, Sparkline};
 use crate::price::{Money, Rates};
 
-/// One tab: a poe.ninja exchange category (`type=`) and what it is called.
+/// One tab: a poe.ninja exchange category (`type=`), or the Kalguuran gems
+/// ([`kalguuran::KIND`]), and what it is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Tab {
     pub kind: &'static str,
@@ -71,6 +73,11 @@ pub const TABS: &[Tab] = &[
     Tab {
         kind: "Verisium",
         label: "Verisium",
+    },
+    // Not poe.ninja's: priced from the trade site (`crate::kalguuran`).
+    Tab {
+        kind: kalguuran::KIND,
+        label: "Kalguuran Gems",
     },
 ];
 
@@ -190,6 +197,16 @@ fn section_list(tab: &Tab) -> &'static [(&'static str, &'static str)] {
 /// under "Other". On a tab without sections, the rows as they are, with no
 /// headings.
 pub fn sectioned<'a>(tab: &Tab, rows: &'a [Row]) -> Vec<(Option<&'static str>, &'a Row)> {
+    // The Kalguuran gems' names don't tell a skill from a support, so their
+    // sections come from the item list, not from how a name starts.
+    if tab.kind == kalguuran::KIND {
+        let (supports, skills): (Vec<_>, Vec<_>) =
+            rows.iter().partition(|r| kalguuran::is_support(&r.name));
+        let under = |head, rows: Vec<&'a Row>| rows.into_iter().map(move |r| (Some(head), r));
+        return under("Skill gems", skills)
+            .chain(under("Support gems", supports))
+            .collect();
+    }
     let list = section_list(tab);
     if list.is_empty() {
         return rows.iter().map(|r| (None, r)).collect();
@@ -362,6 +379,7 @@ mod tests {
         assert_eq!(tab("nothing"), None);
         assert!(
             TABS.iter()
+                .filter(|t| t.kind != kalguuran::KIND)
                 .all(|t| crate::ninja::EXCHANGE_TYPES.contains(&t.kind))
         );
     }

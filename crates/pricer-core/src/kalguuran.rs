@@ -1,0 +1,365 @@
+//! What the Kalguuran gems are worth: the league's skills and supports that
+//! runeshapes make ("Rain of Blades", "Runic Infusion"), for their own tab
+//! in "Market at a glance".
+//!
+//! Why it exists: the game's Runeshape Combinations page lists them by name
+//! only, with no item to copy, so Ches wanted the prices side by side
+//! (2026-12-22). poe.ninja has no category for them: it lists two (Olroth's,
+//! among the lineage supports; looked up 2026-12-22). The rest are priced
+//! from the trade site, one search and one fetch each, spread out in the
+//! background ([`PAUSE`]) and kept ([`Scan`]), so the tab opens with prices
+//! ready instead of spending thirty searches at once.
+//!
+//! A price is of the cheapest listings at any gem level: the page doesn't
+//! say which level a runeshape gives, and the cheapest is the safe guess.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::items;
+use crate::loot_filter::exceptional::trimmed_mean;
+use crate::market::{Board, Row};
+use crate::ninja::ExchangeOverview;
+use crate::price::{Rates, exchange_price};
+use crate::trade::FetchResult;
+
+/// The tab's kind. Not a poe.ninja category: `Pricer::market` answers it
+/// from the kept [`Scan`].
+pub const KIND: &str = "KalguuranGems";
+/// The poe.ninja category that has the few it lists.
+pub const NINJA_KIND: &str = "LineageSupportGems";
+/// The kept scan's file, in the cache folder.
+pub const FILE: &str = "kalguuran_gems.json";
+
+/// The pause between a gem's search and its fetch, and before the next gem:
+/// one of each a minute. The pace the backtest's collector and the loot
+/// filter's scan settled on after faster ones drew 600 s penalties from
+/// limits GGG doesn't publish (2026-12-19); it leaves nearly all of the
+/// quota to price checks.
+pub const PAUSE: Duration = Duration::from_secs(30);
+/// A price is looked up again once this old.
+pub const REFRESH: Duration = Duration::from_secs(24 * 3600);
+/// Prices are kept fresh for this long after the tab was last open. Someone
+/// who never opens it costs the trade site nothing.
+pub const WANTED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Fewer listings than this and the price is shown as unsure.
+const FEW: u64 = 5;
+
+/// One gem's price, as the trade site had it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GemPrice {
+    /// In exalted orbs; `None` when none was on sale (or none at a price
+    /// the rates can read).
+    pub exalted: Option<f64>,
+    /// How many were on sale.
+    pub listings: u64,
+    /// When it was looked up, Unix seconds.
+    pub at: u64,
+}
+
+/// The prices looked up so far, kept between runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Scan {
+    /// The trade league the prices are of.
+    pub league: String,
+    /// The `league` setting they were looked up with (empty: the current
+    /// challenge league). A changed setting makes every gem due, without
+    /// asking the site which league it means.
+    #[serde(default)]
+    pub setting: String,
+    pub prices: BTreeMap<String, GemPrice>,
+    /// When the tab was last open, Unix seconds.
+    #[serde(default)]
+    pub opened: Option<u64>,
+}
+
+impl Scan {
+    /// Reads the kept file; one that doesn't read is an empty scan (the
+    /// prices are only looked up again).
+    pub fn from_json(json: &str) -> Self {
+        serde_json::from_str(json).unwrap_or_default()
+    }
+
+    /// Whether the prices should be kept fresh: the tab was open lately.
+    pub fn wanted(&self, now: u64) -> bool {
+        self.opened
+            .is_some_and(|at| now.saturating_sub(at) < WANTED_FOR.as_secs())
+    }
+
+    /// The gem to price next, with the `league` setting as `setting`: one
+    /// never priced, else the one priced longest ago if that is
+    /// [`REFRESH`] or more. Those `skip` names are left for now (the last
+    /// try failed, or poe.ninja lists them).
+    pub fn next(&self, setting: &str, now: u64, skip: impl Fn(&str) -> bool) -> Option<String> {
+        let at = |name: &str| {
+            (self.setting == setting)
+                .then(|| self.prices.get(name).map(|p| p.at))
+                .flatten()
+        };
+        names()
+            .into_iter()
+            .filter(|n| !skip(n))
+            .map(|n| (at(&n), n))
+            .filter(|(at, _)| at.is_none_or(|at| now.saturating_sub(at) >= REFRESH.as_secs()))
+            // `None` (never priced) sorts before any time.
+            .min()
+            .map(|(_, n)| n)
+    }
+
+    /// Keeps a price just looked up in `league`. Another league's prices go.
+    pub fn record(&mut self, setting: &str, league: &str, name: &str, price: GemPrice) {
+        if self.league != league {
+            self.prices.clear();
+            league.clone_into(&mut self.league);
+        }
+        setting.clone_into(&mut self.setting);
+        self.prices.insert(name.to_owned(), price);
+    }
+}
+
+/// Every Kalguuran gem's name, once each, in order.
+pub fn names() -> Vec<String> {
+    items::index()
+        .kalguuran_gems()
+        .map(|g| g.name.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Whether it is a support (the rest are skills, the meta gem with them, as
+/// the game's page words them).
+pub fn is_support(name: &str) -> bool {
+    items::index()
+        .kalguuran_gems()
+        .any(|g| g.name == name && g.category.as_deref() == Some("Support Skill Gem"))
+}
+
+/// The search for one gem, `name` spelled as the site does: instant buyout,
+/// uncorrupted, one listing a seller (so nobody's row of copies sets the
+/// price alone), cheapest first.
+pub fn search_request(name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "query": {
+            "status": { "option": "securable" },
+            "type": name,
+            "stats": [{ "type": "and", "filters": [] }],
+            "filters": {
+                "misc_filters": { "filters": { "corrupted": { "option": "false" } } },
+                "trade_filters": { "filters": { "collapse": { "option": "true" } } },
+            },
+        },
+        "sort": { "price": "asc" },
+    })
+}
+
+/// The price from a search's cheapest listings: their mean without the
+/// lowest one or two and any far dearer ones, as the loot filter's scan
+/// works it out.
+pub fn price(listings: &[FetchResult], total: u64, rates: &Rates, at: u64) -> GemPrice {
+    let one = rates.to_primary(1.0, "exalted").filter(|v| *v > 0.0);
+    let values: Vec<f64> = listings
+        .iter()
+        .filter_map(|l| {
+            let p = l.listing.price.as_ref()?;
+            Some(rates.to_primary(p.amount, &p.currency)? / one?).filter(|v| *v > 0.0)
+        })
+        .collect();
+    let (mean, used) = trimmed_mean(&values);
+    GemPrice {
+        exalted: (used > 0).then_some(mean),
+        listings: total,
+        at,
+    }
+}
+
+/// What the tab says besides its rows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Status {
+    /// Not looked up yet.
+    pub unpriced: Vec<String>,
+    /// Looked up, and none was on sale.
+    pub none_listed: Vec<String>,
+}
+
+/// The tab's rows, dearest first: poe.ninja's price where it lists the gem,
+/// else the scan's if it is of `league`.
+pub fn board(
+    scan: &Scan,
+    league: &str,
+    ninja: Option<&ExchangeOverview>,
+    rates: &Rates,
+    display: &str,
+) -> (Board, Status) {
+    let mut rows: Vec<(f64, Row)> = Vec::new();
+    let mut status = Status::default();
+    let lines = ninja.map_or_else(Vec::new, |o| {
+        crate::market::board(o, Some(rates), display).rows
+    });
+    for name in names() {
+        let on_ninja = ninja.and_then(|o| {
+            let p = exchange_price(o, &name)?;
+            let line = lines.iter().find(|r| r.name == p.name)?;
+            Some((rates.to_primary(p.value, &o.core.primary)?, line.clone()))
+        });
+        // The same id wherever the price came from, so a favourite holds if
+        // poe.ninja starts (or stops) listing the gem.
+        let id = name.to_lowercase().replace('\'', "").replace(' ', "-");
+        if let Some((value, line)) = on_ninja {
+            rows.push((value, Row { id, ..line }));
+            continue;
+        }
+        let kept = (scan.league == league)
+            .then(|| scan.prices.get(&name))
+            .flatten();
+        let Some(kept) = kept else {
+            status.unpriced.push(name);
+            continue;
+        };
+        let value = kept
+            .exalted
+            .and_then(|e| rates.to_primary(e, "exalted"))
+            .and_then(|v| Some((v, rates.show(v, display)?)));
+        let Some((value, price)) = value else {
+            status.none_listed.push(name);
+            continue;
+        };
+        rows.push((
+            value,
+            Row {
+                id,
+                name,
+                price,
+                divines: rates.from_primary(value, "divine").map(|m| m.amount),
+                value: rates.from_primary(value, display),
+                change: None,
+                sparkline: None,
+                volume: None,
+                thin: kept.listings < FEW,
+            },
+        ));
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let rows = rows.into_iter().map(|(_, r)| r).collect();
+    (Board { rows }, status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overview(json: &str) -> ExchangeOverview {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn rates() -> Rates {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/http/ninja/exchange_currency.json"
+        );
+        Rates::from_overview(&overview(&std::fs::read_to_string(path).unwrap())).unwrap()
+    }
+
+    fn priced(exalted: Option<f64>, listings: u64, at: u64) -> GemPrice {
+        GemPrice {
+            exalted,
+            listings,
+            at,
+        }
+    }
+
+    const DAY: u64 = 24 * 3600;
+
+    #[test]
+    fn the_game_s_page_is_covered() {
+        let names = names();
+        // The page in Ches's screenshot (2026-12-22).
+        for (name, support) in [
+            ("Rain of Blades", false),
+            ("Runic Infusion", true),
+            ("Runic Extraction", true),
+            ("Fist Of Kalguur", true),
+            ("Wardbound Minions", false),
+            ("Voltaic Barrier", false),
+            ("Hollow Shell", false),
+            ("Explosive Transmutation", false),
+            ("Animus Splinters", false),
+        ] {
+            assert!(names.iter().any(|n| n == name), "{name}");
+            assert_eq!(is_support(name), support, "{name}");
+        }
+        assert!(!names.iter().any(|n| n == "Fireball"));
+    }
+
+    #[test]
+    fn the_unpriced_come_first_then_the_oldest_once_a_day() {
+        let mut scan = Scan::default();
+        let all = names();
+        let now = 10 * DAY;
+        assert_eq!(scan.next("", now, |_| false).as_ref(), all.first());
+        for (i, n) in all.iter().enumerate() {
+            scan.record("", "L", n, priced(Some(1.0), 9, now - i as u64));
+        }
+        assert_eq!(scan.next("", now, |_| false), None, "all fresh");
+        let oldest = all.last().unwrap();
+        assert_eq!(
+            scan.next("", now + DAY, |_| false).as_ref(),
+            Some(oldest),
+            "the oldest"
+        );
+        assert_ne!(
+            scan.next("", now + DAY, |n| n == oldest).as_ref(),
+            Some(oldest),
+            "skipped"
+        );
+        // Another league picked in Settings: all due, and the first price
+        // of it drops the old league's.
+        assert!(scan.next("Standard", now, |_| false).is_some());
+        scan.record("Standard", "Standard", &all[0], priced(None, 0, now));
+        assert_eq!(scan.prices.len(), 1);
+    }
+
+    #[test]
+    fn prices_are_kept_fresh_only_while_the_tab_is_used() {
+        let mut scan = Scan::default();
+        assert!(!scan.wanted(DAY), "never opened");
+        scan.opened = Some(DAY);
+        assert!(scan.wanted(2 * DAY));
+        assert!(!scan.wanted(9 * DAY));
+    }
+
+    #[test]
+    fn the_board_is_dearest_first_and_says_what_is_missing() {
+        let mut scan = Scan::default();
+        scan.record("", "L", "Skyfall", priced(Some(5.0), 40, 1));
+        scan.record("", "L", "Runic Infusion", priced(Some(30.0), 2, 1));
+        scan.record("", "L", "Leylines", priced(None, 0, 1));
+        let ninja = overview(
+            r#"{"core":{"primary":"divine","secondary":"chaos","rates":{},"items":[]},
+                "items":[{"id":"olroths-hubris","name":"Olroth's Hubris"}],
+                "lines":[{"id":"olroths-hubris","primaryValue":2.0}]}"#,
+        );
+        let (board, status) = board(&scan, "L", Some(&ninja), &rates(), "exalted");
+        let rows: Vec<_> = board
+            .rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.price.currency.as_str(), r.thin))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Olroth's Hubris", "divine", false),
+                ("Runic Infusion", "exalted", true),
+                ("Skyfall", "exalted", false),
+            ]
+        );
+        assert!((board.rows[2].price.amount - 5.0).abs() < 1e-9);
+        assert_eq!(status.none_listed, ["Leylines"]);
+        assert_eq!(status.unpriced.len(), names().len() - 4);
+        // Another league's prices aren't shown as this one's.
+        let (other, _) = super::board(&scan, "Other", None, &rates(), "exalted");
+        assert!(other.rows.is_empty());
+    }
+}
