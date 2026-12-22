@@ -39,6 +39,9 @@ pub const BASE_URL: &str = "https://www.pathofexile.com";
 /// website's own URL. `tests/live.rs`'s `probe_search_paths` checks both.
 pub const SEARCH_PATH: &[&str] = &["api", "trade2", "search", "poe2"];
 pub const FETCH_PATH: &[&str] = &["api", "trade2", "fetch"];
+/// "Travel to Hideout" (and the site's direct whisper, which the app never
+/// sends): `POST` with a listing's token.
+pub const WHISPER_PATH: &[&str] = &["api", "trade2", "whisper"];
 /// The bulk exchange, before the league (checked live on 2026-12-12; EE2
 /// leaves out the `poe2`).
 pub const EXCHANGE_PATH: &[&str] = &["api", "trade2", "exchange", "poe2"];
@@ -105,6 +108,15 @@ pub enum Policy {
     /// one's hits count against the other, and a block of either (a 429,
     /// a penalty) stops both ([`Policy::shared`]).
     SessionFetch,
+    /// Searches with the user's session: "Travel to Hideout" finding its
+    /// listing again ([`HttpTradeClient::hideout_token`]). Kept apart from
+    /// anonymous searches as [`Policy::SessionFetch`] is from fetches, and
+    /// counted as one with them ([`Policy::shared`]).
+    SessionSearch,
+    /// The whisper endpoint, which "Travel to Hideout" presses: its own
+    /// policy on the site (`trade-whisper-request-limit`, as other tools
+    /// that press it name it), apart from searches and fetches.
+    Whisper,
 }
 
 impl Policy {
@@ -113,7 +125,9 @@ impl Policy {
         match self {
             Policy::Fetch => &[Policy::Fetch, Policy::SessionFetch],
             Policy::SessionFetch => &[Policy::SessionFetch, Policy::Fetch],
-            Policy::Search => &[Policy::Search],
+            Policy::Search => &[Policy::Search, Policy::SessionSearch],
+            Policy::SessionSearch => &[Policy::SessionSearch, Policy::Search],
+            Policy::Whisper => &[Policy::Whisper],
             Policy::Exchange => &[Policy::Exchange],
             Policy::Data => &[Policy::Data],
         }
@@ -122,9 +136,12 @@ impl Policy {
     fn initial_limiter(self) -> Limiter {
         match self {
             // Until the server says otherwise, EE2's one per 5 s.
-            Policy::Search | Policy::Fetch | Policy::SessionFetch | Policy::Exchange => {
-                Limiter::default()
-            }
+            Policy::Search
+            | Policy::Fetch
+            | Policy::SessionFetch
+            | Policy::SessionSearch
+            | Policy::Whisper
+            | Policy::Exchange => Limiter::default(),
             // Start-up reads two lists; don't make it wait 5 s between them.
             Policy::Data => Limiter::new(vec![Rule {
                 max_hits: 4,
@@ -622,6 +639,16 @@ impl HttpTradeClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body);
         }
+        if policy == Policy::Whisper {
+            // The headers the site's own page sends with "Travel to
+            // Hideout": the endpoint is the page's, and other tools that
+            // press it send these too. The Origin is this client's site
+            // (a stand-in's own in tests), never a made-up one.
+            request = request.header("X-Requested-With", "XMLHttpRequest").header(
+                reqwest::header::ORIGIN,
+                self.base.origin().ascii_serialization(),
+            );
+        }
         if let Auth::Bearer(bearer) = auth {
             let mut value =
                 reqwest::header::HeaderValue::from_str(&format!("Bearer {}", bearer.expose()))
@@ -829,6 +856,80 @@ impl HttpTradeClient {
         let results: Vec<FetchResult> = response.result.into_iter().flatten().collect();
         self.fetches.lock().unwrap().insert(key, results.clone());
         Ok(results)
+    }
+
+    /// "Travel to Hideout"'s first step: `result`'s listing found again
+    /// with the user's session, for the token the site gives only to a
+    /// signed-in fetch ([`pricer_core::hideout`]). One search for that
+    /// listing alone (`trader::listing_search`: its seller, base, item
+    /// level and price) and one fetch of it, both with the session; neither
+    /// kept (the token lapses in five minutes, and a session's answer is
+    /// never handed to an anonymous caller). `None`: the listing isn't
+    /// there as it was, or the site gave no token for it.
+    ///
+    /// A new search rather than the one that found it: the optimizer's and
+    /// the Trader's searches may be hours old, long past the site keeping
+    /// them, and one path for every window is one path to test.
+    pub async fn hideout_token(
+        &self,
+        league: &str,
+        result: &FetchResult,
+        session: &Session,
+    ) -> Result<Option<String>, NetError> {
+        let body = pricer_core::trader::listing_search(result).to_string();
+        let found: SearchResult = self
+            .send_as(
+                Policy::SessionSearch,
+                Method::POST,
+                self.url(SEARCH_PATH, &[league]),
+                Some(body),
+                Auth::Session(session),
+            )
+            .await?;
+        let Some(id) = pricer_core::hideout::find_listing(&found.result, &result.id) else {
+            return Ok(None);
+        };
+        let mut url = self.url(FETCH_PATH, &[id]);
+        url.query_pairs_mut()
+            .append_pair("query", &found.id)
+            .append_pair("realm", "poe2");
+        let response: FetchResponse = self
+            .send_as(
+                Policy::SessionFetch,
+                Method::GET,
+                url,
+                None,
+                Auth::Session(session),
+            )
+            .await?;
+        Ok(response
+            .result
+            .into_iter()
+            .flatten()
+            .find(|r| r.id == result.id)
+            .and_then(|r| r.listing.hideout_token)
+            .filter(|token| !token.is_empty()))
+    }
+
+    /// "Travel to Hideout"'s press: `token` sent to the whisper endpoint
+    /// with the user's session, `anyway` only on the second press of a
+    /// listing the site said is in demand. One request; never retried.
+    pub async fn travel(
+        &self,
+        token: &str,
+        anyway: bool,
+        session: &Session,
+    ) -> Result<pricer_core::hideout::Answer, NetError> {
+        let answer: serde_json::Value = self
+            .send_as(
+                Policy::Whisper,
+                Method::POST,
+                self.url(WHISPER_PATH, &[]),
+                Some(pricer_core::hideout::request_body(token, anyway)),
+                Auth::Session(session),
+            )
+            .await?;
+        Ok(pricer_core::hideout::read_answer(&answer.to_string()))
     }
 
     async fn search_body(

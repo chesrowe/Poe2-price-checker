@@ -1,0 +1,26 @@
+{
+  "about": "Travel to Hideout at the stand-in, with a made-up session: a price check's instant-buyout listing found again with the session (a search naming its seller, a fetch with the cookie) and its token pressed once; a listing in demand asks \"Travel anyway?\" and only the second press says continue.",
+  "live": true,
+  "steps": [
+    {"session": "harnessstandin1"},
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": "Travel"},
+    {"expect_text": "travelling"},
+    {"expect_requests": {"method": "POST", "path": "/search/", "contains": "\"account\"", "count": 1}},
+    {"expect_requests": {"method": "GET", "path": "/fetch/", "contains": "\"cookie\":\"sent\"", "count": 1}},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 1}},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "contains": "continue", "count": 0}},
+    {"mock": {"travel": "demand", "forget": true}},
+    {"click": "Travel"},
+    {"expect": "Travel anyway?"},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 1}},
+    {"click": "Travel anyway?"},
+    {"expect_gone": "Travel anyway?"},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "contains": "continue", "count": 1}},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 2}}
+  ]
+}

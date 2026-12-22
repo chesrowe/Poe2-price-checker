@@ -26,7 +26,8 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   trust it. It also marks filler mods, rates rares and bases before any
   search, names the mods that move the price, works out socketed runes and
   soul cores, flags waystone mods to avoid, compares each listing's rolls
-  with yours, and keeps your recent checks.
+  with yours, and keeps your recent checks. "Travel" by an instant-buyout
+  listing takes you to the seller's hideout to buy it.
 - **[Market at a glance](#market-at-a-glance).** Every poe.ninja exchange
   category in tabs, with weekly charts, a search over all of them,
   favourites, a currency converter and alerts when a favourite's price
@@ -232,6 +233,23 @@ listed it three times at that price. When most listings ask a token
 price in some lesser currency, one worth less than a divine (price fixing),
 a red line says so, with a
 button that searches exalted and divine prices only.
+
+**Travel to Hideout:** an instant-buyout listing has a "Travel" button at
+the end of its row (and so do the Trader's picked listing and the build
+optimizer's bought rares). It does what the trade site's own "Travel to
+Hideout" does: your character, in the running game on the same account, is
+sent to the seller's hideout, where you buy the item from their shop. The
+trade site does this only for a logged-in account, so it needs your
+POESESSID, pasted in Settings under "pathofexile.com session" (until then
+the button is greyed out). GGG's terms don't allow giving it to tools, and
+GGG has reportedly locked an account over a tool that travelled this way:
+your account, your call. Each press sends three requests, all with the
+session: a search for that listing alone, a fetch of it (the site gives
+the travel token only to a logged-in fetch) and the press itself. Price
+checks' own searches stay anonymous. When the site says the item is in
+demand, the button turns into "Travel anyway?", as the site's page asks;
+only that second press travels anyway. A listing that has sold meanwhile
+says so ("search again").
 
 An item with rune sockets gets a "Sockets" section: how many it has, how
 many are empty, and which runes, soul cores, idols or abyssal eyes sit in
@@ -594,7 +612,7 @@ watches it for new listings, which appear in Market at a glance's "Live"
 tab (newest first: price, item, seller; the menu button's dot counts
 them). The trade site only does this for a logged-in account, so it needs
 your **POESESSID** (the session cookie of pathofexile.com, from your
-browser): paste it in Settings' "Live search alerts", whose "How to get
+browser): paste it in Settings' "pathofexile.com session", whose "How to get
 your POESESSID" walks through finding it (log in, F12, the cookie's value;
 Chrome, Edge and Firefox) and opens the login page. Anyone with it can
 act as you on pathofexile.com, and GGG's terms don't allow giving it to
@@ -602,8 +620,8 @@ tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
 the config or the logs, and sent only to the trade site's live search (the
 socket, and the fetch of each listing it announces, which the site refuses
-without the session that received it);
-"Forget" deletes it and stops the alerts opened with it (so does saving a
+without the session that received it) and with Travel to Hideout's
+presses; "Forget" deletes it and stops the alerts opened with it (so does saving a
 different session; "Reopen" uses the new one). "Live alert" again on a
 search being watched just shows it (on an ended one, it reopens it). At
 most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
@@ -1245,7 +1263,8 @@ own weighted search for your goal, as the Trader's "Find best" makes it,
 is sent once a search with the GGG sign-in (Settings > Path of Building
 import, with trade access) and its listings are tried in your build; the
 best one that keeps your rules is listed as "Buy ... for <slot>" with its
-asking price and seller, and "Open on trade site" opens that listing; the
+asking price and seller, "Open on trade site" opens that listing and
+"Travel" (an instant buyout) takes you to the seller's hideout; the
 slot's budget, when set, caps them too; a note says when a slot's
 listings did no better and which rule they broke. "Rares: craft from
 bases" under the kinds makes them instead, which is slower: for
@@ -1512,7 +1531,10 @@ trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
 on the trade site (the site has no page for one listing, so the app
 sends one search, anonymously, for that seller's item of that base, item
-level and price, and opens its page); "Open search" shows the whole
+level and price, and opens its page). An instant-buyout listing has
+"Travel to hideout" in place of "Open" once your POESESSID is saved: it
+takes you to the seller's hideout (see the price panel's Travel to
+Hideout). "Open search" shows the whole
 search; "Put in build" does PoB's Import Item: the
 picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The
