@@ -1511,3 +1511,31 @@ async fn a_kalguuran_gem_is_one_search_and_one_fetch_then_on_the_tab() {
     assert_eq!(names, ["Olroth's Hubris", "Fragments Of The Past"]);
     assert!(!quote.gems.unwrap().unpriced.is_empty());
 }
+
+/// A refused item list is asked for once, not again for every gem (seen in
+/// the harness run of 2026-12-22: 32 asks), and the gems are priced anyway.
+#[tokio::test]
+async fn a_refused_item_list_isnt_asked_for_with_every_gem() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/items"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"Q1","total":0,"result":[]}"#))
+        .expect(2)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer_with(|c| c.league = "Standard".into());
+    for gem in ["Skyfall", "Leylines"] {
+        let (_, price) = pricer
+            .price_gem(gem, std::time::Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(price.unwrap().exalted, None);
+    }
+}

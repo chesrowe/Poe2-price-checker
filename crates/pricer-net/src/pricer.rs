@@ -237,7 +237,14 @@ pub struct Pricer {
     /// The Kalguuran gems' kept prices. Only read here: the overlay, which
     /// decides when to look one up, is the one writer.
     gem_scan: std::path::PathBuf,
+    /// When the trade site last refused its item list to [`Self::price_gem`]:
+    /// a good list is kept a day, but a failure isn't kept anywhere, so
+    /// without this each of the thirty gems would ask for it again.
+    items_refused: Mutex<Option<std::time::Instant>>,
 }
+
+/// How long a refused item list is left before a gem asks for it again.
+const ITEMS_RETRY: Duration = Duration::from_secs(6 * 3600);
 
 /// The most the observed listings file may grow to: past it, nothing more
 /// is added (a backtest needs thousands of listings, not an endless log).
@@ -270,6 +277,7 @@ impl Pricer {
             observed: is_real(&endpoints.trade)
                 .then(|| cache_dir.join("backtest").join("observed")),
             gem_scan: cache_dir.join(kalguuran::FILE),
+            items_refused: Mutex::new(None),
         })
     }
 
@@ -1042,10 +1050,21 @@ impl Pricer {
         // The site takes only its own spelling, and the game's tables have
         // two for some ("Fragments Of The Past" / "of the Past"). Its list
         // is kept a day; without it, the gem's own name is tried.
-        let spelled = match self.trade.item_list().await {
-            Ok(list) => list.base(name).unwrap_or_else(|_| name.to_owned()),
-            Err(_) => name.to_owned(),
-        };
+        let refused = self
+            .items_refused
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < ITEMS_RETRY);
+        let mut spelled = name.to_owned();
+        if !refused {
+            match self.trade.item_list().await {
+                Ok(list) => spelled = list.base(name).unwrap_or(spelled),
+                Err(e) => {
+                    tracing::info!(error = %e, "no item list; gems are searched by their own names");
+                    *self.items_refused.lock().unwrap() = Some(std::time::Instant::now());
+                }
+            }
+        }
         let found = self
             .trade
             .search_value(&league, &kalguuran::search_request(&spelled), None)
