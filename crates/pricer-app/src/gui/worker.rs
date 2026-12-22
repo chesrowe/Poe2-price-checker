@@ -117,6 +117,11 @@ pub enum ToUi {
     Shared(Result<String, String>),
     /// poe.ninja's unique prices, for the build optimizer.
     UniquePrices(Result<pricer_core::optimize::UniquePrices, String>),
+    /// What came of a "Travel to Hideout" press on listing `id`.
+    Travel {
+        id: String,
+        result: Result<pricer_core::hideout::Outcome, String>,
+    },
     /// What run `run` of live alert `alert`'s socket said.
     Live {
         alert: u64,
@@ -682,6 +687,36 @@ impl Worker {
         if let Some(old) = self.lives.lock().unwrap().insert(alert, handle) {
             old.abort();
         }
+    }
+
+    /// Presses "Travel to Hideout" for a listing (beside checks, which
+    /// don't stop it): with the user's session, one search, one fetch and
+    /// one press at most (`Pricer::travel_to_hideout`).
+    pub fn travel(
+        self: &Arc<Self>,
+        press: super::travel::Press,
+        session: pricer_net::live::Session,
+    ) {
+        let id = press.result.id.clone();
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => {
+                return self.send(ToUi::Travel { id, result: Err(e) });
+            }
+        };
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = pricer
+                .travel_to_hideout(&press.result, &session, press.anyway)
+                .await
+                .map_err(|e| super::travel::failure_text(&e));
+            match &result {
+                // Never the session or the token: only what came of it.
+                Ok(outcome) => tracing::info!(?outcome, "travel to hideout"),
+                Err(e) => tracing::warn!(error = %e, "travel to hideout failed"),
+            }
+            worker.send(ToUi::Travel { id, result });
+        });
     }
 
     /// Asks GitHub for the newest release (one request, when asked).

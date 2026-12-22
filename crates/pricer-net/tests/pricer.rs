@@ -1358,3 +1358,39 @@ async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
     let again = pricer.unique_prices().await.unwrap();
     assert_eq!(again, prices);
 }
+
+/// "Travel to Hideout" sends the user's session, so it goes only to the
+/// real trade site (rule 7): a Pricer whose searches go to a stand-in (an
+/// overlay started with POE2_PRICER_TRADE_URL set) refuses it unsent. Only
+/// a run whose live socket is a stand-in too (a scripted run, with a
+/// made-up session) may send it there.
+#[tokio::test]
+async fn travel_never_sends_the_session_to_a_stand_in() {
+    let sites = Sites::new().await;
+    let listing: pricer_core::trade::FetchResult = serde_json::from_value(serde_json::json!({
+        "id": "L1",
+        "listing": {"fee": 12, "account": {"name": "Seller#1"},
+                    "price": {"type": "~b/o", "amount": 3, "currency": "exalted"}},
+        "item": {"typeLine": "Sapphire Ring"}
+    }))
+    .unwrap();
+    let session = pricer_net::live::Session::new("0123456789abcdef").unwrap();
+    let refused = sites
+        .pricer()
+        .travel_to_hideout(&listing, &session, false)
+        .await;
+    assert!(matches!(refused, Err(NetError::NotReady(_))), "{refused:?}");
+    assert!(sites.trade.received_requests().await.unwrap().is_empty());
+
+    // A listing sold in person has no hideout to travel to: refused unsent
+    // even where travel may go.
+    let mut in_person = listing.clone();
+    in_person.listing.fee = None;
+    let refused = sites
+        .pricer()
+        .with_live_base(sites.trade.uri())
+        .travel_to_hideout(&in_person, &session, false)
+        .await;
+    assert!(matches!(refused, Err(NetError::NotReady(_))), "{refused:?}");
+    assert!(sites.trade.received_requests().await.unwrap().is_empty());
+}

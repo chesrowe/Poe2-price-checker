@@ -518,22 +518,31 @@ pub(super) fn contents(
         .weak(),
     );
 
-    // Hidden while live alerts are off (`LIVE_ALERTS`).
-    if super::live_shown() {
+    // Always shown since Travel to Hideout (2026-12-19) needs it too; the
+    // words about live alerts only while they are offered (`LIVE_ALERTS`).
+    // Below Save, so it pushes nothing out of the window.
+    {
+        let live = super::live_shown();
         super::look::separator(ui);
-        super::look::heading(ui, "Live search alerts");
-        ui.label(
-            "A trade search's \"Live alert\" tells you as new listings appear. The trade site \
-         only does that for a logged-in account, so it needs your POESESSID: the session \
-         cookie of pathofexile.com in your browser.",
-        );
+        super::look::heading(ui, "pathofexile.com session");
+        ui.label(if live {
+            "\"Travel\" by an instant-buyout listing takes you to the seller's hideout, and a \
+             trade search's \"Live alert\" tells you as new listings appear. The trade site \
+             does both only for a logged-in account, so they need your POESESSID: the \
+             session cookie of pathofexile.com in your browser."
+        } else {
+            "\"Travel\" by an instant-buyout listing (price checks, the Trader, the build \
+             optimizer) takes you to the seller's hideout, as the trade site's \"Travel to \
+             Hideout\" does. The site does that only for a logged-in account, so it needs \
+             your POESESSID: the session cookie of pathofexile.com in your browser."
+        });
         session_guide(ui, s.session_saved, &mut outcome);
         ui.label(
             RichText::new(
                 "Anyone with it can act as you on pathofexile.com, and GGG's terms don't allow \
              giving it to tools: your account, your call. It is kept encrypted for your \
              Windows account only, never in the config or the logs, and sent only to \
-             pathofexile.com's live search.",
+             pathofexile.com, with Travel presses (and live searches).",
             )
             .small()
             .color(egui::Color32::from_rgb(232, 196, 104)),
@@ -656,7 +665,7 @@ fn session_guide(ui: &mut egui::Ui, session_saved: bool, outcome: &mut Outcome) 
             ui.label(
                 RichText::new(
                     "It lasts until you log out of pathofexile.com in that browser (closing \
-                     the tab or the browser is fine). If live alerts stop being accepted, \
+                     the tab or the browser is fine). If Travel stops being accepted, \
                      log in again and paste the new one.",
                 )
                 .small()
