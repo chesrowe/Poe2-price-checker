@@ -9405,6 +9405,7 @@ mod tests {
             &Change::Alloc {
                 node: near,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
