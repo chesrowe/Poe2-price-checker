@@ -51,7 +51,15 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    Travel on an instant-buyout listing: one search for that listing, one
    fetch of it (the site gives the hideout token only to a signed-in
    fetch) and one press of the site's whisper endpoint; a second press
-   (`continue`) only when the user presses "Travel anyway?". The PoB import signs in to GGG's
+   (`continue`) only when the user presses "Travel anyway?". The session
+   is pasted, or picked up by the login window (the user asked for it on
+   2026-12-22; `gui/login.rs`): a WebView2 window of the app's own on
+   pathofexile.com, where the user logs in on GGG's page. It never touches
+   the user's own browsers' cookies, types or clicks nothing, and pretends
+   to be no other browser; it opens when the user presses Travel and there
+   is no session or the site no longer takes it, or from Settings, never in
+   a loop, and Travel then takes a press of its own. Its profile (`browser`
+   beside the cache) is deleted by "Forget". The PoB import signs in to GGG's
    account API with OAuth (PKCE) as Path of Building's public client
    (`pob`): GGG registers no new clients, and the user chose this on
    2026-12-15 knowing GGG's rules don't allow it. Its token is kept with
@@ -236,7 +244,9 @@ crates/
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; travel.rs: the Travel to
-                                       Hideout buttons every window shares; craft.rs:
+                                       Hideout buttons every window shares; login.rs: the
+                                       login window (its own process, `login-window`) that
+                                       renews the POESESSID; craft.rs:
                                        the crafting simulator's window; campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
@@ -351,7 +361,9 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   points the "Updated to" notice's release notes and the loot filter's MrW
   scan (`/repos/kadircelebi/poe2-filtre-data/...`) at a stand-in GitHub API.
   `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
-  raw.githubusercontent.com; `POE2_PRICER_SHARE_URL` points Share at a
+  raw.githubusercontent.com; `POE2_PRICER_LOGIN_URL` points a "live" harness
+  run's login window at a stand-in login page (ignored outside one);
+  `POE2_PRICER_SHARE_URL` points Share at a
   stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_NEVERSINK_URL`
   points the loot filter at a stand-in NeverSink (`/neversink/`), and
   `POE2_PRICER_FILTER_DIR` writes the filter there instead of the game's

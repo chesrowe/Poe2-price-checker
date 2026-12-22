@@ -48,6 +48,10 @@ eframe = { version = "0.38.0", default-features = false, features = ["accesskit"
 global-hotkey = "0.11.0"
 open = "5.4.5"
 raw-window-handle = "0.6.2"
+# The login window (gui/login.rs): WebView2, in a window of winit's, which
+# eframe brings anyway. (Its default features are for Linux.)
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.57.4", default-features = false, features = ["os-webview"] }
 tray-icon = { version = "0.28.0", default-features = false }
 windows-registry = "0.101.0"
 windows = { version = "0.101.0", features = [

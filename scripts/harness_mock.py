@@ -69,6 +69,9 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     shutil.rmtree(cache / "loot_filter", ignore_errors=True)
     # Skill rotations start from nothing too.
     (cache / "pob-calc" / "rotations.json").unlink(missing_ok=True)
+    # The login window's browser profile sits beside the cache: a login kept
+    # from the last run would skip the login page.
+    shutil.rmtree(out / "browser", ignore_errors=True)
     cache.mkdir(parents=True, exist_ok=True)
     client_log = out / "Client.txt"
     client_log.write_text("", encoding="utf-8")
@@ -90,6 +93,7 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url,
                POE2_PRICER_COE_URL=f"{url}/coe/", POE2_PRICER_GITHUB_URL=url,
                POE2_PRICER_SHARE_URL=f"{url}/share/",
+               POE2_PRICER_LOGIN_URL=url,
                POE2_PRICER_CLIENT_LOG=str(client_log),
                POE2_PRICER_NEVERSINK_URL=f"{url}/neversink/",
                POE2_PRICER_FILTER_DIR=str(filters))

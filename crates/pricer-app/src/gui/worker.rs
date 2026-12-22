@@ -706,10 +706,11 @@ impl Worker {
         };
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
-            let result = pricer
-                .travel_to_hideout(&press.result, &session, press.anyway)
-                .await
-                .map_err(|e| super::travel::failure_text(&e));
+            let result = super::travel::outcome(
+                pricer
+                    .travel_to_hideout(&press.result, &session, press.anyway)
+                    .await,
+            );
             match &result {
                 // Never the session or the token: only what came of it.
                 Ok(outcome) => tracing::info!(?outcome, "travel to hideout"),

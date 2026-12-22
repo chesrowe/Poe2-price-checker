@@ -1,13 +1,15 @@
 {
-  "about": "Without a saved POESESSID (a harness run never has one) the Travel button shows on instant-buyout listings but is disabled: pressing it sends nothing, and the Settings say where to paste the session.",
+  "about": "Without a saved POESESSID (a harness run never has one) the Travel button shows on instant-buyout listings; pressing it asks for the login window (refused here: only a \"live\" run logs in, at the stand-in) and sends the trade site nothing.",
   "steps": [
     {"price": "../../fixtures/items/ee2_rare_item.txt"},
     {"wait": "ready"},
     {"click": "Search"},
     {"wait": "ready"},
-    {"expect": "Travel"},
+    {"mock": {"forget": true}},
+    {"click": "Travel"},
+    {"expect_state": {"path": "/login", "contains": "not in a harness run"}},
     {"expect_state": {"path": "/travel", "equals": {}}},
-    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 0}},
+    {"expect_requests": {"method": "POST", "path": "/", "count": 0}},
     "settings",
     {"wait": "ready"},
     {"expect_text": "pathofexile.com session"}

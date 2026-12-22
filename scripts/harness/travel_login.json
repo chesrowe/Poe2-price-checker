@@ -1,0 +1,24 @@
+{
+  "about": "The login window at the stand-in: Travel with a lapsed session (the site gives no hideout token) opens it, off every screen; it finds the login page, is logged in there, and brings back the new POESESSID, not the visitor's one the login page sets; Travel then works on a press of its own, not before. Needs WebView2 (part of Windows 11).",
+  "live": true,
+  "steps": [
+    {"session": "expired1"},
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": "Travel"},
+    {"expect_text": "log in to pathofexile.com in the window that opened"},
+    {"expect_text": "logged in. Press Travel again."},
+    {"expect_state": {"path": "/login", "equals": "renewed"}},
+    {"expect_state": {"path": "/travel", "equals": {}}},
+    {"expect_requests": {"method": "GET", "path": "/login/in", "count": 1}},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 0}},
+    {"expect_log": "the login window: logged in"},
+    {"expect_no_log": "mocklogin1"},
+    {"click": "Travel"},
+    {"expect_text": "travelling"},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 1}}
+  ]
+}

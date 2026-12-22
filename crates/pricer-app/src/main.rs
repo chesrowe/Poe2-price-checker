@@ -812,6 +812,19 @@ enum Command {
         #[arg(long)]
         pob_dir: PathBuf,
     },
+    /// The overlay's login window for pathofexile.com, which answers with
+    /// the session on standard output (see `gui/login.rs`).
+    #[cfg(windows)]
+    #[command(hide = true)]
+    LoginWindow {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        profile: PathBuf,
+        /// Off every screen, for harness runs.
+        #[arg(long)]
+        out_of_the_way: bool,
+    },
     /// The campaign's permanent rewards (the passive tree's ring of bonuses,
     /// the Books of Specialisation) and which of them a character has, as
     /// the game's log tells. Only reads the log and the game's files.
@@ -1586,6 +1599,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Some(Command::PobCalc { pob_dir }) => {
             pob_calc::host(&pob_dir)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(windows)]
+        Some(Command::LoginWindow {
+            site,
+            profile,
+            out_of_the_way,
+        }) => {
+            gui::login::run(&site, &profile, out_of_the_way)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Log {
