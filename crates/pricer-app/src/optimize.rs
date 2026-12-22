@@ -29,12 +29,18 @@ pub struct Request {
     pub rotation: Option<String>,
     /// Enemies in the pack for the rotation goal (none: the rotation's).
     pub pack: Option<u32>,
+    /// Where the rotation goal's enemies stand (none: the rotation's):
+    /// as `rotation --layout`.
+    pub layout: Option<String>,
+    /// The optimizer window's set-up, as JSON (a long search started from
+    /// the window): asked instead of the command line's options.
+    pub ask_file: Option<PathBuf>,
     pub json: bool,
 }
 
 /// The unique prices: from the file given, else poe.ninja (none, with a
 /// warning, if it can't be asked; an error if a budget needs them).
-fn unique_prices(req: &Request) -> Result<Option<UniquePrices>> {
+pub(crate) fn unique_prices(req: &Request) -> Result<Option<UniquePrices>> {
     if let Some(path) = &req.prices {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("can't read {}", path.display()))?;
@@ -100,6 +106,20 @@ fn kept_rotation(
         .context("no skill rotation is kept for this build: make one with `poe2-pricer rotation --step ... --save` or in the Skill rotation window")
 }
 
+/// Where weapon set 2's skill, named `name`, sits in the build.
+pub(crate) fn set2_skill(
+    build: &pricer_core::pob::CalcBuild,
+    name: &str,
+) -> Result<pricer_core::pob::SkillAt> {
+    build.skill_named(name).with_context(|| {
+        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
+        format!(
+            "the build has no skill {name:?} for weapon set 2; it has: {}",
+            names.join(", ")
+        )
+    })
+}
+
 fn passive_line(p: &PassiveChoice) -> String {
     format!(
         "{:>6}  {:<32} {:<8} {}{}",
@@ -109,6 +129,175 @@ fn passive_line(p: &PassiveChoice) -> String {
         if p.alloc { "(allocated) " } else { "" },
         p.stats.join("; ")
     )
+}
+
+/// The build found and loaded, the goal checked, the passives asked for
+/// found, the prices fetched. None when only passives were listed
+/// (`--find-passive`).
+pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
+    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
+    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
+    let build = calc.load(&path)?.clone();
+    let main = build.skill_named(&req.config.pob_skill);
+    if !req.config.pob_skill.is_empty() && main.is_none() {
+        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
+        anyhow::bail!(
+            "the build has no skill {:?}; it has: {}",
+            req.config.pob_skill,
+            names.join(", ")
+        );
+    }
+    let facts = calc.optimize_facts(main)?;
+    // The window's set-up as it sent it (a long search started there),
+    // else the command line's.
+    let mut ask = match &req.ask_file {
+        Some(file) => {
+            let text = std::fs::read_to_string(file)
+                .with_context(|| format!("can't read {}", file.display()))?;
+            serde_json::from_str(&text)
+                .with_context(|| format!("{} isn't an optimizer set-up", file.display()))?
+        }
+        None => req.ask.clone(),
+    };
+    if req.rotation.is_some() {
+        ask.goal = ROTATION_GOAL.into();
+    }
+    // The window sends its rotation (its pack set there); the command line
+    // takes the build's kept one.
+    if ask.goal == ROTATION_GOAL && (ask.rotation.is_none() || req.rotation.is_some()) {
+        let mut rotation = kept_rotation(&req.cache_dir, &path, req.rotation.as_deref())?;
+        if let Some(n) = req.pack {
+            if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
+                anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
+            }
+            rotation.pack = n;
+            rotation.layout = None;
+        }
+        if req.layout.is_some() {
+            crate::rotation::Overrides {
+                layout: req.layout.clone(),
+                ..Default::default()
+            }
+            .apply(&mut rotation)?;
+        }
+        ask.rotation = Some(rotation);
+    }
+    let known = ["damage", "defence", "both", ROTATION_GOAL];
+    if !known.contains(&ask.goal.as_str()) && !facts.goals.iter().any(|g| g.stat == ask.goal) {
+        let stats: Vec<&str> = facts.goals.iter().map(|g| g.stat.as_str()).collect();
+        anyhow::bail!(
+            "Path of Building shows no {} for this build; goals: damage, defence, both, rotation, {}",
+            ask.goal,
+            stats.join(", ")
+        );
+    }
+    if ask.points == u32::MAX {
+        ask.points = facts.spare_points.unwrap_or(0);
+    }
+    // Weapon set 2's skill, found in the build as the main one is, and its
+    // goal checked against what PoB shows (a rotation is set 1's alone).
+    if let Some(sets) = ask.weapon_sets.as_mut() {
+        sets.main = Some(set2_skill(&build, &sets.skill)?);
+        let known = ["damage"];
+        if !known.contains(&sets.goal.as_str()) && !facts.goals.iter().any(|g| g.stat == sets.goal)
+        {
+            let stats: Vec<&str> = facts.goals.iter().map(|g| g.stat.as_str()).collect();
+            anyhow::bail!(
+                "weapon set 2 can't be searched for {}; goals: damage, {}",
+                sets.goal,
+                stats.join(", ")
+            );
+        }
+    }
+    if let Some(words) = &req.find_passive {
+        let found: Vec<&PassiveChoice> =
+            facts.passives.iter().filter(|p| p.matches(words)).collect();
+        if found.is_empty() {
+            println!("no passive has {words:?}");
+        }
+        for p in found {
+            println!("{}", passive_line(p));
+        }
+        return Ok(None);
+    }
+    for asked in &req.always {
+        let found = passives_named(&facts.passives, asked);
+        if found.is_empty() {
+            anyhow::bail!("the tree has no passive {asked:?} (find one with --find-passive)");
+        }
+        let notable: Vec<&&PassiveChoice> = found.iter().filter(|p| p.kind != "Normal").collect();
+        if found.len() > 1 && notable.len() != 1 {
+            let lines: Vec<String> = found.iter().map(|p| passive_line(p)).collect();
+            anyhow::bail!(
+                "{} passives are named {asked:?}; give one by its id:\n{}",
+                found.len(),
+                lines.join("\n")
+            );
+        }
+        let one = notable.first().map(|p| **p).unwrap_or(found[0]);
+        ask.always.push(one.id);
+    }
+    let mut priced = None;
+    if ask.tries_uniques() {
+        priced = unique_prices(req)?;
+        if let Some(p) = &priced {
+            ask.prices = p.prices.clone();
+            if let Some(path) = &req.save_prices {
+                std::fs::write(path, serde_json::to_string_pretty(p)?)
+                    .with_context(|| format!("can't write {}", path.display()))?;
+            }
+            if ask.budget > 0.0 {
+                eprintln!("anything bought up to {} each", p.show(ask.budget));
+            }
+            for (slot, b) in &ask.slot_budgets {
+                eprintln!("{slot}: up to {}", p.show(*b));
+            }
+        }
+    }
+    for (slot, kinds) in &ask.slot_kinds {
+        eprintln!("{slot}: {}", kinds.join(" or "));
+    }
+    eprintln!(
+        "build: {}; {} for {}; {} passive points to spend, {} to refund",
+        path.display(),
+        facts.goal_label(&ask.goal),
+        facts
+            .build
+            .main_name()
+            .or(build.main_name())
+            .unwrap_or("the main skill"),
+        if ask.passives { ask.points } else { 0 },
+        if ask.passives { ask.respec } else { 0 },
+    );
+    if let Some(sets) = &ask.weapon_sets {
+        let (one, two) = sets.shares();
+        eprintln!(
+            "weapon set 2: {} for {}; set 1 counts {one}%, set 2 {two}%",
+            facts.goal_label(&sets.goal),
+            sets.skill
+        );
+    }
+    // The survival weight is part of what's scored: it goes in the name
+    // the long search's finds are shown under.
+    let goal_label = pricer_core::optimize::survival_label(
+        &facts.goal_label(&ask.goal),
+        &ask.goal,
+        ask.survival,
+    );
+    let before = facts.before.clone();
+    Ok(Some(Prepared {
+        path,
+        pob: dir,
+        ask,
+        priced,
+        goal_label,
+        before,
+        calc,
+        main,
+        spare_points: facts.spare_points,
+        used_points: facts.used_points,
+    }))
 }
 
 /// What the optimizer's bought rares are searched with: the app's
@@ -241,104 +430,38 @@ impl RareShop {
     }
 }
 
+/// What a search needs, made ready from the request: the build, PoB,
+/// what's asked (prices in), and the unique prices.
+pub(crate) struct Prepared {
+    pub path: PathBuf,
+    /// The PoB folder the helper runs.
+    pub pob: PathBuf,
+    pub ask: OptimizeRequest,
+    pub priced: Option<UniquePrices>,
+    /// The goal's label ("Poison DPS").
+    pub goal_label: String,
+    pub before: Option<pricer_core::optimize::Numbers>,
+    /// A helper with the build loaded (the CLI's search runs on it).
+    pub calc: crate::pob_calc::Calc,
+    pub main: Option<pricer_core::pob::SkillAt>,
+    /// PoB's count of the build's passive points not spent, and spent
+    /// (a long search follows them as the character levels).
+    pub spare_points: Option<u32>,
+    pub used_points: Option<u32>,
+}
+
 pub fn run(req: Request) -> Result<()> {
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
-    let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
-    let build = calc.load(&path)?.clone();
-    let main = build.skill_named(&req.config.pob_skill);
-    if !req.config.pob_skill.is_empty() && main.is_none() {
-        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
-        anyhow::bail!(
-            "the build has no skill {:?}; it has: {}",
-            req.config.pob_skill,
-            names.join(", ")
-        );
-    }
-    let facts = calc.optimize_facts(main)?;
-    let mut ask = req.ask.clone();
-    if req.rotation.is_some() {
-        ask.goal = ROTATION_GOAL.into();
-    }
-    if ask.goal == ROTATION_GOAL {
-        let mut rotation = kept_rotation(&req.cache_dir, &path, req.rotation.as_deref())?;
-        if let Some(n) = req.pack {
-            if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
-                anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
-            }
-            rotation.pack = n;
-        }
-        ask.rotation = Some(rotation);
-    }
-    let known = ["damage", "defence", "both", ROTATION_GOAL];
-    if !known.contains(&ask.goal.as_str()) && !facts.goals.iter().any(|g| g.stat == ask.goal) {
-        let stats: Vec<&str> = facts.goals.iter().map(|g| g.stat.as_str()).collect();
-        anyhow::bail!(
-            "Path of Building shows no {} for this build; goals: damage, defence, both, rotation, {}",
-            ask.goal,
-            stats.join(", ")
-        );
-    }
-    if ask.points == u32::MAX {
-        ask.points = facts.spare_points.unwrap_or(0);
-    }
-    if let Some(words) = &req.find_passive {
-        let found: Vec<&PassiveChoice> =
-            facts.passives.iter().filter(|p| p.matches(words)).collect();
-        if found.is_empty() {
-            println!("no passive has {words:?}");
-        }
-        for p in found {
-            println!("{}", passive_line(p));
-        }
+    let Some(Prepared {
+        ask,
+        priced,
+        mut calc,
+        main,
+        ..
+    }) = prepare(&req)?
+    else {
         return Ok(());
-    }
-    for asked in &req.always {
-        let found = passives_named(&facts.passives, asked);
-        if found.is_empty() {
-            anyhow::bail!("the tree has no passive {asked:?} (find one with --find-passive)");
-        }
-        let notable: Vec<&&PassiveChoice> = found.iter().filter(|p| p.kind != "Normal").collect();
-        if found.len() > 1 && notable.len() != 1 {
-            let lines: Vec<String> = found.iter().map(|p| passive_line(p)).collect();
-            anyhow::bail!(
-                "{} passives are named {asked:?}; give one by its id:\n{}",
-                found.len(),
-                lines.join("\n")
-            );
-        }
-        let one = notable.first().map(|p| **p).unwrap_or(found[0]);
-        ask.always.push(one.id);
-    }
-    let mut priced = None;
-    if ask.tries_uniques() {
-        priced = unique_prices(&req)?;
-        if let Some(p) = &priced {
-            ask.prices = p.prices.clone();
-            if let Some(path) = &req.save_prices {
-                std::fs::write(path, serde_json::to_string_pretty(p)?)
-                    .with_context(|| format!("can't write {}", path.display()))?;
-            }
-            if ask.budget > 0.0 {
-                eprintln!("anything bought up to {} each", p.show(ask.budget));
-            }
-            for (slot, b) in &ask.slot_budgets {
-                eprintln!("{slot}: up to {}", p.show(*b));
-            }
-        }
-    }
-    eprintln!(
-        "build: {}; {} for {}; {} passive points to spend, {} to refund",
-        path.display(),
-        facts.goal_label(&ask.goal),
-        facts
-            .build
-            .main_name()
-            .or(build.main_name())
-            .unwrap_or("the main skill"),
-        if ask.passives { ask.points } else { 0 },
-        if ask.passives { ask.respec } else { 0 },
-    );
+    };
+    let mut ask = ask;
     let mut shown = 0;
     let json = req.json;
     // A stop file left from an earlier search would stop this one at its
@@ -395,7 +518,13 @@ pub fn run(req: Request) -> Result<()> {
         &mut |p| {
             if !json {
                 for m in p.moves.iter().skip(shown) {
-                    eprintln!("  … {} ({})", m.text, m.gain);
+                    // A move with no gain of its own (set 2's skill
+                    // turned on for set 2) has nothing in brackets.
+                    if m.gain.is_empty() {
+                        eprintln!("  … {}", m.text);
+                    } else {
+                        eprintln!("  … {} ({})", m.text, m.gain);
+                    }
                 }
                 shown = p.moves.len();
             }

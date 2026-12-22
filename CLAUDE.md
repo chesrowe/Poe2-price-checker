@@ -13,6 +13,12 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
 
 1. **One keypress, one game action.** The only input sent to the game is one
    Ctrl+Alt+C per hotkey press. No mouse moves, clicks, repeats or retries.
+   One exception, the user's choice on 2026-12-19 (as MrW Overlay does,
+   knowing it is a macro by GGG's rules): with the loot filter's "Reload it
+   in the game" on, a newly written filter is reloaded by pasting
+   `/reloaditemfilter` into the chat (Enter, Ctrl+A, Ctrl+V, Enter) once,
+   right after the next loading screen ends, only with the game in front
+   (`gui/capture.rs` `send_chat_line`, `loot_filter::reload`).
 2. **No client access.** No reading game memory, no injection, no DirectX
    hooks, no modifying game files. (Reading game files, e.g. for icons, is
    allowed: the user dropped that rule on 2026-12-11, and on 2026-12-13
@@ -84,6 +90,8 @@ crates/
     base.rs                            good-base detection for normal/magic items
     trade.rs, ninja.rs                 the two sites' JSON, read leniently
     route.rs                           poe.ninja exchange / unique / trade search
+    free_search.rs                     a trade search by hand (`trade-search`): flags and
+                                       a raw query -> the site's JSON; stats by their words
     sheet.rs                           the Character and Calcs windows: PoB's sidebar lines,
                                        its Calcs tab, breakdowns, its colour codes
     pob_config.rs                      the Configuration window: PoB's options as it shows them
@@ -99,10 +107,15 @@ crates/
     history.rs                         recent checks, kept between runs
     loot_filter/                       the loot filter (ported from MrW Overlay, MIT): NeverSink's
                                        file read (neversink.rs), settings, poe.ninja prices, the
-                                       price rules (rules.rs), looks, the self-check (check.rs)
+                                       price rules (rules.rs), looks, the self-check (check.rs),
+                                       exceptional bases' prices (exceptional.rs: MrW's published
+                                       scan read, our own scan's search and sums), the in-game
+                                       reload's timing (reload.rs)
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
+    debuffs.rs                         enemy debuffs and the game's symbol for each (drawn
+                                       beside the words); skills' icons are items::skill_art
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
@@ -114,8 +127,15 @@ crates/
     pob_copy.rs                        the app's own PoB copy: PoB's manifest.xml, files kept,
                                        an update's plan, State (in use, previous, held back)
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
-    rotation.rs                        the skill rotation: steps, PoB's numbers per step,
-                                       played out over time (cooldowns, poison limit, Necrotic)
+    long_search.rs                     the long search's state: best ten finds, the tally of
+                                       new bests, workers' cursors (resume)
+    rotation/                          the skill rotation: steps, PoB's numbers per step,
+                                       played out over time (play.rs: cooldowns, poison limit,
+                                       Necrotic, deaths); mechanics/: one plug-in per mechanic
+                                       (Darkness, traps, Impale, Plague Burst, Herald of Plague,
+                                       Whispers...) behind the Mechanic trait's hooks
+    pack_layout.rs                     where the enemies stand: preset layouts in metres,
+                                       who's within a radius, area modifiers on a radius
     planner.rs                         PoE2's in-game Build Planner file (`*.build`, GGG's
                                        documented JSON): its shape, checks, file name
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
@@ -136,6 +156,8 @@ crates/
     pricer.rs                          Pricer: one whole check
     account.rs                         AccountClient: GGG's token and character requests
     neversink.rs                       NeverSink's filter from GitHub (ETag, kept, 6-hourly)
+    exceptional.rs                     MrW's published exceptional-base scan (a GitHub release,
+                                       listed hourly at most, kept)
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
     pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
@@ -155,6 +177,9 @@ crates/
                                        trace lines (the session) kept out
     game_log.rs                        `log`: the game's log, shown
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
+    exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
+                                       scan (one search a minute), which to use, when to sweep
+    clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
@@ -179,20 +204,31 @@ crates/
                                        Documents\...\BuildPlanner folder; `planner`
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
+    long_search.rs                     `optimize --long`: the long search (workers at low
+                                       priority, paused while the game is in front, kept
+                                       in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
+    trade_search.rs                    `trade-search`: a quick trade search by hand, for agents
+    compare.rs                         `compare`: the build and named variants (pob-edit changes,
+                                       own rotation) side by side, on a scratch copy; for agents
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gems.rs: its support gems; gem_icons.rs: gems'
-                                       pictures, from the game's tables); items.rs: the Items window; tree.rs:
+                                       pictures, from the game's tables, and every skill's icon
+                                       and enemy debuff's symbol wherever one is named:
+                                       skill_label, debuff_label, Search::skill_row); items.rs:
+                                       the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on
-                                       a helper of its own: pob_calc::OptimizeRun);
-                                       rotation.rs: the Skill rotation window;
+                                       a helper of its own: pob_calc::OptimizeRun;
+                                       optimizer_long.rs: its Long search tab);
+                                       rotation.rs: the Skill rotation window
+                                       (pack_grid.rs: its layout picker and grid picture);
                                        dropdown.rs: long drop-down lists with a search box;
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
@@ -208,6 +244,8 @@ crates/
                                        Windows asks for; the tray and windows
                                        load it from the exe (icon-32.png if not)
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
+data/pob/         augment_limits.json: socketables' "Limited to" (from PoB's ModRunes.lua,
+                  MIT; scripts/augment_limits.py)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
@@ -306,7 +344,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests);
   `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
-  points the "Updated to" notice's release notes at a stand-in GitHub API.
+  points the "Updated to" notice's release notes and the loot filter's MrW
+  scan (`/repos/kadircelebi/poe2-filtre-data/...`) at a stand-in GitHub API.
   `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_SHARE_URL` points Share at a
   stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_NEVERSINK_URL`

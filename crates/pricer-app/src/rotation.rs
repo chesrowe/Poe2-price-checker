@@ -66,10 +66,17 @@ pub struct Request {
     pub wait: bool,
     /// Enemies in the pack (none: as kept, else one).
     pub pack: Option<u32>,
+    /// Where the enemies stand ([`Overrides::layout`]).
+    pub layout: Option<String>,
     /// Leave out the skills the steps trigger by themselves.
     pub no_triggers: bool,
     /// Enemies Viper's Bite's serpent reaches: a number, or `all`.
     pub serpent_targets: Option<String>,
+    /// The enemies die: `pob` (PoB's normal monster's life), a life, or
+    /// `off` ([`Overrides::kills`]).
+    pub kills: Option<String>,
+    /// One enemy's life as a multiple of the others' ([`Overrides::tough`]).
+    pub tough: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -126,53 +133,18 @@ pub fn run(req: Request) -> Result<()> {
         }
     };
     let mut rotation = rotation;
-    if req.filler.is_some() {
-        rotation.filler = req.filler.clone();
-        rotation.wait = false;
+    Overrides {
+        filler: req.filler.clone(),
+        filler_unpoisoned: req.filler_unpoisoned.clone(),
+        wait: req.wait,
+        pack: req.pack,
+        layout: req.layout.clone(),
+        no_triggers: req.no_triggers,
+        serpent_targets: req.serpent_targets.clone(),
+        kills: req.kills.clone(),
+        tough: req.tough.clone(),
     }
-    if let Some(name) = &req.filler_unpoisoned {
-        rotation.filler_unpoisoned = (!name.eq_ignore_ascii_case("none")).then(|| name.clone());
-        rotation.wait = false;
-    }
-    if req.wait {
-        rotation.wait = true;
-    }
-    if req.no_triggers {
-        rotation.no_triggers = true;
-    }
-    if let Some(n) = req.pack {
-        if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
-            anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
-        }
-        rotation.pack = n;
-    }
-    if let Some(n) = &req.serpent_targets {
-        rotation.serpent_targets = match n.trim() {
-            "all" | "pack" => 0,
-            n => n
-                .parse()
-                .ok()
-                .filter(|n| (1..=pricer_core::rotation::PACK_MAX).contains(n))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "--serpent-targets: 1 to {} enemies, or all",
-                        pricer_core::rotation::PACK_MAX
-                    )
-                })?,
-        };
-    }
-    if let Some(name) = &rotation.filler
-        && !rotation.steps.iter().any(|s| s.skill == *name)
-    {
-        anyhow::bail!("the filler {name:?} isn't one of the rotation's steps");
-    }
-    if let Some(name) = &rotation.filler_unpoisoned
-        && !rotation.steps.iter().any(|s| s.skill == *name)
-    {
-        anyhow::bail!(
-            "the filler for an unpoisoned enemy {name:?} isn't one of the rotation's steps"
-        );
-    }
+    .apply(&mut rotation)?;
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
@@ -191,7 +163,10 @@ pub fn run(req: Request) -> Result<()> {
         || req.filler_unpoisoned.is_some()
         || req.wait
         || req.pack.is_some()
+        || req.layout.is_some()
         || req.serpent_targets.is_some()
+        || req.kills.is_some()
+        || req.tough.is_some()
         || req.no_triggers;
     let changed = changed || picked_other;
     if req.save && changed {
@@ -214,6 +189,140 @@ pub fn run(req: Request) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The command line's changes to a rotation's settings, shared by
+/// `rotation` and `compare` (which applies them to the kept rotation, or
+/// to the steps given, of each variant).
+#[derive(Debug, Clone, Default)]
+pub struct Overrides {
+    pub filler: Option<String>,
+    /// `none`: no filler for an unpoisoned enemy.
+    pub filler_unpoisoned: Option<String>,
+    pub wait: bool,
+    pub pack: Option<u32>,
+    /// Where the enemies stand (`loose`, `clump`, `line`, `adds`, `boss`,
+    /// `@spacing`; pricer_core::pack_layout::Layout::parse), or `none`:
+    /// the pack on one spot, reached by count, as before the grid.
+    pub layout: Option<String>,
+    pub no_triggers: bool,
+    /// A number, or `all`.
+    pub serpent_targets: Option<String>,
+    /// The enemies die (Rotation::kills): `pob` (or `on`) at Path of
+    /// Building's normal monster's life, a number for each one's life, or
+    /// `off`: they never die.
+    pub kills: Option<String>,
+    /// One enemy of the pack has this many times the others' life
+    /// (Rotation::tough; a rare, or the boss among adds), or `off`. Only
+    /// counts when the enemies die.
+    pub tough: Option<String>,
+}
+
+impl Overrides {
+    /// The settings put on `rotation`, checked (a filler must be one of
+    /// its steps, a pack 1 to PACK_MAX enemies).
+    pub fn apply(&self, rotation: &mut Rotation) -> Result<()> {
+        if self.filler.is_some() {
+            rotation.filler = self.filler.clone();
+            rotation.wait = false;
+        }
+        if let Some(name) = &self.filler_unpoisoned {
+            rotation.filler_unpoisoned = (!name.eq_ignore_ascii_case("none")).then(|| name.clone());
+            rotation.wait = false;
+        }
+        if self.wait {
+            rotation.wait = true;
+        }
+        if self.no_triggers {
+            rotation.no_triggers = true;
+        }
+        if let Some(n) = self.pack {
+            if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
+                anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
+            }
+            rotation.pack = n;
+            // A pack size alone: on one spot, as before the grid (a
+            // layout sets its own size).
+            rotation.layout = None;
+        }
+        if let Some(l) = &self.layout {
+            rotation.layout = match l.trim().to_ascii_lowercase().as_str() {
+                "none" | "stacked" | "off" => None,
+                _ => Some(
+                    pricer_core::pack_layout::Layout::parse(l)
+                        .map_err(|e| anyhow::anyhow!("--layout {e}"))?,
+                ),
+            };
+        }
+        if let Some(k) = &self.kills {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "off" | "no" | "false" => {
+                    rotation.kills = false;
+                    rotation.enemy_life = None;
+                }
+                "on" | "pob" | "yes" | "true" | "" => {
+                    rotation.kills = true;
+                    rotation.enemy_life = None;
+                }
+                n => {
+                    let life: f64 = n
+                        .replace(',', "")
+                        .parse()
+                        .ok()
+                        .filter(|l: &f64| l.is_finite() && *l >= 1.0)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("--kills: an enemy's life (1 or more), pob, or off")
+                        })?;
+                    rotation.kills = true;
+                    rotation.enemy_life = Some(life.round());
+                }
+            }
+        }
+        if let Some(t) = &self.tough {
+            rotation.tough = match t.trim().to_ascii_lowercase().as_str() {
+                "off" | "no" | "none" | "1" => None,
+                n => Some(
+                    n.trim_end_matches('x')
+                        .parse()
+                        .ok()
+                        .filter(|t: &f64| t.is_finite() && (1.0..=1000.0).contains(t))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "--tough: how many times the others' life (1 to 1000), or off"
+                            )
+                        })?,
+                ),
+            };
+        }
+        if let Some(n) = &self.serpent_targets {
+            rotation.serpent_targets = match n.trim() {
+                "all" | "pack" => 0,
+                n => n
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=pricer_core::rotation::PACK_MAX).contains(n))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "--serpent-targets: 1 to {} enemies, or all",
+                            pricer_core::rotation::PACK_MAX
+                        )
+                    })?,
+            };
+        }
+        if let Some(name) = &rotation.filler
+            && !rotation.steps.iter().any(|s| s.skill == *name)
+        {
+            anyhow::bail!("the filler {name:?} isn't one of the rotation's steps");
+        }
+        if let Some(name) = &rotation.filler_unpoisoned
+            && !rotation.steps.iter().any(|s| s.skill == *name)
+        {
+            anyhow::bail!(
+                "the filler for an unpoisoned enemy {name:?} isn't one of the rotation's steps"
+            );
+        }
+        Ok(())
+    }
 }
 
 /// The rotation's outcome as text.
@@ -262,10 +371,55 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     if r.pack > 1 {
         let _ = writeln!(
             out,
-            "  {} DPS to a pack of {} (the main target's {} counted in)",
+            "  {} DPS to a pack of {} (the main target's {} counted in){}",
             dps_number(r.pack_dps),
             r.pack,
-            dps_number(r.dps)
+            dps_number(r.dps),
+            match &r.layout {
+                Some(l) => format!(", standing as: {}", l.label()),
+                None => ", all on one spot".into(),
+            }
+        );
+    }
+    if let Some(k) = &r.kills {
+        let _ = writeln!(
+            out,
+            "  enemies die ({} life each): {}{}",
+            dps_number(k.life),
+            match k.pack_seconds {
+                Some(s) => format!("a pack of {} every {s:.2} s", r.pack),
+                None if k.tough_life.is_some() => "no whole pack died".into(),
+                None => "none died".into(),
+            },
+            match k.bursts_per_pack {
+                Some(b) if b > 0.0 => format!(", {b:.1} Plague Bursts a pack"),
+                _ => String::new(),
+            }
+        );
+        if let Some(t) = k.tough_life {
+            let _ = writeln!(
+                out,
+                "  the tough one ({} life): {}",
+                dps_number(t),
+                match k.tough_seconds {
+                    Some(s) => format!("dies {s:.2} s after its pack stands"),
+                    None => "never died".into(),
+                }
+            );
+        }
+    }
+    // A pack set beside the same rotation on its main enemy alone.
+    if let Some(one) = &r.one_target {
+        let _ = writeln!(
+            out,
+            "  on one target alone: {} DPS{}",
+            dps_number(one.dps),
+            match (one.life, one.seconds) {
+                (Some(l), Some(s)) =>
+                    format!(", one of {} life dies every {s:.2} s", dps_number(l)),
+                (Some(l), None) => format!(", one of {} life never died", dps_number(l)),
+                _ => String::new(),
+            }
         );
     }
     let mut parts = vec![format!("hits {}", dps_number(r.hit_dps))];
@@ -294,10 +448,11 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             (t, _) if t > 0.0 => format!("{t:.2}s"),
             _ => "trig.".into(),
         };
-        let pack = if r.pack > 1 {
-            format!(" {:>9}", dps_number(s.pack_dps))
-        } else {
-            String::new()
+        // On a layout, how many each step's area reached a use.
+        let pack = match (r.pack > 1, &r.layout) {
+            (true, Some(_)) => format!(" {:>9} ({:.1} hit)", dps_number(s.pack_dps), s.reached),
+            (true, None) => format!(" {:>9}", dps_number(s.pack_dps)),
+            _ => String::new(),
         };
         let _ = writeln!(
             out,

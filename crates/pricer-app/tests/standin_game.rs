@@ -27,6 +27,8 @@
 //! - an item the game copies by itself (the market's copy button) is
 //!   priced, with no keys sent; chat text, or an item copied while another
 //!   program is in front, isn't;
+//! - the loot filter's reload after a loading screen puts an item that was
+//!   on the clipboard back without pricing it again;
 //! - the menu button shows over the game and hides within a moment once
 //!   another program is in front;
 //! - the panel and the Settings window draw (not a blank window);
@@ -453,9 +455,21 @@ fn overlay(dir: &Path, mock: Option<&str>) -> Killed {
     if let Some(url) = mock {
         command
             .env("POE2_PRICER_TRADE_URL", url)
-            .env("POE2_PRICER_NINJA_URL", url);
+            .env("POE2_PRICER_NINJA_URL", url)
+            // The loot filter: made from the stand-ins, written to the
+            // scratch folder, and reloaded by a scratch game log. Never
+            // the player's own filter or log.
+            .env("POE2_PRICER_GITHUB_URL", url)
+            .env("POE2_PRICER_NEVERSINK_URL", format!("{url}/neversink/"))
+            .env("POE2_PRICER_FILTER_DIR", dir.join("filter"))
+            .env("POE2_PRICER_CLIENT_LOG", client_log(dir));
     }
     Killed(command.spawn().expect("the overlay starts"))
+}
+
+/// The stand-in game's `Client.txt`.
+fn client_log(dir: &Path) -> PathBuf {
+    dir.join("Client.txt")
 }
 
 fn log(dir: &Path) -> String {
@@ -521,6 +535,11 @@ fn the_overlay_against_a_stand_in_game() {
         ),
     )
     .unwrap();
+    // The loot filter on, for its reload in step 8b. The log exists from
+    // the start: the overlay reads only what is added to it after.
+    std::fs::write(d.join("loot_filter.json"), r#"{"enabled": true}"#).unwrap();
+    std::fs::create_dir_all(d.join("filter")).unwrap();
+    std::fs::write(client_log(d), "").unwrap();
     let app = overlay(d, Some(&url));
     let pid = app.0.id();
     assert!(
@@ -727,6 +746,62 @@ fn the_overlay_against_a_stand_in_game() {
     check(
         log(d).matches("copied in the game").count() == 1,
         "chat text, and an item copied in another program, weren't priced".into(),
+    );
+
+    // 8b. A loading screen ends with a filter waiting to be reloaded: the
+    //     overlay borrows the clipboard for the chat line, then puts back
+    //     what was there. When that was an item (the last one the player
+    //     copied), putting it back looked like a new copy, and its price
+    //     window opened again in the new zone (Ches, 2026-12-21).
+    check(
+        wait_log(d, "stackables", 1, Duration::from_secs(30)),
+        "the loot filter was written".into(),
+    );
+    check(bring(game), "the game in front again".into());
+    set_clipboard(Some(game), UNIQUE, None);
+    check(
+        wait_log(d, "copied in the game", 2, Duration::from_secs(3)),
+        "the item copied before the zone change was priced once".into(),
+    );
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(client_log(d))
+            .unwrap();
+        writeln!(
+            file,
+            "2026/12/12 18:36:04 348804000 2caa1679 [INFO Client 26404] [LOADING SCREEN] \
+             (Clearfell Encampment) Duration = 4.1637 seconds"
+        )
+        .unwrap();
+    }
+    check(
+        wait_log(
+            d,
+            "told to reload the loot filter",
+            1,
+            Duration::from_secs(8),
+        ),
+        "the filter was reloaded after the loading screen".into(),
+    );
+    // Several of the clipboard watcher's looks (150 ms apart).
+    std::thread::sleep(Duration::from_millis(1000));
+    let (text, _) = clipboard();
+    check(
+        text.as_deref() == Some(UNIQUE),
+        format!("the item is back on the clipboard: {text:?}"),
+    );
+    let priced = log(d).matches("copied in the game").count();
+    check(
+        priced == 2,
+        format!("the item put back wasn't priced again ({priced} priced, 2 expected)"),
+    );
+    // The watcher still works after it: a real copy is priced.
+    set_clipboard(Some(game), RARE, None);
+    check(
+        wait_log(d, "copied in the game", priced + 1, Duration::from_secs(3)),
+        "an item copied after the reload was priced".into(),
     );
 
     // 9. The menu button: over the game, gone behind another program (egui

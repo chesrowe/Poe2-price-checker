@@ -808,6 +808,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (fetched 2026-12-15); a value 1.0 changed would leave its line
       "no socketable adds this". Needs a person (or copies of real items).
 
+- [ ] In game: a socketable marked "Limited to: 1" (Panther Idol) can't
+      be socketed while one is already worn in another item, as the app
+      assumes (one per character, not per item; guides and PoB say so, not
+      yet seen in game). The optimizer (PoB-source test
+      `the_optimizer_keeps_socketables_to_their_limits`), the Items
+      window's socket picker and the crafting simulator keep to it.
+- [ ] The tree window's jewel picker greys out a second Timeless jewel
+      ("Limited to: 1 Historic") and a fourth Grand Spectrum, with the
+      reason on hover (PoB-source test `the_trees_jewels_say_their_limits`;
+      the greying itself not yet in a harness script).
+
 ### The crafting simulator
 
 - [ ] (Harness, `craft_base`) The window opened with no item finds Iron
@@ -925,14 +936,41 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In a map: a Divine Orb shows cyan with a beam and star; currency over
       the threshold in its category's colours; an Exalted Orb still shows;
       cheap currency (a Regal Orb at a 10 ex threshold) is hidden (Alt shows
-      it). Switch to Dim: after the update and a reload in the Options, it
+      it). Switch to Dim: after the update and the next loading screen, it
       shows small and grey.
+- [ ] Reload: after an update the window says "Reloads in the game after the
+      next loading screen". Take a waypoint: about a second after the area
+      shows, the chat opens, `/reloaditemfilter` is sent, the chat closes,
+      and the window says "Reloaded in the game". Your clipboard is as it
+      was, and if it held an item no price window opens for it. With the game in the background at that loading screen nothing
+      is typed, and the next loading screen does it. Untick "Reload it in
+      the game": nothing is typed.
 - [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
-      reload.
+      next loading screen.
 - [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
       drops) gets the purple look; add a hide group with a base you don't
       want: it is hidden.
+- [ ] Currency: open "Currency orbs" and set Lesser Jeweller's Orb to Hide:
+      after the next loading screen they stay hidden (Alt shows them). Set
+      Essences to "Show all": a cheap essence shows in purple, without a
+      beam or sound, even at Uber Strict.
+- [ ] "Hide white and blue gear your character can't use" (Shadow,
+      daggers): the window shows Class Shadow and Daggers lit "In your
+      build"; in a map, white and blue armour pieces (and armour/evasion
+      hybrids) and other weapons are hidden; evasion and energy shield
+      pieces, rares and uniques still show. Equip a different weapon class
+      in PoB and save: within seconds it is lit too and the filter written.
 - [ ] Leave the app running past "Update every": the file's time changes.
+- [ ] Valuable bases: after a write the window says "... prices from MrW's
+      published scan". In the filter file, the "VALUABLE EXCEPTIONAL BASES"
+      section lists bases with `Sockets >=` / `Quality >= 21` and item
+      levels. A drop with extra sockets on a listed base gets the cyan look
+      and beam.
+- [ ] Our own scan (only when MrW's is missing or stale; to force it, run
+      `poe2-pricer loot-filter --scan-bases` with the overlay closed): it
+      prints "n/N priced" about once a minute, no rate-limit blocks appear in
+      the log, and price checks still work meanwhile. Stopped (Ctrl+C) and
+      run again, it carries on where it was.
 
 ### The menu button
 
@@ -1050,11 +1088,21 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `rotation`) On the fixture build: steps added from the
       build's skills, the rotation worked out (a cycle, rows per step),
       "+" uses a step twice in a row, a condition left for the next step,
-      a pack of 3 with a step reaching the whole pack, Remove drops a
-      step. Needs PoB.
+      the enemies standing in a tight clump (6 enemies, the grid picture,
+      Spacing, each step's reach), Remove drops a step; Settings unfolds
+      a step's card and picks it for the grid, The fight and Breakdown
+      unfold. Needs PoB.
 - [ ] (Harness, `rotation_named`) Several rotations for one build: New
-      rotation makes an empty "Rotation 2", it's renamed, the first is
-      picked back with its steps, Delete rotation drops the other.
+      makes an empty "Rotation 2", Rename shows its name box and it's
+      renamed, the first is picked back with its steps, Delete drops the
+      other.
+- [ ] Layout (2026-12-21): the result is at the top and in sight with the
+      window at its usual size; each step is an indented card, its
+      settings folded with a line saying what's set; clicking a card (or
+      anything on it) edges it in gold and the grid shows that step's
+      area (or, with none, the enemies it reaches) and numbers; the grid
+      shows even for Boss alone. Rename takes
+      typing at once, from the real keyboard, not only the harness.
 - [ ] Switch characters in game: the window shows the new character's own
       rotations, and switching back shows the first one's again.
 - [ ] On your own character (Shroud, Viper Strike, Pestilent Volley,
@@ -1080,16 +1128,117 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Necrotic, how often it comes (10% of the enemy's Ailment Threshold
       by PoB's table), and how many of a pack it reaches. The Virulent
       Burst row has 4 uses after an Ambush with Viper Strike at gem level
-      10 to 19 (the 4 shown over the skill in game).
+      10 to 19 (the 4 shown over the skill in game). In a Shroud cycle
+      (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
+      pairs) every Bite lures the serpent (Ches, from play): check that
+      the serpent row has 2 uses per Bite. Confirmed in game 2026-12-21:
+      every Bite after a Viper Strike lures it (after an Ambush too); a
+      Bite after a Bite lures it while the enemy is still heavily
+      Poisoned; its poison is Necrotic on every enemy in its 1.8 m bite.
+- [ ] The serpent's growing bite (2026-12-21): "5% more area for each
+      enemy it has killed in this area, up to 50%". In the Skill rotation
+      window with a layout and "Enemies die", a note says how many the
+      serpent killed and how much more area it reached. Not checked in
+      game: whether a kill by its poison (not only its two hits) counts.
+- [ ] Tough enemy and one target alone (2026-12-21): in the Skill rotation
+      window with Boss + adds and "Enemies die", "The boss is tougher"
+      with x5 draws the boss large and yellow, says "The boss dies N s
+      after its pack stands", and the pack dies less often; "On one target
+      alone: ... DPS" shows under the pack's numbers on any pack layout,
+      with "Enemies die" also how often that one enemy dies alone. Not
+      checked against the game: the life a rare or a boss really has over
+      a normal monster (the x is your pick), and that damage "against Rare
+      or Unique enemies" doesn't count on the tough one (Path of Building
+      works every hit out against a map monster).
+- [ ] Enemies die, Bursting Plague (2026-12-20): in the Skill rotation
+      window, "Enemies die" with a pack of 5 shows "A pack of 5 dies every
+      N s" and a life box (Path of Building's normal monster at its enemy
+      level until you type one). With Bursting Plague on Viper Strike, a
+      "Plague Burst (when an enemy dies ...)" row appears and the pack dies
+      sooner; with "Enemies die" off, a note says to tick it. Not yet
+      checked against the game: that Plague builds from a supported
+      skill's poison while it is on the enemy (its damage per second,
+      after Viper's Bite turns it Necrotic too), up to 20% of the enemy's
+      life; that the burst reaches the whole pack around it; and how much
+      it deals against a normal monster (its hit at 20% of the enemy's
+      life is worked out by PoB, armour included).
+- [ ] Pack layout (2026-12-20): in the Skill rotation window, "Where the
+      enemies stand" offers Boss alone, Tight clump, Loose pack, Line and
+      Boss + adds; the picture shows 1 m squares, you in blue, the enemies,
+      the main target ringed and the area of the step whose card was
+      clicked; Spacing stretches the pack and fewer enemies are reached; a
+      rotation saved before the grid shows "N enemies on one spot" with
+      the same numbers as before. On your own character, check that each
+      step's radius (hover the pack DPS) matches Path of Building's "Area
+      of Effect radius" for that skill, and that more area reaches more of
+      a loose pack. Not yet checked against the game: whether Pestilent
+      Volley's cloud spreads poison to enemies it reaches as it grows;
+      Herald of Plague's spread range (Path of Building's 1.5 m, whether
+      area modifiers grow it) and which poisons it copies (taken as every
+      poison on the dying enemy); Whispers of the Damned's share of each
+      linked enemy's poison damage (25%, 10% less per linked enemy, at
+      most 50% less) and its empowerment, which isn't modelled.
+- [ ] Trap swap (2026-12-19): with a trap in weapon set 2 and a Poison Trap
+      socketed for set 2 (`pob-edit` `{"kind":"group","group":N,
+      "weapon_sets":[2]}`), a rotation Shroud, Poison Trap (or Shrapnel
+      Trap), Viper Strike+ambush, ... shows the trap row under "in
+      Stealth", a note on weapon swapping, and the trap's damage. Not yet
+      checked against the game: the weapon swap time, that stored trap
+      uses come back one at a time, that traps go off when Stealth ends,
+      Poison Trap's gas poison (one per enemy, held for the 8 s cloud),
+      and Shrapnel Trap's Impales Extracted by the Viper Strikes and Bites.
 - [ ] Impale (2026-12-19): not yet checked against the game: how many
       of Ethereal Knives' fan hit one enemy, that each attack hit
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
       poison eruption on the pack, and how long an Impale lasts (taken
       as until Extracted).
+- [ ] PoB gap patches (2026-12-19), checked against a clone of PoB 0.26
+      by ignored tests only. Check in game: Viper Strike's poison count with
+      two daggers (2 stacks); Find Weakness's crit with "Is the enemy
+      Critically Weak" ticked; Elusive Shade's deflect while in Stealth;
+      the Killstreak milestones' numbers (15% more Evasion/ES at 25, 8%
+      Skill Speed at 250, taken from community pages); Jagged Edge's
+      shards (one per Impale extracted, damage per shard); Ghost Dance's
+      ES regeneration (2% of Evasion a second after losing a shroud).
+- [ ] Dagger implicits (2026-12-19), checked against a clone of PoB 0.26
+      by an ignored test only: with "Damage of Ambushing Hits with this
+      weapon is Lucky" (Engraved Knife, Ornate Knife), an ambush Viper
+      Strike's poison is stronger, not only its hit (the debuff's damage
+      after an ambush vs a Mail Breaker of similar damage); "Ambushing Hits
+      with this weapon inflict Bleeding" (Obsidian Dagger, Midnight Dirk)
+      Bleeds on every ambush, and whether the Assassin's poison lines let
+      it. Armour Break on ambush (Mail Breaker) is still not read.
+- [ ] Unique patches (2026-12-20), checked against a clone of PoB 0.26
+      by ignored tests only. Check in game: Corrupted Blood from an
+      Ambushing Bloodletting Dagger / Viper's Pledge hit (counted as X% more
+      of that hit, paid out at once; in game later hits pay it out, up to
+      half the enemy's Life); Fidelio's Lucky Deflect after Stealth breaks;
+      that Sorrowshroud keeps you at your Shade Limit; that gaining
+      Killstreak counts as an "On-Kill Effect" for Killjoy, and Grip of
+      Kulemak's double Power for Killstreak.
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by
       RotationDPS`.
+
+### `compare` (command line, for agents)
+
+- [x] (Linux, a clone of PoB's source, 2026-12-19) Ignored test
+      `variants_on_a_copy_of_pobs_source_leave_nothing_behind`: a variant's
+      edits show, the next starts from the base, nothing is written (build,
+      plan, backup). By hand: a plan on the build is included (and left as
+      it was), `--saved` leaves it out, `--variants -` reads stdin.
+- [ ] On Ches's PC, his build: a variant's rotation DPS matches what
+      `pob-edit` on a copy, then `rotation` on that copy, gave before.
+
+### `trade-search` (command line, for agents)
+
+- [ ] `poe2-pricer trade-search --name <a unique> --corrupted --sockets 3`
+  against the real site lists corrupted 3-socket copies, cheapest first,
+  and its link opens the same search on the trade site.
+- [ ] A misspelt `--name` is refused with close names offered.
+- [ ] `--stat "maximum Life=80"` finds the stat by its words; words in
+  several stats are refused with their ids listed.
 
 ### Configuration window (PoB's Configuration tab)
 
@@ -1118,6 +1267,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       patches list shows the tree's and gear's "with Ambushing Skills"
       and "Maximum Darkness" lines. An open plan survives turning a patch
       off and on.
+- [ ] Darkness, against the game (2026-12-20): with no Conceal, Dark
+      Fortune or Grim Bargain, does the Darkness bar stay empty (the
+      rotation then gives ambushes no Darkness damage)? With Conceal on
+      Shroud, does each Shroud give 10? With Dark Torture on Viper Strike
+      and 30 Darkness, does a strike out of Stealth Empower the next melee
+      attacks (count as Ambushing), and does it expend the 30 (the bar
+      empties) for its damage? The rotation assumes all three.
 - [ ] Necrotic Poison, against the game: with Viper Strike's poisons and
       "Are your Poisons Necrotic (Viper's Bite)?" ticked, the Poison DPS
       has no stack limit (the Calcs window's poison stacks are all
@@ -1196,7 +1352,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       takes it off; Save plans it, Drop plan takes it back. Needs PoB and
       the game.
 - [ ] On your own character: the optimizer with only Jewels ticked
-      tries unique jewels in your sockets; with only Socketables ticked it
+      tries unique jewels in your sockets; with Jewels and Passives ticked
+      and points to spend, a radius jewel (yours or a unique) can go in a
+      socket the tree doesn't have yet ("Allocate Jewel Socket N (+k on the
+      way), for the jewel below", then the jewel), and Put in plan gives
+      the DPS it said; with only Socketables ticked it
       changes runes or soul cores in your gear, and Put in plan gives the
       DPS it said. A radius jewel's reached passives are ringed on the
       tree in the jewel's colour. With only Flasks and charms ticked, a
@@ -1237,8 +1397,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The tree's art: each passive shows its icon and frame as in PoB;
       allocated ones have the lit frame, the way to a hovered one the
       highlighted frame; zooming out far turns them into circles.
-- [ ] On your own character: Power DPS lights the same passives Next
-      passives ranks top, brightest first.
+- [ ] With PoB 0.27 (its tree art is packed texture arrays, no longer
+      WebP sheets): the same, the icons the right ones (lightning on
+      Shock Chance), quest rewards (Uhtred's Boon...) in their round
+      bonus frames; Next passives never lists a quest reward.
+- [ ] On your own character: Power Rotation DPS lights the small
+      passives that add damage, and not a notable whose tooltip says
+      "No changes from allocating this node" (A Debt to Darkness on a
+      build its Darkness does nothing for); Next passives leaves it out.
 - [ ] On your own character: the allocated passives match PoB's tree;
       dragging and the mouse wheel move and zoom smoothly; a planned
       passive changes the Character window's numbers as PoB does;
@@ -1298,6 +1464,43 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
+- [ ] (Harness, `optimizer_long`) The Long search tab starts a long search
+      with the set-up, shows it running, the optimizer's own answer and
+      the best builds found, each on the game's inventory; "Put in plan"
+      puts a find in while it keeps running; Stop stops it and Continue
+      is offered. Needs PoB.
+- [ ] With a long search's finds showing: each find's inventory lights
+      the slots it changes, hovering one compares with what's worn, and
+      the inventory sits beside the find's other changes in a wide window,
+      above them in a narrow one.
+- [ ] (Harness, `optimizer_slots`) Weapon 1 set to "Only these: Bow",
+      then "Any kind", then "The kind worn" shows in the set-up's state.
+- [ ] On your own character: main hand "Only these: Dagger", off-hand
+      "Any kind": the optimizer and the long search try shields, foci,
+      sceptres and other one-handed weapons in the off-hand, never
+      anything but a dagger in the main hand; the setting is still there
+      after a restart, and not on another build.
+- [ ] On your own character: "Survival counts" at 0 and then at 2 (goal
+      Poison DPS): at 2 the optimizer ends with more EHP and a little less
+      Poison DPS; the results still show Poison DPS itself; the slider is
+      kept for this build only; a long search started at 2 names its goal
+      "…, survival ×2.0" and is its own search beside the one at 0.
+- [ ] With a long search started from the window running, let the overlay
+      update itself (or quit and start it again): the search keeps
+      running (the tab says Running, `optimize --long --status` agrees).
+- [ ] On your own character: start a long search for Poison DPS over your
+      skill rotation, play: the game stays smooth (it pauses while the
+      game is in front), and the tab says "Paused" then "Running" when you
+      alt-tab out. Leave it overnight: the tab shows hours searched, finds
+      above the optimizer's own answer, and the tally. Restart the PC,
+      Continue: it goes on with the same stage and counts.
+- [ ] On your own character: with a long search running, level up (or
+      take a passive) and let the app import the character: about 10
+      minutes later the tab's tally says the build changed, the
+      optimizer's own answer is the new build's, and the search keeps
+      running (no Continue needed).
+- [ ] On your own character: a long search's find put in the plan shows,
+      in the Character window, the number the tab said for it.
 - [ ] (Harness, `optimizer_always`) A notable found by its words goes on
       "Passives to always have", the search takes it first, and × takes it
       off. Needs PoB.
@@ -1318,6 +1521,21 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       run out sooner" ticked the after is no shorter than the before.
 - [ ] (Harness, `optimizer`) "Show on tree" shows the search's tree in the
       passive tree window; "Back to your build" shows the build's again.
+- [ ] (Harness, `optimizer_weapon_sets`) "Weapon set 2 too" shows set 2's
+      goal, skill and the share slider; a search reports each change for
+      both sets and set 2's numbers on their own line. Needs PoB.
+- [ ] On your own character with "Weapon set 2 too" (set 1 your mapping
+      skill, set 2 your boss skill): passives marked "(weapon set 1)" or
+      "(weapon set 2)" after "Put in plan" show in PoB's tree in that set's
+      colour, and the points PoB counts aren't over what you have. Swap
+      weapons in game after making the changes: each set's DPS matches
+      what the optimizer said for it.
+- [ ] On a character with a skill kept to weapon set 2 only (its group's
+      set 1 box off in PoB's Skills tab, a Duelist's Cyclone, say): the
+      optimizer with that skill and "Weapon set 2 too" off tries weapons
+      in "weapon set 2's main hand", never set 1's; with the skill
+      rotation goal and both sets on, the "Right now" rotation DPS
+      matches the Skill rotation window's.
 - [ ] On your own character: after a search with refunds, "Show on tree"
       rings the passives to take in green and to refund in red, matching
       the moves listed; clicking a passive there changes nothing. Put it
@@ -1461,6 +1679,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] `poe2-pricer trader --slot Helmet --search`, signed in: the live
       trade site takes the weighted search (every mod PoB weighs), and the listings' scores read like PoB's
       own Trader's for the same build and weights.
+- [ ] With a skill rotation kept for the build: "Add a stat" offers
+      "Skill rotation DPS", and a "Rotation" pick appears beside it (with
+      a note when its enemies die); with it as the only weight, "Find
+      best" on a ring weighs mods that raise the rotation (slower than
+      Full DPS), and each listing's tooltip has "+N% Skill rotation DPS".
+      Without a rotation, "Find best" says to make one in the Skill
+      rotation window. `poe2-pricer trader --slot "Ring 1" --weights
+      "RotationDPS:1"` does the same from the command line.
+- [ ] On a build with other weapons in weapon set II: the Trader shows
+      "Weapon set I / II"; II lists "Weapon 1 Swap" / "Weapon 2 Swap"
+      with set II's weapons, "Find best" there scores by set II's skill,
+      and PoB's own Items tab is still on the set it was on afterwards.
 - [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
       and "Add a mod" take typing at once and list only what matches;
       Enter adds the first; a required mod goes with the next search.
@@ -1499,3 +1729,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - The stand-in game test, once run with Path of Exile 2 closed.
 - Being fixed: the `bulk_offers_tabs`, `waystone_marks` and
   `net_exact_search_fails_keeps_ninja` scripts.
+- Skills' icons and debuffs' symbols (2026-12-21): look over the Skill
+  rotation, Character, Calcs, Configuration, optimizer and Trader windows
+  on your build: each skill named has its skill-bar icon, each enemy
+  debuff (Poisoned, Necrotic Poison, Hindered...) the game's symbol, and
+  none is the wrong picture. After a game patch, that they're still there
+  (a renamed picture leaves only the words).

@@ -4,8 +4,11 @@
 mod backtest;
 mod campaign;
 mod check;
+mod clip_watch;
+mod compare;
 mod config_file;
 mod craft_data;
+mod exceptional_scan;
 mod game_data;
 mod game_log;
 mod game_ui;
@@ -15,6 +18,7 @@ mod gui;
 mod icons;
 mod log_capture;
 mod logging;
+mod long_search;
 mod loot_filter;
 mod optimize;
 mod passives;
@@ -28,6 +32,7 @@ mod pob_import;
 mod rotation;
 mod screen;
 mod self_update;
+mod trade_search;
 mod trader;
 mod tree_art;
 
@@ -71,11 +76,6 @@ struct Cli {
     command: Option<Command>,
 }
 
-// The command is parsed once and lives for the program's whole run, so
-// the size of its biggest variant (`Optimize`, with its many options)
-// costs nothing worth boxing fields for; boxing would only make the
-// options harder to read where they're used.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum BacktestAction {
     /// Take a sample of rare listings into a folder: per category, ten
@@ -109,6 +109,12 @@ enum BacktestAction {
     },
 }
 
+// The command is parsed once and lives for the program's whole run, so
+// the size of its biggest variant (`Optimize`, with its many options)
+// costs nothing worth boxing fields for; boxing would only make the
+// options harder to read where they're used. (A merge had left this on
+// the backtest's actions, put in above it.)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Parse an item's clipboard text and print it as JSON.
@@ -283,7 +289,7 @@ enum Command {
     /// plan, here and in the overlay, until saved or dropped (--drop). A change is JSON: {"kind":"alloc","node":N},
     /// {"kind":"dealloc","node":N}, {"kind":"config","var":"enemyIsBoss",
     /// "value":"Uber"}, {"kind":"gem","group":1,"gem":2,"level":20},
-    /// {"kind":"group","group":1,"enabled":false}, {"kind":"equip","slot":
+    /// {"kind":"group","group":1,"enabled":false} (or "weapon_sets":[2]), {"kind":"equip","slot":
     /// "Ring 1","item":"<item text>"}, {"kind":"unequip","slot":"Gloves"},
     /// {"kind":"level","level":90}, or "undo" / "redo".
     PobEdit {
@@ -380,6 +386,21 @@ enum Command {
         /// The trade site's listing status (default: the config's).
         #[arg(long, value_parser = ["securable", "available", "online", "any"])]
         status: Option<String>,
+        /// The stats to weigh, as `trader_weights` takes them
+        /// (`RotationDPS:1, TotalEHP:0.3`; RotationDPS is the build's
+        /// kept skill rotation's DPS); default: the config's. Lets a run
+        /// try weights without changing the config the overlay uses.
+        #[arg(long)]
+        weights: Option<String>,
+        /// The weapon set (1, 2, or 3 where the build has a third) whose
+        /// weapon slots are listed and whose numbers PoB works out;
+        /// default: the one the build has in use.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+        weapon_set: Option<u8>,
+        /// Which of the build's kept skill rotations RotationDPS plays
+        /// out, by name; default: the Skill rotation window's picked one.
+        #[arg(long)]
+        rotation: Option<String>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -397,14 +418,20 @@ enum Command {
         #[arg(long, default_value_t = pricer_core::passives::DEFAULT_DEPTH,
               value_parser = clap::value_parser!(u32).range(1..=pricer_core::passives::MAX_DEPTH as i64))]
         depth: u32,
-        /// What to rank by, per point spent: both, damage, defence, or one
-        /// of Path of Building's stats (PoisonDPS, BleedDPS, Armour...);
-        /// default: the config's passives_rank.
+        /// What to rank by, per point spent: both, damage, defence,
+        /// rotation (the build's kept skill rotation's DPS), or one of Path
+        /// of Building's stats (PoisonDPS, BleedDPS, Armour...); default:
+        /// the config's passives_rank.
         #[arg(long)]
         by: Option<String>,
         /// List small passives too.
         #[arg(long)]
         small: bool,
+        /// With `--by rotation`: which of the build's kept skill rotations,
+        /// by name (default: the config's passives_rotation, else the one
+        /// picked in the Skill rotation window).
+        #[arg(long)]
+        rotation: Option<String>,
         /// The skill PoB's numbers are for (default: the config's
         /// pob_skill, else the build's own main skill).
         #[arg(long)]
@@ -468,6 +495,10 @@ enum Command {
         /// rotation's own).
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Where the rotation goal's enemies stand (as `rotation
+        /// --layout`; default: the rotation's own).
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// The skill (default: the config's pob_skill, else the build's
         /// main skill).
         #[arg(long)]
@@ -543,6 +574,17 @@ enum Command {
         /// in it; repeat for more.
         #[arg(long, value_name = "SLOT")]
         skip_slot: Vec<String>,
+        /// The kinds a weapon slot may take, as `SLOT=KIND,KIND` with PoB's
+        /// slot and base type names (`"Weapon 1=Dagger"`,
+        /// `"Weapon 2=Shield,Focus"`), or `SLOT=any` for whatever fits; a
+        /// weapon slot not named keeps the kind worn. Repeat for more.
+        #[arg(long, value_name = "SLOT=KINDS", value_parser = slot_kind)]
+        slot_kind: Vec<(String, Vec<String>)>,
+        /// How much survival counts beside the goal, 0 to 5: the score is
+        /// the goal times (EHP / EHP now) to this power (1: 1% more EHP is
+        /// worth 1% more of the goal). 0, the default: the goal alone.
+        #[arg(long, default_value_t = 0.0, value_parser = survival)]
+        survival: f64,
         /// poe.ninja's unique prices from a file (as `--save-prices`
         /// writes), instead of asking poe.ninja.
         #[arg(long, value_name = "PATH")]
@@ -558,9 +600,60 @@ enum Command {
         /// (for --always), and stop.
         #[arg(long, value_name = "WORDS")]
         find_passive: Option<String>,
+        /// Search both weapon sets together: weapon set 2 is told by this
+        /// skill (set 1 by --skill and --goal). Set 2's weapons count for
+        /// set 2 only, armour and jewellery for both, and passives may go
+        /// to one set.
+        #[arg(long, value_name = "SKILL")]
+        set2_skill: Option<String>,
+        /// Weapon set 2's goal: damage or one of Path of Building's stats.
+        #[arg(
+            long,
+            value_name = "GOAL",
+            default_value = "damage",
+            requires = "set2_skill"
+        )]
+        set2_goal: String,
+        /// How much weapon set 1 counts, in percent (set 2 counts the rest).
+        #[arg(long, value_name = "PERCENT", default_value_t = 50, requires = "set2_skill",
+            value_parser = clap::value_parser!(u32).range(0..=100))]
+        set1_weight: u32,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
+        /// The long search: the optimizer's answer first, then every
+        /// unique alone, every two uniques (noting pairs worth more
+        /// together), threes and fours of the most promising only, then
+        /// exploring guided by those, for as long as it's let run. Rares
+        /// as the set-up says: bought from trade within the slot's budget,
+        /// or crafted with --craft-rares. Below normal priority, paused
+        /// while the game is in front; kept on disk and resumed where it
+        /// was when started again with the same set-up.
+        #[arg(long)]
+        long: bool,
+        /// With --long: helpers searching at once (default: half the
+        /// cores, at most 4).
+        #[arg(long, requires = "long")]
+        workers: Option<u32>,
+        /// With --long: stop after this many hours (default: when asked).
+        #[arg(long, requires = "long")]
+        hours: Option<f64>,
+        /// With --long: start again, forgetting what was found.
+        #[arg(long, requires = "long")]
+        fresh: bool,
+        /// With --long: don't pause while the game is in front.
+        #[arg(long, requires = "long")]
+        no_pause: bool,
+        /// With --long: print where every long search is, and stop.
+        #[arg(long, requires = "long")]
+        status: bool,
+        /// With --long: ask every long search running to stop.
+        #[arg(long, requires = "long")]
+        stop: bool,
+        /// The optimizer window's set-up (JSON), instead of these options
+        /// (the window starts long searches this way).
+        #[arg(long, value_name = "PATH")]
+        ask_file: Option<PathBuf>,
     },
     /// The skill rotation's damage: Path of Building works out each step's
     /// skill under the step's own settings (Ambushing, the enemy Poisoned),
@@ -600,6 +693,14 @@ enum Command {
         /// target's.
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Where the enemies stand, in metres: `boss`, `clump` (6 within
+        /// 0.8 m), `loose` (8 over 3 m), `line` (6, 1.5 m apart), `adds` (a
+        /// boss and 4 adds 2.5 m off); `@N` stretches the gaps
+        /// (`loose@1.5`). Each step then reaches the enemies within its
+        /// area (Path of Building's radius). `none`: the pack on one spot,
+        /// reached by targets=, as before the grid. Sets the pack's size.
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// Leave out the skills the steps trigger by themselves (Virulent
         /// Burst after an Ambush, Impaling Blade, Cloud of Vipers).
         #[arg(long)]
@@ -608,6 +709,19 @@ enum Command {
         /// default: it hits in an area around the bitten enemy).
         #[arg(long, value_name = "N|all")]
         serpent_targets: Option<String>,
+        /// The enemies die, a fresh pack following each one killed (for
+        /// Bursting Plague's Plague Burst, which goes off on a death): each
+        /// one's life (`--kills 5000`), or `pob` (the default with no value:
+        /// Path of Building's normal monster at its enemy level), or `off`.
+        /// The answer says how fast a pack dies.
+        #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
+        kills: Option<String>,
+        /// With --kills: one enemy of the pack (the one nearest you, struck
+        /// first; on `adds` the boss) has N times the others' life, a rare
+        /// or a boss (`--tough 8`), or `off`. The answer says when it dies,
+        /// and on a pack the same rotation on it alone.
+        #[arg(long, value_name = "N|off")]
+        tough: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -617,6 +731,91 @@ enum Command {
         /// window shows them); with --name, that rotation is picked.
         #[arg(long)]
         save: bool,
+        /// Print the answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// For agents: the build and named variants of it, worked out side by
+    /// side by Path of Building, on a scratch copy (the build, its plan and
+    /// the kept rotations are never written; nothing to clean up). Each
+    /// variant is a list of pob-edit changes, and optionally its own
+    /// rotation steps and settings; each starts from the base. Reports PoB
+    /// output stats (default: the headline DPS, Life, EnergyShield,
+    /// TotalEHP) and the rotation's DPS, single target and pack, with
+    /// deltas against the base. --variant 'trap=[{"kind":"add_gem",
+    /// "group":0,"name":"Poison Trap"}]', or a variant object: {"name":
+    /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
+    /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
+    /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off",
+    /// "tough":8|"off"}. Exits 1 if a variant
+    /// failed (its error is in the output; the others still run).
+    Compare {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The skill PoB's numbers are for (default: the config's
+        /// pob_skill, else the build's own main skill).
+        #[arg(long, value_name = "NAME")]
+        skill: Option<String>,
+        /// A variant: NAME=JSON, the JSON a list of changes or a variant
+        /// object (repeat for each).
+        #[arg(long, value_name = "NAME=JSON")]
+        variant: Vec<String>,
+        /// A JSON file with a list of variant objects (or {"variants":
+        /// [...]}); `-` reads standard input. Runs before any --variant.
+        #[arg(long, value_name = "PATH")]
+        variants: Option<PathBuf>,
+        /// A PoB output key to report (repeat; e.g. TotalEHP, FireResist,
+        /// PoisonDPS, Minion.TotalDPS). Default: Life, EnergyShield,
+        /// TotalEHP (the headline DPS is always reported, as `dps`).
+        #[arg(long, value_name = "KEY")]
+        stat: Vec<String>,
+        /// Every number PoB has too (in --json; the table adds every stat
+        /// a variant changed). The way to find a stat's key.
+        #[arg(long)]
+        all_stats: bool,
+        /// The base rotation's steps, as `rotation --step` (default: the
+        /// build's kept rotation; none kept: stats only).
+        #[arg(long, value_name = "STEP")]
+        step: Vec<String>,
+        /// Which of the build's kept rotations (default: the picked one).
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// As `rotation --filler`.
+        #[arg(long, value_name = "SKILL")]
+        filler: Option<String>,
+        /// As `rotation --filler-unpoisoned` (`none` for none).
+        #[arg(long, value_name = "SKILL")]
+        filler_unpoisoned: Option<String>,
+        /// Wait out cooldowns, using nothing meanwhile.
+        #[arg(long, conflicts_with_all = ["filler", "filler_unpoisoned"])]
+        wait: bool,
+        /// Enemies in the pack (1 to 50) for the rotation's pack DPS.
+        #[arg(long, value_name = "N")]
+        pack: Option<u32>,
+        /// As `rotation --layout`.
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
+        /// As `rotation --no-triggers`.
+        #[arg(long)]
+        no_triggers: bool,
+        /// As `rotation --serpent-targets`.
+        #[arg(long, value_name = "N|all")]
+        serpent_targets: Option<String>,
+        /// As `rotation --kills`.
+        #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
+        kills: Option<String>,
+        /// As `rotation --tough`.
+        #[arg(long, value_name = "N|off")]
+        tough: Option<String>,
+        /// Only PoB's stats: leave the rotation out (quicker).
+        #[arg(long, conflicts_with_all = ["step", "name"])]
+        no_rotation: bool,
+        /// The base is the build as saved: its plan (edits not saved,
+        /// which every window and this command otherwise include) left out.
+        #[arg(long)]
+        saved: bool,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
@@ -668,6 +867,11 @@ enum Command {
         /// Write here instead of the game's folder.
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
+        /// Run our own slow scan of exceptional bases' prices now (one
+        /// trade search and one fetch a minute, a couple of hours; carries
+        /// on where a stopped one left off), then write the filter.
+        #[arg(long)]
+        scan_bases: bool,
     },
     /// Extract the currency icons, and the fonts and tooltip art the panel
     /// draws with, from the game's files into the cache folder. The overlay
@@ -687,8 +891,98 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// A quick trade search, by hand (for agents): "what does a corrupted
+    /// 3-socket <unique> go for?" without an item to copy. Named filters
+    /// below, laid over an optional raw query for anything else the site
+    /// takes. One search, then fetches of ten until --listings are in.
+    /// Anonymous, through the same rate limiter as the overlay's checks.
+    TradeSearch {
+        /// A unique's name; its base is looked up in the trade site's item
+        /// list (close names are suggested when it isn't found).
+        #[arg(long)]
+        name: Option<String>,
+        /// A base type, e.g. "Mail Breaker" (any case, spaces optional; needed
+        /// for a unique on several bases).
+        #[arg(long = "type", value_name = "BASE")]
+        base_type: Option<String>,
+        /// A trade category: weapon.dagger, armour.chest, accessory.ring...
+        #[arg(long)]
+        category: Option<String>,
+        /// unique, rare, magic, normal or nonunique.
+        #[arg(long)]
+        rarity: Option<String>,
+        /// Only corrupted items (`--corrupted false`: only uncorrupted).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        corrupted: Option<bool>,
+        /// At least this many rune sockets.
+        #[arg(long)]
+        sockets: Option<u32>,
+        /// At most this many rune sockets (with --sockets 3 --sockets-max 3: exactly 3).
+        #[arg(long)]
+        sockets_max: Option<u32>,
+        /// Item level at least.
+        #[arg(long)]
+        ilvl: Option<u32>,
+        /// Quality at least.
+        #[arg(long)]
+        quality: Option<u32>,
+        /// A stat: its trade id or words of its text, with optional bounds:
+        /// `"maximum Life=80"`, `"explicit.stat_123=5..9"`, `"attack speed=..20"`.
+        /// Several are ANDed.
+        #[arg(long = "stat", value_name = "STAT[=MIN[..MAX]]")]
+        stats: Vec<String>,
+        /// securable (instant buyout), available (default), online or any.
+        #[arg(long, value_enum)]
+        status: Option<StatusArg>,
+        /// Only listings priced in this currency (exalted, divine, chaos...).
+        #[arg(long)]
+        price_in: Option<String>,
+        /// At most this price (in --price-in's currency).
+        #[arg(long)]
+        price_max: Option<f64>,
+        /// Keep every listing of a seller (the default keeps one a seller).
+        #[arg(long)]
+        all_per_seller: bool,
+        /// The trade site's JSON for anything else (a file, or `-` for
+        /// standard input): a whole request or its `query` object. The
+        /// flags above are laid over it.
+        #[arg(long, value_name = "FILE")]
+        query: Option<PathBuf>,
+        /// How many listings to fetch (at most 100).
+        #[arg(long, default_value_t = 20)]
+        listings: usize,
+        /// Trade league (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+        /// Print the request and stop: nothing is searched.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the config file's path and settings, writing the defaults on first run.
     Config,
+}
+
+/// `--status` for `trade-search`, as the site names them.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum StatusArg {
+    Securable,
+    Available,
+    Online,
+    Any,
+}
+
+impl From<StatusArg> for pricer_core::ListingStatus {
+    fn from(s: StatusArg) -> Self {
+        match s {
+            StatusArg::Securable => Self::Securable,
+            StatusArg::Available => Self::Available,
+            StatusArg::Online => Self::Online,
+            StatusArg::Any => Self::Any,
+        }
+    }
 }
 
 /// Sets the log level of messages on standard error (default `warn`).
@@ -800,6 +1094,59 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     backtest::run(&config, &sample, outcomes.as_deref())?;
                 }
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::TradeSearch {
+            name,
+            base_type,
+            category,
+            rarity,
+            corrupted,
+            sockets,
+            sockets_max,
+            ilvl,
+            quality,
+            stats,
+            status,
+            price_in,
+            price_max,
+            all_per_seller,
+            query,
+            listings,
+            league,
+            dry_run,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let base = query.as_deref().map(trade_search::read_query).transpose()?;
+            let ask = pricer_core::free_search::Ask {
+                base,
+                name: None,
+                base_type,
+                category,
+                rarity,
+                corrupted,
+                sockets_min: sockets,
+                sockets_max,
+                ilvl_min: ilvl,
+                quality_min: quality,
+                stats: Vec::new(),
+                status: status.map(Into::into),
+                collapse: !all_per_seller,
+                price_in,
+                price_max,
+            };
+            trade_search::run(trade_search::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                ask,
+                name,
+                stats,
+                listings,
+                league,
+                dry_run,
+                json,
+            })?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Market {
@@ -1006,6 +1353,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             search,
             listings,
             status,
+            weights,
+            weapon_set,
+            rotation,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1017,6 +1367,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 search,
                 listings,
                 status,
+                weights,
+                weapon_set,
+                rotation,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
@@ -1026,6 +1379,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             depth,
             by,
             small,
+            rotation,
             skill,
             top,
             json,
@@ -1037,7 +1391,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let by = pricer_core::passives::RankBy::parse(
                 by.as_deref().unwrap_or(&config.passives_rank),
             );
+            let rotation = rotation.unwrap_or_else(|| config.passives_rotation.clone());
             passives::run(passives::Request {
+                rotation: Some(rotation).filter(|r| !r.trim().is_empty()),
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,
@@ -1083,6 +1439,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             goal,
             rotation,
             pack,
+            layout,
             skill,
             no_gems,
             no_items,
@@ -1103,17 +1460,44 @@ fn run(cli: Cli) -> Result<ExitCode> {
             seconds,
             budget,
             slot_budget,
+            slot_kind,
+            survival,
             skip_slot,
             prices,
             save_prices,
             always,
             find_passive,
+            set2_skill,
+            set2_goal,
+            set1_weight,
             json,
+            long,
+            workers,
+            hours,
+            fresh,
+            no_pause,
+            status,
+            stop,
+            ask_file,
         }) => {
+            if long && status {
+                long_search::status(&paths.cache_dir);
+                return Ok(ExitCode::SUCCESS);
+            }
+            if long && stop {
+                long_search::stop_all(&paths.cache_dir)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut config = load_config(&config_path)?.config;
             if let Some(skill) = skill {
                 config.pob_skill = skill;
             }
+            let weapon_sets = set2_skill.map(|skill| pricer_core::optimize::WeaponSets {
+                skill,
+                main: None,
+                goal: set2_goal,
+                weight: f64::from(set1_weight) / 100.0,
+            });
             let kind = |k: &str| only.is_empty() || only.iter().any(|o| o == k);
             let ask = pricer_core::optimize::OptimizeRequest {
                 goal,
@@ -1141,10 +1525,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 seconds,
                 budget: budget.unwrap_or(0.0),
                 slot_budgets: slot_budget.into_iter().collect(),
+                slot_kinds: slot_kind.into_iter().collect(),
+                survival,
                 skip_slots: skip_slot,
+                weapon_sets,
                 ..Default::default()
             };
-            optimize::run(optimize::Request {
+            let request = optimize::Request {
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,
@@ -1155,8 +1542,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 find_passive,
                 rotation,
                 pack,
+                layout,
+                ask_file,
                 json,
-            })?;
+            };
+            if long {
+                long_search::run(
+                    request,
+                    long_search::LongRun {
+                        workers,
+                        hours,
+                        fresh,
+                        pause: !no_pause,
+                        ..long_search::LongRun::default()
+                    },
+                )?;
+            } else {
+                optimize::run(request)?;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Rotation {
@@ -1166,8 +1569,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             filler_unpoisoned,
             wait,
             pack,
+            layout,
             no_triggers,
             serpent_targets,
+            kills,
+            tough,
             name,
             save,
             json,
@@ -1182,13 +1588,66 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 filler_unpoisoned,
                 wait,
                 pack,
+                layout,
                 no_triggers,
                 serpent_targets,
+                kills,
+                tough,
                 name,
                 save,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Compare {
+            file,
+            skill,
+            variant,
+            variants,
+            stat,
+            all_stats,
+            step,
+            name,
+            filler,
+            filler_unpoisoned,
+            wait,
+            pack,
+            layout,
+            no_triggers,
+            serpent_targets,
+            kills,
+            tough,
+            no_rotation,
+            saved,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            compare::run(compare::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                skill,
+                variants: variant,
+                variants_file: variants,
+                stats: stat,
+                all_stats,
+                steps: step,
+                name,
+                overrides: rotation::Overrides {
+                    filler,
+                    filler_unpoisoned,
+                    wait,
+                    pack,
+                    layout,
+                    no_triggers,
+                    serpent_targets,
+                    kills,
+                    tough,
+                },
+                no_rotation,
+                saved,
+                json,
+            })
         }
         Some(Command::PobUpdate { now, back }) => {
             let config = load_config(&config_path)?.config;
@@ -1242,8 +1701,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::LootFilter { out }) => {
+        Some(Command::LootFilter { out, scan_bases }) => {
             let config = load_config(&config_path)?.config;
+            if scan_bases {
+                loot_filter::scan_bases(&config, &config_path, &paths.cache_dir)?;
+            }
             loot_filter::run(&config, &config_path, &paths.cache_dir, out)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -1345,6 +1807,55 @@ fn slot_budget(s: &str) -> Result<(String, f64), String> {
         return Err(format!("a slot's budget must be above 0, got {amount}"));
     }
     Ok((slot.to_owned(), amount))
+}
+
+/// `--survival K`: 0 to [`pricer_core::optimize::SURVIVAL_MAX`].
+fn survival(s: &str) -> Result<f64, String> {
+    let v: f64 = s
+        .trim()
+        .parse()
+        .map_err(|_| format!("{s:?} isn't a number"))?;
+    let max = pricer_core::optimize::SURVIVAL_MAX;
+    if !(0.0..=max).contains(&v) {
+        return Err(format!("survival goes from 0 to {max}, got {v}"));
+    }
+    Ok(v)
+}
+
+/// `--slot-kind SLOT=KIND,KIND`: a weapon slot locked to kinds of item
+/// (PoB's base types, checked against the list it knows, so a typo is
+/// told at once rather than leaving the slot empty).
+fn slot_kind(s: &str) -> Result<(String, Vec<String>), String> {
+    use pricer_core::optimize::{ANY_KIND, WEAPON_KINDS};
+    let (slot, kinds) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected SLOT=KINDS, got {s:?}"))?;
+    let slot = slot.trim();
+    if !matches!(slot, "Weapon 1" | "Weapon 2") {
+        return Err(format!(
+            "only \"Weapon 1\" and \"Weapon 2\" take kinds, got {slot:?}"
+        ));
+    }
+    let mut out = Vec::new();
+    for k in kinds.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+        if k.eq_ignore_ascii_case(ANY_KIND) {
+            return Ok((slot.to_owned(), vec![ANY_KIND.to_owned()]));
+        }
+        let known = WEAPON_KINDS
+            .iter()
+            .find(|w| w.eq_ignore_ascii_case(k))
+            .ok_or_else(|| {
+                format!(
+                    "{k:?} isn't a kind PoB knows; kinds: any, {}",
+                    WEAPON_KINDS.join(", ")
+                )
+            })?;
+        out.push((*known).to_owned());
+    }
+    if out.is_empty() {
+        return Err(format!("no kinds named in {s:?}"));
+    }
+    Ok((slot.to_owned(), out))
 }
 
 /// Loads the config, telling the user what they need to know about it.
@@ -1538,6 +2049,30 @@ fn ask_passives(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--slot-kind`: kinds by PoB's names whatever the case, `any`, and
+    /// only the weapon slots.
+    #[test]
+    fn a_slot_kind_reads_as_slot_and_kinds() {
+        assert_eq!(
+            slot_kind("Weapon 1=dagger"),
+            Ok(("Weapon 1".to_owned(), vec!["Dagger".to_owned()]))
+        );
+        assert_eq!(
+            slot_kind("Weapon 2 = Shield, Focus"),
+            Ok((
+                "Weapon 2".to_owned(),
+                vec!["Shield".to_owned(), "Focus".to_owned()]
+            ))
+        );
+        assert_eq!(
+            slot_kind("Weapon 2=Any"),
+            Ok(("Weapon 2".to_owned(), vec!["any".to_owned()]))
+        );
+        assert!(slot_kind("Weapon 2=Shiled").is_err());
+        assert!(slot_kind("Helmet=Shield").is_err());
+        assert!(slot_kind("Weapon 1=").is_err());
+    }
 
     /// `--slot-budget "Ring 1=20"`: PoB's slot name (with its space) and a
     /// positive amount; 0 isn't a budget (the search reads it as any price).

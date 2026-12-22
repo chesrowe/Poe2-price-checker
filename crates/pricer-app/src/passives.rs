@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use pricer_core::Config;
-use pricer_core::passives::RankBy;
+use pricer_core::passives::{RankBy, SmallRotation};
 
 pub struct Request {
     pub config: Config,
@@ -16,6 +16,10 @@ pub struct Request {
     pub depth: u32,
     pub by: RankBy,
     pub small: bool,
+    /// With rotation ranking: which kept rotation, by name (none: the
+    /// Skill rotation window's picked one). Unlike the window, a name the
+    /// build doesn't have is refused here: an agent asked for that one.
+    pub rotation: Option<String>,
     pub top: usize,
     pub json: bool,
 }
@@ -28,7 +32,40 @@ pub fn run(req: Request) -> Result<()> {
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
     let started = std::time::Instant::now();
-    let info = calc.passives(req.depth, main)?;
+    // Ranked by the skill rotation: the build's kept one (the Skill
+    // rotation window's, or `rotation --save`'s).
+    let kept = (req.by == RankBy::Rotation)
+        .then(|| crate::rotation::read_kept(&crate::rotation::store(&req.cache_dir)));
+    let key = crate::rotation::build_key(&path);
+    if let (Some(kept), Some(name)) = (&kept, &req.rotation)
+        && !kept.names(&key).contains(name)
+    {
+        anyhow::bail!(
+            "this build has no skill rotation named {name:?}; its rotations: {}",
+            kept.names(&key).join(", ")
+        );
+    }
+    let rotation = kept
+        .as_ref()
+        .and_then(|k| k.named(&key, req.rotation.as_deref()))
+        .map(|r| {
+            let small = if req.small {
+                SmallRotation::WithWay
+            } else {
+                SmallRotation::No
+            };
+            (r, small)
+        });
+    if req.by == RankBy::Rotation && rotation.is_none_or(|(r, _)| r.steps.is_empty()) {
+        anyhow::bail!(
+            "no skill rotation with steps is kept for this build: make one in the Skill rotation \
+             window (or `rotation --step ... --save`)"
+        );
+    }
+    let info = calc.passives_with(req.depth, main, rotation)?;
+    if let Some(p) = &info.rotation_problem {
+        anyhow::bail!("the skill rotation: {p}");
+    }
     eprintln!(
         "PoB worked out {} passives in {:.1}s",
         info.nodes.len(),
@@ -47,6 +84,10 @@ pub fn run(req: Request) -> Result<()> {
             other => other.label().to_lowercase(),
         };
         println!("for {skill}, by {by} per point");
+    }
+    // Why crit-recently passives rank as they do (the window says it too).
+    if let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note()) {
+        println!("{note}");
     }
     if let RankBy::Stat(stat) = &req.by
         && !info.stat_list.iter().any(|s| &s.stat == stat)

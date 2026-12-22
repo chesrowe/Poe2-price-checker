@@ -56,7 +56,10 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   missable permanent reward and quest item, act by act, ticked by itself
   from the game's log.
 - **Looks like the game.** Fonts, tooltip frames, item pictures and
-  currency icons are read from your game install (read-only), and every
+  currency icons are read from your game install (read-only). Wherever a
+  window names a skill, the skill's own icon from the game's skill bar is
+  drawn beside it, and an enemy debuff (Poisoned, Necrotic Poison, Shocked,
+  Withered, Hindered...) gets the game's symbol for it. Every
   window has a [menu button](#the-menu-button-and-window-hotkeys) and
   optional hotkey of its own.
 - **Updates itself** from GitHub releases, and shows what changed.
@@ -236,8 +239,16 @@ them, each with poe.ninja's price of one (hover a name for what it does in
 that item). The game's copy names no socketable, only the lines they add
 (with the same stat from several summed into one), so they are worked out
 from those lines: the fewest socketables that add up to them exactly, the
-same one repeated before a mix ("likely" when another set fits as well).
-Those rune lines' filters start off, since the same socketables can be
+same one repeated before a mix ("likely" when another set fits as well),
+and never more of one than the game allows: most named runes, soul cores
+and idols say "Limited to: 1", which is per character (two Panther Idols
+can't be worn at all), and some share a limit ("1 Ancient Augment"); the
+list is Path of Building's (`data/pob/augment_limits.json`). The build
+optimizer, the Items window's socket picker and the crafting simulator
+keep to the same limits: one already worn elsewhere is greyed out, with
+the reason on hover. The tree window's jewel picker does the same for
+jewels "Limited to" a number (Grand Spectrum's 3; every Timeless jewel
+sharing "1 Historic"), which Path of Building would switch off. Those rune lines' filters start off, since the same socketables can be
 bought and socketed into any listing, and a weapon's physical DPS minimum
 leaves out their "increased Physical Damage" (a listing without them
 lacks it); a rune line no socketable explains is
@@ -503,15 +514,43 @@ app's written on top from poe.ninja's prices. The rules are ported from
   can be a unique worth it. A stack of something cheap is highlighted once
   the stack is worth it (20 splinters). Divine Orbs always get their own
   spotlight. Cheaper drops are **hidden**, **dimmed** (small and grey), or
-  left to NeverSink. Exalted Orbs are never hidden for their price (there's a
-  switch for that), and a unique's base is hidden only when every unique on
+  left to NeverSink. Exalted Orbs are never hidden for their price (hide
+  them in Currency below if you like), and a unique's base is hidden only when every unique on
   it has a few listings on poe.ninja.
+- **Valuable bases:** normal, magic and rare gear with extra sockets or
+  21%+ quality ("exceptional") worth more than the threshold gets a cyan
+  highlight with a beam; cheap ones are hidden or dimmed with the rest (only
+  on a recent price with enough listings), and unpriced ones are shown.
+  Their prices come from the scan MrW Overlay's servers publish every 6 hours
+  (checked at most hourly, no trade searches of yours). When that is
+  missing or days old, the app runs its own scan instead, at most once a
+  week, one trade search and one fetch a minute in the background (a couple
+  of hours), and the window shows its progress.
+- **Currency:** every kind (currency orbs, essences, runes, soul cores,
+  omens, catalysts, distillates, fragments...) can be set to **By price**
+  (the threshold decides), **Show all** (cheap ones shown too, in their
+  kind's colours, even where NeverSink's stricter levels hide them) or
+  **Hide all** (valuable ones too). Open a kind to set single currencies
+  the same way (Lesser Jeweller's Orb: Hide; **Default** follows its
+  kind); a single one's choice beats its kind's. The list fills in once the filter has been written. Gold has
+  its own switch.
 - **Drops:** unidentified rares from a tier, rare jewels, waystones from a
   tier, uncut gems and uncut support gems from a level (each "Off" leaves it
   to NeverSink, "Hide all" hides them), gear with quality, pinnacle keys,
   NeverSink's exotic bases and mods kept above every hide, and a strict
   "hide every other normal, magic and rare equipment" (exceptional bases with
   extra sockets or quality are still shown).
+- **Your character's gear:** "Hide white and blue gear your character
+  can't use" hides normal and magic armour of a defence your class doesn't
+  use (a Shadow keeps evasion and energy shield bases, so armour and its
+  hybrids go) and weapons you don't wield. It follows the character you're
+  playing: the class and the weapons in its Path of Building build (every
+  weapon set), read again when they change, so it works for any class
+  and switches with the character you play. Tick more weapons to keep (a
+  trap you mean to use): each character keeps its own. Or switch
+  following off and pick a class. Rares,
+  uniques, valuable or exceptional bases and anything your groups or lists
+  show are never hidden by it.
 - **Your groups** (up to 12): show or hide items by name (a base, a unique,
   `Utility Belt|nonunique` to leave Mageblood alone, `Simulacrum
   Splinter|x15` for stacks of 15), or "Worth at least" a second, higher
@@ -523,22 +562,25 @@ Each look is shown as the game would draw that drop's label. Tick **Write
 the filter** and it is written to `Documents\My Games\Path of Exile 2\
 <name>.filter` (default `poe2-pricer`), and again every few hours (Update
 every, default 4) and a moment after any change, while the app runs. Then,
-in the game, pick it in Options > Game > Item Filter; after an update, pick
-it again (or use the reload button there) for the game to read the new
-prices. The app never does that for you: it sends the game nothing but the
-price check's copy keys.
+in the game, pick it once in Options > Game > Item Filter. With **Reload it
+in the game** on (the default), the app makes the game read each new filter:
+once the next loading screen ends, while the game is in front, it types
+`/reloaditemfilter` into the chat (as MrW Overlay does). This is the only
+input the app sends the game besides the price check's copy keys; switch it
+off to reload by hand (pick the filter again in the Options).
 
-Unlike MrW Overlay's, the prices come only from poe.ninja (the app's own
-answers, kept an hour), the trade site isn't searched for exceptional bases
-(it would spend the quota price checks need), and there are no colour or
-sound pickers yet. NeverSink's file is fetched from GitHub at most every 6
+Unlike MrW Overlay's, currency and unique prices come only from poe.ninja
+(the app's own answers, kept an hour), and there are no colour or sound
+pickers yet. NeverSink's file is fetched from GitHub at most every 6
 hours (an unchanged one costs a small "not modified" answer), and kept, so
 an update still works if GitHub doesn't answer. Before the file is written,
 every item and class name in the app's rules is checked against NeverSink's
 own (the game refuses a whole filter that names an item it doesn't know),
 and any it wouldn't know is left out and named in the window. The settings
 are kept in `loot_filter.json` beside the config; `poe2-pricer loot-filter`
-writes the filter once from the command line (`--out` to write elsewhere).
+writes the filter once from the command line (`--out` to write elsewhere;
+`--scan-bases` runs the app's own valuable-base scan first, in the
+foreground).
 
 ### Live search alerts
 
@@ -854,7 +896,15 @@ number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 **Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
 the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
 Viper's Bite) and get the damage per second of the whole rotation, with
-what each step adds. Conditions carry from step to step: Shroud (and the
+what each step adds. The window shows the result first (with a pack, the
+pack's DPS, then the main target's, how fast a pack dies and the same
+rotation on one target alone), the pack's grid under it, then each step
+on a card of its own: its skill, times in a row, Up, Down and Remove,
+and its settings folded under "Settings" with a line saying what's set.
+Click a card to show that step on the grid: its area, the enemies it
+reaches and its numbers. Where the enemies stand, whether they die,
+what fills a cooldown and the serpent are under "The fight"; each
+step's share and each skill used alone are under "Breakdown". Conditions carry from step to step: Shroud (and the
 Assassin's Bloodstalker) leaves
 Stealth until your next attack, so that attack is Ambushing and breaks
 it (Stealth broken recently, 4 s); any step can leave more ("Then:":
@@ -863,8 +913,11 @@ for some seconds, or from the next attack on). Path of Building works
 out each use under the conditions on at that moment, and whether the
 enemy is Poisoned then (or always, or never); Viper's Bite turns
 poisons Necrotic. Ambushing, Stealth, Stealth broken recently, "a
-Damaging Ailment inflicted in the past 8 seconds" and Necrotic poisons
-are the rotation's to decide: each step is worked out with them off unless
+Damaging Ailment inflicted in the past 8 seconds", "crit recently" (a
+Critical Hit in the last 4 seconds is more likely than not, from each
+hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
+like Moment of Truth, counts only for a build that rarely crits) and
+Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
 the build has them). The result shows what each step was used under. The rotation is then
@@ -882,12 +935,21 @@ poison's average damage. The enemy counts as Poisoned when it more likely
 than not is, and Cloud of Vipers' vipers bite one after another while
 the gas cloud lasts. An Ambushing Viper Strike Empowers as many melee
 attacks to trigger Virulent Burst as its gem says (3, 4 from gem level
-10, 5 from 20). A Viper's Bite that turns enough poison Necrotic (at
-least 10% of the enemy's Ailment Threshold, as PoB has it for the
-enemy's level) lures its serpent: PoB's "Serpent" part of the skill,
-hitting twice (as it emerges and as its jaws shut), each hit leaving a
-Necrotic Poison, on the whole pack unless "Viper's Bite's serpent
-reaches" says fewer. A Viper's Bite step itself is its "Strike" part. Impale, as
+10, 5 from 20). A Viper's Bite on a Poisoned enemy lures its serpent
+(as in game, on every Bite after a Viper Strike, and on a Bite after a
+Bite while the enemy is still heavily Poisoned; tick "Serpent only on a
+heavily Poisoned enemy" for the gem's rule: all the poison on it,
+Necrotic too, at least 10% of the enemy's Ailment Threshold as PoB has
+it for the Configuration's enemy, a boss by default): PoB's "Serpent"
+part of the skill, hitting twice (as it emerges and as its jaws shut),
+each hit leaving a Necrotic Poison on every enemy within its 1.8 m bite
+(the whole pack on one spot unless "Viper's Bite's serpent reaches"
+says fewer). On a layout with enemies dying, its bite grows 5% in area
+for each enemy it has killed, up to 50% (the gem's text; a kill by its
+poison counts as its kill). An Empowered Viper's Bite's Virulent Burst lands
+with its hit, so the Bite turns the burst's poison too (else, with
+Lethal Venom, the burst's weak poison would block the next Viper
+Strike's). A Viper's Bite step itself is its "Strike" part. Impale, as
 PoE2 has it (PoB has none): a skill that Impales (Ethereal Knives: every
 knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage
@@ -895,17 +957,56 @@ says fewer) leaves Impales storing 30% of its hit's physical damage
 hit that can't Impale Extracts the strongest for that damage (counted to
 the Impaling skill). Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
-from a Poisoned enemy erupts for 20% on the pack. It shows
+from a Poisoned enemy erupts for 20% on the pack. Weapon sets: a step
+whose skill is only in your other weapon set (a trap in weapon set 2:
+its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
+first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap
+step takes the throw's time and the trap's damage; a skill's stored uses
+(Shrapnel Trap 4, Poison Trap 3) go in a row and come back one cooldown
+at a time; a trap thrown in Stealth doesn't break it and goes off when
+Stealth ends (after the ambushing hit), else as it lands; it reaches the
+whole pack. Poison Trap's gas cloud keeps one Necrotic Poison on each
+enemy while the cloud lasts (8 s), a new cloud's replacing it (one from
+gas clouds at a time, as Pestilent Volley's spread). It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
-"Triggered" (Virulent Burst: it takes no time). "Enemies in the pack"
-(1 to 50) adds a pack: each step says how many enemies it reaches (one,
-some or the whole pack) and how many it spreads poison to (Pestilent
-Volley's gas: the main target's strongest poison lands on the others as
-Necrotic, the whole pack by default), and the pack's DPS shows beside the
-main target's. PoB's numbers are for one target; a skill part PoB doesn't
-model (Pestilent Volley's own poison) counts only what PoB has. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+"Triggered" (Virulent Burst: it takes no time). "Where the enemies
+stand" puts the enemies on a grid in metres, you at its centre: Boss
+alone, Tight clump, Loose pack, Line or Boss + adds, with a Spacing slider
+that spreads or squeezes them. The grid under the result shows (1 m
+squares) you in blue, the enemies in red, the main target (the enemy
+nearest you) ringed, and the area of the step whose card was clicked. Each step reaches the enemies within its area round the main target,
+using Path of Building's radius with your area modifiers counted, so
+increased Area of Effect makes a difference. Pestilent Volley's gas
+spreads the main target's strongest poison as Necrotic to the enemies
+inside its cloud, Plague Burst and Herald of Plague reach the enemies
+round the one that dies, and Whispers of the Damned links the enemies
+round you and shares part of each one's poison damage with the others.
+When the main target dies, the nearest enemy left takes over. The pack's
+DPS shows beside the main target's, and hovering it shows how many
+enemies each step reached. A rotation kept before the grid keeps its
+"N enemies on one spot", reached by count as before. PoB's numbers are for one target; a skill part PoB doesn't
+model (Pestilent Volley's own poison) counts only what PoB has. "Enemies
+die" gives each enemy a life (PoB's normal monster at its enemy level, or
+the life you type): an enemy drops when the rotation's damage reaches it,
+a fresh pack stands in the same places once the whole pack is dead, and the window
+says how often a pack dies ("A pack of 5 dies every 3.20 s"). That's the
+number for mapping. With it on, "The boss is tougher" (on Boss + adds; "One
+enemy (a rare) is tougher" on other layouts) gives the enemy nearest you
+some times the others' life (5 to start; the game doesn't publish rare or
+boss life, so you pick it): the rest die fast and it's left standing, and
+the window says how long it takes to die. On a pack, a line below the
+pack's numbers shows the same rotation on that one enemy alone ("On one
+target alone: ... DPS", and with enemies dying how often it dies), so
+pack and single target read side by side; the picture draws the tough one
+large and yellow. Bursting Plague counts only with it on: the supported
+skill's poisons build Plague on each enemy they're on (their damage per
+second, up to 20% of its life), and an enemy that dies with Plague bursts
+for physical damage equal to it on the enemies round it (PoB works the
+burst out with every modifier of the build, its crits and the enemy's
+armour; 0.1 s cooldown). The enemies are worked out as map monsters, not a
+boss. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New rotation" starts another, the box beside the list renames it and
 "Delete rotation" drops it. The window follows the character you play,
@@ -915,8 +1016,28 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--tough 8` (with `--kills`: the nearest enemy, the boss on `adds`, has 8 times the life); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
+
+**Comparing build variants (command line, for agents):** `poe2-pricer
+compare` works out the build and named variants of it side by side, each a
+list of `pob-edit` changes (and, if it needs one, its own rotation steps),
+each starting from the build as it is (its plan included; `--saved` leaves
+the plan out). PoB runs them on a scratch copy in a temporary folder, so
+the build, its plan, the kept rotations and the backups folder are never
+touched, and there's nothing to clean up. It prints PoB's stats (the
+headline DPS, Life, EnergyShield, TotalEHP; any of PoB's output keys with
+`--stat`, every one with `--all-stats`) and the rotation's DPS, single
+target and pack (`--layout clump`, or `--pack 5` on one spot), with each variant's change against the base;
+`--json` for the same as JSON. For example: `poe2-pricer compare --pack 5
+--variant 'lvl50=[{"kind":"level","level":50}]' --variant
+'trap={"changes":[{"kind":"add_gem","group":0,"name":"Poison Trap"}],"steps":["Poison
+Trap","Viper Strike","Viper's Bite"]}'`, or `--variants variants.json` (`-`
+for standard input) with a list of `{"name", "changes", "steps", "filler",
+"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets", "kills"}`
+(`--kills` adds a row with each variant's seconds to kill a pack).
+A variant that fails (a change PoB refuses) says why; the rest still run,
+and the command exits 1.
 
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
 menu button's list or the tray opens Path of Building's Configuration
@@ -937,8 +1058,10 @@ Optional hotkey: `pob_config_hotkey`.
 
 **The app's patches to PoB:** some PoE2 lines Path of Building doesn't
 read yet, the app reads itself until PoB does: "with Ambushing Skills"
-damage and critical hit lines and Lucky Ambushing Hits (with an "Is the
-hit Ambushing?" option among PoB's), Darkness (an Ambushing Attack's 2%
+damage and critical hit lines, Lucky Ambushing Hits and Ambushing Hits
+that inflict Bleeding (dagger bases' implicits; with an "Is the hit
+Ambushing?" option among PoB's), Lucky damage making the hit's Poison,
+Bleeding and Ignite stronger too (PoB made only the hit Lucky), Darkness (an Ambushing Attack's 2%
 more damage per Darkness expended, "+N to Maximum Darkness", "per
 Darkness spent in the last 8 seconds"), lines "per Shade you have"
 (with a Shades count), and Necrotic Poison: poison that is Necrotic
@@ -963,10 +1086,43 @@ Withered stacks on the enemy (5% increased Damage over Time taken each:
 its duration over how often it Withers, at most 10) while "# of Withered
 Stacks" is empty; a number typed there wins. Grim Bargain: "Skills count as
 consuming X% more Darkness" makes an Ambushing hit's Darkness count that
-much more (its Darkness regeneration after a crit isn't counted). Viper
+much more. The skill rotation keeps your Darkness: you start with none
+and only gain what something gives you (Conceal on a Stealth skill: 10
+on entering Stealth; Dark Fortune: 3 a second; Grim Bargain: 3 a second
+while you've crit recently), and each ambush expends what you have, so
+a build with no Darkness source gets no Darkness damage in the rotation.
+Dark Torture on a melee attack spends 30 Darkness, when you have it, to
+make that use Ambush (its "30% less effect of Darkness" counted); the
+rotation shows how often a step Ambushed and the Darkness it expended. Viper
 Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
-no number PoB shows). The Configuration window lists them at the
+no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
+Poison on targets within the cloud as though Hitting them", which PoB
+doesn't read (it showed no poison). Found by a scan of every line PoB
+can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
+while dual wielding; Impale lines (magnitude, maximum Impales, extra
+Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
+with a "# of Impales on the enemy" option); Find Weakness and other lines
+that inflict Critical Weakness (PoB's "Is the enemy Critically Weak" now
+shows); cooldown uses for non-instant skills and traps (Expert Planning,
+Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);
+Into the Shadows' Elusive Shade (every hit Deflected while "Are you in
+Stealth?" is ticked); Soul Collector's Killstreak (a "Killstreak" option,
+empty counting 250: 15% more Evasion and Energy Shield from 25, 8% Skill
+Speed from 250, Culling Strike on Unique enemies from 1000); Jagged Edge
+(each shard's added Physical damage to Melee attacks; "# of Jagged Edge
+shards", empty counting the maximum when the build can Impale, else none);
+and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
+"Have you been Hit Recently?" is ticked). Found by a review of every
+unique's lines (2026-12-20), for a Poison Shadow: Atsak's Sight's
+"Ambushing Hits inflict Poison"; Fidelio's Lucky Deflect once Stealth has
+broken (while "Has Stealth broken Recently?" or "Is the hit Ambushing?" is
+ticked); Sorrowshroud's infinite Shades (an empty "Shades you have" counts
+your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
+Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
+1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
+Corrupted Blood on an Ambushing hit, counted as that much more of the
+hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1048,8 +1204,10 @@ it, a click on an allocated one takes it back; "Attributes give" picks
 what attribute passives planned give, and a right-click on an allocated
 attribute passive switches it. "Find" rings passives by name or line, and
 "Show" centres on each in turn. "Power" colours the passives within a few
-points by what each adds per point spent (DPS or effective HP, as Next
-passives ranks them), and hovering one says how much. "Jewels" lists each
+points by what each adds itself (DPS, effective HP or your skill
+rotation's DPS), so the glow is on the passives that give it, small ones
+too, and a passive that adds nothing stays dark; hovering one says how much,
+alone and with the passives on the way. "Jewels" lists each
 jewel socket you've allocated: "Socket N" centres on it, and its picker puts
 one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
@@ -1085,9 +1243,10 @@ changes that give the most of what you pick: the skill's damage, defence
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
 each change worked out over all its steps (slower, as each try is
-several calculations). "Enemies in the pack" beside it starts at the
-rotation's own pack and can be changed for the search (above 1, it's the
-whole pack's DPS; `--pack N` from the command line). Tick what
+several calculations). "Where the enemies stand" beside it starts at the
+rotation's own layout and can be changed for the search (with more than
+one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
+the command line). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
@@ -1105,7 +1264,9 @@ your level can wear (every ring, amulet and belt base, for their
 implicits; a weapon of the kind you hold), filled one mod at a time with
 the base's own prefixes and suffixes: three of each, one of a family, as
 the game rolls them, each at the highest tier your level can wear (an
-item asks for 80% of its highest mod's level), rolled mid-range; what the
+item asks for 80% of its highest mod's level), rolled mid-range, with
+the sockets an uncorrupted item of its kind can have (two on a two-handed
+weapon or body armour, one elsewhere); what the
 build would otherwise lose, resistances first, is made up before what
 gains most; the rare is listed with its mods: "Find similar on trade..."
 opens its card, where you untick the mods that don't matter to you, then
@@ -1115,7 +1276,11 @@ that search on the site),
 anoints
 (every notable the game's recipes give, on your amulet; the step names
 the three emotions), jewels (PoB's unique jewels, radius ones too, in your
-tree's allocated jewel sockets), socketables (every rune, soul core and
+tree's jewel sockets, and your own radius jewels, worn or spare, moved to
+the socket where they give most; with passives ticked too, every socket
+your points can reach is tried, the socket and the way to it bought with
+the jewel when that beats spending the points on passives, so a radius
+jewel ends up where the passives around it are worth most), socketables (every rune, soul core and
 idol PoB allows, in the sockets your gear has; none in a Bejewelled
 sword's, which are jewel sockets), flasks and charms (PoB's
 unique ones in their slots, as many charms as your belt allows, each counted
@@ -1124,7 +1289,10 @@ has no uptime) and passives
 (points to spend, PoB's count of your unspent ones to start with;
 "Passives it may swap out": your allocated passives it may refund to take
 better ones instead, all of them to start with; the weakest go first, swaps keep
-coming while they gain, and the tree view lists them under "Refund").
+coming while they gain, and the tree view lists them under "Refund";
+each swapped passive also shows "+x% in the plan", what it's worth in
+the finished plan, since its own number counts from where the refunds
+before it left the build).
 Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
@@ -1134,12 +1302,18 @@ says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
-[skill]" with the goal's value now (every gain is measured from it), a
+[skill]" with the goal's value now (every gain is measured from it),
+"Survival counts" (0, the default: the goal alone; 1: 1% more EHP is
+worth 1% more of the goal; up to 5; kept for each build: turn it up as
+the character nears the end game), a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
 much?" (your gear on the game's inventory: click a slot, then untick
 "Search this slot" to leave it as it is, or tick "Up to" and set the most
-anything bought for it may cost; "Every slot" sets one budget on all of
+anything bought for it may cost; the main hand and off-hand also say what
+kinds of item they may take: the kind worn (as before), any kind the
+other hand allows, or only those ticked, e.g. daggers only in the main
+hand and any off-hand, kept for each build; "Every slot" sets one budget on all of
 them, or takes them off; the jewel sockets have a button of their own
 below), and the Rules folded to one line (unfold them for the passives,
 what must not drop and the time). Press "Find improvements": the search runs on a Path of
@@ -1197,17 +1371,84 @@ the game's inventory does, on the game's own equipment panel: each item's
 picture in its slot, its sockets with their runes and soul cores, and the
 slots the search would change lit green with the new unique and what it
 gains (hover a slot for the item, its price and what it replaces).
+"Weapon set 2 too" searches both weapon sets together (set 1 for mapping,
+set 2 for single target, say): the goal above is weapon set 1's, and set 2
+gets its own goal and skill, with a slider for how much each set counts.
+Each set is measured against where it starts, so a 20% gain counts the
+same in either. Set 2's weapons are judged on set 2 (the set-up lists set
+2's main and off hand beside the inventory, each with its own budget, else
+set 1's weapon's), armour and jewellery must serve both, and the guards
+(resistances, attributes, speed, mana, EHP) hold in both sets. A passive
+can go to one set when that's worth more: a set 1 passive and a set 2 one
+share a point (up to 24 each, as in game), so two sets that want different
+passives get each its own for one point. Each change says what it did for
+each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+their own. Kept for each build. The skill picked for set 2 is turned on
+for set 2 in the plan if the build has it off there.
+A skill kept to one weapon set in PoB's Skills tab (a Duelist's Cyclone on
+set 2 only) is worked out in that set: searched alone, its set's weapons
+are the ones tried, and a skill rotation step with it uses that set's
+weapons and passives, as the Skill rotation window does.
 Optional
 hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a
 Linux box too, with a PoB copy in `pob_dir`): `poe2-pricer optimize --file
 <build.xml> --goal PoisonDPS --respec 5 --budget 50 --slot-budget "Gloves=20"
---skip-slot "Ring 2" --always "Silent Steps"` (`--budget` for every slot
-without its own);
+--skip-slot "Ring 2" --always "Silent Steps" --slot-kind "Weapon 1=Dagger"
+--slot-kind "Weapon 2=any"` (`--budget` for every slot without its own;
+`--slot-kind` takes PoB's base types, comma-separated, or `any`);
 `--find-passive "stealth"` lists the passives those words find, with their
 ids (small passives share names: give those by id), and `--prices
 <file>` / `--save-prices <file>` take poe.ninja's prices from or to a file.
+
+**Long search (leave it running for days):** the optimizer takes one
+change at a time, the one that gains most on its own, so it never finds
+two items that only pay off together. The "Long search" tab of the
+optimizer's window starts a search that does, with the set-up of the
+"Optimize build" tab (goal, the skill rotation included, slots and their
+budgets, what may change): the optimizer's own answer first, then every
+unique on its own (ranked by what it adds), every two uniques together
+(noting the pairs worth more together than apart), then threes and fours
+made only from those pairs and the best uniques alone (far fewer than
+every three), then it explores for as long as it's left (simulated
+annealing), leaning towards the best uniques and the pairs found. Each
+combination is tried with the gems, passives and runes searched again
+around it, and the best ones with rares in the other slots: bought from
+the trade site within the slot's budget, or crafted (the ideal rare for
+those uniques), as "Rares" on the "Optimize build" tab says. Bought
+rares are searched once per slot and worker, a slot the site's limits
+held back again a minute later. It runs as its own program in the background, below normal
+priority, pauses while the game is in front, and goes on from where it
+was when started again (Continue), even after a restart. The tab shows it
+any time: running or not, time searched, what each worker is on, the best
+ten builds found (each against the optimizer's own answer, laid out on
+the game's inventory as the "Optimize build" results are: the slots a
+find changes lit green, hover one to compare with what you wear; its
+gems, passives and runes folded beside it, repeats counted once; with
+"Put in plan" to try it and "Show on tree"; the search goes on
+meanwhile), and the tally of each find that beat the best before it
+(hover a line for its items). It follows the
+character as it's played: when the build changes (a level, passives,
+sockets or gear, from the app's import or a save) and stays so for 10
+minutes, the search moves to it by itself, runs the optimizer's own
+answer again, tries its best finds again on it, and goes on from where it
+was (its unique combinations start again only when a level lets new
+uniques into a slot). Passive points asked as "all of them" follow the
+new count. A save or import that changes nothing of the character doesn't
+count. It runs from its own copy of the program (in
+`<cache>/pob-calc/long/bin/`), so the overlay updating itself, closing or
+restarting never stops it. The optimizer's own answer is worked out
+once, by the first worker, and the others start from it (as does a
+search started again, unless the build changed): on a big set-up that
+answer alone takes an hour. Each
+set-up (goal, slots and budgets, what may change) is its own long search,
+kept beside the others: going back to a set-up goes on with its search.
+From the command line: `poe2-pricer optimize --long` (the same options as
+`optimize`; `--workers N`, `--hours H`, `--fresh` to forget what was
+found, `--no-pause`), `poe2-pricer optimize --long --status` and
+`poe2-pricer optimize --long --stop`. It's kept in
+`<cache>/pob-calc/long/`.
 
 **Next passives (where to put your passive points):** beside the passive
 tree (untick "Next passives" to hide it), the passives your Path of Building build's tree can reach within a
@@ -1219,7 +1460,8 @@ Armour...; kept in `passives_rank`).
 Each row shows the DPS, EHP, life and energy shield change; hover it for
 the passive's lines, the passives on the way and PoB's full comparison.
 Click its name to centre the tree on it, or "Plan" to plan it and the way
-to it. Small passives are left out unless ticked. The game's own tree
+to it. Small passives are left out unless ticked, and so is a passive that
+adds nothing itself, however good the small ones on the way to it are. The game's own tree
 key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
@@ -1264,11 +1506,22 @@ Pool, PoB's default weights). Hover a listing for the change in each
 stat, PoB's own comparison lines and the item. "Sort by" orders them by
 most gain, gain for the price, cheapest, or the search's own weight;
 "Search weights..." changes what counts (any of PoB's stats, 0 to 1,
-kept as `trader_weights`; "Add a stat" has a search box), whether your
+kept as `trader_weights`; "Add a stat" has a search box; "Skill rotation
+DPS" is offered when your build keeps a skill rotation: the one picked
+beside it (the Skill rotation window's at first) is played out for every
+mod PoB weighs and
+every listing it scores, so a search can look for what raises the damage
+of the skills you actually use in turn, which is slower than PoB's own
+stats; a rotation whose enemies die measures clear speed, so once a hit
+kills, more damage adds nothing and its searches weigh mostly speed), whether your
 item's runes and anoint are put on each listing before it's scored (PoB's
 default), corruption mods, mirrored items and the most to pay. "Highest
 level" starts at your character's level in the build (change it, or
-empty it for any). "Must have..." adds mods every search must have, each
+empty it for any). A build with more than one weapon set gets "Weapon
+set I / II": the rows show that set's weapons, and every search and score
+is worked out with that set in use (its own skill when the main one isn't
+used in it), as PoB's Items tab's I / II buttons would; picking another
+set clears what was found. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
@@ -1289,7 +1542,9 @@ own Trader's do (nothing else is sent signed in). A sign-in made before
 the Trader came can't trade: sign out and in again once. Needs Path of
 Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
-it finds, scored).
+it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
+the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
+rotation).
 
 ### Campaign tracker and the game's log
 
@@ -1402,7 +1657,8 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
-poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere)
+poe2-pricer trade-search --name "Seske's Spoon" --corrupted --sockets 3  # a quick trade search by hand (for agents)
+poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere, --scan-bases)
 poe2-pricer backtest collect --out dir --categories weapon.dagger  # sample real rare listings (slow: a search and a fetch a minute)
 poe2-pricer backtest run --sample dir   # replay checks against the sample, offline: scores and per-mod evidence
 poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
@@ -1420,12 +1676,31 @@ poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's b
 poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
+poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
+poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
+poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
+poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
+poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
 ```
+
+**Quick trade searches.** `trade-search` asks the trade site anything,
+without an item to copy: `--name` (a unique; its base is looked up),
+`--type` (a base, spaces optional; close names are offered for a
+misspelt name or base), `--category`,
+`--rarity`, `--corrupted`, `--sockets`/`--sockets-max`, `--ilvl`,
+`--quality`, `--stat` (an id or words of the stat's text, with
+`=MIN..MAX`), `--status`, `--price-in`/`--price-max`, and `--query` for
+the site's own JSON (a whole request or its `query`), which the flags are
+laid over. It lists matching listings cheapest first, one a seller, with
+their mods and the estimate a check would give; `--listings N` fetches
+more (up to 100), `--json` prints it all, and `--dry-run` only prints
+the request. It goes through the same rate limiter as the overlay, so
+it can't spend the trade site's limits faster than checks do.
 
 **Backtest.** `backtest collect` takes ten rare listings in each of 18
 price brackets (under 1.5 ex to over 500 ex) for each trade category
@@ -1631,7 +1906,10 @@ The loot filter is built on
 (MIT, fetched at run time; a recorded copy for the tests is in
 `fixtures/neversink/` with its licence), and its price rules are ported from
 [MrW Overlay](https://github.com/kadircelebi/mrw-overlay-poe2)'s
-(MIT, Copyright (c) 2026 kadircelebi).
+(MIT, Copyright (c) 2026 kadircelebi). Valuable bases' prices are read from
+the scan MrW Overlay's servers publish
+([poe2-filtre-data](https://github.com/kadircelebi/poe2-filtre-data)'s `data`
+release), downloaded at run time, never part of this repository.
 
 The DPS numbers are [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)'s
 own calculation, run from the app's own copy of PoB (fetched from PoB's

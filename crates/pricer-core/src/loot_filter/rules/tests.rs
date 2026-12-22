@@ -3,6 +3,7 @@
 //! recorded poe.ninja answers (the whole filter, as the app would write it).
 
 use super::*;
+use crate::loot_filter::exceptional;
 use crate::loot_filter::prices::{CurrencyPrice, UniqueBase, UniquePrice};
 use crate::loot_filter::settings::Unit;
 
@@ -318,7 +319,6 @@ fn the_sliders_show_from_their_value_and_hide_below() {
         uncut_gem_level: Slider::Hide,
         uncut_support_level: Slider::From(4),
         hide_other_gear: true,
-        hide_exalted: true,
         ..Settings::default()
     };
     let (text, _) = run(&s);
@@ -339,10 +339,72 @@ fn the_sliders_show_from_their_value_and_hide_below() {
     let hide = position(&text, "HIDE ALL OTHER NORMAL, MAGIC AND RARE EQUIPMENT");
     assert!(position(&text, "Sockets >= 3") < hide);
     assert!(text[hide..].contains("Class == \"Amulets\" \"Belts\""));
-    assert!(
-        rule_with(&text, "\n    BaseType == \"Exalted Orb\"")
-            .starts_with("Hide\n    Class == \"Stackable Currency\"")
+}
+
+#[test]
+fn currency_kinds_and_single_currencies_are_shown_or_hidden_as_chosen() {
+    use crate::loot_filter::settings::Choice;
+    let mut s = Settings::default();
+    // Every essence shown, cheap or not; every plain currency hidden but
+    // the Chaos Orb (its own choice beats its kind's); and the exalted
+    // shown on its own (the old "Hide Exalted Orbs" is its "Hide" now).
+    s.currency_kinds.insert("essences".into(), Choice::Show);
+    s.currency_kinds.insert("currency".into(), Choice::Hide);
+    s.currency_items.insert("Chaos Orb".into(), Choice::Show);
+    s.currency_items.insert("Exalted Orb".into(), Choice::Show);
+    let (text, st) = run(&s);
+
+    // Hidden: Annulment (valuable, 60 ex), the Mirror and the Divine Orb
+    // too, in one rule above the divine spotlight and every price look.
+    let hide = rule_with(&text, "\"Orb of Annulment\"");
+    assert_eq!(
+        hide,
+        "Hide\n    BaseType == \"Divine Orb\" \"Mirror of Kalandra\" \"Orb of Annulment\""
     );
+    assert!(position(&text, "CURRENCY YOU HIDE") < position(&text, "# DIVINE ORB"));
+    assert_eq!(st.hidden_currency, 3);
+    // Not also marked valuable further down.
+    assert!(!text.contains("PlayAlertSound 6 300\n\n# --- Currency"));
+    assert_eq!(text.matches("\"Orb of Annulment\"").count(), 1);
+
+    // Shown: the essence (2 ex, cheap) in its own colours, quietly, and
+    // the exalted; never in the cheap hide. The Chaos Orb (10 ex) reaches
+    // the threshold, so it keeps its louder valuable look instead.
+    let shown = position(&text, "CURRENCY YOU SHOW");
+    let essence = rule_with(&text[shown..], "\"Essence of Haste\"");
+    assert!(essence.starts_with("Show"), "{essence}");
+    assert!(
+        essence.contains("SetTextColor 225 120 255 255"),
+        "{essence}"
+    );
+    assert!(!essence.contains("PlayAlertSound"), "{essence}");
+    assert!(rule_with(&text[shown..], "\"Exalted Orb\"").starts_with("Show"));
+    assert_eq!(st.shown_currency, 2);
+    assert!(shown < position(&text, "BELOW THE THRESHOLD"));
+    let chaos = rule_with(&text, "\"Chaos Orb\"");
+    assert!(chaos.contains("MinimapIcon 1 Yellow Star"), "{chaos}");
+    // The cheap hide is left with the splinter alone.
+    let cheap = &text[position(&text, "BELOW THE THRESHOLD")..];
+    assert!(rule_with(cheap, "BaseType ==").ends_with("\"Simulacrum Splinter\""));
+    assert_eq!(st.cheap_currency, 1);
+    // A stack of splinters still gets its stack look before anything.
+    assert!(text.contains("StackSize >= 2"));
+}
+
+#[test]
+fn chosen_currency_shows_with_the_threshold_off_too() {
+    use crate::loot_filter::settings::Choice;
+    let mut s = Settings {
+        threshold_off: true,
+        ..Settings::default()
+    };
+    s.currency_items
+        .insert("Orb of Annulment".into(), Choice::Show);
+    let (text, st) = run(&s);
+    // NeverSink's strict levels hide low currency: ours shows it anyway.
+    assert!(rule_with(&text, "\"Orb of Annulment\"").starts_with("Show"));
+    assert_eq!(st.shown_currency, 1);
+    assert!(!text.contains("BELOW THE THRESHOLD"));
 }
 
 #[test]
@@ -416,9 +478,15 @@ fn the_recorded_filter_and_prices_make_a_whole_filter_the_check_passes() {
         hide_other_gear: true,
         rare_tier: Slider::From(4),
         waystone_tier: Slider::From(15),
+        // Every class name the class hides write must be one NeverSink's
+        // file names (the self-check would drop it otherwise).
+        hide_off_class: true,
+        class: "Shadow".into(),
+        build_weapons: vec!["Daggers".into()],
         ..Settings::default()
     };
     let (text, st) = crate::loot_filter::build(&s, &p, &base, "2026-12-19 12:00");
+    assert!(text.contains("GEAR YOUR CHARACTER CAN'T USE"));
     assert!(st.unknown_names.is_empty(), "{:?}", st.unknown_names);
     assert_eq!(st.dropped_rules, 0);
     assert!(st.valuable_currency > 0 && st.cheap_currency > 0, "{st:?}");
@@ -432,4 +500,154 @@ fn the_recorded_filter_and_prices_make_a_whole_filter_the_check_passes() {
         + crate::loot_filter::neversink::BLOCK_END.len()
         + 2;
     assert_eq!(format!("{}{}", &text[..ours], &text[end..]), base);
+
+    // A CRLF copy (git's autocrlf on Windows broke this test's release
+    // build, 2026-12-19) gives the same filter.
+    let (crlf, _) =
+        crate::loot_filter::build(&s, &p, &base.replace('\n', "\r\n"), "2026-12-19 12:00");
+    assert_eq!(crlf, text);
+}
+
+/// An exceptional price, scanned on 2026-12-19 at 10:00.
+fn exceptional_price(
+    base: &str,
+    kind: Kind,
+    min: u32,
+    value_ex: f64,
+    listings: u32,
+) -> exceptional::Price {
+    exceptional::Price {
+        base: base.into(),
+        class: String::new(),
+        kind,
+        min,
+        min_ilvl: 82,
+        max_ilvl: 0,
+        value_ex,
+        listings,
+        samples: listings.min(8),
+        scanned_at: "2026-12-19T10:00:00Z".into(),
+    }
+}
+
+#[test]
+fn exceptional_bases_are_marked_or_hidden_by_their_price() {
+    let mut k = known();
+    for name in ["Sekhema Sandals", "Vile Robe", "Ancestral Tiara"] {
+        k.bases.insert(name.to_lowercase(), name.into());
+    }
+    let mut p = prices();
+    let at = crate::price::parse_time("2026-12-19T10:00:00Z").unwrap();
+    p.set_exceptional(
+        vec![
+            exceptional_price("Sekhema Sandals", Kind::Sockets, 2, 150.0, 12),
+            exceptional_price("Vile Robe", Kind::Quality, 21, 1.0, 40),
+            // Cheap, but too few listings to trust: left alone.
+            exceptional_price("Ancestral Tiara", Kind::Quality, 21, 1.0, 4),
+        ],
+        at + std::time::Duration::from_secs(3600),
+        exceptional::MAX_AGE_TO_HIDE_SHARED,
+    );
+    let s = Settings {
+        hide_other_gear: true,
+        ..Settings::default()
+    };
+    let (text, st) = generate(&s, &p, &k, "2026-12-19 12:00");
+    assert_eq!((st.valuable_exceptional, st.cheap_exceptional), (1, 1));
+    let valuable = rule_with(&text, "BaseType == \"Sekhema Sandals\"");
+    assert!(valuable.starts_with("Show"), "{valuable}");
+    for line in [
+        "Sockets >= 2",
+        "ItemLevel >= 82",
+        "Corrupted False",
+        "Rarity Normal Magic Rare",
+        "PlayEffect Cyan",
+    ] {
+        assert!(valuable.contains(line), "{line}: {valuable}");
+    }
+    let cheap = rule_with(&text, "BaseType == \"Vile Robe\"");
+    assert!(cheap.starts_with("Hide"), "{cheap}");
+    assert!(
+        cheap.contains("Quality >= 21") && cheap.contains("Rarity Normal Magic\n"),
+        "{cheap}"
+    );
+    assert!(
+        !text.contains("\"Ancestral Tiara\""),
+        "untrusted cheap price hid it"
+    );
+    // The unpriced ones are shown from the lowest priced item level up.
+    let unpriced = rule_with(&text, "Sockets >= 3\n    ItemLevel >= 82");
+    assert!(unpriced.starts_with("Show"), "{unpriced}");
+    // Valuable before the cheap hides and before the blanket gear hide.
+    assert!(position(&text, "\"Sekhema Sandals\"") < position(&text, "\"Vile Robe\""));
+
+    // A stale price no longer hides anything.
+    p.set_exceptional(
+        p.exceptional.clone(),
+        at + std::time::Duration::from_secs(48 * 3600),
+        exceptional::MAX_AGE_TO_HIDE_SHARED,
+    );
+    let (text, st) = generate(&s, &p, &k, "2026-12-21 10:00");
+    assert_eq!(st.cheap_exceptional, 0);
+    assert!(!text.contains("\"Vile Robe\""));
+}
+
+#[test]
+fn a_shadows_filter_hides_armour_and_the_weapons_it_doesnt_use() {
+    let s = Settings {
+        hide_off_class: true,
+        hide_other_gear: true,
+        class: "Shadow".into(),
+        build_weapons: vec!["Daggers".into()],
+        keep_weapons: vec!["Traps".into()],
+        ..Settings::default()
+    };
+    let (text, st) = run(&s);
+    let at = position(
+        &text,
+        "GEAR YOUR CHARACTER CAN'T USE (normal and magic): SHADOW",
+    );
+    // Last in our block: after the unpriced exceptional bases' shows.
+    assert!(position(&text, "EXCEPTIONAL BASES (not priced: shown)") < at);
+    let mine = &text[at..];
+    // Armour (Str) only: evasion and energy shield stay.
+    let armour = rule_with(mine, "BaseArmour > 0");
+    assert!(
+        armour.starts_with("Hide\n    Rarity Normal Magic"),
+        "{armour}"
+    );
+    assert!(armour.contains("\"Body Armours\""), "{armour}");
+    assert!(!mine.contains("BaseEvasion") && !mine.contains("BaseEnergyShield"));
+    // Weapons: all but daggers and traps.
+    let weapons = rule_with(mine, "\"Bows\"");
+    assert!(weapons.contains("Rarity Normal Magic"), "{weapons}");
+    assert!(!weapons.contains("\"Daggers\"") && !weapons.contains("\"Traps\""));
+    // Rares are never part of it.
+    assert!(!mine.contains("Rarity Rare") && !mine.contains("Normal Magic Rare"));
+    assert!(
+        st.warnings
+            .iter()
+            .all(|w| !w.contains("character can't use"))
+    );
+}
+
+#[test]
+fn an_unknown_class_or_no_weapons_hide_nothing_of_that_kind() {
+    let s = Settings {
+        hide_off_class: true,
+        ..Settings::default()
+    };
+    let (text, st) = run(&s);
+    assert!(!text.contains("CAN'T USE") && !text.contains("DOESN'T USE"));
+    assert!(st.warnings.iter().any(|w| w.contains("No class known")));
+    let s = Settings {
+        hide_off_class: true,
+        class: "Warrior".into(),
+        ..Settings::default()
+    };
+    let (text, st) = run(&s);
+    let mine = &text[position(&text, "CAN'T USE")..];
+    assert!(mine.contains("BaseEvasion > 0") && mine.contains("BaseEnergyShield > 0"));
+    assert!(!mine.contains("BaseArmour"));
+    assert!(st.warnings.iter().any(|w| w.contains("No weapons known")));
 }

@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: a rotation made in the Skill rotation window is offered as a goal (by its name), picked (the sentence names the rotation, the pack box shows), a passive search started and stopped, its best counted by the rotation.",
+  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: a rotation made in the Skill rotation window is offered as a goal (by its name), picked (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation.",
   "needs": [
     "pob"
   ],
@@ -67,7 +67,7 @@
       }
     },
     {
-      "expect_text": "Enemies in the pack"
+      "expect_text": "Where the enemies stand"
     },
     {
       "expect_text": "for the rotation \"Rotation\""

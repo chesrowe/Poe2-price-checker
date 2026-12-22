@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN,
+    VK_RWIN, VK_SHIFT, VK_V,
 };
 
 use super::win::{self, Window};
+use crate::clip_watch::ClipWatch;
 
 /// How long to wait for the hotkey's keys to be let go before copying.
 const RELEASE_WAIT: Duration = Duration::from_millis(300);
@@ -128,6 +130,99 @@ pub fn capture(
         .filter(|t| !t.trim().is_empty())
         .ok_or(CaptureError::NothingCopied)?;
     Ok(Captured { text, game })
+}
+
+/// How long the game has to read the pasted chat line before the
+/// clipboard is put back (MrW waits the same).
+const PASTE_WAIT: Duration = Duration::from_millis(400);
+
+/// Types one chat line into the game: Enter (opens the chat), Ctrl+A and
+/// Ctrl+V (replaces anything typed there with the line, from the
+/// clipboard), Enter (sends it). MrW Overlay's way (`PasteChatLine`):
+/// pasting is one input however long the line, and doesn't depend on the
+/// keyboard layout as typed characters would.
+///
+/// Used only for the loot filter's `/reloaditemfilter` after a loading
+/// screen, the one input besides the price check's copy that the user
+/// allowed (2026-12-19, rule 1). Like the copy, it is sent only while the
+/// game is the foreground window by its exact title (rule 3), and not
+/// while the user holds a modifier (the keys would become other
+/// combinations). The clipboard is put back afterwards, unless something
+/// else was copied meanwhile.
+///
+/// `clip` is told these writes are the app's own. Without that, an item put
+/// back looked like one just copied in the game, and its price window opened
+/// again after the loading screen (Ches, 2026-12-21).
+pub fn send_chat_line(
+    window_title: &str,
+    line: &str,
+    clip: &ClipWatch,
+) -> Result<(), CaptureError> {
+    let in_front = || match win::foreground() {
+        Some((_, title)) if title == window_title => Ok(()),
+        Some((_, title)) => Err(CaptureError::NotTheGame(title)),
+        None => Err(CaptureError::NotTheGame(String::new())),
+    };
+    in_front()?;
+    // Ctrl, Alt, Shift or Win held would turn Enter or the paste into
+    // something else: give them a moment, then give up (the next loading
+    // screen tries again).
+    let started = Instant::now();
+    while key_down(VK_CONTROL) || key_down(VK_MENU) || other_modifier_held() {
+        if started.elapsed() >= RELEASE_WAIT {
+            return Err(CaptureError::KeysHeld);
+        }
+        sleep(POLL);
+    }
+    // From here, not from the top: nothing is written while waiting for the
+    // keys, and an item the player copies then should still be priced.
+    // Dropped on every way out, after the clipboard is put back.
+    let _own = clip.own_writes();
+    let previous = super::clip::save();
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| CaptureError::Clipboard(e.to_string()))?;
+    clipboard
+        .set_text(line)
+        .map_err(|e| CaptureError::Clipboard(e.to_string()))?;
+    // Checked again just before the keys: the clipboard took a moment.
+    if let Err(e) = in_front() {
+        restore_unless_changed(&mut clipboard, line, previous.as_ref());
+        return Err(e);
+    }
+    let sent = send_keys(&[
+        (VK_RETURN, false),
+        (VK_RETURN, true),
+        (VK_CONTROL, false),
+        (VK_A, false),
+        (VK_A, true),
+        (VK_V, false),
+        (VK_V, true),
+        (VK_CONTROL, true),
+        (VK_RETURN, false),
+        (VK_RETURN, true),
+    ]);
+    sleep(PASTE_WAIT);
+    restore_unless_changed(&mut clipboard, line, previous.as_ref());
+    if sent {
+        Ok(())
+    } else {
+        Err(CaptureError::Keystroke)
+    }
+}
+
+/// Puts the user's clipboard back, if it still holds our line (something
+/// they copied meanwhile is left alone).
+fn restore_unless_changed(
+    clipboard: &mut arboard::Clipboard,
+    line: &str,
+    previous: Option<&super::clip::Saved>,
+) {
+    let Some(previous) = previous else { return };
+    if clipboard.get_text().ok().as_deref() == Some(line)
+        && let Err(e) = super::clip::restore(previous)
+    {
+        tracing::warn!(error = %e, "could not restore the clipboard after the filter reload");
+    }
 }
 
 /// The clipboard's sequence number: it moves each time anything is put on it.

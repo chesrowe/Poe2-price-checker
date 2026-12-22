@@ -17,10 +17,10 @@
 //! jobs, [`Tree::take_edits`] the plan's changes, and the answers come
 //! back through [`Tree::answered`] and [`Tree::edit_answered`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use pricer_core::passives::{self, PassivesInfo, RankBy};
+use pricer_core::passives::{self, OwnGain, PassivesInfo, RankBy, SmallRotation};
 use pricer_core::pob::Change;
 use pricer_core::pob_tree::{NodeTip, Sprite, TreeAlloc, TreeLayout, TreeNode, arc_points};
 use serde_json::{Value, json};
@@ -38,13 +38,18 @@ pub const TREE: u64 = 1 << 53;
 const ATTRIBUTES: [&str; 3] = ["Strength", "Dexterity", "Intelligence"];
 
 /// PoB's node power on the tree: each passive within a few points
-/// coloured by what it adds per point spent (the passive and the way to
-/// it), as the Next passives window ranks them.
+/// coloured by what it adds itself, so the glow is on the passives that
+/// give it, small ones too. (The Next passives list ranks what a point
+/// buys, the way to a passive counted.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Power {
     Off,
     Dps,
     Ehp,
+    /// The build's kept skill rotation's DPS (Ches, 2026-12-20): what the
+    /// rotation plays out (Ambushing, crit recently, Necrotic...) that
+    /// PoB's own DPS only has ticks for.
+    Rotation,
 }
 
 impl Power {
@@ -53,6 +58,7 @@ impl Power {
             Power::Off => "Off",
             Power::Dps => "DPS",
             Power::Ehp => "Effective HP",
+            Power::Rotation => "Rotation DPS",
         }
     }
 }
@@ -81,6 +87,17 @@ struct Next {
     /// A new choice of what to rank by, for the app to keep
     /// (`passives_rank`).
     keep_rank: Option<String>,
+    /// Which of the build's skill rotations ranks them (and colours the
+    /// tree by Power "Rotation DPS"), by name; empty: the Skill rotation
+    /// window's picked one. Ches (2026-12-21) found no way to choose it
+    /// here: the list silently followed that window's pick, so a renamed
+    /// or newly added rotation there changed what this ranked by. He
+    /// chose a picker beside Rank by over folding rotations into "PoB's
+    /// numbers for" (that one is the app-wide main skill, which a
+    /// rotation doesn't use: each step has its own skill).
+    rotation: String,
+    /// A new rotation picked, for the app to keep (`passives_rotation`).
+    keep_rotation: Option<String>,
 }
 
 /// What a click in the Next passives list asks.
@@ -192,6 +209,8 @@ impl Tree {
                 depth: passives::DEFAULT_DEPTH,
                 configured: false,
                 keep_rank: None,
+                rotation: String::new(),
+                keep_rotation: None,
             },
             power: Power::Off,
             power_info: None,
@@ -211,7 +230,14 @@ impl Tree {
         self.skill = Some(skill);
         if !std::mem::replace(&mut self.next_list.configured, true) {
             self.next_list.by = RankBy::parse(&config.passives_rank);
+            self.next_list.rotation = config.passives_rotation.trim().to_owned();
         }
+    }
+
+    /// The skill rotation picked beside Rank by, when it was changed: for
+    /// the config.
+    pub fn take_keep_rotation(&mut self) -> Option<String> {
+        self.next_list.keep_rotation.take()
     }
 
     /// What Next passives ranks by, when it was changed: for the config.
@@ -223,6 +249,16 @@ impl Tree {
     /// or the Next passives list.
     fn wants_power(&self) -> bool {
         self.power != Power::Off || self.next_list.shown
+    }
+
+    /// Each passive's skill rotation DPS is wanted (node power by it, or
+    /// the list ranked by it): a slower ask, so only then.
+    fn wants_rotation(&self) -> bool {
+        wants_rotation(self.power, &self.next_list)
+    }
+
+    fn power_lacks(&self) -> bool {
+        power_lacks(self.power_info.as_ref(), self.power, &self.next_list)
     }
 
     fn ask(&mut self, ask: TraderAsk) -> u64 {
@@ -238,6 +274,9 @@ impl Tree {
         if self.wants_power() && self.power_info.is_none() && self.asking_power.is_none() {
             self.asking_power = Some(self.ask(TraderAsk::Passives {
                 depth: self.next_list.depth,
+                rotation: self.wants_rotation(),
+                rotation_name: Some(self.next_list.rotation.clone()).filter(|n| !n.is_empty()),
+                small: small_rotation(self.power, &self.next_list),
             }));
         }
         if self.layout.is_none() && self.asking_layout.is_none() {
@@ -320,8 +359,10 @@ impl Tree {
                 Err(e) => Err(e),
             });
             // The depth was changed while PoB worked: asked again for it.
+            // So was the rotation's wanted meanwhile (Rank by or Power
+            // changed to it).
             if let Some(Ok(info)) = &self.power_info
-                && info.depth.is_some_and(|d| d != self.next_list.depth)
+                && (info.depth.is_some_and(|d| d != self.next_list.depth) || self.power_lacks())
             {
                 self.power_info = None;
                 if self.open {
@@ -403,6 +444,9 @@ impl Tree {
             "attribute": ATTRIBUTES[self.attribute],
             "hovered": self.hovered,
             "power": self.power.label(),
+            // "PoB's numbers for" dimmed: ranked by the rotation, it only
+            // sets the header's DPS and the list's "+% DPS".
+            "skill_dimmed": self.wants_rotation(),
         });
         if let Some(p) = &self.preview {
             v["preview"] = json!(p.alloc.len());
@@ -427,7 +471,14 @@ impl Tree {
         });
         match &self.power_info {
             Some(Ok(info)) => {
-                v["power_nodes"] = json!(power_of(info, self.power).len());
+                let lit = power_of(info, self.power);
+                v["power_nodes"] = json!(lit.len());
+                // Lit passives' own gains by id, for a script to check one.
+                v["power_gains"] = json!(
+                    lit.iter()
+                        .map(|(id, g)| (id.to_string(), g.gain))
+                        .collect::<BTreeMap<_, _>>()
+                );
                 let listed: Vec<Value> = passives::ranked(info, &nx.by, nx.small)
                     .iter()
                     .take(LISTED)
@@ -443,6 +494,20 @@ impl Tree {
                     })
                     .collect();
                 v["next"]["considered"] = json!(info.nodes.len());
+                // The skill rotation's numbers, when asked (Rank by or Power
+                // by it): its DPS now, or why it couldn't be worked out.
+                v["next"]["rotation_base"] = json!(info.rotation_base);
+                v["next"]["rotation_problem"] = json!(info.rotation_problem);
+                // The rotations to pick from beside Rank by, and the one
+                // these numbers are for.
+                v["next"]["rotations"] = json!(info.rotations);
+                v["next"]["rotation_name"] = json!(info.rotation_name);
+                v["next"]["rotation_nodes"] = json!(
+                    info.nodes
+                        .iter()
+                        .filter(|n| n.rotation_after.is_some())
+                        .count()
+                );
                 v["next"]["listed"] = json!(listed);
             }
             Some(Err(e)) => v["power_error"] = json!(e),
@@ -834,16 +899,34 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         egui::ComboBox::from_id_salt("pob-tree-power")
             .selected_text(t.power.label())
             .show_ui(ui, |ui| {
-                for p in [Power::Off, Power::Dps, Power::Ehp] {
+                for p in [Power::Off, Power::Dps, Power::Ehp, Power::Rotation] {
                     ui.selectable_value(&mut t.power, p, p.label());
                 }
             })
             .response
             .on_hover_text(
-                "Colours each passive within a few points by what it adds per point \
-                 spent (it and the way to it), by Path of Building's numbers",
+                "Colours each passive within a few points by what it adds itself, \
+                 by Path of Building's numbers: the brighter, the more. \
+                 Rotation DPS: by your skill rotation's DPS (the Skill rotation \
+                 window's), slower to work out",
             );
         want_power = t.power != before && t.power != Power::Off;
+        // Coloured by a rotation's DPS: which one, unless Next passives
+        // shows the same picker beside Rank by (one state, one picker).
+        if t.power == Power::Rotation
+            && !(t.next_list.shown && t.next_list.by == RankBy::Rotation)
+            && let Some(Ok(info)) = t.power_info.as_ref()
+        {
+            let info = info.clone();
+            want_power |= rotation_picker(ui, &mut t.next_list, &info, "pob-tree-power-rotation");
+        }
+        // Rotation DPS wanted and not in the numbers yet: asked again.
+        if want_power
+            && power_lacks(t.power_info.as_ref(), t.power, &t.next_list)
+            && t.asking_power.is_none()
+        {
+            t.power_info = None;
+        }
         if t.asking_power.is_some() {
             ui.spinner();
         }
@@ -870,8 +953,34 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             want_power = true;
         }
     });
-    if let Some(skill) = super::panel::skill_picker(ui, &alloc.build) {
+    // Ranked (or coloured) by a skill rotation, "PoB's numbers for" no
+    // longer decides the ranking: each rotation step is worked out for its
+    // own skill. Ches asked (2026-12-21) whether it should be greyed out
+    // then. Not disabled: it still picks the skill for the DPS in the line
+    // above the tree, the "+% DPS" beside each passive and the crit
+    // recently guess, so it is dimmed (still usable) with a note saying
+    // what it's still for.
+    let by_rotation = t.wants_rotation();
+    let picked = ui
+        .scope(|ui| {
+            if by_rotation {
+                ui.multiply_opacity(0.45);
+            }
+            super::panel::skill_picker(ui, &alloc.build)
+        })
+        .inner;
+    if let Some(skill) = picked {
         t.picked_skill = Some(skill);
+    }
+    if by_rotation && alloc.build.skills.len() >= 2 {
+        ui.label(
+            RichText::new(
+                "Ranked by your skill rotation: each step uses its own skill. The skill \
+                 above only sets the DPS at the top and the \"+% DPS\" beside each passive.",
+            )
+            .small()
+            .weak(),
+        );
     }
     // The allocated jewel sockets: what's in each, picked from the build's
     // jewels (PoB's Items tab's socket slots).
@@ -918,7 +1027,19 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                         }
                         for id in &socket.fits {
                             let on = socket.jewel == Some(*id);
-                            if search.row(ui, on, name_of(*id)).is_some_and(|r| r.picked) && !on {
+                            // A jewel past its "Limited to" (another socket
+                            // holds as many already) is greyed out, its
+                            // reason on hover: PoB would switch it off.
+                            let why_not = if on {
+                                None
+                            } else {
+                                alloc.jewel_refused(*node, *id)
+                            };
+                            if search
+                                .row_unless(ui, on, name_of(*id), why_not.as_deref())
+                                .is_some_and(|r| r.picked)
+                                && !on
+                            {
                                 edits.push(TraderAsk::Edit(Change::Wear {
                                     slot: socket.slot.clone(),
                                     id: *id,
@@ -1080,9 +1201,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     }
     let power = match &t.power_info {
         Some(Ok(info)) => power_of(info, t.power),
-        _ => HashMap::new(),
+        _ => BTreeMap::new(),
     };
-    let most = power.values().map(|p| p.per_point).fold(0.0_f64, f64::max);
+    let most = power.values().map(|p| p.gain).fold(0.0_f64, f64::max);
     let labels = view.zoom > 0.12;
     let mut named: Vec<(&TreeNode, Pos2, f32)> = Vec::new();
     // PoB's art once its sheets are in, where a node is big enough to see.
@@ -1133,7 +1254,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         let on = is_alloc(n);
         let gain = power.get(&n.id).filter(|_| !on && most > 0.0);
         let colour = match gain {
-            Some(pw) => heat(pw.per_point / most, t.power),
+            Some(pw) => heat(pw.gain / most, t.power),
             _ if on => ALLOCATED,
             _ => fill(n),
         };
@@ -1175,7 +1296,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 // Node power over the art: a ring in its heat's colour,
                 // thicker the more it adds.
                 if let Some(pw) = gain {
-                    let share = (pw.per_point / most) as f32;
+                    let share = (pw.gain / most) as f32;
                     let half = a.frame_size.or(a.size).unwrap_or(30.0) * view.zoom;
                     painter.circle_stroke(p, half * 0.9, Stroke::new(2.0 + 3.0 * share, colour));
                 }
@@ -1267,16 +1388,16 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         response.on_hover_ui_at_pointer(|ui| {
             if let Some(g) = gain {
                 ui.label(
-                    RichText::new(format!(
-                        "Power: {:+.1} {} per point ({:+.1} over {} point{})",
-                        g.per_point,
-                        what.label(),
-                        g.total,
-                        g.points,
-                        if g.points == 1 { "" } else { "s" }
-                    ))
-                    .color(PATH),
+                    RichText::new(format!("Power: {:+.1} {}", g.gain, what.label())).color(PATH),
                 );
+                if let Some((total, points)) = g.with_way {
+                    ui.label(
+                        RichText::new(format!(
+                            "{total:+.1} with the passives on the way ({points} points)"
+                        ))
+                        .color(MUTED),
+                    );
+                }
             }
             tip(ui, n, tip_now, chosen)
         });
@@ -1288,6 +1409,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 Change::Alloc {
                     node: n.id,
                     attribute,
+                    weapon_set: None,
                 }
             }));
         } else if right
@@ -1302,6 +1424,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             edits.push(TraderAsk::Edit(Change::Alloc {
                 node: n.id,
                 attribute: Some(ATTRIBUTES[(now + 1) % 3].to_owned()),
+                weapon_set: None,
             }));
         }
         if !t.tips.contains_key(&n.id) {
@@ -1331,6 +1454,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         } else {
             next_list(ui, nx, info, working)
         };
+        // Ranked by the rotation (or small passives shown with it) and
+        // its numbers aren't in yet: asked again, as for a new depth.
+        let again = again || power_lacks(t.power_info.as_ref(), t.power, &t.next_list);
         if again {
             // The depth changed: PoB is asked again (if it's working, its
             // answer for the old depth is asked again when it comes).
@@ -1357,6 +1483,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 t.edits.push(TraderAsk::Edit(Change::Alloc {
                     node: id,
                     attribute: Some(ATTRIBUTES[t.attribute].to_owned()),
+                    weapon_set: None,
                 }));
             }
             None => {}
@@ -1425,6 +1552,11 @@ fn next_list(
         if nx.by != before {
             nx.keep_rank = Some(nx.by.word().to_owned());
         }
+        // Ranked by a rotation: which one, right beside it (the numbers
+        // are asked again for it: power_lacks sees the other name).
+        if nx.by == RankBy::Rotation {
+            rotation_picker(ui, nx, info, "pob-tree-next-rotation");
+        }
         ui.label("within");
         let before = nx.depth;
         egui::ComboBox::from_id_salt("pob-tree-next-depth")
@@ -1440,6 +1572,33 @@ fn next_list(
             ui.spinner();
         }
     });
+    // Said outright when the list was worked out as having crit recently
+    // (PoB's own sidebar has the tick off): Moment of Truth and the like
+    // then rank low, which would look wrong without the reason beside it.
+    if let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note()) {
+        ui.label(RichText::new(note).small().weak()).on_hover_text(
+            "Path of Building only counts \"Have you Crit Recently?\" when it's ticked \
+             in its Configuration. Your skill crits often enough to have nearly always \
+             crit in the last 4 seconds, so passives are worked out that way here, as \
+             the skill rotation does.",
+        );
+    }
+    // Ranked by the rotation: why it can't be, or that it's on its way.
+    if nx.by == RankBy::Rotation && !info.has_rotation() {
+        match &info.rotation_problem {
+            Some(p) => {
+                ui.colored_label(BAD, format!("The skill rotation can't be worked out: {p}"));
+            }
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        "Path of Building is working out your skill rotation for each passive...",
+                    );
+                });
+            }
+        }
+    }
     super::look::separator(ui);
     let list = passives::ranked(info, &nx.by, nx.small);
     if list.is_empty() {
@@ -1504,6 +1663,18 @@ fn next_list(
                     }
                     if !n.via.is_empty() {
                         super::look::separator(ui);
+                        // How much of the row's numbers is the passive's
+                        // own, the rest being the way's.
+                        if let Some(alone) = n.alone() {
+                            let own: Vec<String> = info
+                                .changes(&alone, &nx.by)
+                                .into_iter()
+                                .map(|c| c.0)
+                                .collect();
+                            if !own.is_empty() {
+                                ui.label(format!("By itself: {}", own.join(", ")));
+                            }
+                        }
                         ui.label(RichText::new("On the way:").color(MUTED));
                         for v in n.via.iter().rev() {
                             ui.label(format!("  {}", v.name));
@@ -1529,44 +1700,103 @@ fn next_list(
     (pick, again)
 }
 
-/// What a passive adds, by node power.
-#[derive(Debug, Clone, Copy)]
-struct Gain {
-    per_point: f64,
-    total: f64,
-    points: u32,
+/// [`Tree::wants_rotation`], from the fields alone (the canvas holds
+/// a borrow of the layout while its controls are drawn).
+fn wants_rotation(power: Power, nx: &Next) -> bool {
+    power == Power::Rotation || (nx.shown && nx.by == RankBy::Rotation)
 }
 
-/// Each passive's gain (more than nothing) in what `power` shows.
-fn power_of(info: &PassivesInfo, power: Power) -> HashMap<u32, Gain> {
-    let base = match power {
-        Power::Off => return HashMap::new(),
-        Power::Dps => info.build.dps,
-        Power::Ehp => info.build.ehp,
+/// The numbers in lack what is wanted now: the rotation's (and, with it,
+/// the small passives' when the list shows them or the tree glows by
+/// it). Not when the rotation
+/// couldn't be worked out: asking again wouldn't help.
+fn power_lacks(info: Option<&Result<PassivesInfo, String>>, power: Power, nx: &Next) -> bool {
+    let Some(Ok(info)) = info else {
+        return false;
     };
-    let Some(base) = base else {
-        return HashMap::new();
+    if !wants_rotation(power, nx) {
+        return false;
+    }
+    // Another of the build's rotations was picked than the numbers are
+    // for: asked again, even when this one couldn't be worked out (the
+    // other may well be). Only a name the build has: one it doesn't is
+    // answered with the Skill rotation window's pick, so asking again
+    // would never end.
+    let other = !nx.rotation.is_empty()
+        && info.rotations.contains(&nx.rotation)
+        && info.rotation_name.as_deref() != Some(nx.rotation.as_str());
+    other
+        || (info.rotation_problem.is_none()
+            && (!info.has_rotation()
+                || match small_rotation(power, nx) {
+                    SmallRotation::No => false,
+                    SmallRotation::Own => !info.rotation_small_own,
+                    SmallRotation::WithWay => !info.rotation_small,
+                }))
+}
+
+/// The build's skill rotations to rank by, picked by name, when it has
+/// more than nothing kept (`info.rotations`, filled in only when the
+/// rotation was asked). Shows the one the numbers are for when none was
+/// picked here (the Skill rotation window's), or the picked one's name
+/// is gone. True when another was picked.
+fn rotation_picker(ui: &mut Ui, nx: &mut Next, info: &PassivesInfo, salt: &str) -> bool {
+    if info.rotations.is_empty() {
+        return false;
+    }
+    let shown = if info.rotations.contains(&nx.rotation) {
+        nx.rotation.clone()
+    } else {
+        info.rotation_name
+            .clone()
+            .unwrap_or_else(|| info.rotations[0].clone())
     };
-    info.nodes
-        .iter()
-        .filter_map(|n| {
-            let after = match power {
-                Power::Dps => n.dps_after,
-                _ => n.ehp_after,
-            }?;
-            let id = u32::try_from(n.id?).ok()?;
-            let total = after - base;
-            let points = n.points.max(1);
-            (total > 1e-9).then_some((
-                id,
-                Gain {
-                    per_point: total / f64::from(points),
-                    total,
-                    points,
-                },
-            ))
+    let before = nx.rotation.clone();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(&shown)
+        .show_ui(ui, |ui| {
+            for name in &info.rotations {
+                if ui.selectable_label(*name == shown, name).clicked() {
+                    nx.rotation = name.clone();
+                }
+            }
         })
-        .collect()
+        .response
+        .on_hover_text(
+            "Which of your skill rotations (made in the Skill rotation window) the \
+             passives are ranked by. Each step uses its own skill, so \"PoB's numbers \
+             for\" doesn't change it.",
+        );
+    if nx.rotation != before {
+        nx.keep_rotation = Some(nx.rotation.clone());
+        return true;
+    }
+    false
+}
+
+/// What each passive adds itself in what `power` shows, those that add
+/// something. Each on its own, not with the way to it: a useless notable
+/// behind good small passives lit up before (Ches, 2026-12-22), and the
+/// small ones giving the damage didn't stand out.
+fn power_of(info: &PassivesInfo, power: Power) -> BTreeMap<u32, OwnGain> {
+    let by = match power {
+        Power::Off => return BTreeMap::new(),
+        Power::Dps => RankBy::Damage,
+        Power::Ehp => RankBy::Defence,
+        Power::Rotation => RankBy::Rotation,
+    };
+    info.own_gains(&by)
+}
+
+/// Which small passives' rotation DPS what's shown needs.
+fn small_rotation(power: Power, nx: &Next) -> SmallRotation {
+    if nx.small {
+        SmallRotation::WithWay
+    } else if power == Power::Rotation {
+        SmallRotation::Own
+    } else {
+        SmallRotation::No
+    }
 }
 
 /// A passive's colour by its share of the best gain (0 to 1).
@@ -1673,9 +1903,14 @@ impl Art {
         }
         let wanted = files.len();
         let (tx, rx) = std::sync::mpsc::channel();
+        // In order, so the layers of one texture array (PoB 0.27) come one
+        // after another and the loader unpacks each file once.
+        let mut files: Vec<String> = files.into_iter().collect();
+        files.sort();
         std::thread::spawn(move || {
+            let mut loader = crate::tree_art::Loader::default();
             for file in files {
-                let sheet = crate::tree_art::load(&dir.join(&file)).map_err(|e| format!("{e:#}"));
+                let sheet = loader.load(&dir.join(&file)).map_err(|e| format!("{e:#}"));
                 if tx.send((file, sheet)).is_err() {
                     break;
                 }

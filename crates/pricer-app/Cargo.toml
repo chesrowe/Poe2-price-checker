@@ -21,8 +21,12 @@ directories.workspace = true
 flate2.workspace = true
 mlua.workspace = true
 serde.workspace = true
+sha1.workspace = true
 serde_json.workspace = true
 image-webp.workspace = true
+ruzstd.workspace = true
+# `compare`'s scratch copy of the build, removed when it ends.
+tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -41,9 +45,7 @@ windows.workspace = true
 embed-resource.workspace = true
 
 [dev-dependencies]
-sha1.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-log = "0.2"
 wiremock.workspace = true

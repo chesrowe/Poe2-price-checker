@@ -22,6 +22,9 @@
 --     (PoB's Trader's "Find best": its weighted search for the slot)
 --   {"op":"trade_score","slot":"Helmet","items":["<PoB item text>",...],"weights":[...]}
 --                                       -> {"ok":true,"scores":[{weight,score,details,lines}|{error}]}
+--     (both Trader ops take "rotation_steps" too, for the weight
+--     "RotationDPS": each calculation then asks the app for the skill
+--     rotation's DPS, {"rotation_numbers":true,...}, as the optimizer does)
 --   {"op":"trade_equip","slot":"Helmet","item":"<PoB item text>"} -> {"ok":true,"xml":"<the build>"}
 --   {"op":"passives","depth":5} -> {"ok":true,"nodes":[{id,name,kind,stats,points,via,dps_after,...}],...}
 --     (each passive within `depth` points, and what it and the passives on
@@ -345,14 +348,27 @@ local function add_config_options(varList)
 	for _, patch in ipairs(patches) do
 		if active(patch) then
 			for _, opt in ipairs(patch.config or {}) do
-				local at = #varList + 1
-				for i, v in ipairs(varList) do
-					if v.var == opt.after then at = i + 1 break end
+				-- PoB has an option of that name itself now (PoB 0.27's
+				-- "# of Jagged Edge Shards:" took the jagged_edge patch's
+				-- `jaggedEdgeShards`): PoB's is the one shown and applied.
+				-- Two controls on one var would both apply it, each with
+				-- its own rules, and the window would show it twice. A
+				-- patch keeping the same var name for the same question
+				-- means a build's saved answer carries over to PoB's.
+				local pobs_own = false
+				for _, v in ipairs(varList) do
+					if opt.var and v.var == opt.var then pobs_own = true break end
 				end
-				local copy = copyTable(opt, true)
-				copy.after = nil
-				copy.poe2Patch = patch.name
-				table.insert(varList, at, copy)
+				if not pobs_own then
+					local at = #varList + 1
+					for i, v in ipairs(varList) do
+						if v.var == opt.after then at = i + 1 break end
+					end
+					local copy = copyTable(opt, true)
+					copy.after = nil
+					copy.poe2Patch = patch.name
+					table.insert(varList, at, copy)
+				end
 			end
 		end
 	end
@@ -680,21 +696,80 @@ end
 
 -- The skills the build can be told by, as PoB's sidebar lists them: each
 -- enabled socket group's active skills, by group and place in it.
+-- The skills of the groups that are only in another weapon set than the
+-- one in use (a trap in weapon set 2, its Shrapnel Trap and a Poison Trap
+-- socketed for it), each found once per group as it stands: PoB fills a
+-- group's displaySkillList only for the weapon set it works out (CalcSetup
+-- builds the list for groups with usingSkillSet == env.weaponSet), and it
+-- works out the set of the main skill's group. So such a group's skills
+-- are seen by making it the main group for a moment. Kept by group (its
+-- gems and the item in its slot), as every answer lists the skills and a
+-- rebuild for each would slow every request down.
+local other_set_names = setmetatable({}, { __mode = "k" })
+
+local function group_key(b, group)
+	local parts = { tostring(group.slot or ""), tostring(group.source or "") }
+	for _, gem in ipairs(group.gemList or {}) do
+		parts[#parts + 1] = tostring(gem.skillId or gem.nameSpec) .. ":" .. tostring(gem.enabled)
+	end
+	local slot = group.slot and b.itemsTab.slots[group.slot]
+	parts[#parts + 1] = tostring(slot and slot.selItemId or "")
+	return table.concat(parts, "|")
+end
+
+local function display_name(calcs, active)
+	local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
+	if not ok or type(name) ~= "string" then
+		ok, name = pcall(function() return active.activeEffect.grantedEffect.name end)
+	end
+	if ok and type(name) == "string" and name ~= "" then return StripEscapes(name) end
+end
+
 local function skill_list(b)
 	local list = setmetatable({}, { __jsontype = "array" })
 	local calcs = b.calcsTab.calcs
+	local in_use = tonumber(b.itemsTab.activeItemSet and b.itemsTab.activeItemSet.weaponSet) or 1
+	local main_was, looked = b.mainSocketGroup, false
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
 		-- A group turned off in PoB isn't one the character uses.
-		local skills = group.enabled ~= false and group.displaySkillList or {}
-		for a, active in ipairs(skills) do
-			local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
-			if not ok or type(name) ~= "string" then
-				ok, name = pcall(function() return active.activeEffect.grantedEffect.name end)
-			end
-			if ok and type(name) == "string" and name ~= "" then
-				list[#list + 1] = { name = StripEscapes(name), group = g, active = a }
+		if group.enabled ~= false then
+			local set = b.skillsTab:GetSocketGroupWeaponSet(group)
+			local skills = group.displaySkillList or {}
+			if set ~= in_use and #skills == 0 then
+				local key = group_key(b, group)
+				local kept = other_set_names[group]
+				if not kept or kept.key ~= key then
+					b.mainSocketGroup = g
+					b.buildFlag = true
+					runCallback("OnFrame")
+					looked = true
+					local names = {}
+					for a, active in ipairs(group.displaySkillList or {}) do
+						names[a] = display_name(calcs, active) or false
+					end
+					kept = { key = key, names = names }
+					other_set_names[group] = kept
+				end
+				for a, name in ipairs(kept.names) do
+					if name then
+						list[#list + 1] = { name = name, group = g, active = a, weapon_set = set }
+					end
+				end
+			else
+				for a, active in ipairs(skills) do
+					local name = display_name(calcs, active)
+					if name then
+						list[#list + 1] = { name = name, group = g, active = a,
+							weapon_set = set ~= in_use and set or nil }
+					end
+				end
 			end
 		end
+	end
+	if looked then
+		b.mainSocketGroup = main_was
+		b.buildFlag = true
+		runCallback("OnFrame")
 	end
 	return list
 end
@@ -848,6 +923,42 @@ local function compare_lines(b, base, output)
 	return lines
 end
 
+-- PoB's own tooltip for a gem (Classes/GemTooltip, as its Skills tab
+-- and gem lists show it): its lines with PoB's colour codes, "" for a
+-- separator, one gap between parts. The optimizer's change list shows it
+-- when a gem's row is hovered (Ches, 2026-12-19: "hovering over a support
+-- gem in the change list should show its item text"). PoB's key hints
+-- (build planner notes) aren't the app's, so they're left out. Nil when
+-- PoB can't draw it (a gem without its data): the row keeps its name.
+local function gem_tip_lines(b, gem)
+	if not (gem and gem.gemData and gem.gemData.grantedEffect) then return nil end
+	local tip = setmetatable({ lines = {} }, {
+		-- Any other tooltip method PoB calls (its icon, a note): nothing.
+		__index = function(_, k)
+			if type(k) == "string" and k:match("^%u") then return function() end end
+		end,
+	})
+	function tip:AddLine(_, text) self.lines[#self.lines + 1] = tostring(text) end
+	function tip:AddSeparator() self.lines[#self.lines + 1] = "" end
+	local ok = pcall(function()
+		LoadModule("Classes/GemTooltip").AddGemTooltip(tip, b, gem, {})
+	end)
+	if not ok then return nil end
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(tip.lines) do
+		-- PoB indents the name and type past its gem icon: not here.
+		local plain = StripEscapes(line):match("^%s*(.-)%s*$")
+		if plain:match("Right%-Click") or plain:match("^Tip: ") then
+		elseif plain == "" then
+			if #lines > 0 and lines[#lines] ~= "" then lines[#lines + 1] = "" end
+		else
+			lines[#lines + 1] = (line:gsub("^(%^x%x%x%x%x%x%x)%s+", "%1"):gsub("^(%^%d)%s+", "%1"):gsub("^%s+", ""))
+		end
+	end
+	while lines[#lines] == "" do lines[#lines] = nil end
+	return #lines > 0 and lines or nil
+end
+
 -- An item from its text. PoB 0.25 builds objects as new("Item"):Item(raw)
 -- and refuses the older new("Item", raw), which earlier versions need.
 local function new_item(raw)
@@ -952,6 +1063,17 @@ function ops.import(req)
 	main.OpenMessagePopup = function(_, title, text)
 		messages[#messages + 1] = StripEscapes(tostring(title) .. ": " .. tostring(text)):gsub("\n", " ")
 	end
+	-- PoB's import of the passive tree sets "Elemental Resistance penalty"
+	-- from its guess at the character's act (EstimatePlayerProgress, by the
+	-- points spent), and the app imports the character again every few
+	-- minutes (pob_import_minutes): each import put that guess over the
+	-- penalty the user had picked in the Configuration window (Ches, 2026-12-20: Act 4 set "multiple times
+	-- now and it says endgame again"; at level 48 PoB guessed Endgame). A
+	-- build that has a penalty keeps it; a new build (none yet) takes
+	-- PoB's guess, as PoB's own import would.
+	local config = b.configTab
+	local config_input = config.configSets[config.activeConfigSetId].input
+	local penalty = config_input.resistancePenalty
 	local ok, err = pcall(function()
 		if req.tree and type(char.passives) == "table" then
 			char.jewels = char.jewels or {}
@@ -962,6 +1084,13 @@ function ops.import(req)
 	end)
 	main.OpenMessagePopup = raw_popup
 	if not ok then error(err, 0) end
+	if penalty ~= nil and config_input.resistancePenalty ~= penalty then
+		config_input.resistancePenalty = penalty
+		local control = config.varControls and config.varControls.resistancePenalty
+		if control and control.SelByValue then pcall(control.SelByValue, control, penalty, "val") end
+		config:BuildModList()
+		b.buildFlag = true
+	end
 	tab.lastCharacterHash = common.sha1(char.name)
 	if char.league then tab.lastLeague = char.league end
 	tab.lastRealm = "PoE2"
@@ -1009,6 +1138,12 @@ local function new_object(class, ...)
 	error(obj, 0)
 end
 
+-- The skill rotation's scorer for CALCULATOR tries (defined before
+-- ops.optimize). Declared this early because the Trader's ops below use
+-- it too ("Skill rotation DPS" as a search weight): a local declared
+-- after them would be a global nil inside them.
+local make_rotation_dps
+
 local generator = nil
 local function trade_generator(b)
 	if not generator then
@@ -1020,12 +1155,26 @@ local function trade_generator(b)
 	return generator
 end
 
+-- The Trader's own stat beside PoB's power stats: the DPS of the build's
+-- skill rotation (the Skill rotation window's), played out by the app for
+-- each calculation (Ches, 2026-12-21: "give you the option to search by
+-- skill rotation dps"). PoB knows nothing of it: the Trader's ops put it
+-- in each output PoB's Trader reads (rotation_outputs below), so PoB's
+-- own weighting and scoring take it like any of its stats.
+local ROTATION_STAT = "RotationDPS"
+
 -- The stats a search is told by: PoB's power stats, each with the weight
 -- asked ({stat, weight}); PoB's default (Full DPS 1, EHP 0.5) without.
-local function stat_weights(asked)
+-- The rotation's stat counts only when `rotating` (a rotation was sent):
+-- without one the app refuses the search before asking (pob_calc's
+-- rotation_for), so it is never quietly dropped for PoB's default here.
+local function stat_weights(asked, rotating)
 	local list = {}
 	for _, want in ipairs(type(asked) == "table" and asked or {}) do
 		local weight = tonumber(want.weight) or 0
+		if want.stat == ROTATION_STAT and rotating and weight > 0 then
+			list[#list + 1] = { label = "Skill rotation DPS", stat = ROTATION_STAT, weightMult = weight }
+		end
 		for _, entry in ipairs(data.powerStatList) do
 			if entry.stat and entry.stat == want.stat and not entry.ignoreForItems then
 				if weight > 0 then
@@ -1053,10 +1202,8 @@ local function slot_named(b, name)
 	return slot
 end
 
--- The slots and what is worn in each, and the stats a search can be told by.
-function ops.trader(req)
-	local b = build()
-	pick_main(b, main_asked(req))
+-- ops.trader's answer on the build as it stands.
+local function trader_info(b)
 	local itemsTab = b.itemsTab
 	local slots = setmetatable({}, { __jsontype = "array" })
 	for _, name in ipairs(TRADER_SLOTS) do
@@ -1079,6 +1226,96 @@ function ops.trader(req)
 		end
 	end
 	return build_facts(b, { ok = true, slots = slots, stats = stats, level = b.characterLevel })
+end
+
+-- The Trader on one weapon set (Ches, 2026-12-21: "If I have a build that
+-- runs 2 different weapons on each weapon set, the Trade for these items
+-- screen need to let you choose your weapon set"). PoB's own Trader works
+-- on the set its Items tab has in use: the weapon slots it lists are that
+-- set's (a slot's shown() follows the item set's weaponSet), and its
+-- calculations are made in it, since PoB's initEnv takes the weapon set
+-- from the item set's, unless the main skill's group can't be used in
+-- that set. So `fn` runs with the item set switched to `set` and PoB's
+-- outputs (and its misc calculator, which the Trader's ops take) worked
+-- out again, then everything is put back and worked out again: the
+-- helper keeps the build loaded between requests, and a save
+-- (trade_equip, pob-edit) must write the set the build had.
+--
+-- A main skill that can't be used in the set (a group ticked for set I
+-- only) would make PoB fall back to that skill's own set: every number
+-- would be set I's while the slots were set II's. The first group that
+-- can be used in the set and has a skill is made the main one instead
+-- (one used only in that set first: on a build with a skill per set,
+-- that set's own), and the answer names it (build_facts' main skill).
+-- Returns what `fn` returns. `set` none, or the set in use: `fn` alone.
+local function in_weapon_set(b, set, fn)
+	set = tonumber(set)
+	local itemSet = b.itemsTab.activeItemSet
+	if not set or not itemSet or set == weapon_set(itemSet) then return fn() end
+	local was = { num = itemSet.weaponSet, flag = itemSet.useSecondWeaponSet, main = b.mainSocketGroup }
+	local function refresh()
+		b.buildFlag = true
+		runCallback("OnFrame")
+	end
+	local ok, res = pcall(function()
+		-- PoB 0.25 on numbers the sets (1.0 added a third); before, a
+		-- flag for the second.
+		if was.num ~= nil then itemSet.weaponSet = set else itemSet.useSecondWeaponSet = set == 2 end
+		local groups = b.skillsTab.socketGroupList or {}
+		local function usable(g)
+			return g and g.enabled ~= false and g["set" .. set] ~= false
+				and g.displaySkillList and #g.displaySkillList > 0
+		end
+		if not usable(groups[b.mainSocketGroup or 0]) then
+			local pick
+			for i, g in ipairs(groups) do
+				if usable(g) then
+					local only_here = true
+					for other = 1, 3 do
+						if other ~= set and g["set" .. other] ~= false then only_here = false end
+					end
+					if only_here then pick = i break end
+					pick = pick or i
+				end
+			end
+			if pick then b.mainSocketGroup = pick end
+		end
+		refresh()
+		return fn()
+	end)
+	if was.num ~= nil then itemSet.weaponSet = was.num else itemSet.useSecondWeaponSet = was.flag end
+	b.mainSocketGroup = was.main
+	refresh()
+	if not ok then error(res, 0) end
+	return res
+end
+
+-- How many weapon sets the build has (PoB 0.27's third comes with a
+-- passive), for the Trader's picker.
+local function weapon_set_count(b)
+	local itemsTab = b.itemsTab
+	if itemsTab.GetWeaponSetCount then
+		local ok, n = pcall(itemsTab.GetWeaponSetCount, itemsTab, b.calcsTab.mainEnv and b.calcsTab.mainEnv.modDB)
+		if ok and tonumber(n) then return tonumber(n) end
+	end
+	return 2
+end
+
+-- The slots and what is worn in each, and the stats a search can be told
+-- by; for the weapon set `weapon_set` asks (none: the one in use).
+function ops.trader(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local in_use = weapon_set(b.itemsTab.activeItemSet)
+	return in_weapon_set(b, req.weapon_set, function()
+		local info = trader_info(b)
+		info.weapon_sets = weapon_set_count(b)
+		-- The set PoB's numbers are worked out in (its env's), and the
+		-- one the build has in use.
+		info.weapon_set = tonumber(b.calcsTab.mainEnv and b.calcsTab.mainEnv.weaponSet) or weapon_set(b.itemsTab.activeItemSet)
+		info.weapon_set_in_use = in_use
+		return info
+	end)
 end
 
 -- PoB's weighted search for a slot of the build as it stands, as its
@@ -1107,7 +1344,7 @@ local function weighted_query(b, slot, req)
 		maxPriceType = req.max_price_type,
 		maxLevel = tonumber(req.max_level),
 		sockets = tonumber(req.sockets),
-		statWeights = stat_weights(req.weights),
+		statWeights = stat_weights(req.weights, req.rotating),
 	}
 	gen:StartQuery(slot, options)
 	if not gen.calcContext.co then
@@ -1122,11 +1359,73 @@ local function weighted_query(b, slot, req)
 	return made.query
 end
 
--- PoB's weighted search for a slot, as its "Find best" makes it.
+-- The rotation's DPS put in an output PoB's Trader reads: a table of its
+-- own that falls back to `out` for everything else. Not written into
+-- `out` itself: the misc calculator's base output is PoB's own, shared
+-- with every other calculation of the build, and must stay as PoB made it.
+local function with_rotation_dps(out, dps)
+	return setmetatable({ [ROTATION_STAT] = dps }, { __index = out })
+end
+
+-- The Trader's calculations with the skill rotation's DPS in each output,
+-- when the request has a rotation (`rotation_steps`: the steps the app
+-- settled, as for the optimizer's rotation goal). Returns a calculator
+-- that stands in for PoB's misc calculator, the base output with the
+-- build's own rotation DPS, and a function that raises the first error
+-- the rotation met (none: nil). Without a rotation, PoB's own.
+--
+-- An error inside PoB's Trader (its weights are worked out in a
+-- coroutine) would end that coroutine quietly, and the search would go
+-- out weighted by whatever was done; so a try whose rotation fails counts
+-- 0 there and the error is kept, to be raised once PoB is done.
+local function rotation_calculator(b, req)
+	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
+	if type(req.rotation_steps) ~= "table" or #req.rotation_steps == 0 then
+		return calcFunc, baseOutput, function() end
+	end
+	-- Settled once (errors here, e.g. a step's skill gone, end the op).
+	local rotation_dps = make_rotation_dps(b, req.rotation_steps)
+	local first_err
+	local function dps(override)
+		local ok, v = pcall(rotation_dps, override)
+		if ok then return v end
+		first_err = first_err or tostring(v)
+		return 0
+	end
+	local wrapped = function(override, ...)
+		return with_rotation_dps(calcFunc(override, ...), dps(override))
+	end
+	local base = with_rotation_dps(baseOutput, dps(nil))
+	return wrapped, base, function()
+		if first_err then error("the skill rotation: " .. first_err, 0) end
+	end
+end
+
+-- PoB's weighted search for a slot, as its "Find best" makes it, in the
+-- weapon set asked (in_weapon_set: the numbers are that set's).
+local trade_query_in
 function ops.trade_query(req)
 	local b = build()
 	pick_main(b, main_asked(req))
-	local query = weighted_query(b, slot_named(b, req.slot), req)
+	return in_weapon_set(b, req.weapon_set, function() return trade_query_in(b, req) end)
+end
+trade_query_in = function(b, req)
+	local slot = slot_named(b, req.slot)
+	local rawCalc = b.calcsTab:GetMiscCalculator()
+	local calcFunc, baseOutput, raise = rotation_calculator(b, req)
+	-- PoB's Trader takes its calculator from the calcs tab when it
+	-- starts (TradeQueryGenerator:StartQuery); for a rotation weight it
+	-- is handed the one above for this search only, then PoB's own is
+	-- back (the method is the class's: the build's own field is removed).
+	local tab = b.calcsTab
+	req.rotating = calcFunc ~= rawCalc
+	if req.rotating then
+		tab.GetMiscCalculator = function() return calcFunc, baseOutput end
+	end
+	local ok, query = pcall(weighted_query, b, slot, req)
+	if req.rotating then tab.GetMiscCalculator = nil end
+	if not ok then error(query, 0) end
+	raise()
 	local weights = query.stats and query.stats[1] and query.stats[1].filters or {}
 	return { ok = true, query = query, mods = #weights }
 end
@@ -1159,14 +1458,21 @@ end
 
 -- How each listing (PoB's item text) would change the build in the slot:
 -- PoB's weighted score, each weighted stat's change, and its tooltip lines.
+-- In the weapon set asked, as trade_query.
+local trade_score_in
 function ops.trade_score(req)
 	local b = build()
 	pick_main(b, main_asked(req))
+	return in_weapon_set(b, req.weapon_set, function() return trade_score_in(b, req) end)
+end
+trade_score_in = function(b, req)
 	local itemsTab = b.itemsTab
 	local slot = slot_named(b, req.slot)
-	local weights = stat_weights(req.weights)
 	local gen = trade_generator(b)
-	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
+	local rawCalc, rawBase = b.calcsTab:GetMiscCalculator()
+	local calcFunc, baseOutput, raise = rotation_calculator(b, req)
+	local rotating = calcFunc ~= rawCalc
+	local weights = stat_weights(req.weights, rotating)
 	local out = setmetatable({}, { __jsontype = "array" })
 	for i, raw in ipairs(type(req.items) == "table" and req.items or {}) do
 		local entry = {}
@@ -1188,6 +1494,9 @@ function ops.trade_score(req)
 			end
 			entry.text = item.raw or item:BuildRaw()
 			local output = calcFunc({ repSlotName = slot.slotName, repItem = item })
+			-- A listing whose rotation can't be worked out isn't scored
+			-- as if it took the rotation to nothing: it says why.
+			raise()
 			entry.weight = gen.WeightedRatioOutputs(baseOutput, output, weights)
 			local details = setmetatable({}, { __jsontype = "array" })
 			local total, score = 0, 0
@@ -1204,8 +1513,23 @@ function ops.trade_score(req)
 			entry.details = details
 			entry.score = total > 0 and score / total or nil
 			local tip = recorder()
-			b:AddStatComparesToTooltip(tip, baseOutput, output, "")
+			-- PoB's own lines, from its own outputs (the rotation's are
+			-- tables of the app's: PoB's tooltip only needs to read them,
+			-- but it is given exactly what it made).
+			local rawOut = rotating and getmetatable(output).__index or output
+			b:AddStatComparesToTooltip(tip, rawBase, rawOut, "")
 			local lines = setmetatable({}, { __jsontype = "array" })
+			if rotating then
+				-- PoB has no line for the rotation: the app's, in PoB's
+				-- manner ("+5.1% Skill rotation DPS"), first.
+				local before, after = baseOutput[ROTATION_STAT] or 0, output[ROTATION_STAT] or 0
+				if before > 0 and math.abs(after - before) > before * 1e-4 then
+					lines[1] = {
+						text = string.format("%+.1f%% Skill rotation DPS (%s)", (after / before - 1) * 100, formatNumSep(string.format("%.0f", after))),
+						good = after > before,
+					}
+				end
+			end
 			for _, line in ipairs(tip.lines) do
 				local good = line:sub(1, #colorCodes.POSITIVE) == colorCodes.POSITIVE
 				local text = StripEscapes(line):gsub("^%s+", "")
@@ -1345,7 +1669,15 @@ function changes.alloc(b, c)
 	end
 	if node.alloc then error((node.dn or "that passive") .. " is already allocated", 0) end
 	-- Attribute passives on the way get spec.attributeIndex, as in PoB.
-	b.spec:AllocNode(node)
+	-- `weapon_set` (1, 2): allocated to that weapon set, as PoB's tree
+	-- does with its weapon set picked (spec.allocMode), and put back.
+	local set = tonumber(c.weapon_set) or 0
+	if set < 0 or set > 2 then error("no weapon set " .. tostring(c.weapon_set), 0) end
+	local was_mode = spec.allocMode
+	spec.allocMode = set
+	local ok, err = pcall(spec.AllocNode, spec, node)
+	spec.allocMode = was_mode
+	if not ok then error(err, 0) end
 	if not node.alloc then error((node.dn or "that passive") .. " can't be reached", 0) end
 	b.spec:AddUndoState()
 	return "tree"
@@ -1378,11 +1710,24 @@ function changes.set_tree(b, c)
 		end
 	end
 	local chosen = c.chosen or {}
+	-- Each passive's weapon set (1, 2; shared if not named), when given:
+	-- the optimizer's tree with both weapon sets searched names every
+	-- passive's. Not given (an older plan, another window): new passives
+	-- are shared, allocated ones keep theirs.
+	local sets = type(c.weapon_sets) == "table" and c.weapon_sets or nil
 	for id, node in pairs(want) do
 		if not node.alloc then
 			node.alloc = true
 			node.allocMode = 0
 			spec.allocNodes[id] = node
+		end
+		if sets then
+			local m = tonumber(sets[tostring(id)]) or 0
+			-- As PoB's AllocNode: these are never one set's.
+			if node.ascendancyName or node.type == "Keystone" or node.type == "Socket" or node.containJewelSocket then
+				m = 0
+			end
+			node.allocMode = m
 		end
 		if node.isAttribute then
 			local name = chosen[tostring(id)]
@@ -1508,6 +1853,17 @@ function changes.group(b, c)
 	if c.enabled ~= nil then group.enabled = c.enabled and true or false end
 	if c.full_dps ~= nil then group.includeInFullDPS = c.full_dps and true or false end
 	if type(c.label) == "string" then group.label = c.label end
+	-- The weapon sets it is used in (PoB keeps set1..set3, false for a set
+	-- left out); at least one, as PoB's own choice always has.
+	if type(c.weapon_sets) == "table" and #c.weapon_sets > 0 then
+		local on = {}
+		for _, set in ipairs(c.weapon_sets) do
+			set = tonumber(set)
+			if not set or set < 1 or set > 3 then error("weapon sets are 1 to 3", 0) end
+			on[set] = true
+		end
+		for set = 1, 3 do group["set" .. set] = on[set] or false end
+	end
 	b.skillsTab:ProcessSocketGroup(group)
 	b.skillsTab:AddUndoState()
 	return "skills"
@@ -2177,6 +2533,46 @@ function ops.stats(req)
 	})
 end
 
+-- A number JSON can carry: PoB's output holds math.huge now and then (an
+-- EHP nothing can get through) and NaN after a 0/0, and neither is JSON.
+local function json_number(v)
+	if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then return nil end
+	return v
+end
+
+-- PoB's raw numbers (calcsTab.mainOutput, what the sidebar is drawn from)
+-- by their keys, for the skill `main`: for `compare`, which agents use to
+-- weigh build variants against each other. Raw keys rather than the
+-- sidebar's text so the caller can work out deltas without parsing PoB's
+-- formatting. A dotted key walks into PoB's nested tables
+-- (`Minion.TotalDPS`, `MainHand.Accuracy`). `all`: every top-level number
+-- and flag (an agent's way to find the key it wants, or to see everything
+-- an edit moved). A key PoB doesn't have is left out of the answer, not an
+-- error: a variant may well lack a stat its base had (a minion's).
+function ops.output(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local out = b.calcsTab.mainOutput or {}
+	-- An object even when empty (dkjson would write an empty table as []).
+	local values = setmetatable({}, { __jsontype = "object" })
+	if req.all then
+		for k, v in pairs(out) do
+			if type(k) == "string" then
+				if type(v) == "boolean" then values[k] = v else values[k] = json_number(v) end
+			end
+		end
+	end
+	for _, key in ipairs(type(req.keys) == "table" and req.keys or {}) do
+		local v = out
+		for part in tostring(key):gmatch("[^%.]+") do
+			if type(v) ~= "table" then v = nil break end
+			v = v[part]
+		end
+		if type(v) == "boolean" then values[key] = v else values[key] = json_number(v) end
+	end
+	return build_facts(b, { ok = true, values = values })
+end
+
 -- A breakdown control's sections, as PoB lays them out: text lines, and
 -- tables with the columns some row has text in.
 local function breakdown_sections(control)
@@ -2516,11 +2912,23 @@ local function jewel_sockets(b)
 					fits[#fits + 1] = id
 					if not listed[id] then
 						listed[id] = true
+						-- Its "Limited to", counted as PoB's CalcSetup counts
+						-- it (every Timeless jewel together as "Historic",
+						-- any other by its title): PoB switches off a jewel
+						-- past its limit, so the tree window greys it out
+						-- (Ches, 2026-12-19).
+						local key
+						if item.limit then
+							key = (item.base and item.base.subType == "Timeless") and "Historic"
+								or StripEscapes(tostring(item.title or item.name or "?"))
+						end
 						jewels[#jewels + 1] = {
 							id = id,
 							name = StripEscapes(tostring(item.name or "?")),
 							rarity = item.rarity,
 							base = item.baseName,
+							limit = item.limit,
+							limit_key = key,
 						}
 					end
 				end
@@ -2557,12 +2965,20 @@ local function tree_alloc_facts(b)
 		local over = spec.hashOverrides and spec.hashOverrides[id]
 		if node.isAttribute and over and over.dn then chosen[tostring(id)] = StripEscapes(tostring(over.dn)) end
 	end
+	-- The passives allocated to one weapon set, by node id (PoB's
+	-- allocMode: 1 or 2; a shared passive isn't listed).
+	local sets = setmetatable({}, { __jsontype = "object" })
+	for id, node in pairs(spec.allocNodes or {}) do
+		local m = tonumber(node.allocMode) or 0
+		if m > 0 then sets[tostring(id)] = m end
+	end
 	local used, ascUsed = spec:CountAllocNodes()
 	local points = b.controls.pointDisplay or {}
 	local sockets, jewels = jewel_sockets(b)
 	return {
 		alloc = alloc,
 		chosen = chosen,
+		weapon_sets = sets,
 		sockets = sockets,
 		jewels = jewels,
 		used = used,
@@ -2583,6 +2999,20 @@ local function class_start(node, class)
 		if name == class or (type(name) == "table" and name.name == class) then return true end
 	end
 	return false
+end
+
+-- A quest's reward on the tree. PoB 0.27 moved the campaign's rewards
+-- (Uhtred's Boon "+10 to Spirit", the tattoos...) from its Configuration
+-- tab onto the tree as nodes of their own: `isQuestReward`, and
+-- `isFreeAllocate` (allocated on their own, detached, and not counted by
+-- CountAllocNodes as a point spent). They are the game's to give, not a
+-- place to spend a passive point: offered as one, a quest node looked
+-- like a free +10 Spirit (it costs no point by PoB's count), so Next
+-- passives put it first and the optimizer would take it for nothing.
+-- PoB 0.26 has neither field (its quests were Configuration options):
+-- nothing is a quest reward there, as before.
+local function is_quest_reward(node)
+	return (node.isQuestReward or node.isFreeAllocate) and true or false
 end
 
 function ops.tree(req)
@@ -2606,6 +3036,7 @@ function ops.tree(req)
 				stats = stats,
 				asc = node.ascendancyName and true or nil,
 				attribute = node.isAttribute and true or nil,
+				quest = is_quest_reward(node) or nil,
 				start = class_start(node, spec.curClassName) or nil,
 			}
 		end
@@ -2642,6 +3073,36 @@ function ops.tree(req)
 	local where = {}
 	for file, names in pairs(tree.spriteCoords or {}) do
 		for name, c in pairs(names) do where[name] = { file, c.x, c.y, c.w, c.h } end
+	end
+	-- PoB 0.27's art: zstd DDS texture arrays (`ddsCoords`), each sprite a
+	-- layer (a number: PoB's layer, from 1, the whole layer) or a part of
+	-- one ({ x, y, w, h, layer }), as Common.lua's applyDDSCoords reads
+	-- them. The sheet is named `<file>#<layer>`, which the app decodes as
+	-- a texture of its own (tree_art.rs). A whole layer's size is in the
+	-- file's name (`skills_64_64_BC1.dds.zst`: 64 by 64).
+	-- The same icon is in `skills_*` and `skills-disabled_*` (PoB's
+	-- greyed look for passives out of reach): the plain ones first, the
+	-- greyed only for a name no other file has.
+	local dds_files = {}
+	for file in pairs(tree.ddsCoords or {}) do dds_files[#dds_files + 1] = file end
+	table.sort(dds_files, function(x, y)
+		local dx, dy = x:find("%-disabled") ~= nil, y:find("%-disabled") ~= nil
+		if dx ~= dy then return dy end
+		return x < y
+	end)
+	for _, file in ipairs(dds_files) do
+		local names = tree.ddsCoords[file]
+		local w, h = file:match("_(%d+)_(%d+)_[^_]+%.dds")
+		w, h = tonumber(w), tonumber(h)
+		for name, c in pairs(names) do
+			if where[name] == nil then
+				if type(c) == "number" and w and h then
+					where[name] = { file .. "#" .. c, 0, 0, w, h }
+				elseif type(c) == "table" and c[5] then
+					where[name] = { file .. "#" .. c[5], c[1], c[2], c[3], c[4] }
+				end
+			end
+		end
 	end
 	local sprites = setmetatable({}, { __jsontype = "object" })
 	local function use(name)
@@ -2997,23 +3458,81 @@ function ops.item_mods(req)
 	return { ok = true, sources = setmetatable(item_mod_sources(b, item), { __jsontype = "array" }) }
 end
 
+-- A socketable's limit: what it counts against, and how many of those a
+-- character may have, or nil when it has none. The game's tooltip says
+-- "Limited to: 1" (Ches's Panther Idol, 2026-12-19), and it means one
+-- per CHARACTER, across everything worn, not one per item (guides and
+-- 0.5's patch notes on Fox, Rabbit and Stag Idols say so, and PoB counts
+-- it that way: CalcSetup's augmentCounts over every item worn). Most
+-- count against their own name; some share a limit (`limitId`): every
+-- "Ancient Augment" one between them, every Aldur's Legacy rune between
+-- them. PoB's data (ModRunes.lua) has both, so they're read from there
+-- rather than kept a second time here; PoB only warns when they're
+-- broken (and still counts every one), so whoever places socketables
+-- (the optimizer, the Items window) must keep to them.
+local function augment_limit(name)
+	if not name or name == "None" then return nil end
+	local db = (data.itemMods.Runes or {})[name]
+	if not db then return nil end
+	-- Every slot's entry of a socketable carries the same limit (checked
+	-- over PoB 0.26's ModRunes.lua: none differs), so the first will do.
+	local _, mod = next(db)
+	if not (mod and mod.limit) then return nil end
+	return mod.limitId or name, mod.limit
+end
+
+-- How many socketables of each limit (augment_limit's key) the build's
+-- worn items hold: the slots in use (not the weapon swap set PoB isn't
+-- counting, nor a hidden slot), as PoB counts them, and the runes the
+-- character itself holds (PoB's rune slots, for builds that have them).
+-- The item `except_id` is left out: the Items window's edited item,
+-- whose own sockets it counts itself.
+local function augments_worn(b, except_id)
+	local counts = {}
+	local function add(name)
+		local key = augment_limit(name)
+		if key then counts[key] = (counts[key] or 0) + 1 end
+	end
+	local itemsTab = b.itemsTab
+	for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+		local visible = not slot.inactive and (not slot.shown or slot.shown())
+		local worn = itemsTab.items[slot.selItemId or 0]
+		if visible and worn and worn.id ~= except_id and not slot.slotName:match("Swap") then
+			for i = 1, (worn.itemSocketCount or 0) do add(worn.runes[i]) end
+		end
+	end
+	for _, slot in pairs(itemsTab.runeSlots or {}) do
+		local ok, rune = pcall(slot.GetSelValue, slot)
+		if ok and type(rune) == "table" then add(rune.name) end
+	end
+	return counts
+end
+
 -- What can go in the item's sockets, as PoB's rune lists offer it (each
--- rune, soul core or idol: name, label, lines), and how many sockets its
--- base can have.
+-- rune, soul core or idol: name, label, lines, and its limit, if any:
+-- what it counts against, how many, how many the build's other worn
+-- items hold already), and how many sockets its base can have. `id`, if
+-- given, is the build's item being edited: its own sockets aren't
+-- counted as "elsewhere" (the window counts them as it edits them).
 function ops.item_runes(req)
 	local b = build()
 	local item = item_from_text(req.item)
 	local runes = setmetatable({}, { __jsontype = "array" })
+	local worn = augments_worn(b, tonumber(req.id))
 	for _, rune in ipairs(b.itemsTab:GetValidRunesForItem(item)) do
 		if rune.name ~= "None" then
 			local lines = setmetatable({}, { __jsontype = "array" })
 			for _, line in ipairs(rune.lines or {}) do lines[#lines + 1] = StripEscapes(line) end
+			local key, limit = augment_limit(rune.name)
 			runes[#runes + 1] = {
 				name = rune.name,
 				-- PoB's label is the effect alone; the name tells runes apart.
 				label = rune.name .. ": " .. StripEscapes(tostring(rune.label or "")),
 				lines = lines,
 				type = rune.type,
+				limit = limit,
+				limit_key = key,
+				elsewhere = key and (worn[key] or 0) or nil,
 			}
 		end
 	end
@@ -3031,9 +3550,11 @@ function ops.item_text(req)
 	return { ok = true, text = item:BuildRaw() }
 end
 
--- Anoints. PoB's 1.0 tree has no recipes (its 0.4 and 0.5 trees had them
--- on each notable as `recipe`), so the game's are put on its nodes, by
--- `stringId`, where a node has none: PoB's own anoint code then works.
+-- Anoints. PoB 0.26's 1.0 tree has no recipes (its 0.4 and 0.5 trees had
+-- them on each notable as `recipe`), so the game's are put on its nodes,
+-- by `stringId`, where a node has none: PoB's own anoint code then works.
+-- PoB 0.27 exports the recipes again (its 1.0 tree has 960): there PoB's
+-- own stand, and the game's fill only a node it left without one.
 local anoint_recipes = nil
 local function anoints_known()
 	if anoint_recipes then return anoint_recipes end
@@ -3105,7 +3626,11 @@ function ops.item_anoints(req)
 	return {
 		ok = true,
 		anointable = is_anointable(item),
-		recipes = anoints_known() ~= nil,
+		-- Whether any recipe is known, PoB's tree's own (0.27 on) or the
+		-- game's (read from its files): the Items window says the game's
+		-- files are needed only when neither has one. Asking the game's
+		-- file alone said so on PoB 0.27 even with every recipe there.
+		recipes = #notables > 0 or anoints_known() ~= nil,
 		current = current,
 		notables = notables,
 	}
@@ -3239,9 +3764,94 @@ end
 -- memory stays as it was. Ascendancy passives, attribute passives (the
 -- game asks which attribute) and jewel sockets are left out.
 local PASSIVE_KINDS = { Normal = true, Notable = true, Keystone = true }
+-- The Next passives list (ops.passives), once "crit recently" is decided.
+local passives_of
+-- The skill rotation's scorer for CALCULATOR tries: declared with the
+-- Trader's ops (which score listings by it), defined before ops.optimize.
+-- A normal monster's life at the build's enemy level (defined with
+-- ops.rotation, which make_rotation_dps comes before: a local declared
+-- after it would be a global nil inside it).
+local normal_monster_life
+
+-- The weapon set a skill group is used in when weapon set `prefer` is the
+-- one asked for: `prefer` itself if the group is in it, else the first
+-- set the group is in (PoB's SkillsTab:GetSocketGroupWeaponSet, with
+-- `prefer` in place of the item set's set in use). A group whose "I" box
+-- is off in PoB's Skills tab (a Duelist's Cyclone kept for weapon set 2)
+-- is never worked out in set 1: PoB leaves a group out of a set it isn't
+-- in (CalcSetup: usingSkillSet ~= env.weaponSet), so set 1's calculation
+-- of it is some other skill, or set 1's weapon under its name.
+local function group_weapon_set(group, prefer)
+	prefer = tonumber(prefer) or 1
+	if not group or group["set" .. prefer] ~= false then return prefer end
+	for set = 1, 3 do
+		if group["set" .. set] ~= false then return set end
+	end
+	return prefer
+end
+
+-- "Have you Crit Recently?" for a list ranked by PoB's own numbers (Next
+-- passives). PoB has no play-out of it: it's a Configuration tick, off
+-- unless ticked, so "if you haven't dealt a Critical Hit Recently" (Moment
+-- of Truth: 40% increased Critical Damage Bonus) counted on every hit of a
+-- build that crits on most uses, and Next passives ranked Moment of Truth
+-- near the top of Ches's list (2026-12-19). The skill rotation decides it
+-- use by use (rotation.rs CRIT_RECENTLY); here the main skill is used on
+-- its own, so: the chance one use crits (CritChance x HitChance), the uses
+-- in the game's "recently" (4 s at the skill's speed), and the condition
+-- on when a crit in that time is more likely than not (the rotation's
+-- rule). It is turned on for the list only, never written to the build:
+-- the returned function puts the build's own setting back. A build that
+-- already ticks it is left alone, and so is one that never crits. One hit
+-- a use is counted (a use with several hits crits more often), so a build
+-- near the middle is if anything still given "haven't" a little too often.
+local function crit_recently_for_list(b)
+	local input = b.configTab.input
+	local out = b.calcsTab.mainOutput or {}
+	local function share(v, default)
+		v = tonumber(v) or default
+		if v ~= v then v = 0 end
+		return math.max(0, math.min(v, 100)) / 100
+	end
+	local chance = share(out.CritChance, 0) * share(out.HitChance, 100)
+	local speed = tonumber(out.HitSpeed) or tonumber(out.Speed) or 0
+	if speed ~= speed or speed == math.huge then speed = 0 end
+	local info = {
+		chance = chance,
+		uses = 4 * speed,
+		ticked = input.conditionCritRecently == true,
+		assumed = false,
+	}
+	local nothing = function() end
+	if info.ticked or chance <= 0 or info.uses <= 0 then return info, nothing end
+	if 1 - (1 - math.min(chance, 1)) ^ info.uses < 0.5 then return info, nothing end
+	info.assumed = true
+	local was = input.conditionCritRecently
+	input.conditionCritRecently = true
+	b.configTab:BuildModList()
+	recalc(b)
+	return info, function()
+		input.conditionCritRecently = was
+		b.configTab:BuildModList()
+		recalc(b)
+	end
+end
+
 function ops.passives(req)
 	local b = build()
 	pick_main(b, main_asked(req))
+	local crit_recently, put_back = crit_recently_for_list(b)
+	-- Whatever goes wrong below, the build's own setting is put back
+	-- before the error is passed on: the helper keeps the build loaded for
+	-- every later ask.
+	local ok, answer = pcall(passives_of, b, req)
+	put_back()
+	if not ok then error(answer, 0) end
+	answer.crit_recently = crit_recently
+	return build_facts(b, answer)
+end
+
+passives_of = function(b, req)
 	local spec = b.spec
 	local depth = math.max(1, math.min(tonumber(req.depth) or 5, 10))
 	local granted = (b.calcsTab.mainEnv and b.calcsTab.mainEnv.grantedPassives) or {}
@@ -3261,13 +3871,92 @@ function ops.passives(req)
 			end
 		end
 	end
+	-- Ranked by the skill rotation too, when the app sent its steps (the
+	-- Rank by "Skill rotation" choice, node power by it): each passive's
+	-- rotation DPS beside PoB's own numbers, worked out as the optimizer's
+	-- rotation goal works a try out (make_rotation_dps: every step under
+	-- the settings the app settled for the build as it is, the playing out
+	-- done by the app). A rotation that can't be worked out (a step's
+	-- skill gone from the build) leaves the list as it was, with the
+	-- problem said, rather than failing the whole list.
+	local rotation, rotation_base, rotation_problem
+	if type(req.rotation_steps) == "table" and #req.rotation_steps > 0 then
+		local ok, got = pcall(make_rotation_dps, b, req.rotation_steps)
+		if ok then
+			local ok_base, base = pcall(got, nil)
+			if ok_base and base > 0 then
+				rotation, rotation_base = got, base
+			else
+				rotation_problem = ok_base and "the rotation deals no damage" or tostring(base)
+			end
+		else
+			rotation_problem = tostring(got)
+		end
+	end
+	-- Which small passives get their rotation DPS (each costs one PoB pass
+	-- per step and setting): `rotation_small` when the list shows them,
+	-- `rotation_small_own` when only the tree's glow needs what each adds
+	-- itself. Notables and keystones always get both.
+	local small_way = rotation and req.rotation_small
+	local small_own = rotation and (req.rotation_small or req.rotation_small_own)
+	-- The passives a socketed radius jewel reaches: the jewel may change
+	-- what they give, so two with the same words needn't be worth the same.
+	local in_radius = {}
+	for _, rad in pairs((b.calcsTab.mainEnv and b.calcsTab.mainEnv.radiusJewelList) or {}) do
+		for id in pairs(rad.nodes or {}) do in_radius[id] = true end
+	end
+	-- What a passive adds by itself, with nothing on the way to it: the
+	-- same single-node ask as PoB's tooltip's "allocating this node". Ches
+	-- (2026-12-22) saw A Debt to Darkness lit up as his 2nd best passive
+	-- while PoB said it changes nothing: all of its score was the four
+	-- small passives before it. The tree now glows by this, and the list
+	-- drops a passive that only its way makes look good. Alone rather than
+	-- "with the way, less the way without it", so the number agrees with
+	-- the tooltip under it and costs one pass, not two.
+	-- Small passives come in runs with the same words, so their answers are
+	-- kept by their words (and kind: some mods count notables), which
+	-- spares most of the rotation's slow passes.
+	local own_kept = {}
+	local function own_of(id, node)
+		local want_rotation = rotation and (small_own or node.type ~= "Normal")
+		local key
+		if not in_radius[id] then
+			key = tostring(node.type) .. "\n" .. table.concat(node.sd or {}, "\n")
+			if own_kept[key] then return own_kept[key] end
+		end
+		local ok, output = pcall(calcFunc, { addNodes = { [node] = true } })
+		if not ok or not output then return nil end
+		local after = minion and output.Minion or output
+		local stats_after = setmetatable({}, { __jsontype = "object" })
+		for _, entry in ipairs(power) do
+			local got, v = pcall(data.powerStatList.GetFromOutput, output, entry)
+			local was = base_stats[entry.stat]
+			if got and type(v) == "number" and v == v and v ~= math.huge
+				and math.abs(v - was) > 1e-9 * math.max(1, math.abs(was)) then
+				stats_after[entry.stat] = v
+			end
+		end
+		local own = {
+			dps_after = base_stat and after and stat_value(after, base_stat) or nil,
+			life_after = output.Life,
+			energy_shield_after = output.EnergyShield,
+			ehp_after = output.TotalEHP,
+			stats_after = stats_after,
+		}
+		if want_rotation then
+			local ok_rot, dps = pcall(rotation, { addNodes = { [node] = true } })
+			if ok_rot then own.rotation_after = dps end
+		end
+		if key then own_kept[key] = own end
+		return own
+	end
 	local changed = {}
 	local nodes = setmetatable({}, { __jsontype = "array" })
 	local considered = 0
 	for id, node in pairs(spec.nodes) do
 		local path = node.path
 		if not node.alloc and not granted[id] and PASSIVE_KINDS[node.type] and not node.ascendancyName
-			and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
+			and not node.isAttribute and not is_quest_reward(node) and node.modKey and node.modKey ~= "" and type(path) == "table"
 			and #path > 0 and #path <= depth then
 			considered = considered + 1
 			local set, via = {}, setmetatable({}, { __jsontype = "array" })
@@ -3300,7 +3989,19 @@ function ops.passives(req)
 						changed[entry.stat] = true
 					end
 				end
+				-- Its rotation DPS: small passives only when the list shows
+				-- them (each costs one PoB pass per step and setting).
+				local rotation_after
+				-- One a point away has no way: this is what it adds itself.
+				if rotation and (small_way or (small_own and points == 1) or node.type ~= "Normal") then
+					local ok_rot, dps = pcall(rotation, { addNodes = set })
+					if ok_rot then rotation_after = dps end
+				end
 				nodes[#nodes + 1] = {
+					-- One point away there's no way to it: the numbers above
+					-- are its own already, and the app reads them so.
+					own = points > 1 and own_of(id, node) or nil,
+					rotation_after = rotation_after,
 					stats_after = stats_after,
 					id = tonumber(id) or id,
 					name = node.dn,
@@ -3327,7 +4028,7 @@ function ops.passives(req)
 			stat_base[entry.stat] = base_stats[entry.stat]
 		end
 	end
-	return build_facts(b, {
+	return {
 		ok = true,
 		stat_list = stat_list,
 		stat_base = stat_base,
@@ -3336,7 +4037,11 @@ function ops.passives(req)
 		considered = considered,
 		used = used,
 		level = b.characterLevel,
-	})
+		rotation_base = rotation_base,
+		rotation_problem = rotation_problem,
+		rotation_small = rotation_base and req.rotation_small and true or nil,
+		rotation_small_own = rotation_base and small_own and true or nil,
+	}
 end
 
 -- What a calculation's output changes against the base: the headline
@@ -3590,11 +4295,28 @@ end
 -- level are the best guess from what PoB holds, and they match Ches's
 -- in game. It can still be off by a book for a character far under- or
 -- over-levelled for its act; the window's box can be changed by hand.
-local function quest_points_by(level)
+--
+-- PoB 0.27 dropped `data.questRewards` (its quest rewards became tree
+-- nodes) and keeps only Build.lua's `acts`: each act's starting level and
+-- the books' points by then (4 by 16, 8 by 33, 12 by 46... 24 by 65).
+-- Without the list this counted no book at all, so every character
+-- looked 24 points short at the end of the campaign. Where the list is
+-- gone the acts table stands in, coarser (a whole act's books at once)
+-- but PoB's own reckoning, the same one its EstimatePlayerProgress uses.
+local function quest_points_by(level, b)
+	if data.questRewards then
+		local points = 0
+		for _, quest in ipairs(data.questRewards) do
+			if quest.questPoints and (tonumber(quest.AreaLevel) or math.huge) <= level then
+				points = points + quest.questPoints
+			end
+		end
+		return points
+	end
 	local points = 0
-	for _, quest in ipairs(data.questRewards or {}) do
-		if quest.questPoints and (tonumber(quest.AreaLevel) or math.huge) <= level then
-			points = points + quest.questPoints
+	for _, act in ipairs(b and b.acts or {}) do
+		if (tonumber(act.level) or math.huge) <= level then
+			points = math.max(points, tonumber(act.questPoints) or 0)
 		end
 	end
 	return points
@@ -3620,7 +4342,7 @@ local function spare_points(b)
 	end
 	local extra = (b.calcsTab.mainOutput or {}).ExtraPoints or 0
 	local level = tonumber(b.characterLevel) or 1
-	local earned = level - 1 + quest_points_by(level) + extra
+	local earned = level - 1 + quest_points_by(level, b) + extra
 	return math.max(0, earned - (used - shared)), used
 end
 
@@ -3646,7 +4368,120 @@ local function bejewelled(item)
 end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
 
+-- A scorer of the skill rotation for tries made in CALCULATOR mode (the
+-- optimizer's tries, Next passives' passives): `rot_steps` are the steps
+-- the app settled once (`rotation_steps`: each step's group, skill, part
+-- and the settings it is used under), and the function returned works
+-- every step out under a try's `override` and asks the app for the
+-- rotation's DPS. Shared since Next passives ranked by the rotation (Ches,
+-- 2026-12-20: "an option to have the increases and the power highlighting
+-- from the rotation"): one copy of how a try's steps are worked out.
+make_rotation_dps = function(b, rot_steps)
+	local rot_input, rot_expect, rot_effect = nil, {}, {}
+	if rot_steps then
+		local tab = b.configTab
+		rot_input = tab.configSets[tab.activeConfigSetId].input
+		for i, step in ipairs(rot_steps) do
+			local g = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
+			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
+			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
+			rot_expect[i] = display.activeEffect.grantedEffect.name
+			-- A part the skill doesn't have (the rotation asks for Viper's
+			-- Bite's serpent, part 2, whatever PoB's version): no name
+			-- matches, so the step counts as dealing nothing.
+			if not has_part(display.activeEffect.grantedEffect, step.part) then rot_expect[i] = false end
+			rot_effect[i] = display.activeEffect
+		end
+	end
+	return function(override)
+		local tab = b.configTab
+		local groups = b.skillsTab.socketGroupList
+		local answers = setmetatable({}, { __jsontype = "array" })
+		local actives_were = {}
+		quiet_hooks.extra_ailments = true
+		-- The rotation spends and builds each Glory skill's Glory itself
+		-- (rotation.rs): PoB's Speed must be the skill's own, not lowered
+		-- by the glory patch's single-skill guess.
+		quiet_hooks.glory_speed = true
+		local ok, err = pcall(function()
+			for i, step in ipairs(rot_steps) do
+				local g = tonumber(step.group) or 0
+				local grp = groups[g]
+				local variants = setmetatable({}, { __jsontype = "array" })
+				local put_back = use_part(rot_effect[i], step.part)
+				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
+				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
+				local list = step.variants
+				if type(list) ~= "table" or #list == 0 then list = { {} } end
+				for v, overrides in ipairs(list) do
+					local was, changed = {}, false
+					for var, value in pairs(overrides) do
+						if pcall(config_var, var) then
+							was[var] = { value = rot_input[var] }
+							rot_input[var] = value
+							changed = true
+						end
+					end
+					if changed then tab:BuildModList() end
+					local o = {}
+					for k, val in pairs(override or {}) do o[k] = val end
+					o.mainSocketGroup = g
+					-- The optimizer over both weapon sets asks for set 1
+					-- (its rotation is set 1's goal), but a step whose skill
+					-- is locked to another set is used there, with that
+					-- set's weapons and passives, as the Skill rotation
+					-- window works it out (ops.rotation lets PoB pick the
+					-- set from the group). Forcing set 1 had a set 2 only
+					-- Cyclone worked out with set 1's weapon, or as nothing
+					-- (Ches, 2026-12-21). With no set asked, PoB picks the
+					-- group's own set already.
+					if o.weaponSet then o.weaponSet = group_weapon_set(grp, o.weaponSet) end
+					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
+					b.calcsTab.calcs.perform(env)
+					local skill = env.player and env.player.mainSkill
+					local name = skill and skill.activeEffect and skill.activeEffect.grantedEffect
+						and skill.activeEffect.grantedEffect.name
+					if grp and name == rot_expect[i] then
+						variants[v] = rotation_numbers_of(env, env.player.output)
+						-- The enemies' life when the rotation's enemies die
+						-- and it gives none (rotation.rs Rotation::kills), as
+						-- ops.rotation sends it. Without it the play-out was
+						-- refused and every try scored 0: Next passives said
+						-- "the rotation deals no damage" for Ches's mapping
+						-- rotation (2026-12-21), and the optimizer's rotation
+						-- goal found nothing better for it.
+						variants[v].enemy_life = normal_monster_life(b)
+					else
+						variants[v] = { name = "(gone)", use_time = 0, hit = 0,
+							ailments = setmetatable({}, { __jsontype = "array" }) }
+					end
+					for var, old in pairs(was) do rot_input[var] = old.value end
+					if changed then tab:BuildModList() end
+				end
+				put_back()
+				answers[i] = { variants = variants }
+			end
+		end)
+		quiet_hooks.extra_ailments = nil
+		quiet_hooks.glory_speed = nil
+		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
+		if not ok then error(err, 0) end
+		reply({ ok = true, rotation_numbers = true, steps = answers })
+		local line = io.read("l")
+		local got = line and json.decode(line)
+		return tonumber(type(got) == "table" and got.dps) or 0
+	end
+end
+
 function ops.optimize(req)
+	-- Helpers of the optimizer's rare and long searches, kept as fields
+	-- of one table rather than as locals of their own: Lua refuses a
+	-- function with more than 200 local variables ("function at line ...
+	-- has more than 200 local variables"), and ops.optimize passed that
+	-- when the long search (PR 147) and the radius jewels (PR 157) met on
+	-- main, so the driver didn't load at all. Each of these is called in
+	-- one place, from inside ops.optimize, after it is defined.
+	local long_fns = {}
 	local b = build()
 	pick_main(b, main_asked(req))
 	local minion = is_minion(b)
@@ -3678,7 +4513,7 @@ function ops.optimize(req)
 		local list = setmetatable({}, { __jsontype = "array" })
 		for id, node in pairs(b.spec.nodes) do
 			if PASSIVE_KINDS[node.type] and not node.ascendancyName and not node.isAttribute
-				and node.dn and node.dn ~= "" then
+				and not is_quest_reward(node) and node.dn and node.dn ~= "" then
 				local stats = setmetatable({}, { __jsontype = "array" })
 				for _, line in ipairs(node.sd or {}) do stats[#stats + 1] = line end
 				list[#list + 1] = {
@@ -3693,6 +4528,90 @@ function ops.optimize(req)
 		end)
 		facts.passives = list
 		return facts
+	end
+
+	-- Both weapon sets at once (Ches, 2026-12-19: "set one for mapping,
+	-- set two for single target"). Weapon set 1 keeps the goal and main
+	-- skill asked for; `weapon_sets` names set 2's skill ({group, active}),
+	-- its goal, and how much set 1 counts (`weight`, 0 to 1; set 2 gets
+	-- the rest). Every try is then worked out twice, once per set, by
+	-- PoB's own calculator: its initEnv takes `weaponSet` and
+	-- `mainSocketGroup` in the override, so set 2's weapons, its main
+	-- skill and the passives marked for it (PoB's node.allocMode, which
+	-- turns a passive's mods into "Condition: WeaponSet2") come in as the
+	-- game has them, with nothing put in the build.
+	-- Why two calculations and not PoB's FullDPS over both: FullDPS adds
+	-- up skills of the set in use only, and a sum would let one set's
+	-- big numbers drown the other's; each set is scored against its own
+	-- start instead (see `score`), so a 20% gain counts the same in
+	-- either.
+	-- Weapon sets' state and helpers live in this one table: a Lua
+	-- function holds at most 200 locals, and optimize() was near that already.
+	local W = {}
+	W.dual = type(req.weapon_sets) == "table" and req.weapon_sets or nil
+	W.groups_all = b.skillsTab.socketGroupList or {}
+	W.g1 = main_of(b).group
+	-- (W.g2, W.group2, W.active2, W.minion2, W.base_stat2, W.skill2_name: kept in W)
+	-- Set 2's group was turned off for set 2 in the build (its Skills tab
+	-- "II" box): the search works it out in set 2 all the same (the
+	-- override names the group), and adds the edit that turns it on.
+	W.group2_off = false
+	if W.dual then
+		local want2 = type(W.dual.main) == "table" and W.dual.main or {}
+		W.g2 = tonumber(want2.group) or 0
+		W.group2 = W.groups_all[W.g2]
+		if not W.group2 then
+			error("the build has no skill group " .. tostring(want2.group) .. " for weapon set 2", 0)
+		end
+		local group1 = W.groups_all[W.g1]
+		-- Set 1's goal is told by set 1's skill: a skill locked to
+		-- another set (a Duelist's Cyclone kept for set 2) has nothing in
+		-- set 1 to tell it by. Said plainly, with what to pick instead:
+		-- the window's first skill is the build's main one, which may be
+		-- just that skill.
+		if group1 and group1.set1 == false then
+			error((main_skill_name(b) or "The main skill") .. " is used in weapon set "
+				.. group_weapon_set(group1, 1) .. " only (its group is off for set 1 in the Skills tab):"
+				.. " pick a weapon set 1 skill above, and it as weapon set 2's", 0)
+		end
+		-- One group, one main skill in it: PoB keeps a group's pick in
+		-- the group, so the same group in both sets uses the same skill.
+		W.active2 = W.g2 == W.g1 and (tonumber(group1 and group1.mainActiveSkill) or 1) or (tonumber(want2.active) or 1)
+		W.group2_off = W.group2.set2 == false
+		-- PoB's main view worked out in set 2 with that skill, once: which
+		-- damage number tells set 2 (headline reads PoB's main skill: an
+		-- attack's per-second DPS, a minion's), and the skill's name. Put
+		-- back right after, whatever happens: the helper keeps the build
+		-- loaded between requests.
+		local itemSet = b.itemsTab.activeItemSet
+		local was = {
+			set2 = W.group2.set2, active = W.group2.mainActiveSkill,
+			weapon_set = itemSet.weaponSet, main = b.mainSocketGroup,
+		}
+		local ok_probe, err_probe = pcall(function()
+			W.group2.set2 = true
+			W.group2.mainActiveSkill = W.active2
+			itemSet.weaponSet = 2
+			b.mainSocketGroup = W.g2
+			b.buildFlag = true
+			runCallback("OnFrame")
+			W.minion2 = is_minion(b)
+			W.base_stat2 = headline(b.calcsTab.mainOutput, W.minion2, b)
+			W.skill2_name = main_skill_name(b)
+		end)
+		W.group2.set2, W.group2.mainActiveSkill = was.set2, was.active
+		itemSet.weaponSet, b.mainSocketGroup = was.weapon_set, was.main
+		b.buildFlag = true
+		runCallback("OnFrame")
+		if not ok_probe then error(err_probe, 0) end
+		-- A fresh calculator on the build as it was (the old one's cached
+		-- base pass was made before the probe; same build, but no reason
+		-- to lean on that).
+		calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
+		-- Set 1's start, worked out as set 1 whatever set the build's item
+		-- set has in use (the search always tells set 1 by set 1).
+		local ok1, out1 = pcall(calcFunc, { weaponSet = 1 }, base_stat == "FullDPS")
+		if ok1 and type(out1) == "table" then calcBase = out1 end
 	end
 
 	local goal = tostring(req.goal or "damage")
@@ -3730,7 +4649,9 @@ function ops.optimize(req)
 		end
 		return nil
 	end
-	local function score(output)
+	-- Set 1's score (the only one, with one weapon set): see `score`
+	-- below for both.
+	function W.score_one(output)
 		if goal == "damage" then return dps_of(output) end
 		if goal == "rotation" then
 			local v = rot_of[output]
@@ -3774,11 +4695,18 @@ function ops.optimize(req)
 		if net >= 0 then return nil end
 		return math.max(0, tonumber(output.ManaUnreserved) or tonumber(output.Mana) or 0) / -net
 	end
-	local mana_net0, mana_seconds0 = mana_net(calcBase), mana_seconds(calcBase)
-	local speed0 = tonumber(calcBase.EffectiveMovementSpeedMod)
+	-- The guards, against `base` (where that weapon set started): each
+	-- weapon set has its own start (set 2's weapons give their own
+	-- resistances, attributes, speed), and you'll wear either, so each
+	-- must hold against its own. `goal_of` is the set's goal (what `keep`
+	-- guards depends on it), `dps_fn` its damage.
+	function W.guard_for(base, goal_of, dps_fn)
+	local dps0, ehp0 = dps_fn(base), ehp_of(base)
+	local mana_net0, mana_seconds0 = mana_net(base), mana_seconds(base)
+	local speed0 = tonumber(base.EffectiveMovementSpeedMod)
 	local short0, resist0 = {}, {}
-	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(calcBase, a) end
-	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(calcBase[r]) or 0 end
+	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(base, a) end
+	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(base[r]) or 0 end
 	local function allowed(output)
 		for _, a in ipairs(OPT_ATTRS) do
 			if short(output, a) > short0[a] + 1e-9 then return false, "attributes" end
@@ -3802,15 +4730,170 @@ function ops.optimize(req)
 			end
 		end
 		if keep > 0 then
-			if goal == "defence" then
-				if dps0 > 0 and dps_of(output) < dps0 * keep then return false, "damage" end
-			elseif goal ~= "both" then
+			if goal_of == "defence" then
+				if dps0 > 0 and dps_fn(output) < dps0 * keep then return false, "damage" end
+			elseif goal_of ~= "both" then
 				if ehp0 > 0 and ehp_of(output) < ehp0 * keep then return false, "defence" end
 			end
 		end
 		return true
 	end
+	-- How far a build is from what mustn't get worse (0: nowhere). A rare
+	-- is built from a blank base, which at first loses whatever the worn
+	-- item gave (resistances above all), so `allowed` would refuse every
+	-- partial rare; this measures how far off it is instead, so the
+	-- greedy fill can close that gap first and then go after the goal.
+	local function shortfall(output)
+		local v = 0
+		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
+		if keep_resists then
+			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
+		end
+		if keep_speed and speed0 then
+			v = v + 100 * math.max(0, speed0 - 1e-6 - (tonumber(output.EffectiveMovementSpeedMod) or speed0))
+		end
+		if keep_mana then
+			local secs = mana_seconds(output)
+			if mana_seconds0 == nil then
+				if secs ~= nil then v = v + 1 + -mana_net(output) end
+			elseif secs ~= nil then
+				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
+			end
+		end
+		if keep > 0 then
+			if goal_of == "defence" then
+				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_fn(output) / dps0) end
+			elseif goal_of ~= "both" and ehp0 > 0 then
+				v = v + 100 * math.max(0, keep - ehp_of(output) / ehp0)
+			end
+		end
+		return v
+	end
+	return allowed, shortfall
+	end
+	W.allowed_one, W.shortfall_one = W.guard_for(calcBase, goal, dps_of)
+	-- Set 2's guards: set below, once set 2's start is known.
+	W.allowed_two, W.shortfall_two = nil, nil
+	-- Weapon set 2's calculation of each output set 1's is (see `calc`).
+	-- A side table like rot_of: weak keys, so old outputs go.
+	W.pair_of = setmetatable({}, { __mode = "k" })
 
+	-- Weapon set 2's goal: damage (its skill's own number, as headline
+	-- picked it in the probe above) or one of PoB's power stats. Not the
+	-- rotation: a rotation is kept per build for its main skill, set 1's.
+	W.goal2 = W.dual and tostring(W.dual.goal or "damage") or nil
+	W.entry2 = nil
+	if W.dual then
+		if W.goal2 ~= "damage" then
+			for _, e in ipairs(data.powerStatList) do
+				if e.stat == W.goal2 and not e.combinedOffDef then W.entry2 = e break end
+			end
+			if not W.entry2 then error("Path of Building has no " .. W.goal2 .. " to search weapon set 2 for", 0) end
+		elseif not W.base_stat2 then
+			error("Path of Building shows no damage for weapon set 2's skill"
+				.. (W.skill2_name and (" (" .. W.skill2_name .. ")") or ""), 0)
+		end
+	end
+	W.useFull2 = W.base_stat2 == "FullDPS"
+	function W.dps2_of(output)
+		local out = W.minion2 and output.Minion or output
+		return out and W.base_stat2 and tonumber(stat_value(out, W.base_stat2)) or 0
+	end
+	-- Set 2's goal value as is (score_two adds the tie-break).
+	function W.raw_two(output)
+		if W.entry2 then
+			local ok, v = pcall(data.powerStatList.GetFromOutput, output, W.entry2)
+			if ok and type(v) == "number" and v == v and v ~= math.huge then return v end
+			return 0
+		end
+		return W.dps2_of(output)
+	end
+	W.dps2_0 = 0
+	function W.score_two(output)
+		if not W.entry2 then return W.dps2_of(output) end
+		local ok, v = pcall(data.powerStatList.GetFromOutput, output, W.entry2)
+		if ok and type(v) == "number" and v == v and v ~= math.huge then
+			-- As for set 1: damage breaks ties, so a stat that's nothing
+			-- yet has a way to grow.
+			if W.dps2_0 > 0 then v = v + 1e-6 * W.dps2_of(output) / W.dps2_0 end
+			return v
+		end
+		return -math.huge
+	end
+	-- A try worked out as weapon set 2: set 2's weapons and passives, its
+	-- skill the main one. The skill picked in its group is set for the
+	-- calculation only (PoB's initEnv reads the group's mainActiveSkill),
+	-- and the group's gem display list put back, as calc does for set 1's.
+	function W.calc_two(override)
+		local o = {}
+		for k, v in pairs(override or {}) do o[k] = v end
+		o.weaponSet, o.mainSocketGroup = 2, W.g2
+		local was, display = W.group2.mainActiveSkill, W.group2.displayGemList
+		W.group2.mainActiveSkill = W.active2
+		local ok, output = pcall(calcFunc, o, W.useFull2)
+		W.group2.mainActiveSkill, W.group2.displayGemList = was, display
+		if ok and type(output) == "table" then return output end
+		return nil
+	end
+	W.base2 = nil
+	-- Said in the answer's notes (set below, once the notes exist).
+	W.set2_empty = false
+	if W.dual then
+		W.base2 = W.calc_two(nil)
+		if not W.base2 then error("Path of Building couldn't work out weapon set 2", 0) end
+		W.dps2_0 = W.dps2_of(W.base2)
+		-- Set 2 deals nothing as it stands: most likely no weapon there
+		-- (Ches's Poison Shadow has none in set 2; the PC run scored half
+		-- of every change on a set that could only ever be 0). Only a
+		-- weapon can change that, so without uniques or rares to try
+		-- the search would be set 1's at half weight: refused, saying
+		-- why. With them, it goes on and says so.
+		if W.dps2_0 <= 0 and W.raw_two(W.base2) <= 0 then
+			local weapon = b.itemsTab.items[(b.itemsTab.slots["Weapon 1 Swap"] or {}).selItemId or 0]
+			if not (req.items or req.rares) then
+				error("Weapon set 2 deals no damage as it stands"
+					.. (weapon and "" or " (it has no weapon)")
+					.. ": tick Uniques or Rares so the search can find it one, or put one in it in Path of Building", 0)
+			end
+			W.set2_empty = not weapon
+		end
+		W.pair_of[calcBase] = W.base2
+		W.allowed_two, W.shortfall_two = W.guard_for(W.base2, W.goal2, W.dps2_of)
+	end
+	local function allowed(output)
+		local ok, why = W.allowed_one(output)
+		if not ok then return false, why end
+		if W.dual then
+			local o2 = W.pair_of[output]
+			if not o2 then return false, "weapon set 2" end
+			ok, why = W.allowed_two(o2)
+			if not ok then return false, why .. " (weapon set 2)" end
+		end
+		return true
+	end
+
+	-- The long search (Ches, 2026-12-19: "I could leave it running for
+	-- days ... there might be some secret combination out there"): `long`
+	-- in the request turns it on. The greedy search below runs first, as
+	-- ever (its answer is the long search's "seed"); long_search (after
+	-- the phases) then tries combinations of uniques around it for as
+	-- long as the app lets it. See long_search for the stages.
+	-- `long_hook` is set by the long search: time_up calls it, and it
+	-- reports where the search stands to the app (which keeps it on disk,
+	-- for a resume) and asks whether to go on (the app holds its answer
+	-- while the game is in front: a pause). Stopping is the app's answer,
+	-- not optimize.stop: that file is the optimizer window's Stop, and
+	-- pressing it must not end a long search the user left running.
+	local long_req = type(req.long) == "table" and req.long or nil
+	local long_hook = nil
+	-- The long search's rares come from where its set-up says, as the
+	-- optimizer's do. It once crafted them always (Ches, 2026-12-19: the
+	-- ideal rare for each combination); on 2026-12-20 he found those
+	-- ideal rares carried every build so no unique pairing could win, and
+	-- asked for buying within each slot's budget as an option. The trade
+	-- site's limits are kept by the app's limiter (one for every worker)
+	-- and by searching each slot once a run (listings_for), a held-back
+	-- slot again a minute later.
 	-- It runs until nothing gains, its time (if given) is up, or the app
 	-- asks it to stop (a file in our folder), the best so far kept.
 	local seconds = tonumber(req.seconds) or 0
@@ -3844,16 +4927,22 @@ function ops.optimize(req)
 		if seconds > 0 and now - started > seconds then out_of_time = true end
 		if now - looked > 0.5 then
 			looked = now
-			local f = raw_open(stop_file, "rb")
-			if f then f:close() stopped = true end
-			local k = raw_open(skip_file, "rb")
-			if k then
-				local text = k:read("*a") or ""
-				k:close()
-				for name in text:gmatch("[%w_]+") do
-					if not skipped_phases[name] then
-						skipped_phases[name] = true
-						skipped_list[#skipped_list + 1] = name
+			if long_req then
+				-- The long search's own stop (the app's answer to a tick);
+				-- the window's stop and skip files are its own search's.
+				if long_hook and long_hook(now) then stopped = true end
+			else
+				local f = raw_open(stop_file, "rb")
+				if f then f:close() stopped = true end
+				local k = raw_open(skip_file, "rb")
+				if k then
+					local text = k:read("*a") or ""
+					k:close()
+					for name in text:gmatch("[%w_]+") do
+						if not skipped_phases[name] then
+							skipped_phases[name] = true
+							skipped_list[#skipped_list + 1] = name
+						end
 					end
 				end
 			end
@@ -3899,112 +4988,152 @@ function ops.optimize(req)
 	--   took a skill away (its granting support replaced) the step would
 	--   quietly work out the group's first skill instead. The name check
 	--   below catches that and counts the step as dealing nothing.
-	local rot_input, rot_expect, rot_effect = nil, {}, {}
-	if rot_steps then
-		local tab = b.configTab
-		rot_input = tab.configSets[tab.activeConfigSetId].input
-		for i, step in ipairs(rot_steps) do
-			local g = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
-			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
-			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
-			rot_expect[i] = display.activeEffect.grantedEffect.name
-			-- A part the skill doesn't have (the rotation asks for Viper's
-			-- Bite's serpent, part 2, whatever PoB's version): no name
-			-- matches, so the step counts as dealing nothing.
-			if not has_part(display.activeEffect.grantedEffect, step.part) then rot_expect[i] = false end
-			rot_effect[i] = display.activeEffect
+	local rotation_dps = rot_steps and make_rotation_dps(b, rot_steps)
+	-- The weapon sets the goal's skills are used in: the main skill's
+	-- (PoB works the main skill out in its group's set, so a skill locked
+	-- to weapon set 2 is told by set 2's weapons and passives), and each
+	-- rotation step's. With both sets searched, set 1's goal is set 1's,
+	-- but a rotation step locked to set 2 is still used in set 2 (see
+	-- make_rotation_dps). Which weapon slots count (W.in_play) and whether
+	-- a set 2 passive can move the rotation (calc's `only`) go by these.
+	W.sets_used = {}
+	if W.dual then
+		W.sets_used[1] = true
+	else
+		W.sets_used[b.skillsTab:GetSocketGroupWeaponSet(group)] = true
+	end
+	for _, step in ipairs(rot_steps or {}) do
+		local grp = (b.skillsTab.socketGroupList or {})[tonumber(step.group) or 0]
+		if grp then
+			local set = W.dual and group_weapon_set(grp, 1) or b.skillsTab:GetSocketGroupWeaponSet(grp)
+			W.sets_used[set] = true
 		end
 	end
-	local function rotation_dps(override)
-		local tab = b.configTab
-		local groups = b.skillsTab.socketGroupList
-		local answers = setmetatable({}, { __jsontype = "array" })
-		local actives_were = {}
-		quiet_hooks.extra_ailments = true
-		-- The rotation spends and builds each Glory skill's Glory itself
-		-- (rotation.rs): PoB's Speed must be the skill's own, not lowered
-		-- by the glory patch's single-skill guess.
-		quiet_hooks.glory_speed = true
-		local ok, err = pcall(function()
-			for i, step in ipairs(rot_steps) do
-				local g = tonumber(step.group) or 0
-				local grp = groups[g]
-				local variants = setmetatable({}, { __jsontype = "array" })
-				local put_back = use_part(rot_effect[i], step.part)
-				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
-				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
-				local list = step.variants
-				if type(list) ~= "table" or #list == 0 then list = { {} } end
-				for v, overrides in ipairs(list) do
-					local was, changed = {}, false
-					for var, value in pairs(overrides) do
-						if pcall(config_var, var) then
-							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
-							changed = true
-						end
-					end
-					if changed then tab:BuildModList() end
-					local o = {}
-					for k, val in pairs(override or {}) do o[k] = val end
-					o.mainSocketGroup = g
-					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
-					b.calcsTab.calcs.perform(env)
-					local skill = env.player and env.player.mainSkill
-					local name = skill and skill.activeEffect and skill.activeEffect.grantedEffect
-						and skill.activeEffect.grantedEffect.name
-					if grp and name == rot_expect[i] then
-						variants[v] = rotation_numbers_of(env, env.player.output)
-					else
-						variants[v] = { name = "(gone)", use_time = 0, hit = 0,
-							ailments = setmetatable({}, { __jsontype = "array" }) }
-					end
-					for var, old in pairs(was) do rot_input[var] = old.value end
-					if changed then tab:BuildModList() end
-				end
-				put_back()
-				answers[i] = { variants = variants }
-			end
-		end)
-		quiet_hooks.extra_ailments = nil
-		quiet_hooks.glory_speed = nil
-		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
-		if not ok then error(err, 0) end
-		reply({ ok = true, rotation_numbers = true, steps = answers })
-		local line = io.read("l")
-		local got = line and json.decode(line)
-		return tonumber(type(got) == "table" and got.dps) or 0
+	-- Where the search stands: its output (set 1's, with set 2's in
+	-- pair_of when both are searched) and score (set below).
+	local current
+	-- A try worked out: set 1's output, set 2's beside it in pair_of.
+	-- `only` (1 or 2), for a passive marked for one weapon set: the other
+	-- set can't see it (its mods are "Condition: WeaponSet<n>"), so that
+	-- set's calculation is the current one's, not done again. It halves
+	-- the cost of trying every passive as each set's.
+	function W.shallow_copy(t)
+		local c = {}
+		for k, v in pairs(t) do c[k] = v end
+		return c
 	end
-	local function calc(override)
+	local function calc(override, only)
 		local display = group and group.displayGemList
 		tried = tried + 1
-		local ok, output = pcall(calcFunc, override, useFull)
+		local o1 = override
+		if W.dual then
+			o1 = {}
+			for k, v in pairs(override or {}) do o1[k] = v end
+			o1.weaponSet = 1
+		end
+		local ok, output
+		if W.dual and only == 2 then
+			-- A fresh table, not `current` itself: pair_of and rot_of are
+			-- keyed by output, and this one pairs with a new set 2.
+			ok, output = true, W.shallow_copy(current)
+			rot_of[output] = rot_of[current]
+		else
+			ok, output = pcall(calcFunc, o1, useFull)
+		end
+		if ok and type(output) == "table" and W.dual then
+			local o2
+			if only == 1 then
+				o2 = W.pair_of[current]
+			else
+				tried = tried + 1
+				o2 = W.calc_two(override)
+			end
+			if o2 then W.pair_of[output] = o2 else ok = false end
+		end
 		-- Only tries the guards allow get the rotation worked out: each is
 		-- a calculation per step and setting (10 or more for a real
 		-- rotation), and one the guards refuse is never taken anyway.
 		-- It's done here, inside calc, because the gem search puts its
 		-- gem back right after calling calc: later would see the old gem.
-		if ok and type(output) == "table" and rot_steps and allowed(output) then
-			local ok_rot, dps = pcall(rotation_dps, override)
+		-- A passive for weapon set 2 alone can't move set 1's numbers, but
+		-- it does move a rotation step locked to set 2: then the rotation
+		-- is worked out again for it.
+		if ok and type(output) == "table" and rot_steps
+			and not (W.dual and only == 2 and not W.sets_used[2]) and allowed(output) then
+			local ok_rot, dps = pcall(rotation_dps, o1)
 			if ok_rot then rot_of[output] = dps end
 		end
 		if group then group.displayGemList = display end
 		if ok and type(output) == "table" then return output end
 		return nil
 	end
-	if rot_steps then rot_of[calcBase] = rotation_dps(nil) end
-	-- Where the search stands: its output and score.
-	local current = calcBase
+	if rot_steps then rot_of[calcBase] = rotation_dps(W.dual and { weaponSet = 1 } or nil) end
+	-- With both weapon sets, each set's score is taken against its own
+	-- start and the two added by their weights: a 20% gain counts the
+	-- same in either set, whatever its numbers (a mapping skill's DPS and
+	-- a boss skill's poison can be worlds apart). A goal that starts at
+	-- nothing (poison with no chance to poison yet) is taken against the
+	-- set's damage instead, so it still counts for something.
+	W.w1, W.norm1, W.norm2 = 1, 1, 1
+	if W.dual then
+		W.w1 = math.max(0, math.min(1, tonumber(W.dual.weight) or 0.5))
+		local v1 = raw(calcBase) or W.score_one(calcBase)
+		W.norm1 = (v1 and v1 > 0 and v1) or (dps0 > 0 and dps0) or 1
+		local v2 = W.raw_two(W.base2)
+		-- Set 2 at nothing, not even damage (no weapon in set 2: Ches's
+		-- build, tried on his PC 2026-12-19): taken against set 1's
+		-- start, so a weapon found for it counts as much as the same
+		-- number in set 1, not as raw DPS that would drown set 1.
+		W.norm2 = (v2 > 0 and v2) or (W.dps2_0 > 0 and W.dps2_0) or W.norm1
+	end
+	-- The survival weight (req.survival, Ches 2026-12-19: damage first
+	-- now, tankier toward level 100): the score times (EHP / EHP now) to
+	-- that power, so 1 makes 1% more EHP worth 1% more of the goal. A
+	-- product, not a sum: it needs no common unit, and a gain in either is
+	-- measured against where the build is. Not for the goals that hold
+	-- EHP already. (A field of W: ops.optimize is near LuaJIT's 200
+	-- locals.)
+	W.survival = math.max(0, math.min(5, tonumber(req.survival) or 0))
+	if goal == "defence" or goal == "both" or ehp0 <= 0 then W.survival = 0 end
+	function W.survive(s, output)
+		if W.survival == 0 or s <= 0 or s == -math.huge then return s end
+		local e = ehp_of(output)
+		if not e or e <= 0 then return -math.huge end
+		return s * (e / ehp0) ^ W.survival
+	end
+	local function score(output)
+		local s1 = W.score_one(output)
+		if not W.dual then return W.survive(s1, output) end
+		local o2 = W.pair_of[output]
+		if not o2 then return -math.huge end
+		return W.survive(W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2, output)
+	end
+	current = calcBase
 	local current_score = score(calcBase)
 	local start_score = current_score
 	local moves = setmetatable({}, { __jsontype = "array" })
+	-- Set 2's skill turned on for set 2, when the build has it off there
+	-- (its group's "II" in PoB's Skills tab): the first change, so the
+	-- plan has the skill where the search worked it out. Its other sets
+	-- stay as they were.
+	if W.dual and W.group2_off then
+		local sets = setmetatable({}, { __jsontype = "array" })
+		for i = 1, 3 do
+			if i == 2 or W.group2["set" .. i] ~= false then sets[#sets + 1] = i end
+		end
+		moves[1] = {
+			kind = "skill", text = "Use " .. (W.skill2_name or "the skill") .. " in weapon set 2",
+			change = { kind = "group", group = W.g2, weapon_sets = sets },
+			gain = "", score_after = current_score,
+		}
+	end
 	local function pct_text(before, after)
 		if before > 0 then return string.format("%+.1f%%", (after / before - 1) * 100) end
 		return string.format("%+.4g", after - before)
 	end
-	local function gain_text(before_out, after_out)
+	function W.gain_one(before_out, after_out)
 		if goal == "both" then
-			return string.format("%+.1f%%", (score(after_out) - score(before_out)) * 100 / 2)
+			return string.format("%+.1f%%", (W.score_one(after_out) - W.score_one(before_out)) * 100 / 2)
 		end
 		if entry then
 			local b, a = raw(before_out), raw(after_out)
@@ -4019,16 +5148,50 @@ function ops.optimize(req)
 			end
 			return pct_text(b, a)
 		end
-		return pct_text(score(before_out), score(after_out))
+		return pct_text(W.score_one(before_out), W.score_one(after_out))
 	end
-	local function numbers(output)
+	-- Set 2's gain, as gain_one tells set 1's.
+	function W.gain_two(before_out, after_out)
+		if W.entry2 then
+			local b, a = W.raw_two(before_out), W.raw_two(after_out)
+			if math.abs(a - b) <= 1e-9 * math.max(1, math.abs(b)) then
+				local db, da = W.dps2_of(before_out), W.dps2_of(after_out)
+				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
+					return pct_text(db, da) .. " damage"
+				end
+				return "±0"
+			end
+			return pct_text(b, a)
+		end
+		return pct_text(W.dps2_of(before_out), W.dps2_of(after_out))
+	end
+	-- What a move gained: with both weapon sets, each set's own ("set 1
+	-- +4.2%, set 2 ±0"), so a change that serves one set at the other's
+	-- cost reads as that.
+	local function gain_text(before_out, after_out)
+		local one = W.gain_one(before_out, after_out)
+		if not W.dual then return one end
+		local b2, a2 = W.pair_of[before_out], W.pair_of[after_out]
+		local two = (b2 and a2) and W.gain_two(b2, a2) or "?"
+		return "set 1 " .. one .. ", set 2 " .. two
+	end
+	function W.numbers_of(output, raw_fn, score_fn, dps_fn, stat)
 		local o = {
-			score = raw(output) or score(output), dps = base_stat and dps_of(output) or nil,
+			score = raw_fn(output) or score_fn(output), dps = stat and dps_fn(output) or nil,
 			life = output.Life, energy_shield = output.EnergyShield, ehp = output.TotalEHP,
 		}
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
 		o.mana_net = mana_net(output)
 		o.mana_seconds = mana_seconds(output)
+		return o
+	end
+	-- An output's numbers for the window; with both weapon sets, set 2's
+	-- in `set2` (its own goal's value, damage, defences: its weapons give
+	-- their own).
+	local function numbers(output)
+		local o = W.numbers_of(output, raw, W.score_one, dps_of, base_stat)
+		local o2 = W.dual and W.pair_of[output]
+		if o2 then o.set2 = W.numbers_of(o2, W.raw_two, W.score_two, W.dps2_of, W.base_stat2) end
 		return o
 	end
 	local before = numbers(calcBase)
@@ -4038,7 +5201,12 @@ function ops.optimize(req)
 	-- for the window's progress line: Ches couldn't tell what a long
 	-- search was doing, or whether it had stopped early.
 	local round = 0
+	-- The long search's tries each change the build many times over; their
+	-- progress lines aren't the search's best (each try starts from the
+	-- seed again), so once the seed stands it reports finds instead.
+	local quiet_progress = false
 	local function committed()
+		if quiet_progress then return end
 		reply({
 			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
 			moves = moves, tried = tried, seconds = os.clock() - started,
@@ -4047,13 +5215,38 @@ function ops.optimize(req)
 	end
 	-- Where each move started from (its gain is against it).
 	local move_from = {}
+	-- An item's move: PoB's own comparison of the build with it and
+	-- without, as PoB's item tooltips show it ("Equipping this item will
+	-- give you"). Ches (2026-12-19) asked the optimizer's item tooltips
+	-- to say what makes the new item better than the one it replaces:
+	-- the mods alone don't (a lower-tier mod may win on this build), and
+	-- the move's gain is only the goal's number. Kept only for items (a
+	-- gem's or a passive's row has its own picture and short text), and
+	-- worked out once per move made, not per try, so it costs a few
+	-- lookups beside a calculation's thousands. A field of W, not a
+	-- local: ops.optimize is near Lua's 200-locals limit (see long_fns).
+	-- A unique's text as PoB holds it (its mods at the variant PoB
+	-- picked): the move names the unique only, and the tooltip lists its
+	-- mods beside those of the item it replaces (the app has no text for
+	-- a unique by name). Nil if PoB can't write it.
+	function W.raw_of(item)
+		local ok, raw = pcall(function() return item:BuildRaw() end)
+		return ok and raw or nil
+	end
+	function W.item_lines(change, before_out, after_out)
+		local k = change and change.kind
+		if k ~= "add_item" and k ~= "edit_item" and k ~= "equip" then return nil end
+		local ok, lines = pcall(compare_lines, b, before_out, after_out)
+		return ok and lines or nil
+	end
 	local function record(kind, text, change, output, quiet, back)
 		local s = score(output)
 		-- A gem's place or a slot filled again: the earlier change is
 		-- superseded (the later one's gain counts from where it stood).
 		for i = #moves, 1, -1 do
 			local c = moves[i].change
-			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
+			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace
+					and c.group == change.group)
 				or (c.kind == "add_item" and c.slot == change.slot)))
 				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot) then
 				table.remove(moves, i)
@@ -4069,6 +5262,7 @@ function ops.optimize(req)
 			kind = kind, text = text, change = change,
 			gain = gain_text(current, output),
 			score_after = s,
+			lines = W.item_lines(change, current, output),
 		}
 		move_from[moves[#moves]] = current
 		current, current_score = output, s
@@ -4082,6 +5276,14 @@ function ops.optimize(req)
 	local gemList = group and group.gemList or nil
 	local gems_saved = {}
 	if gemList then for i, g in ipairs(gemList) do gems_saved[i] = g end end
+	-- Weapon set 2's skill's group, when it's another group: its supports
+	-- are searched too (judged on both sets' scores, like everything:
+	-- a group used in set 1 as well counts there too), and put back.
+	W.gemList2, W.gems_saved2 = nil, {}
+	if W.dual and W.g2 ~= at.group and W.group2 and W.group2.gemList then
+		W.gemList2 = W.group2.gemList
+		for i, g in ipairs(W.gemList2) do W.gems_saved2[i] = g end
+	end
 	-- Each place's gem at the start: what a change there takes out.
 	local function gem_name(g)
 		return g and ((g.gemData and g.gemData.name) or g.nameSpec) or "a gem"
@@ -4098,6 +5300,10 @@ function ops.optimize(req)
 			for i = #gemList, 1, -1 do gemList[i] = nil end
 			for i, g in ipairs(gems_saved) do gemList[i] = g end
 		end
+		if W.gemList2 then
+			for i = #W.gemList2, 1, -1 do W.gemList2[i] = nil end
+			for i, g in ipairs(W.gems_saved2) do W.gemList2[i] = g end
+		end
 		for name, id in pairs(slots_saved) do itemsTab.slots[name].selItemId = id end
 		for name, active in pairs(actives_saved) do itemsTab.slots[name].active = active end
 		for id in pairs(temp_items) do itemsTab.items[id] = nil end
@@ -4107,8 +5313,46 @@ function ops.optimize(req)
 		end
 	end
 	local notes = setmetatable({}, { __jsontype = "array" })
+	if W.set2_empty then
+		notes[#notes + 1] = "Weapon set 2 has no weapon: the search looks for one among the uniques"
+			.. (req.rares and " and rares" or "") .. ", judged on set 2's goal."
+	end
 	local character = tonumber(b.characterLevel) or 100
 	local allow_higher = req.higher_level and true or false
+	-- The kinds a weapon slot may take (req.slot_kinds, Ches 2026-12-19:
+	-- "lock the main hand to daggers only, but the off-hand could freely
+	-- switch between whatever"). By "Weapon 1"/"Weapon 2"; a weapon set's
+	-- own slots ("Weapon 1 Swap", "Weapon 2 Set 3") follow theirs. nil: the
+	-- kind worn (a dagger stays a dagger: the build's skills may need it,
+	-- as it always was); "any": whatever PoB lets the slot hold; else the
+	-- set of PoB base types named.
+	local slot_kinds_req = type(req.slot_kinds) == "table" and req.slot_kinds or {}
+	local function kinds_for(name)
+		local hand = name:match("^(Weapon %d)")
+		local list = hand and slot_kinds_req[hand]
+		if type(list) ~= "table" or #list == 0 then return nil end
+		local set = {}
+		for _, k in ipairs(list) do
+			if k == "any" then return "any" end
+			set[k] = true
+		end
+		return set
+	end
+	-- Whether a base type may go in a weapon slot (with `worn`, what it
+	-- holds now). Whether PoB lets it be held there at all (a shield
+	-- beside a one-handed weapon, a quiver only with a bow, nothing beside
+	-- a two-handed one) is IsItemValidForSlot's to say, checked beside it.
+	local function kind_ok(name, worn_base, base)
+		if not name:match("^Weapon") then return true end
+		local kinds = kinds_for(name)
+		if kinds == "any" then return true end
+		if kinds then return base ~= nil and kinds[base.type] == true end
+		if not worn_base then return true end
+		return base ~= nil and worn_base.type == base.type
+	end
+	local function weapon_kind_ok(name, worn, item)
+		return kind_ok(name, worn and worn.base, item.base)
+	end
 	-- poe.ninja's prices, by unique name, and the most one may cost.
 	local prices = type(req.prices) == "table" and req.prices or {}
 	local budget = tonumber(req.budget) or 0
@@ -4134,11 +5378,50 @@ function ops.optimize(req)
 		if name:match("^Jewel") then return "Jewels" end
 		return name
 	end
-	local function searched(name) return not skipped[slot_key(name)] end
+	-- With one set searched, the window's inventory shows set 1's weapon
+	-- slots only; for a skill locked to weapon set 2 they stand for set
+	-- 2's (W.in_play), so a weapon slot left out there leaves its set 2
+	-- twin out too. With both sets searched, set 2's slots are shown and
+	-- picked on their own.
+	local function searched(name)
+		if skipped[slot_key(name)] then return false end
+		local twin = not W.dual and name:match("^(Weapon %d) Swap$")
+		return not (twin and skipped[twin])
+	end
+	-- Slots a long search's try holds to its combination of uniques: the
+	-- phases that would put another item there (uniques, crafted rares)
+	-- leave them alone while the try is polished. The rest still may
+	-- change the item (a rune in its sockets, an anoint on its amulet).
+	local locked = {}
+	-- A weapon set 2 slot ("Weapon 1 Swap") with no budget of its own
+	-- takes its set 1 twin's ("Weapon 1"): a budget set for "the weapon"
+	-- before set 2 was searched shouldn't leave set 2's weapon unlimited.
 	local function budget_of(name)
 		local own = tonumber(slot_budgets[slot_key(name)])
 		if own and own > 0 then return own end
+		local twin = name:match("^(Weapon %d) Swap$")
+		local theirs = twin and tonumber(slot_budgets[twin])
+		if theirs and theirs > 0 then return theirs end
 		return budget
+	end
+	-- Whether a slot is in play: shown in PoB as the build stands, or,
+	-- with both weapon sets searched, weapon set 2's own weapon slots
+	-- ("Weapon 1 Swap", "Weapon 2 Swap"), which PoB shows only while set
+	-- 2 is the set in use. An item there counts in set 2's calculation
+	-- only (PoB's initEnv skips a slot of another weapon set), so it is
+	-- judged on set 2's goal, while armour and jewellery count in both.
+	-- With one set searched, the weapon slots in play are those of the
+	-- set(s) the goal's skills are used in (W.sets_used), not the ones PoB
+	-- shows: a skill locked to weapon set 2 (a Duelist's Cyclone) is told
+	-- by set 2's weapons only, so set 1's can't change it and set 2's are
+	-- the ones worth trying (Ches, 2026-12-21: the search tried set 1's).
+	-- The jewels socketed in a weapon (slot.parentSlot) follow it.
+	function W.in_play(slot)
+		if slot.inactive then return false end
+		if W.dual and slot.weaponSet then return slot.weaponSet == 1 or slot.weaponSet == 2 end
+		if slot.weaponSet then return W.sets_used[slot.weaponSet] == true end
+		if slot.slotName:match("Swap") then return false end
+		return not slot.shown or slot.shown()
 	end
 	-- A unique may go in `name` at its price (with a budget, a unique
 	-- poe.ninja has no price for isn't tried: it may be dear).
@@ -4226,14 +5509,15 @@ function ops.optimize(req)
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
 
-	-- Support gems: each enabled support's place in the main skill's group.
-	local function gem_phase()
+	-- Support gems: each enabled support's place in a skill's group (the
+	-- main skill's; with both weapon sets, set 2's skill's too).
+	function W.gem_phase_for(group, gi, gemList, gems_saved)
 		if not req.gems or not gemList or group.noSupports or group.source then return false end
 		local actives = group.displaySkillList or {}
 		if not actives[1] then return false end
 		local elsewhere = {}
 		for g, other in ipairs(b.skillsTab.socketGroupList or {}) do
-			if g ~= at.group and other.enabled ~= false then
+			if g ~= gi and other.enabled ~= false then
 				for _, gem in ipairs(other.gemList or {}) do
 					local gd = gem.gemData
 					if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.isLineage then
@@ -4319,9 +5603,22 @@ function ops.optimize(req)
 			local was = gem_name(gems_saved[best.t])
 			gemList[best.t] = new_gem(best.c)
 			record("gem", string.format("%s in place of %s", best.c.data.name, was),
-				{ kind = "add_gem", group = at.group, name = best.c.data.name, replace = best.t }, best_out,
+				{ kind = "add_gem", group = gi, name = best.c.data.name, replace = best.t }, best_out,
 				nil, best.c.data.name == was)
+			-- The gem's own text, for its row's tooltip (the move just
+			-- made is the last; none when it put back what was there).
+			local made = moves[#moves]
+			if best.c.data.name ~= was and made and made.change.kind == "add_gem" then
+				made.tip = gem_tip_lines(b, gemList[best.t])
+			end
 			improved = true
+		end
+		return improved
+	end
+	local function gem_phase()
+		local improved = W.gem_phase_for(group, at.group, gemList, gems_saved)
+		if W.gemList2 and not time_up() then
+			improved = W.gem_phase_for(W.group2, W.g2, W.gemList2, W.gems_saved2) or improved
 		end
 		return improved
 	end
@@ -4344,8 +5641,7 @@ function ops.optimize(req)
 					if time_up() then break end
 					local item = u.item
 					local level = item.requirements and item.requirements.level or 0
-					local weapon_ok = not name:match("^Weapon") or not worn
-						or (worn.base and item.base and worn.base.type == item.base.type)
+					local weapon_ok = weapon_kind_ok(name, worn, item)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
@@ -4393,6 +5689,7 @@ function ops.optimize(req)
 				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
 					active = kept_up or nil }, best_out)
 			moves[#moves].price = tonumber(prices[unique_title(best.u)])
+			moves[#moves].item_text = W.raw_of(item)
 			spent[name] = moves[#moves].price or 0
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
@@ -4409,14 +5706,18 @@ function ops.optimize(req)
 		local slots = {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local kind = name:match("^(%a+)")
-			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") and searched(name) then
+			if W.in_play(slot) and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and searched(name) and not locked[name] then
 				slots[#slots + 1] = slot
 			end
 		end
-		return unique_phase(slots, "item")
+		-- Weapon set 2's slots named as the window shows them.
+		local labels = {
+			["Weapon 1 Swap"] = "weapon set 2's main hand",
+			["Weapon 2 Swap"] = "weapon set 2's off hand",
+		}
+		return unique_phase(slots, "item", labels)
 	end
 
 	-- PoB's unique flasks and charms in their slots, each counted as kept
@@ -4438,8 +5739,181 @@ function ops.optimize(req)
 		return unique_phase(slots, "flask", nil, true)
 	end
 
+	-- Radius jewels and where they go (Ches, 2026-12-19: "that'll be kind
+	-- of a big deal for late game optimization"). A radius jewel's worth
+	-- is the passives around its socket, so where it sits matters as much
+	-- as which one it is. Until then the search tried PoB's unique jewels
+	-- only in the sockets the tree already had, and never moved the
+	-- build's own: the best place for a jewel may be a socket the tree
+	-- doesn't reach yet, or another one it has. Now:
+	--   * jewel_phase: uniques in allocated sockets (as before), then the
+	--     build's own radius jewels moved to an allocated empty socket;
+	--   * spend (the passives' points): every socket within reach, not yet
+	--     allocated, with each jewel that may go in it (a unique, or one of
+	--     the build's own radius jewels moved there), the socket and the
+	--     way to it bought together, gain per point against the passives'.
+	-- PoB does the radius work itself (CalcSetup: a socket's jewel counts
+	-- only while the socket is allocated, an override's addNodes counting
+	-- as allocated, so one calc gives "this jewel, there, with the way").
+
+	-- Every jewel socket slot of the tree the search may fill. PoB makes a
+	-- slot for each socket node, allocated or not (ItemsTab: an
+	-- unallocated one is `inactive`, and what it holds counts for
+	-- nothing). Ascendancy sockets (containJewelSocket) take only some
+	-- jewels and aren't reached with points: left out.
+	local function tree_sockets()
+		local list = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local node = slot.nodeId and spec.nodes[slot.nodeId]
+			if node and node.type == "Socket" and not node.ascendancyName and not slot.parentSlot
+				and slot.slotName:match("^Jewel") and searched(slot.slotName) then
+				list[#list + 1] = slot
+			end
+		end
+		return list
+	end
+	-- The build's own radius jewels that may be moved: each worn in an
+	-- allocated socket (`from`), or in the build's items and worn nowhere
+	-- (a spare one; `from` nil). Only the build's own items: a move names
+	-- one by its id in the build, which an item this search added has
+	-- only once the plan is replayed. A jewel without a radius does the
+	-- same in any socket, so moving one would gain nothing.
+	local function own_radius_jewels()
+		local list = {}
+		local worn = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			if (slot.selItemId or 0) ~= 0 then worn[slot.selItemId] = slot end
+		end
+		for _, slot in ipairs(tree_sockets()) do
+			local id = slot.selItemId or 0
+			local item = id ~= 0 and itemsTab.items[id]
+			if item and not temp_items[id] and item.jewelRadiusIndex and spec.allocNodes[slot.nodeId] then
+				list[#list + 1] = { item = item, from = slot }
+			end
+		end
+		for id, item in pairs(itemsTab.items) do
+			if not temp_items[id] and not worn[id] and item.type == "Jewel" and item.jewelRadiusIndex then
+				list[#list + 1] = { item = item }
+			end
+		end
+		return list
+	end
+	-- What may go in a socket not yet allocated: PoB's unique jewels (the
+	-- character's level, the Jewels budget; one already worn left out, as
+	-- PoB's item objects are shared between tries) and the build's own
+	-- radius jewels.
+	local function jewel_candidates()
+		local list = {}
+		local worn = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			if (slot.selItemId or 0) ~= 0 then worn[slot.selItemId] = true end
+		end
+		for _, u in ipairs(optimizer_uniques()) do
+			local item = u.item
+			local level = item.requirements and item.requirements.level or 0
+			if item.type == "Jewel" and not (item.id and worn[item.id] and itemsTab.items[item.id] == item)
+				and (allow_higher or level <= character) and affordable(u, "Jewels") then
+				list[#list + 1] = { u = u, item = item }
+			end
+		end
+		for _, own in ipairs(own_radius_jewels()) do list[#list + 1] = own end
+		return list
+	end
+	-- PoB's numbers with `cand` in `slot` (and the passives `add` allocated
+	-- too): a jewel being moved is taken out of its socket for the try.
+	local function try_jewel(slot, cand, add)
+		local from = cand.from
+		local was = from and from.selItemId
+		if from then from.selItemId = 0 end
+		local output = calc({ repSlotName = slot.slotName, repItem = cand.item, addNodes = add })
+		if from then from.selItemId = was end
+		return output
+	end
+	-- A socket's item changed by the search, kept on the move as an edit
+	-- (slot, before, after, what was spent there): a respec batch the
+	-- search keeps is worked out again row by row (restate_respec), and
+	-- one it gives up is undone; both need the jewels as they were.
+	-- Kept beside the moves, not in them: a move goes to the app as JSON,
+	-- and a slot is one of PoB's objects (functions and all).
+	local slot_edits = setmetatable({}, { __mode = "k" })
+	local function slot_edit(slot, id)
+		local name = slot.slotName
+		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+		local e = { slot = slot, before = slot.selItemId or 0, after = id, spent = spent[name] }
+		slot.selItemId = id
+		return e
+	end
+	-- Puts `cand` in `slot` and records it (`output`: PoB's numbers then;
+	-- `label`: the socket as the row names it). A unique is added to the
+	-- build as unique_phase adds one; one of the build's own jewels is
+	-- worn there (by its id), taken out of its old socket first as a row
+	-- of its own (that row's loss and this one's gain add up to the move).
+	local function place_jewel(slot, cand, output, quiet, label)
+		if cand.u then
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			local item = cand.item
+			item.id = id
+			itemsTab.items[id] = item
+			temp_items[id] = true
+			local e = slot_edit(slot, id)
+			record("jewel", string.format("%s in %s", unique_title(cand.u), label),
+				{ kind = "add_item", source = "unique", name = cand.u.name, wear = true, slot = slot.slotName },
+				output, quiet)
+			moves[#moves].price = tonumber(prices[unique_title(cand.u)])
+			spent[slot.slotName] = moves[#moves].price or 0
+			slot_edits[moves[#moves]] = { e }
+			return
+		end
+		local name = cand.item.title or cand.item.name or "the jewel"
+		if cand.from then
+			local e = slot_edit(cand.from, 0)
+			local bare = calc({})
+			record("jewel", string.format("Take %s out of the jewel socket %s", name, cand.from.nodeId),
+				{ kind = "unequip", slot = cand.from.slotName }, bare or output, true)
+			slot_edits[moves[#moves]] = { e }
+		end
+		local e = slot_edit(slot, cand.item.id)
+		record("jewel", string.format("%s %s %s", name, cand.from and "moved to" or "(from the build's items) in", label),
+			{ kind = "wear", slot = slot.slotName, id = tonumber(cand.item.id) or cand.item.id }, output, quiet)
+		slot_edits[moves[#moves]] = { e }
+	end
+	-- The build's own radius jewels moved to an allocated socket that's
+	-- empty (one worn nowhere put in one), while that gains. A socket
+	-- not yet allocated costs points: `spend` tries those.
+	local function move_own_jewels()
+		local improved = false
+		for _ = 1, 8 do
+			if time_up() then break end
+			local best, best_slot, best_out, best_score
+			local sockets = tree_sockets()
+			for _, cand in ipairs(own_radius_jewels()) do
+				for _, slot in ipairs(sockets) do
+					if slot ~= cand.from and spec.allocNodes[slot.nodeId] and (slot.selItemId or 0) == 0
+						and itemsTab:IsItemValidForSlot(cand.item, slot.slotName) then
+						local output = try_jewel(slot, cand, nil)
+						if output and allowed(output) then
+							local s = score(output)
+							if better(s) and (not best_score or s > best_score) then
+								best, best_slot, best_out, best_score = cand, slot, output, s
+							end
+						end
+					end
+				end
+			end
+			if not best then break end
+			place_jewel(best_slot, best, best_out, false, "the jewel socket " .. best_slot.nodeId)
+			improved = true
+		end
+		return improved
+	end
+
 	-- PoB's unique jewels (radius ones too: PoB works out what they do to
-	-- the passives around) in the tree's allocated jewel sockets.
+	-- the passives around) in the tree's allocated jewel sockets, then the
+	-- build's own radius jewels moved to an allocated socket that's empty
+	-- (see move_own_jewels). Sockets not yet allocated are tried by the
+	-- passives' spending (jewel_spots, in `spend`): reaching one costs
+	-- points, so it competes per point with the passives themselves.
 	local function jewel_phase()
 		if not req.jewels then return false end
 		local slots, labels = {}, {}
@@ -4451,7 +5925,9 @@ function ops.optimize(req)
 			end
 		end
 		if #slots == 0 then return false end
-		return unique_phase(slots, "jewel", labels)
+		local placed = unique_phase(slots, "jewel", labels)
+		local moved = move_own_jewels()
+		return placed or moved
 	end
 
 	-- Changes to an item the build wears (an anoint, socketables): tried
@@ -4466,16 +5942,40 @@ function ops.optimize(req)
 		if temp_items[id] then return edit_origin[id] end
 		return id
 	end
+	-- Whether the build's item `origin` is also worn in a slot other than
+	-- `slot` (as the search started: a slot it changed counts by what it
+	-- held). PoB lets one item sit in two slots: the test build wears its
+	-- crossbow in Weapon 1 and Weapon 1 Swap, both item 13. The search
+	-- tries an edit in one slot (PoB's repSlotName: that slot alone), so
+	-- the other keeps the item as it was; an edit of item 13 played back
+	-- changed both. Found on PoB 0.27 (2026-12-20): set 2's crossbow got
+	-- Greater Tempered Runes in place of Greater Iron Runes, which as an
+	-- edit of item 13 also took set 1's Farrul's and Fenumus' runes out
+	-- (set 1 1,349 as searched, 1,145 put in the plan).
+	local function worn_elsewhere(slot, origin)
+		for other_name, other in pairs(itemsTab.slots) do
+			if other ~= slot then
+				local held = slots_saved[other_name]
+				if held == nil then held = other.selItemId end
+				if held == origin then return true end
+			end
+		end
+		return false
+	end
 	local function wear_edited(slot, item, kind, text, output, added)
 		local name = slot.slotName
 		local origin = own_item(slot)
+		-- An item worn in another slot too: the edit is a copy of its own
+		-- for this slot (put in, worn there), the other slot's left as it
+		-- is, as the search counted it.
+		local twin = origin and worn_elsewhere(slot, origin)
 		local put_in
-		if not origin then
+		if not origin or twin then
 			for i = #moves, 1, -1 do
 				local c = moves[i].change
 				if c.kind == "add_item" and c.slot == name then put_in = moves[i] break end
 			end
-			if not put_in then return false end
+			if not put_in and not twin then return false end
 		end
 		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
 		local id = 1000000 + #moves + 1
@@ -4491,11 +5991,16 @@ function ops.optimize(req)
 			put_in.text = put_in.text .. added
 			put_in.gain = gain_text(move_from[put_in] or current, output)
 			put_in.score_after = score(output)
+			put_in.lines = W.item_lines(c, move_from[put_in] or current, output)
 			current, current_score = output, score(output)
 			committed()
 			return put_in
 		end
-		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		if twin then
+			record(kind, text, { kind = "add_item", source = "text", item = item:BuildRaw(), wear = true, slot = name }, output)
+		else
+			record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		end
 		-- The move made (or changed), for its price.
 		return moves[#moves]
 	end
@@ -4504,11 +6009,10 @@ function ops.optimize(req)
 		local list = {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local worn = itemsTab.items[slot.selItemId or 0]
 			local ours = own_item(slot) or temp_items[slot.selItemId]
 			-- A slot left alone keeps its item as it is (no anoint, no rune).
-			if visible and worn and not name:match("Swap") and ours and searched(name) and fits(worn, slot) then
+			if W.in_play(slot) and worn and ours and searched(name) and fits(worn, slot) then
 				list[#list + 1] = slot
 			end
 		end
@@ -4585,6 +6089,32 @@ function ops.optimize(req)
 		for _ = 1, 24 do
 			if time_up() then break end
 			local best, best_out, best_score
+			-- Limited socketables worn now (each round: the last move may
+			-- have added one). One whose limit is reached isn't tried,
+			-- unless it goes in place of one counting against the same
+			-- limit (that frees its place). Ches (2026-12-19): the
+			-- optimizer put two of a "Limited to: 1" in one item.
+			local worn_limited = augments_worn(b)
+			local function within_limit(name, now)
+				local key, limit = augment_limit(name)
+				if not key then return true end
+				local n = worn_limited[key] or 0
+				if augment_limit(now) == key then n = n - 1 end
+				return n < limit
+			end
+			-- A socketable the character can wear: PoB raises an item's
+			-- level requirement to its runes' own (Item.lua, runeLevel),
+			-- so a level 50 rune made Ches's level 46 dagger unwearable
+			-- (2026-12-19). With "above the character's level" ticked,
+			-- any.
+			local function rune_wearable(name)
+				if allow_higher then return true end
+				local needs = 0
+				for _, slot_data in pairs(data.itemMods.Runes[name] or {}) do
+					needs = math.max(needs, tonumber(slot_data.levelReq) or 0)
+				end
+				return needs <= character
+			end
 			local slots = own_slots(function(worn, slot)
 				return (worn.itemSocketCount or 0) > 0 and not slot.nodeId
 					and not OPT_SKIP_SLOTS[slot.slotName:match("^(%a+)") or ""]
@@ -4608,7 +6138,9 @@ function ops.optimize(req)
 						for _, name in ipairs(runes) do
 							if time_up() then break end
 							local fits, price = false, nil
-							if name ~= now then fits, price = socketable_fits(slot.slotName, name) end
+							if name ~= now and within_limit(name, now) and rune_wearable(name) then
+								fits, price = socketable_fits(slot.slotName, name)
+							end
 							if fits then
 								local item = socketed(worn, at, name)
 								local output = calc({ repSlotName = slot.slotName, repItem = item })
@@ -4671,34 +6203,17 @@ function ops.optimize(req)
 	-- partial rare; this measures how far off it is instead, so the
 	-- greedy fill can close that gap first and then go after the goal.
 	local function shortfall(output)
-		local v = 0
-		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
-		if keep_resists then
-			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
-		end
-		if keep_speed and speed0 then
-			v = v + 100 * math.max(0, speed0 - 1e-6 - (tonumber(output.EffectiveMovementSpeedMod) or speed0))
-		end
-		if keep_mana then
-			local secs = mana_seconds(output)
-			if mana_seconds0 == nil then
-				if secs ~= nil then v = v + 1 + -mana_net(output) end
-			elseif secs ~= nil then
-				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
-			end
-		end
-		if keep > 0 then
-			if goal == "defence" then
-				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_of(output) / dps0) end
-			elseif goal ~= "both" and ehp0 > 0 then
-				v = v + 100 * math.max(0, keep - ehp_of(output) / ehp0)
-			end
+		local v = W.shortfall_one(output)
+		if W.dual then
+			local o2 = W.pair_of[output]
+			if not o2 then return math.huge end
+			v = v + W.shortfall_two(o2)
 		end
 		return v
 	end
 	-- A base's mods on offer: each family's highest tier the character can
 	-- wear, of those its base can roll.
-	local function rare_offer(item)
+	function long_fns.rare_offer(item)
 		local best = {}
 		for id, mod in pairs(item.affixes or {}) do
 			if (mod.type == "Prefix" or mod.type == "Suffix") and mod.group and mod[1]
@@ -4718,6 +6233,19 @@ function ops.optimize(req)
 	local function rare_of(entry, picks)
 		local item = new_item(b, { source = "base", name = entry.label })
 		item.rarity = "RARE"
+		-- The sockets the game lets an uncorrupted item of its kind have
+		-- (Artificer's Orbs add up to it): two on a two-handed weapon or a
+		-- body armour, one on anything else that takes them. PoB's blank
+		-- base gets its base's socketLimit (3 or 4 in 0.26: the most with
+		-- a Vaal Orb's extra and more), and the socket phase then filled
+		-- them all: Ches's long search (2026-12-19) crafted a dagger with
+		-- three runes, which no one-handed weapon can hold uncorrupted.
+		local tags = entry.base.tags or {}
+		local most = (tags.twohand or entry.base.type == "Body Armour") and 2 or 1
+		while #item.sockets > most do item.sockets[#item.sockets] = nil end
+		if item.itemSocketCount and item.itemSocketCount > #item.sockets then
+			item.itemSocketCount = #item.sockets
+		end
 		-- A made-up name: the item isn't a real listing, and the app
 		-- (inventory, price check) shows this name for it.
 		item.title = "Optimizer's Pick"
@@ -4742,7 +6270,7 @@ function ops.optimize(req)
 	-- kind the best of each sort (armour, evasion... the highest level
 	-- the character can wear); every one for jewellery (their implicits
 	-- differ). A weapon is of the kind worn.
-	local function rare_bases(slot, worn)
+	function long_fns.rare_bases(slot, worn)
 		local list, seen = {}, {}
 		local function add(entry)
 			if entry and not seen[entry.label] then
@@ -4750,7 +6278,9 @@ function ops.optimize(req)
 				list[#list + 1] = entry
 			end
 		end
-		if worn and worn.base and worn.baseName then
+		-- (The worn base only if the slot may still take its kind:
+		-- slot_kinds can lock a crossbow hand to bows.)
+		if worn and worn.base and worn.baseName and kind_ok(slot.slotName, nil, worn.base) then
 			for _, l in pairs(data.itemBaseLists) do
 				for _, entry in ipairs(l) do
 					if entry.base == worn.base then add(entry) end
@@ -4759,14 +6289,26 @@ function ops.optimize(req)
 		end
 		local name = slot.slotName
 		local weapon = name:match("^Weapon")
-		if weapon and not (worn and worn.base) then return list end
+		-- A weapon slot with kinds set (slot_kinds) looks at every base
+		-- list of those kinds (IsItemValidForSlot below keeps those it can
+		-- hold); without, at the kind worn, its sub-type too (nothing worn:
+		-- nothing to go by).
+		local kinds = weapon and kinds_for(name)
+		if weapon and not kinds and not (worn and worn.base) then return list end
 		local per_kind = {}
 		for kind, l in pairs(data.itemBaseLists) do
 			for _, entry in ipairs(l) do
 				local base = entry.base
 				local tags = base.tags or {}
 				local req = base.req and base.req.level or 0
-				local same = not weapon or (worn.base.type == base.type and worn.base.subType == base.subType)
+				local same
+				if not weapon then
+					same = true
+				elseif kinds then
+					same = kind_ok(name, nil, base)
+				else
+					same = worn.base.type == base.type and worn.base.subType == base.subType
+				end
 				if same and not tags.not_for_sale and not tags.demigods and (allow_higher or req <= character) then
 					per_kind[kind] = per_kind[kind] or {}
 					table.insert(per_kind[kind], entry)
@@ -4793,11 +6335,11 @@ function ops.optimize(req)
 	end
 	-- The best rare of a base for a slot, as PoB works it out, and its
 	-- output: mods added one at a time, the most needed first.
-	local function best_rare(slot, entry)
+	function long_fns.best_rare(slot, entry)
 		local name = slot.slotName
 		local blank = rare_of(entry, {})
 		if not itemsTab:IsItemValidForSlot(blank, name) then return nil end
-		local offer = rare_offer(blank)
+		local offer = long_fns.rare_offer(blank)
 		local picks, used = {}, {}
 		local counts = { Prefix = 0, Suffix = 0 }
 		local out = calc({ repSlotName = name, repItem = blank })
@@ -4858,7 +6400,7 @@ function ops.optimize(req)
 	end
 	-- What the app needs to search the trade site for one like it: the
 	-- base, levels, and each mod's lines as rolled.
-	local function rare_facts(r)
+	function long_fns.rare_facts(r)
 		local function rolled(line, range)
 			return StripEscapes(itemLib.applyRange(line, range or RARE_ROLL))
 		end
@@ -4885,7 +6427,7 @@ function ops.optimize(req)
 		}
 	end
 	local rare_kept = {}
-	local function crafted_phase()
+	function long_fns.crafted_phase()
 		local improved = false
 		local done = {}
 		for _ = 1, 12 do
@@ -4894,21 +6436,20 @@ function ops.optimize(req)
 			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 				if time_up() then break end
 				local name = slot.slotName
-				local visible = not slot.inactive and (not slot.shown or slot.shown())
 				local kind = name:match("^(%a+)")
-				if visible and not done[name] and not name:match("^Jewel") and not slot.parentSlot
-					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
-					and searched(name) then
+				if W.in_play(slot) and not done[name] and not name:match("^Jewel") and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and searched(name)
+					and not locked[name] then
 					local worn = itemsTab.items[slot.selItemId or 0]
 					-- After the first look, a slot's best two bases only: later
 					-- rounds (after gems, passives... changed) rebuild the rare,
 					-- and looking at every base again would repeat most of the
 					-- first round's cost for little change in which base wins.
-					local bases = rare_kept[name] or rare_bases(slot, worn)
+					local bases = rare_kept[name] or long_fns.rare_bases(slot, worn)
 					local found = {}
 					for _, entry in ipairs(bases) do
 						if time_up() then break end
-						local r = best_rare(slot, entry)
+						local r = long_fns.best_rare(slot, entry)
 						if r then
 							found[#found + 1] = { entry = entry, s = score(r.out), ok = allowed(r.out) }
 							if r.out and allowed(r.out) and better(score(r.out)) then
@@ -4940,7 +6481,7 @@ function ops.optimize(req)
 			slot.selItemId = id
 			record("rare", string.format("A rare %s in %s", r.item.baseName, name),
 				{ kind = "add_item", source = "text", item = r.item:BuildRaw(), wear = true, slot = name }, r.out)
-			moves[#moves].rare = rare_facts(r)
+			moves[#moves].rare = long_fns.rare_facts(r)
 			-- Crafted: no price known (its runes start the slot's count).
 			spent[name] = 0
 			done[name] = true
@@ -4964,10 +6505,13 @@ function ops.optimize(req)
 	-- each), so a later round's gems or passives still change the pick.
 	local trade_listings = {}  -- slot name -> its listings, or false: none
 	local trade_off = nil      -- why the trade site is asked no more this run
+	-- slot name -> CPU time it may be searched again (long search); a table
+	-- field, not a local: ops.optimize is near LuaJIT's 200-locals limit.
+	long_fns.trade_retry = {}
 	local trade_worn = {}      -- listing (the site's id) -> the slot wearing it
 	local slot_listing = {}    -- slot name -> the listing it wears
 	-- What the search is weighted by: the goal, as PoB's Trader weighs.
-	local function trade_weights()
+	function long_fns.trade_weights()
 		if goal == "defence" then return { { stat = "TotalEHP", weight = 1 } } end
 		if goal == "both" then
 			return { { stat = "FullDPS", weight = 1 }, { stat = "TotalEHP", weight = 1 } }
@@ -4976,17 +6520,29 @@ function ops.optimize(req)
 		-- damage and the rotation: PoB's own default (Full DPS, EHP at half).
 		return {}
 	end
-	local function listings_for(slot)
+	function long_fns.listings_for(slot)
 		local name = slot.slotName
 		local had = trade_listings[name]
+		-- A slot held back in a long search (`retry_at` below) is asked
+		-- again once its wait is over; anything else stands for the run.
+		if had == false and long_fns.trade_retry[name] and os.clock() >= long_fns.trade_retry[name] then
+			had, long_fns.trade_retry[name] = nil, nil
+		end
 		if had ~= nil then return had or nil end
 		if trade_off then return nil end
 		-- Searched once, whatever comes of it (a failure isn't retried).
 		trade_listings[name] = false
 		local status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status
 			or "securable"
+		-- Only what the character can wear now (PoB's Trader's "Max Level"),
+		-- as the uniques and crafted rares are held to: Ches's long search on
+		-- v0.1.149 bought rares needing level 52-76 for his level 50
+		-- character, so every score stood on gear he couldn't equip. "Items
+		-- above my level" (higher_level) lifts it, as it does for uniques.
+		local level_cap = not allow_higher and character or nil
 		local ok, query = pcall(weighted_query, b, slot, {
-			status = status, weights = trade_weights(), corrupted = true, augments = "Copy Current",
+			status = status, weights = long_fns.trade_weights(), corrupted = true, augments = "Copy Current",
+			max_level = level_cap,
 		})
 		if not ok then
 			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", name, tostring(query))
@@ -5005,6 +6561,13 @@ function ops.optimize(req)
 				-- Only this search was held back (the app pacing itself
 				-- under the site's limits): the next slot may still go.
 				notes[#notes + 1] = string.format("%s: no rare bought (%s).", name, why)
+				-- A long search runs for days: a slot held back once would
+				-- otherwise never get its rares. It is asked again after a
+				-- minute of this helper's CPU time (the long search's own
+				-- clock; it stops while paused), never sooner, so the app's
+				-- limiter, which refuses rather than waits, sees at most one
+				-- search a minute per slot and worker from this.
+				if long_req then long_fns.trade_retry[name] = os.clock() + 60 end
 			else
 				-- Anything else (not signed in, a challenge page, the site
 				-- down) would refuse every slot alike: ask no more.
@@ -5019,7 +6582,16 @@ function ops.optimize(req)
 			local made, item = pcall(new_item, b, { source = "text", item = l.text })
 			local listed = tonumber(l.price)
 			local price = listed
-			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name) then
+			-- The search is of the worn item's kind (PoB's Trader's); a
+			-- slot locked to other kinds (slot_kinds) leaves those out.
+			-- (No kinds set: kind_ok holds, the search being of the kind worn.)
+			-- The site's level filter reads the listing as it is; the
+			-- listing as PoB reads it is checked too (a requirement the
+			-- site's filter misses, say a socketed rune's own).
+			local wearable = not level_cap or not (item and item.requirements)
+				or (tonumber(item.requirements.level) or 0) <= level_cap
+			if made and item and item.base and wearable and itemsTab:IsItemValidForSlot(item, name)
+				and kind_ok(name, nil, item.base) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
 				-- Not onto a Bejewelled item: it takes no augments.
@@ -5039,6 +6611,12 @@ function ops.optimize(req)
 							local extra = copied_cost(item, copied)
 							local fits = most <= 0
 								or (extra ~= nil and listed ~= nil and listed + extra <= most)
+							-- A copied rune can raise the item's requirement
+							-- past what the character can wear: then bare.
+							if fits and level_cap and copied.requirements
+								and (tonumber(copied.requirements.level) or 0) > level_cap then
+								fits = false
+							end
 							if fits then
 								item = copied
 								if listed and extra then price = listed + extra end
@@ -5059,7 +6637,7 @@ function ops.optimize(req)
 	end
 	local explained = {}       -- slot name -> its "none did better" note given
 	local gains = {}           -- slot name -> a listing did better there
-	local function bought_phase()
+	function long_fns.bought_phase()
 		local improved = false
 		local done = {}
 		for _ = 1, 12 do
@@ -5068,15 +6646,16 @@ function ops.optimize(req)
 			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 				if time_up() then break end
 				local name = slot.slotName
-				local visible = not slot.inactive and (not slot.shown or slot.shown())
 				local kind = name:match("^(%a+)")
 				-- Only slots PoB's Trader searches (its weighted search
-				-- refuses others, such as 0.26's Arm and Leg slots).
-				if visible and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
-					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
+				-- refuses others, such as 0.26's Arm and Leg slots), and
+				-- of the weapon slots those of the set the goal's skills
+				-- are used in (W.in_play: set 2's for a skill locked to it).
+				if W.in_play(slot) and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind]
 					and searched(name) then
 					local tried, refused = 0, nil
-					for _, l in ipairs(listings_for(slot) or {}) do
+					for _, l in ipairs(long_fns.listings_for(slot) or {}) do
 						if time_up() then break end
 						-- One listing is one item: not in two slots at once.
 						local where = trade_worn[l.id]
@@ -5136,14 +6715,88 @@ function ops.optimize(req)
 	end
 	local function rare_phase()
 		if not req.rares then return false end
-		if req.rares_from == "craft" then return crafted_phase() end
-		return bought_phase()
+		if req.rares_from == "craft" then return long_fns.crafted_phase() end
+		return long_fns.bought_phase()
 	end
 
 	-- The passive tree: points spent where they gain most per point.
 	local respecing = false
 	-- Each passive move's nodes (its own and the path's), by move.
 	local passive_taken = setmetatable({}, { __mode = "k" })
+	-- Each passive move's weapon set (0: shared), and each refund's
+	-- passive's, by move (side tables: the moves go to the app as JSON).
+	W.passive_mode = setmetatable({}, { __mode = "k" })
+	W.refund_mode = setmetatable({}, { __mode = "k" })
+	-- Weapon set passives. In PoE2 a passive can be allocated to one
+	-- weapon set only: its mods then count only while that set is in use
+	-- (PoB: node.allocMode 1 or 2, its mods made "Condition: WeaponSet<n>").
+	-- The game's rule for points, as PoB's Build.lua reckons it: each
+	-- weapon set may have up to the quest books' points (24 in 0.26, plus
+	-- "passive points become weapon set points"), and a set 1 passive and
+	-- a set 2 passive share one point: what the tree costs is the shared
+	-- passives plus the bigger of the two sets' counts. So set 2's first
+	-- passives are free up to as many as set 1 has, and the other way
+	-- round: that's where searching both sets at once finds most.
+	-- Keystones, jewel sockets and ascendancy passives are never one
+	-- set's (PoB's AllocNode makes them shared; the game too).
+	W.ws_cap = (tonumber(b.maxWeaponSets) or 24) + (tonumber(calcBase.PassivePointsToWeaponSetPoints) or 0)
+	function W.set_counts()
+		local _, _, _, _, ws1, ws2 = spec:CountAllocNodes()
+		return ws1 or 0, ws2 or 0
+	end
+	-- The points allocating `k` passives in weapon set `mode` costs (0:
+	-- shared, a point each), from counts n1, n2; nil past the set's cap.
+	function W.set_cost(mode, k, n1, n2)
+		if mode == 0 then return k end
+		local a1 = n1 + (mode == 1 and k or 0)
+		local a2 = n2 + (mode == 2 and k or 0)
+		if (mode == 1 and a1 or a2) > W.ws_cap then return nil end
+		return math.max(a1, a2) - math.max(n1, n2)
+	end
+	-- The points refunding an allocated passive gives back.
+	function W.refund_value(node, n1, n2)
+		local m = node.allocMode or 0
+		if m == 0 then return 1 end
+		local a1 = n1 - (m == 1 and 1 or 0)
+		local a2 = n2 - (m == 2 and 1 or 0)
+		return math.max(n1, n2) - math.max(a1, a2)
+	end
+	-- The weapon sets a new path (its passives not yet allocated) may be
+	-- allocated as: the game joins a shared passive only to shared ones,
+	-- and a set's passive to shared ones or its own set's. PoB's paths
+	-- don't heed that (they run to the nearest allocated passive of any
+	-- set), so it's checked here by what the path joins on to. Without
+	-- both sets searched, shared only (and a build with no set passives,
+	-- as every build the search made before, joins only shared ones, so
+	-- nothing changes there).
+	function W.modes_for(new_nodes)
+		local joins = {}
+		for _, p in ipairs(new_nodes) do
+			for _, l in ipairs(p.linked or {}) do
+				if l.alloc then joins[l.allocMode or 0] = true end
+			end
+		end
+		local list = {}
+		if joins[0] then list[#list + 1] = 0 end
+		if W.dual then
+			for _, p in ipairs(new_nodes) do
+				if p.type == "Keystone" or p.type == "Socket" or p.containJewelSocket or p.ascendancyName then
+					return list
+				end
+			end
+			for m = 1, 2 do
+				if joins[0] or joins[m] then list[#list + 1] = m end
+			end
+		end
+		return list
+	end
+	function W.set_note(mode)
+		if mode == 1 or mode == 2 then return " (weapon set " .. mode .. ")" end
+		return ""
+	end
+	-- What a socket's passive row says after its name ("for the jewel
+	-- below"), kept when restate_respec writes the row's text again.
+	local alloc_suffix = setmetatable({}, { __mode = "k" })
 	-- A kept respec batch, worked out again row by row from where it
 	-- started (Ches, 2026-12-18: "Allocate Ambush Damage" showed +13,580,
 	-- +184% of start, for a passive worth +10%). While the search swaps,
@@ -5172,7 +6825,18 @@ function ops.optimize(req)
 		end
 		spec:RestoreUndoState(snapshot)
 		spec:BuildAllDependsAndPaths()
+		-- Jewels the batch put in sockets (or moved), as before the batch:
+		-- each goes back in at its own row, so the socket's row and the
+		-- jewel's each show their own gain (without this, every row would
+		-- be worked out with the batch's jewels already in, and the
+		-- socket's passive row would carry the jewel's whole gain).
+		for i = #kept_rows, 1, -1 do
+			local edits = slot_edits[kept_rows[i]] or {}
+			for j = #edits, 1, -1 do edits[j].slot.selItemId = edits[j].before end
+		end
 		local remove, add = {}, {}
+		-- The nodes each passive row added (for its worth in the plan).
+		local row_nodes = {}
 		local prev = before_out
 		local ok = pcall(function()
 			-- Refunds first: the batch made them before buying anything.
@@ -5189,28 +6853,75 @@ function ops.optimize(req)
 					remove[spec.nodes[tonumber(c.node)]] = true
 				else
 					local extra = 0
+					local mode = W.passive_mode[m] or 0
+					local mine = {}
+					row_nodes[m] = mine
 					for n in pairs(passive_taken[m] or {}) do
 						-- Already in the tree before the batch (a refund
 						-- bought back on the way): not part of this move.
 						if not n.alloc and not add[n] then
 							add[n] = true
+							mine[n] = true
+							-- As it was taken: shared or one weapon set's.
+							n.allocMode = mode
 							if tonumber(n.id) ~= tonumber(c.node) then extra = extra + 1 end
 						end
 					end
-					local node = spec.nodes[tonumber(c.node)]
-					local name = node and node.dn or "?"
-					m.text = string.format("Allocate %s%s", name,
-						extra > 0 and string.format(" (+%d on the way)", extra) or "")
+					if c.kind == "alloc" then
+						local node = spec.nodes[tonumber(c.node)]
+						local name = node and node.dn or "?"
+						m.text = string.format("Allocate %s%s%s%s", name,
+							extra > 0 and string.format(" (+%d on the way)", extra) or "", alloc_suffix[m] or "",
+							W.set_note(mode))
+					end
 				end
+				-- A jewel the batch put in or moved: in its socket from
+				-- its own row on (all were taken back out above).
+				for _, e in ipairs(slot_edits[m] or {}) do e.slot.selItemId = e.after end
 				local output = calc({ addNodes = add, removeNodes = remove })
 				if not output then error("no output", 0) end
 				m.gain = gain_text(prev, output)
 				m.score_after = score(output)
 				prev = output
 			end
+			-- Each row's worth in the plan: the batch as kept, with the row
+			-- against without it (Ches, 2026-12-20). The rows above add up
+			-- from the tree before the batch, so a passive bought after
+			-- refunds is measured from the low point they leave: on his
+			-- build, refunding one Attack Damage dropped the Viper's Bite
+			-- serpent under its threshold (pack DPS -42%), and the Poison
+			-- Duration path after it "gained" +84% for lifting it back,
+			-- where the swap as a whole was worth under 1%. Leaving one
+			-- row out of the finished plan shows what it really adds.
+			local final = score(prev)
+			for _, m in ipairs(ordered) do
+				local c = m.change
+				local without_add, without_remove = add, remove
+				if c.kind == "dealloc" then
+					without_remove = {}
+					for n in pairs(remove) do
+						if tonumber(n.id) ~= tonumber(c.node) then without_remove[n] = true end
+					end
+				else
+					without_add = {}
+					local mine = row_nodes[m] or {}
+					for n in pairs(add) do
+						if not mine[n] then without_add[n] = true end
+					end
+				end
+				local out = calc({ addNodes = without_add, removeNodes = without_remove })
+				local base = out and score(out)
+				if base and final and base ~= 0 and base == base and final == final then
+					m.net = (final - base) / math.abs(base) * 100
+				end
+			end
 		end)
 		spec:RestoreUndoState(after_state)
 		spec:BuildAllDependsAndPaths()
+		-- The jewels as the batch left them, whether or not that worked.
+		for _, m in ipairs(kept_rows) do
+			for _, e in ipairs(slot_edits[m] or {}) do e.slot.selItemId = e.after end
+		end
 		if not ok then return end
 		for i = #moves, from, -1 do moves[i] = nil end
 		-- Back in the order worked out: refunds, then passives.
@@ -5221,46 +6932,205 @@ function ops.optimize(req)
 			if m.change.kind ~= "dealloc" then moves[#moves + 1] = m end
 		end
 	end
+	-- Spends up to `points` passive points, a passive (and the way to it)
+	-- at a time, the one gaining most per point first. With both weapon
+	-- sets searched, each passive is tried shared and as each set's own:
+	-- a set's passive is worked out in that set only (calc's `only`), and
+	-- the one picked worked out again in both before it's taken. One that
+	-- costs nothing (set 2's while set 1 has more) is tried even with no
+	-- points left.
 	local function spend(points, depth_cap)
 		local spent = 0
-		while spent < points and not time_up() do
+		-- One set's passives the exact check turned down, by node and set.
+		local refused = {}
+		while not time_up() do
 			local left = points - spent
-			local depth = math.min(left, depth_cap)
-			local best, best_out, best_gain, best_cost, best_set
+			local n1, n2 = W.set_counts()
+			local best, best_out, best_per, best_cost, best_set, best_mode, best_new
+			-- The two best tries of each weapon set's own, for pairs (below).
+			local tops = { [1] = {}, [2] = {} }
+			local function keep_top(mode, t)
+				local list = tops[mode]
+				list[#list + 1] = t
+				table.sort(list, function(x, y) return x.gain > y.gain end)
+				list[3] = nil
+			end
 			for id, node in pairs(spec.nodes) do
 				if time_up() then break end
 				local path = node.path
 				if not node.alloc and PASSIVE_KINDS[node.type] and not node.ascendancyName
-					and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
-					and #path > 0 and #path <= depth then
-					local set, cost = {}, 0
+					and not node.isAttribute and not is_quest_reward(node) and node.modKey and node.modKey ~= "" and type(path) == "table"
+					and #path > 0 and #path <= depth_cap then
+					local set, new = {}, {}
 					for _, p in ipairs(path) do
-						if not p.alloc then set[p] = true cost = cost + 1 end
+						if not p.alloc then set[p] = true new[#new + 1] = p end
 					end
-					if cost > 0 and cost <= left then
-						local output = calc({ addNodes = set })
-						if output and allowed(output) then
-							local gain = (score(output) - current_score) / cost
-							if gain > 1e-9 * math.max(1, math.abs(current_score))
-								and (not best_gain or gain > best_gain) then
-								best, best_out, best_gain, best_cost, best_set = node, output, gain, cost, set
+					if #new > 0 then
+						for _, mode in ipairs(W.modes_for(new)) do
+							local cost = W.set_cost(mode, #new, n1, n2)
+							if cost and cost <= left and not (refused[node] and refused[node][mode]) then
+								-- Every new passive marked as this try has it: an
+								-- unallocated passive keeps whatever mode it last
+								-- had (PoB doesn't clear it on a refund).
+								for _, p in ipairs(new) do p.allocMode = mode end
+								local output = calc({ addNodes = set }, mode ~= 0 and mode or nil)
+								if output and allowed(output) then
+									local gain = score(output) - current_score
+									if gain > 1e-9 * math.max(1, math.abs(current_score)) then
+										-- Per point; a free one as if half a point,
+										-- so it comes first among equals.
+										local per = gain / math.max(cost, 0.5)
+										if not best_per or per > best_per then
+											best, best_out, best_per, best_cost = node, output, per, cost
+											best_set, best_mode, best_new = set, mode, new
+										end
+										if mode ~= 0 then
+											keep_top(mode, { node = node, gain = gain, out = output, cost = cost,
+												set = set, new = new })
+										end
+									end
+								end
+							end
+						end
+						for _, p in ipairs(new) do p.allocMode = 0 end
+					end
+				end
+			end
+			-- A pair: set 1's best passive and set 2's best, for the points
+			-- the two cost together. With as many passives in each set, one
+			-- of them costs a point and the other nothing, so the pair's
+			-- gain is both sets' best for one point: more than a shared
+			-- passive gives, whenever each set wants a different one. The
+			-- greedy can't see that one move at a time (a set 1 passive
+			-- alone gains less than a shared one), so pairs are weighed
+			-- here: the one that costs is taken now, and its twin comes
+			-- free next time round (its gain then counts at half a point).
+			-- Its gains are added as if apart: each was worked out in its
+			-- own set, which the other's passive doesn't reach.
+			if W.dual then
+				local pick
+				for _, a in ipairs(tops[1]) do
+					for _, b2 in ipairs(tops[2]) do
+						if a.node ~= b2.node then
+							local overlap = false
+							for p in pairs(a.set) do
+								if b2.set[p] then overlap = true break end
+							end
+							local a1, a2 = n1 + #a.new, n2 + #b2.new
+							if not overlap and a1 <= W.ws_cap and a2 <= W.ws_cap then
+								local cost = math.max(a1, a2) - math.max(n1, n2)
+								if cost > 0 and cost <= left then
+									local per = (a.gain + b2.gain) / cost
+									if (not best_per or per > best_per) and (not pick or per > pick.per) then
+										pick = { a = a, b = b2, per = per }
+									end
+								end
+							end
+						end
+					end
+				end
+				if pick then
+					-- The one of the two that costs points goes first.
+					local first, mode = pick.a, 1
+					if (W.set_cost(1, #pick.a.new, n1, n2) or 0) == 0 then first, mode = pick.b, 2 end
+					best, best_out, best_per, best_cost = first.node, first.out, pick.per, first.cost
+					best_set, best_mode, best_new = first.set, mode, first.new
+				end
+			end
+			-- Jewel sockets not yet allocated, each with every jewel that
+			-- may go in it: the socket, the way to it and the jewel in
+			-- one try, its gain per point weighed against the passives'
+			-- (so a radius jewel's socket is bought when the jewel there
+			-- is worth more per point than any passive). A socket gets a
+			-- few more points of reach than a passive (`depth_cap` + 4):
+			-- sockets sit off the main paths, and a radius jewel can be
+			-- worth the walk; the per-point gain keeps that honest.
+			local best_spot
+			if req.jewels then
+				local candidates
+				for _, slot in ipairs(tree_sockets()) do
+					if time_up() then break end
+					local node = spec.nodes[slot.nodeId]
+					local path = node.path
+					if not node.alloc and (slot.selItemId or 0) == 0 and type(path) == "table" and #path > 0
+						and #path <= math.min(left, depth_cap + 4) then
+						local set, cost = {}, 0
+						for _, p in ipairs(path) do
+							if not p.alloc then set[p] = true cost = cost + 1 end
+						end
+						candidates = candidates or jewel_candidates()
+						for _, cand in ipairs(cost > 0 and cost <= left and candidates or {}) do
+							if itemsTab:IsItemValidForSlot(cand.item, slot.slotName) then
+								local output = try_jewel(slot, cand, set)
+								if output and allowed(output) then
+									local gain = (score(output) - current_score) / cost
+									if gain > 1e-9 * math.max(1, math.abs(current_score))
+										and (not best_per or gain > best_per) then
+										best, best_out, best_per, best_cost, best_set = node, output, gain, cost, set
+										-- Shared (a socket's way too): the
+										-- passives' one-set tries don't
+										-- reach sockets.
+										best_mode, best_new = 0, {}
+										for p in pairs(set) do best_new[#best_new + 1] = p end
+										best_spot = { slot = slot, cand = cand }
+									end
+								end
 							end
 						end
 					end
 				end
 			end
 			if not best then break end
-			spec:AllocNode(best)
-			if not best.alloc then break end
-			tree_changed = true
-			local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
-			record("passive", string.format("Allocate %s%s", best.dn or "?", via),
-				{ kind = "alloc", node = tonumber(best.id) or best.id }, best_out, respecing)
-			-- The nodes this move took (the node and its path): a kept
-			-- respec batch works each row out again from them (see
-			-- restate_respec).
-			passive_taken[moves[#moves]] = best_set
-			spent = spent + best_cost
+			local take = true
+			if best_mode ~= 0 then
+				-- Worked out in both sets now: the one-set try took the
+				-- other set's numbers as they stood, which a passive
+				-- counting allocated passives (not their mods) could move.
+				for _, p in ipairs(best_new) do p.allocMode = best_mode end
+				local exact = calc({ addNodes = best_set })
+				for _, p in ipairs(best_new) do p.allocMode = 0 end
+				if exact and allowed(exact) and better(score(exact)) then
+					best_out = exact
+				else
+					refused[best] = refused[best] or {}
+					refused[best][best_mode] = true
+					take = false
+				end
+			end
+			if take then
+				local was_mode = spec.allocMode
+				spec.allocMode = best_mode
+				spec:AllocNode(best)
+				spec.allocMode = was_mode
+				if not best.alloc then break end
+				tree_changed = true
+				if best_spot then
+					-- The socket (and the way) as a passive row of its own, the
+					-- socket empty (what a plan replays: alloc, then the jewel),
+					-- then the jewel's row with the gain. (A socket is always
+					-- shared: PoB's AllocNode makes it so in any weapon set.)
+					local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
+					local bare = calc({})
+					record("passive", string.format("Allocate %s %s%s, for the jewel below", best.dn or "Jewel Socket",
+						best.id, via), { kind = "alloc", node = tonumber(best.id) or best.id }, bare or best_out, true)
+					alloc_suffix[moves[#moves]] = ", for the jewel below"
+					passive_taken[moves[#moves]] = best_set
+					place_jewel(best_spot.slot, best_spot.cand, best_out, respecing,
+						"a new jewel socket " .. best_spot.slot.nodeId)
+					spent = spent + best_cost
+				else
+					local via = #best_new > 1 and string.format(" (+%d on the way)", #best_new - 1) or ""
+					record("passive", string.format("Allocate %s%s%s", best.dn or "?", via, W.set_note(best_mode)),
+						{ kind = "alloc", node = tonumber(best.id) or best.id,
+							weapon_set = best_mode ~= 0 and best_mode or nil }, best_out, respecing)
+					-- The nodes this move took (the node and its path): a kept
+					-- respec batch works each row out again from them (see
+					-- restate_respec).
+					passive_taken[moves[#moves]] = best_set
+					W.passive_mode[moves[#moves]] = best_mode
+					spent = spent + best_cost
+				end
+			end
 		end
 		return spent
 	end
@@ -5375,24 +7245,30 @@ function ops.optimize(req)
 			n = math.min(n, respec)
 			local snapshot = spec:CreateUndoState()
 			local before_score, before_out, before_moves = current_score, current, #moves
-			local refunded = 0
+			local refunded, freed = 0, 0
 			for _ = 1, n do
 				local node, output = cheapest_leaf()
 				if not node then break end
+				-- The points it gives back: a weapon set's passive may give
+				-- none (the other set has as many or more).
+				local n1, n2 = W.set_counts()
+				freed = freed + W.refund_value(node, n1, n2)
+				local mode = node.allocMode or 0
 				spec:DeallocNode(node)
 				tree_changed = true
 				-- The search's standing while points are out.
 				moves[#moves + 1] = {
-					kind = "respec", text = "Refund " .. (node.dn or "?"),
+					kind = "respec", text = "Refund " .. (node.dn or "?") .. W.set_note(mode),
 					change = { kind = "dealloc", node = tonumber(node.id) or node.id },
 					gain = gain_text(current, output), score_after = score(output),
 				}
+				W.refund_mode[moves[#moves]] = mode
 				current, current_score = output, score(output)
 				refunded = refunded + 1
 			end
 			if refunded == 0 then break end
 			respecing = true
-			spend(refunded, depth_cap)
+			spend(freed, depth_cap)
 			respecing = false
 			if current_score > before_score + 1e-9 * math.max(1, math.abs(before_score)) then
 				-- A passive refunded and then bought back is no change:
@@ -5406,7 +7282,11 @@ function ops.optimize(req)
 				for i = before_moves + 1, #moves do
 					local c = moves[i].change
 					local j = c.kind == "dealloc" and bought[c.node]
-					if j and j > i then drop[i], drop[j] = true, true end
+					-- Bought back as another weapon set's (shared to set
+					-- 1's, say) is a change: both moves stay.
+					if j and j > i and (W.refund_mode[moves[i]] or 0) == (moves[j].change.weapon_set or 0) then
+						drop[i], drop[j] = true, true
+					end
 				end
 				for i = #moves, before_moves + 1, -1 do
 					if drop[i] then table.remove(moves, i) end
@@ -5419,7 +7299,16 @@ function ops.optimize(req)
 			else
 				spec:RestoreUndoState(snapshot)
 				spec:BuildAllDependsAndPaths()
-				for i = #moves, before_moves + 1, -1 do moves[i] = nil end
+				-- Jewels the batch put in sockets (or moved): back as
+				-- they were, with what was spent on their sockets.
+				for i = #moves, before_moves + 1, -1 do
+					local edits = slot_edits[moves[i]] or {}
+					for j = #edits, 1, -1 do
+						edits[j].slot.selItemId = edits[j].before
+						spent[edits[j].slot.slotName] = edits[j].spent
+					end
+					moves[i] = nil
+				end
 				current, current_score = before_out, before_score
 				n = math.floor(n / 2)
 			end
@@ -5427,44 +7316,802 @@ function ops.optimize(req)
 		return improved
 	end
 
+	-- ===== The long search =====
+	-- Ches (2026-12-19) asked for an optimizer to leave running for days,
+	-- trying uniques in every slot and every combination of unique
+	-- jewellery, in case "some secret combination" beats what the greedy
+	-- search finds. The greedy search takes one change at a time, the one
+	-- that gains most on its own, so it never finds two items that only
+	-- pay off together (a ring that converts damage and an amulet that
+	-- scales the converted kind). Every combination of every slot is far
+	-- too many (some 30 uniques a slot over ten slots is 30^10 builds),
+	-- so the long search goes in stages, each resumable:
+	--   seed     the greedy search, as above: the starting point, and the
+	--            answer every find is measured against.
+	--   jewelry  every combination of unique rings, amulet and belt (each
+	--            slot also "as the seed has it"): a few hundred thousand
+	--            calculations at most, done in full.
+	--   pairs    every two uniques in two different slots.
+	--   triples  every three uniques in three different slots.
+	--   explore  simulated annealing over the combinations, for good: a
+	--            few slots changed at random from where it stands, kept
+	--            when better and now and then when a little worse (less
+	--            often as it cools; it warms up again when cold), so it
+	--            doesn't sit on the first hill it climbs.
+	-- A combination is first worked out "raw" (its items in the seed's
+	-- build, one calculation). The best few of each batch are then
+	-- "polished": the seed's gems, passives, runes and other slots are
+	-- searched again around them with the greedy phases (the combination's
+	-- slots held, `locked`), since a combination may need other supports
+	-- or passives to pay off. A polished try near the best so far is
+	-- polished once more with crafted rares in the other slots (Ches: "an
+	-- idealized idea of what the perfect rares in combination with these
+	-- uniques would be"), as crafting costs minutes a try.
+	-- Each polished try good enough to be among this worker's ten best is
+	-- reported to the app (`long_find`), which keeps the overall best ten,
+	-- distinct, and the tally of each that beat the best before it.
+	-- Several workers (helpers) can share the work: each takes every
+	-- `workers`-th combination of the stages, and explores from its own
+	-- random start.
+	-- What the search state holds, sent to the app with each tick and
+	-- given back to resume: the stage, the next combination (its index
+	-- tuple, and the count before it), the annealing's state, the random
+	-- number generator's state, the best score and its combination.
+	local L = {
+		stage = "seed", k = nil, index = nil, counter = 0, done = 0, total = nil,
+		anneal = nil, best = nil, best_combo = nil, seed_score = nil,
+		-- The uniques the stages go through, as a signature: the index
+		-- tuples point into that list, so a resume over another list (the
+		-- build changed: a level up lets more uniques in, gear worn changed)
+		-- starts the stages again rather than skip or repeat combinations.
+		pool_sig = nil,
+		rng = 1, last_tick = os.clock(), tops = {},
+		-- What it's doing now (L.stage is where a resume goes on from: a
+		-- resumed search runs its seed first, while L.stage says "pairs").
+		doing = "seed",
+	}
+	local worker = math.max(0, math.floor(tonumber(long_req and long_req.worker) or 0))
+	local workers = math.max(1, math.floor(tonumber(long_req and long_req.workers) or 1))
+	-- Seconds of the helper's CPU time between ticks (a resume loses no
+	-- more than that, and a pause or stop waits no longer).
+	local tick_every = tonumber(long_req and long_req.tick_seconds) or 10
+	L.rng = 12345 + worker * 7919
+	local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
+	if resumed then
+		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig", "synergy" }) do
+			if resumed[k] ~= nil then L[k] = resumed[k] end
+		end
+	end
+	-- A combination: slot name -> unique name; an object even when empty
+	-- (dkjson writes an empty table as an array).
+	local function new_combo()
+		return setmetatable({}, { __jsontype = "object" })
+	end
+	local function copy_combo(c)
+		local n = new_combo()
+		for k, v in pairs(c or {}) do n[k] = v end
+		return n
+	end
+	function long_fns.combo_key(c)
+		local parts = {}
+		for k, v in pairs(c) do parts[#parts + 1] = k .. "=" .. v end
+		table.sort(parts)
+		return table.concat(parts, ";")
+	end
+	-- Park and Miller's generator: its whole state is one number, kept
+	-- in the checkpoint, so a resumed search goes on as it would have
+	-- (math.random's state can't be saved). Exact in doubles: the product
+	-- stays under 2^53.
+	local function rand()
+		L.rng = (L.rng * 48271) % 2147483647
+		if L.rng <= 0 then L.rng = 1 end
+		return (L.rng - 1) / 2147483646
+	end
+	local function cursor()
+		return {
+			stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
+			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
+			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
+			synergy = L.synergy,
+		}
+	end
+	-- time_up's hook: every `tick_every` CPU seconds, where it stands
+	-- goes to the app, and the app's answer says whether to go on. The
+	-- helper waits on stdin for it (the app holds it while paused).
+	long_hook = function(now)
+		if now - L.last_tick < tick_every then return false end
+		L.last_tick = now
+		reply({ ok = true, long_tick = true, cursor = cursor(), tried = tried,
+			seconds = now - started })
+		local line = io.read("l")
+		local ok_json, got = pcall(json.decode, line or "")
+		if not line or not ok_json or type(got) ~= "table" or got.stop then return true end
+		return false
+	end
+
+	-- The search's state, to go back to the seed after each try. Slots
+	-- and items the tries change are put back at the very end by
+	-- restore(), through slots_saved and temp_items (never shrunk here).
+	local function deep(t)
+		if type(t) ~= "table" then return t end
+		local c = {}
+		for k, v in pairs(t) do c[k] = deep(v) end
+		return setmetatable(c, getmetatable(t))
+	end
+	function long_fns.save_state()
+		local s = {
+			gems = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
+			current = current, score = current_score, spent = {}, points = points, respec = respec,
+		}
+		if gemList then for i, g in ipairs(gemList) do s.gems[i] = g end end
+		for name, slot in pairs(itemsTab.slots) do
+			s.slots[name] = { id = slot.selItemId, active = slot.active }
+		end
+		for k, v in pairs(spent) do s.spent[k] = v end
+		return s
+	end
+	function long_fns.load_state(s)
+		if gemList then
+			for i = #gemList, 1, -1 do gemList[i] = nil end
+			for i, g in ipairs(s.gems) do gemList[i] = g end
+		end
+		for name, v in pairs(s.slots) do
+			local slot = itemsTab.slots[name]
+			if slot then slot.selItemId, slot.active = v.id, v.active end
+		end
+		spec:RestoreUndoState(s.tree)
+		spec:BuildAllDependsAndPaths()
+		tree_changed = true
+		for i = #moves, 1, -1 do moves[i] = nil end
+		for i, m in ipairs(deep(s.moves)) do moves[i] = m end
+		current, current_score = s.current, s.score
+		for k in pairs(spent) do spent[k] = nil end
+		for k, v in pairs(s.spent) do spent[k] = v end
+		points, respec = s.points, s.respec
+		for k in pairs(locked) do locked[k] = nil end
+	end
+
+	-- The slots a combination may fill (the equipment the greedy's unique
+	-- phase searches; not flasks or jewels) and each slot's uniques, by
+	-- the same rules as unique_phase (level, budget, weapon kind, valid for
+	-- the slot, not what the seed wears there).
+	local by_name = {}
+	function long_fns.long_slots()
+		local list = {}
+		local worn_names = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local worn = itemsTab.items[slot.selItemId or 0]
+			if worn then worn_names[slot.slotName] = worn.name end
+		end
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local kind = name:match("^(%a+)")
+			-- The weapon slots of the set the goal's skills are used in
+			-- (W.in_play), as the window's search tries them.
+			if W.in_play(slot) and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and searched(name) then
+				local worn = itemsTab.items[slot.selItemId or 0]
+				local us = {}
+				for _, u in ipairs(optimizer_uniques()) do
+					local item = u.item
+					local level = item.requirements and item.requirements.level or 0
+					local weapon_ok = weapon_kind_ok(name, worn, item)
+					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
+						and (not worn or worn.name ~= item.name)
+						and itemsTab:IsItemValidForSlot(item, name) then
+						us[#us + 1] = u
+						by_name[u.name] = u
+					end
+				end
+				if #us > 0 then
+					list[#list + 1] = {
+						slot = slot, name = name, uniques = us,
+						jewelry = (kind == "Ring" or kind == "Amulet" or kind == "Belt"),
+					}
+				end
+			end
+		end
+		return list, worn_names
+	end
+
+	-- A unique worn for a raw calculation: one id per unique, kept.
+	local raw_ids = {}
+	function long_fns.raw_id(u)
+		local id = raw_ids[u]
+		if id and itemsTab.items[id] == u.item then return id end
+		id = 2000000
+		while itemsTab.items[id] do id = id + 1 end
+		itemsTab.items[id] = u.item
+		temp_items[id] = true
+		raw_ids[u] = id
+		return id
+	end
+	-- One calculation of the combination in the seed's build (nil: it
+	-- can't be worked out, or a guard refuses it).
+	function long_fns.raw_score(combo)
+		local undo = {}
+		for name, uname in pairs(combo) do
+			local slot = itemsTab.slots[name]
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			undo[#undo + 1] = { slot = slot, id = slot.selItemId }
+			slot.selItemId = long_fns.raw_id(by_name[uname])
+		end
+		local out = calc({})
+		for i = #undo, 1, -1 do undo[i].slot.selItemId = undo[i].id end
+		if out and allowed(out) then return score(out) end
+		return nil
+	end
+	-- The combination put in for good (from the seed), as moves like the
+	-- unique phase's; its slots locked. False if it can't be worked out.
+	function long_fns.apply_combo(combo)
+		local names = {}
+		for name in pairs(combo) do names[#names + 1] = name end
+		table.sort(names)
+		for _, name in ipairs(names) do
+			local slot = itemsTab.slots[name]
+			local u = by_name[combo[name]]
+			if not slot or not u then return false end
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			u.item.id = id
+			itemsTab.items[id] = u.item
+			temp_items[id] = true
+			slot.selItemId = id
+			local out = calc({})
+			if not out then return false end
+			record("item", string.format("%s in %s", unique_title(u), name),
+				{ kind = "add_item", source = "unique", name = u.name, wear = true, slot = name }, out, true)
+			moves[#moves].price = tonumber(prices[unique_title(u)])
+			moves[#moves].item_text = W.raw_of(u.item)
+			spent[name] = moves[#moves].price or 0
+			locked[name] = true
+		end
+		return true
+	end
+	-- The greedy phases again around what's locked, a few rounds, until a
+	-- round gains nothing; `rares` adds crafted rares (minutes a try).
+	local polish_phases = { gem_phase, item_phase, jewel_phase, flask_phase, anoint_phase,
+		socket_phase, passive_phase }
+	local function polish(rares)
+		for _ = 1, 4 do
+			if time_up() then return end
+			local any = false
+			for _, f in ipairs(polish_phases) do
+				if f() then any = true end
+			end
+			if rares and rare_phase() then any = true end
+			if not any then break end
+		end
+	end
+	function long_fns.near_best(s)
+		return L.best == nil or s >= L.best - 0.02 * math.abs(L.best)
+	end
+	-- A polished try reported to the app if it's among this worker's ten
+	-- best (the app keeps the overall ten, distinct, and the tally).
+	local function report(combo, stage, s)
+		local tops = L.tops
+		if #tops >= 10 and s <= tops[#tops] then return end
+		tops[#tops + 1] = s
+		table.sort(tops, function(x, y) return x > y end)
+		if #tops > 10 then tops[#tops] = nil end
+		local tree = tree_alloc_facts(b)
+		reply({
+			ok = true, long_find = true,
+			find = {
+				combo = copy_combo(combo), stage = stage, score = s, worker = worker,
+				after = numbers(current), moves = moves, tried = tried,
+				tree_alloc = tree.alloc, tree_chosen = tree.chosen,
+			},
+		})
+	end
+	local seed_state = nil
+	-- One try: the combination, polished, from the seed; its score (or
+	-- nil: refused, or stopped), the seed's state put back after.
+	local function try_combo(combo, stage)
+		local s = nil
+		if long_fns.apply_combo(combo) then
+			polish(false)
+			if not stopped and allowed(current) then
+				s = current_score
+				if req.rares and long_fns.near_best(s) then
+					polish(true)
+					if not stopped and allowed(current) then s = math.max(s, current_score) end
+				end
+			end
+		end
+		-- A score PoB couldn't put a figure on (NaN after a 0/0, or
+		-- infinite: a unique that leaves the skill unusable can do it)
+		-- isn't a find: JSON can't carry it, and it compares with nothing.
+		if s and (s ~= s or s == math.huge or s == -math.huge) then s = nil end
+		if s and not stopped then
+			if L.best == nil or s > L.best then L.best, L.best_combo = s, copy_combo(combo) end
+			report(combo, stage, s)
+		end
+		long_fns.load_state(seed_state)
+		return s
+	end
+
+	-- The combinations of `k` options from `pool` (options: a slot and one
+	-- of its uniques), in order of their index tuples i1 < i2 < ... < ik,
+	-- each slot at most once. Rings are alike: both rings in a combination
+	-- go in name order (A in Ring 1 with B in Ring 2 is B with A), and a
+	-- unique worn in a slot outside the combination isn't put in another.
+	local function next_index(idx, n)
+		local k = #idx
+		for i = k, 1, -1 do
+			if idx[i] < n - (k - i) then
+				idx[i] = idx[i] + 1
+				for j = i + 1, k do idx[j] = idx[j - 1] + 1 end
+				return true
+			end
+		end
+		return false
+	end
+	local worn_names
+	local function valid(pool, idx, only_mixed)
+		local seen_slot, ring_last = {}, nil
+		local all_jewelry = true
+		for _, i in ipairs(idx) do
+			local o = pool[i]
+			if seen_slot[o.slot.name] then return false end
+			seen_slot[o.slot.name] = o.u.name
+			if not o.slot.jewelry then all_jewelry = false end
+			if o.slot.name:match("^Ring") then
+				if ring_last and o.u.name <= ring_last then return false end
+				ring_last = o.u.name
+			end
+		end
+		if only_mixed and all_jewelry then return false end
+		for _, i in ipairs(idx) do
+			local o = pool[i]
+			for slot_name, worn in pairs(worn_names) do
+				if worn == o.u.name and not seen_slot[slot_name] then return false end
+			end
+		end
+		return true
+	end
+	function long_fns.combo_of(pool, idx)
+		local c = new_combo()
+		for _, i in ipairs(idx) do c[pool[i].slot.name] = pool[i].u.name end
+		return c
+	end
+	-- How many combinations of k this worker gets (shown as progress).
+	local function count(pool, k, only_mixed)
+		local n, idx, total = #pool, {}, 0
+		for i = 1, k do idx[i] = i end
+		repeat
+			if valid(pool, idx, only_mixed) then total = total + 1 end
+		until not next_index(idx, n)
+		return math.floor((total + workers - 1 - worker) / workers)
+	end
+	-- Raw calculations in a batch before its best few are polished: about
+	-- as long as polishing them takes, so both kinds of work get time.
+	local BATCH, POLISH_PER_BATCH = 1500, 3
+	local function enumerate(stage, pool, k, only_mixed, all_raw)
+		local n = #pool
+		if k > n then return true end
+		if not (L.stage == stage and L.k == k and type(L.index) == "table" and #L.index == k) then
+			L.stage, L.k, L.counter, L.done = stage, k, 0, 0
+			L.index = setmetatable({}, { __jsontype = "array" })
+			for i = 1, k do L.index[i] = i end
+		end
+		L.doing = stage
+		L.total = count(pool, k, only_mixed)
+		local idx = L.index
+		local batch, in_batch = {}, 0
+		local function polish_batch()
+			table.sort(batch, function(x, y) return x.s > y.s end)
+			for i = 1, math.min(POLISH_PER_BATCH, #batch) do
+				if time_up() then break end
+				try_combo(batch[i].combo, stage)
+			end
+			batch, in_batch = {}, 0
+		end
+		local more = true
+		while more do
+			if time_up() then return false end
+			local mine = false
+			local combo, parts
+			if valid(pool, idx, only_mixed) then
+				mine = L.counter % workers == worker
+				L.counter = L.counter + 1
+				-- `all_raw` (the pairs): every worker works out every
+				-- combination's raw number, so all find the same synergies
+				-- (long_fns.note_synergy) and build the same candidates
+				-- for the triples without talking to each other; each
+				-- still polishes only its own share. A raw number is one
+				-- calculation; the polish is most of the time.
+				if mine or all_raw then
+					combo = long_fns.combo_of(pool, idx)
+					parts = {}
+					for i, at in ipairs(idx) do parts[i] = pool[at] end
+				end
+			end
+			-- Moved on before the work: what the checkpoint holds is always
+			-- the next combination to look at (the counter counting this).
+			more = next_index(idx, n)
+			if combo and not mine then
+				local s = long_fns.raw_score(combo)
+				long_fns.note_synergy(parts, s)
+			end
+			if mine then
+				local s = long_fns.raw_score(combo)
+				if all_raw then long_fns.note_synergy(parts, s) end
+				L.done = (tonumber(L.done) or 0) + 1
+				in_batch = in_batch + 1
+				if s then
+					batch[#batch + 1] = { combo = combo, s = s }
+					if #batch > POLISH_PER_BATCH * 4 then
+						table.sort(batch, function(x, y) return x.s > y.s end)
+						for i = #batch, POLISH_PER_BATCH + 1, -1 do batch[i] = nil end
+					end
+				end
+				if in_batch >= BATCH then polish_batch() end
+			end
+		end
+		if not time_up() then polish_batch() end
+		if time_up() then return false end
+		-- Done with k: a resume starts on the next (the stage's caller
+		-- moves the stage on when it has no more).
+		L.k, L.index, L.counter, L.done, L.total = k + 1, nil, 0, 0, nil
+		return true
+	end
+
+	-- Annealing: a few slots changed at random (each to one of its uniques
+	-- or back to the seed's item), polished, kept when better, or when
+	-- worse with a chance that shrinks with how much worse and how cold it
+	-- is. A tenth of the time it starts again from the best found.
+	function long_fns.neighbour(slots_list, from)
+		local c = copy_combo(from)
+		local changes = 1 + math.floor(rand() * 3)
+		-- Guided (Ches, 2026-12-20: "more intelligent, not just brute
+		-- force"): a third of the steps put in a pair found to work
+		-- together (L.synergy); the rest pick a slot's unique by how it
+		-- did on its own (long_fns.ranked: best first), rand()^2 leaning
+		-- to the top of the list without ever ruling the rest out.
+		local syn = type(L.synergy) == "table" and L.synergy or {}
+		if #syn > 0 and rand() < 1 / 3 then
+			local pick = syn[1 + math.floor(rand() ^ 2 * #syn)]
+			for _, key in ipairs({ pick.a, pick.b }) do
+				local slot_name, uname = key:match("^(.-)=(.*)$")
+				if slot_name then c[slot_name] = uname end
+			end
+		else
+			for _ = 1, changes do
+				local sl = slots_list[1 + math.floor(rand() * #slots_list)]
+				local list = long_fns.ranked and long_fns.ranked[sl.name] or sl.uniques
+				-- One chance in (n + 1) to put back the seed's item.
+				if rand() * (#list + 1) < 1 then
+					c[sl.name] = nil
+				else
+					c[sl.name] = list[1 + math.floor(rand() ^ 2 * #list)].name
+				end
+			end
+		end
+		-- The same rules as the stages' (rings alike, no unique twice).
+		local used = {}
+		for _, uname in pairs(c) do
+			if used[uname] then return nil end
+			used[uname] = true
+		end
+		for slot_name, worn in pairs(worn_names) do
+			if used[worn] and not c[slot_name] then return nil end
+		end
+		if next(c) == nil then return nil end
+		return c
+	end
+	local function explore(slots_list)
+		L.stage, L.k, L.index, L.total, L.doing = "explore", nil, nil, nil, "explore"
+		local a = L.anneal
+		if type(a) ~= "table" then
+			a = { combo = new_combo(), score = L.seed_score or 0, temp = 0.05, step = 0 }
+			L.anneal = a
+		end
+		a.combo = copy_combo(a.combo)
+		-- A walk kept from before the build changed may hold uniques this
+		-- build can't take now (or slots it doesn't search): they're
+		-- dropped, else every step from it would fail to apply.
+		local searched_slot = {}
+		for _, sl in ipairs(slots_list) do searched_slot[sl.name] = true end
+		for name, uname in pairs(copy_combo(a.combo)) do
+			if not searched_slot[name] or not by_name[uname] then a.combo[name] = nil end
+		end
+		if L.best_combo then
+			for name, uname in pairs(L.best_combo) do
+				if not searched_slot[name] or not by_name[uname] then L.best_combo = nil break end
+			end
+		end
+		a.temp = tonumber(a.temp) or 0.05
+		local tried_keys, kept = {}, 0
+		while not time_up() do
+			a.step = (tonumber(a.step) or 0) + 1
+			if L.best_combo and rand() < 0.1 then
+				a.combo, a.score = copy_combo(L.best_combo), L.best
+			end
+			local c = long_fns.neighbour(slots_list, a.combo)
+			local key = c and long_fns.combo_key(c)
+			if c and not tried_keys[key] then
+				-- Remembered while it runs, so the same try isn't polished
+				-- twice; forgotten past a size (and on a resume).
+				if kept > 200000 then tried_keys, kept = {}, 0 end
+				tried_keys[key] = true
+				kept = kept + 1
+				local s = try_combo(c, "explore")
+				if s then
+					local cur = tonumber(a.score) or s
+					local scale = math.max(math.abs(cur), 1e-9) * a.temp
+					if s >= cur or rand() < math.exp((s - cur) / scale) then
+						a.combo, a.score = c, s
+					end
+				end
+			end
+			a.temp = a.temp * 0.99
+			if a.temp < 0.002 then a.temp = 0.05 end
+		end
+	end
+
+	-- The stages (Ches, 2026-12-20, asked for a search smarter than trying
+	-- every combination): every unique alone first (singles), every pair,
+	-- noting the pairs worth more together than apart (synergy), then
+	-- threes and fours only from the candidates: the best singles and the
+	-- pieces of those pairs. Every set of three rings, amulets and belts
+	-- (32,130 sets of four on Ches's set-up) was most of the first day,
+	-- spent on pieces that did nothing on their own and nothing in pairs.
+	-- "jewelry" is the old first stage: a cursor kept from it starts again.
+	local STAGE_ORDER = { seed = 0, rescore = 0, jewelry = 1, singles = 1, pairs = 2, triples = 3, quads = 4, explore = 5 }
+	-- How many candidates the threes and fours are made from: C(40, 3) is
+	-- about 9,900 threes, C(24, 4) about 10,600 fours (fewer: one per slot).
+	long_fns.CANDIDATES = { triples = 40, quads = 24 }
+	-- The best singles always among the candidates, synergy or not.
+	long_fns.TOP_SINGLES = 20
+	-- The best singles polished in full (each worker its share).
+	long_fns.POLISH_SINGLES = 6
+	-- Pairs kept as synergies (most first), and how much more than its two
+	-- singles a pair must be worth to count: 1% of the seed's score.
+	long_fns.SYNERGY_KEEP, long_fns.SYNERGY_MIN = 40, 0.01
+	-- A pair worth more together than its pieces apart: kept in L.synergy
+	-- (best first, the strongest few), so the threes and fours are made
+	-- from pieces that work together and the exploring leans to them.
+	-- Raw numbers, measured against the seed: gain(a, b) - gain(a) - gain(b).
+	function long_fns.note_synergy(parts, s)
+		if not s or #parts ~= 2 then return end
+		local seed = L.seed_score or 0
+		local a, b = parts[1], parts[2]
+		if not (a.gain and b.gain) or a.gain == -math.huge or b.gain == -math.huge then return end
+		local extra = (s - seed) - a.gain - b.gain
+		if s <= seed or extra <= long_fns.SYNERGY_MIN * math.max(math.abs(seed), 1) then return end
+		local list = type(L.synergy) == "table" and L.synergy or setmetatable({}, { __jsontype = "array" })
+		L.synergy = list
+		local ka, kb = a.slot.name .. "=" .. a.u.name, b.slot.name .. "=" .. b.u.name
+		for _, e in ipairs(list) do
+			if e.a == ka and e.b == kb then return end
+		end
+		list[#list + 1] = { a = ka, b = kb, extra = extra }
+		table.sort(list, function(x, y)
+			if x.extra ~= y.extra then return x.extra > y.extra end
+			return x.a .. x.b < y.a .. y.b
+		end)
+		for i = #list, long_fns.SYNERGY_KEEP + 1, -1 do list[i] = nil end
+	end
+	-- Every unique alone in its slot, one raw calculation each (about 150
+	-- on Ches's set-up: seconds): its gain over the seed (-inf: a guard
+	-- refuses it). Every worker works them all out, so all order the pool
+	-- alike. The pool is then ordered best first, so the pairs come in
+	-- order of promise; each slot's list too, for the exploring.
+	function long_fns.score_singles(pool, slots_list)
+		local seed = L.seed_score or 0
+		L.doing = "singles"
+		for _, e in ipairs(pool) do
+			local c = new_combo()
+			c[e.slot.name] = e.u.name
+			local s = long_fns.raw_score(c)
+			e.gain = s and (s - seed) or -math.huge
+		end
+		local function better(x, y)
+			if x.gain ~= y.gain then return x.gain > y.gain end
+			if x.slot.name ~= y.slot.name then return x.slot.name < y.slot.name end
+			return x.u.name < y.u.name
+		end
+		table.sort(pool, better)
+		long_fns.ranked = {}
+		for _, sl in ipairs(slots_list) do
+			local list = {}
+			for _, e in ipairs(pool) do
+				if e.slot == sl then list[#list + 1] = e.u end
+			end
+			long_fns.ranked[sl.name] = list
+		end
+	end
+	-- The candidates for the threes and fours: the pieces of the synergy
+	-- pairs (strongest first), then the best singles, at most `cap`; a
+	-- piece no guard allows alone and in no synergy pair is dead weight,
+	-- left out. The same on every worker (the same singles and pairs).
+	function long_fns.candidates(pool, cap)
+		local by_key, list, seen = {}, {}, {}
+		for _, e in ipairs(pool) do by_key[e.slot.name .. "=" .. e.u.name] = e end
+		local function add(e)
+			if e and not seen[e] and #list < cap then
+				seen[e] = true
+				list[#list + 1] = e
+			end
+		end
+		for _, pair in ipairs(type(L.synergy) == "table" and L.synergy or {}) do
+			add(by_key[pair.a])
+			add(by_key[pair.b])
+		end
+		local singles = 0
+		for _, e in ipairs(pool) do
+			if singles >= long_fns.TOP_SINGLES then break end
+			if e.gain ~= -math.huge then
+				add(e)
+				singles = singles + 1
+			end
+		end
+		return list
+	end
+	local function long_search()
+		quiet_progress = true
+		L.seed_score = current_score
+		if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
+		seed_state = long_fns.save_state()
+		local slots_list
+		slots_list, worn_names = long_fns.long_slots()
+		-- The seed itself, the answer every find is measured against.
+		report(new_combo(), "seed", current_score)
+		-- After a change to the build, the old finds are tried again on it.
+		L.doing = "rescore"
+		for _, c in ipairs(type(long_req.rescore) == "table" and long_req.rescore or {}) do
+			if time_up() then return end
+			local ok_combo = type(c) == "table" and next(c) ~= nil
+			for name, uname in pairs(type(c) == "table" and c or {}) do
+				if not by_name[uname] or not itemsTab.slots[name] then ok_combo = false end
+			end
+			if ok_combo then try_combo(copy_combo(c), "rescore") end
+		end
+		local pool = {}
+		for _, sl in ipairs(slots_list) do
+			for _, u in ipairs(sl.uniques) do
+				pool[#pool + 1] = { slot = sl, u = u }
+			end
+		end
+		long_fns.score_singles(pool, slots_list)
+		-- The pool's signature (see L.pool_sig): a short hash of every
+		-- slot and unique in order, exact in doubles (kept under 2^31).
+		local sig = 5381
+		for _, e in ipairs(pool) do
+			local text = e.slot.name .. "=" .. e.u.name .. ";"
+			for i = 1, #text do sig = (sig * 33 + text:byte(i)) % 2147483647 end
+		end
+		sig = tostring(sig)
+		-- (A cursor from the old jewelry stage starts again too.)
+		if (L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 4) or L.stage == "jewelry" then
+			-- Another list since the cursor was kept: the exhaustive stages
+			-- start again from the singles (the finds and the annealing
+			-- are kept; explore never points into the list). The synergies
+			-- were measured against another list or seed: found again.
+			L.stage, L.k, L.index, L.counter, L.done, L.total = "singles", nil, nil, 0, 0, nil
+			L.synergy = nil
+		end
+		L.pool_sig = sig
+		local at = STAGE_ORDER[L.stage] or 0
+		-- Each stage, when done, moves L.stage on at once: a resume after it
+		-- must not start it again.
+		if at <= 1 then
+			-- The best few singles polished (gems, passives, runes around
+			-- them), shared out among the workers by rank. Cheap enough to
+			-- do again on a resume within it.
+			L.stage, L.doing = "singles", "singles"
+			for i = 1, math.min(long_fns.POLISH_SINGLES, #pool) do
+				if time_up() then return end
+				local e = pool[i]
+				if (i - 1) % workers == worker and e.gain ~= -math.huge then
+					local c = new_combo()
+					c[e.slot.name] = e.u.name
+					try_combo(c, "singles")
+				end
+			end
+			L.stage, L.k = "pairs", nil
+		end
+		if at <= 2 then
+			-- Every pair (jewelry together too), each worker working out
+			-- every raw number for the synergies.
+			if not enumerate("pairs", pool, 2, false, true) then return end
+			L.stage, L.k = "triples", nil
+		end
+		if at <= 3 then
+			if not enumerate("triples", long_fns.candidates(pool, long_fns.CANDIDATES.triples), 3, false) then return end
+			L.stage, L.k = "quads", nil
+		end
+		if at <= 4 then
+			if not enumerate("quads", long_fns.candidates(pool, long_fns.CANDIDATES.quads), 4, false) then return end
+			L.stage, L.k = "explore", nil
+		end
+		if #slots_list > 0 then explore(slots_list) end
+	end
+
 	local ok, err = pcall(function()
 		local changed_tree = false
-		if #wanted_list > 0 then take_wanted() end
-		-- Round after round, every kind of change again (what's worth
-		-- most moves as the rest changes), until a round gains nothing.
-		-- Each phase asked for is announced as it starts (a progress line
-		-- with the best so far, which stands between phases), so the
-		-- window can say what's being tried; one not asked for is skipped
-		-- without a word (its own check returns at once).
-		-- A phase skipped (above) isn't run again, nor announced.
-		local function run_phase(name, asked, f)
-			if skipped_phases[name] then return false end
-			if asked then
-				phase = name
-				committed()
+		-- A long search's worker given the seed another worker found
+		-- (long_req.seed: its edits, as "Put in plan" makes them, and its
+		-- moves): put in as it was found, instead of the greedy search run
+		-- again. The seed is the slowest part on a big set-up (an hour on
+		-- Ches's build), and every worker ran it, and again at each start.
+		local seed = long_req and type(long_req.seed) == "table" and long_req.seed or nil
+		if seed and type(seed.changes) == "table" and #seed.changes > 0 then
+			local spec = b.spec
+			local had = {}
+			for id in pairs(spec.allocNodes or {}) do had[id] = true end
+			local used_before = spec:CountAllocNodes()
+			for _, c in ipairs(seed.changes) do
+				local apply = type(c) == "table" and changes[c.kind]
+				if not apply then error("the seed has a change PoB can't make: " .. tostring(c and c.kind), 0) end
+				apply(b, c)
 			end
-			return f()
+			b.itemsTab:PopulateSlots()
+			-- The points the seed spent, and the passives it refunded,
+			-- come off what's left to the polish (as after the greedy).
+			local refunded = 0
+			for id in pairs(had) do
+				if not (spec.allocNodes or {})[id] then refunded = refunded + 1 end
+			end
+			points = math.max(0, points - math.max(0, spec:CountAllocNodes() - used_before) - refunded)
+			respec = math.max(0, respec - refunded)
+			-- The seed's moves are the whole list (a move made before the
+			-- search, set 2's skill turned on, is among them already).
+			for i = #moves, 1, -1 do moves[i] = nil end
+			for _, m in ipairs(type(seed.moves) == "table" and seed.moves or {}) do
+				moves[#moves + 1] = m
+				local c = m.change or {}
+				if c.kind == "add_item" and c.slot and tonumber(m.price) then
+					spent[c.slot] = (spent[c.slot] or 0) + tonumber(m.price)
+				end
+			end
+			local out = calc({})
+			if not out then error("PoB couldn't work out the seed", 0) end
+			current, current_score = out, score(out)
+		else
+			if #wanted_list > 0 then take_wanted() end
+			-- Round after round, every kind of change again (what's worth
+			-- most moves as the rest changes), until a round gains nothing.
+			-- Each phase asked for is announced as it starts (a progress line
+			-- with the best so far, which stands between phases), so the
+			-- window can say what's being tried; one not asked for is skipped
+			-- without a word (its own check returns at once).
+			-- A phase skipped (above) isn't run again, nor announced.
+			local function run_phase(name, asked, f)
+				if skipped_phases[name] then return false end
+				if asked then
+					phase = name
+					committed()
+				end
+				return f()
+			end
+			for n = 1, 12 do
+				if halted() then break end
+				round = n
+				local g = run_phase("gems", req.gems, gem_phase)
+				local i = run_phase("uniques", req.items, item_phase)
+				local x = run_phase("rares", req.rares, rare_phase)
+				local j = run_phase("jewels", req.jewels, jewel_phase)
+				local f = run_phase("flasks", req.flasks, flask_phase)
+				local a = run_phase("anoints", req.anoints, anoint_phase)
+				local r = run_phase("socketables", req.socketables, socket_phase)
+				local p = run_phase("passives", req.passives, passive_phase)
+				changed_tree = changed_tree or p
+				if not (g or i or x or j or f or a or r or p) then break end
+			end
 		end
-		for n = 1, 12 do
-			if halted() then break end
-			round = n
-			local g = run_phase("gems", req.gems, gem_phase)
-			local i = run_phase("uniques", req.items, item_phase)
-			local x = run_phase("rares", req.rares, rare_phase)
-			local j = run_phase("jewels", req.jewels, jewel_phase)
-			local f = run_phase("flasks", req.flasks, flask_phase)
-			local a = run_phase("anoints", req.anoints, anoint_phase)
-			local r = run_phase("socketables", req.socketables, socket_phase)
-			local p = run_phase("passives", req.passives, passive_phase)
-			changed_tree = changed_tree or p
-			if not (g or i or x or j or f or a or r or p) then break end
-		end
+		-- The long search goes on from the greedy's answer, for as long as
+		-- the app lets it (a stop during the seed ends it there).
+		if long_req and not stopped and not out_of_time then long_search() end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
 	-- The tree it ended with, for the app to show beside the build's.
 	local final_facts = ok and tree_alloc_facts(b) or {}
 	local final_tree, final_chosen = final_facts.alloc, final_facts.chosen
+	W.final_sets = final_facts.weapon_sets
 	restore()
 	if not ok then error(err, 0) end
 	if stopped then
@@ -5492,6 +8139,11 @@ function ops.optimize(req)
 	facts.notes = notes
 	facts.tree_alloc = final_tree
 	facts.tree_chosen = final_chosen
+	facts.tree_weapon_sets = W.final_sets
+	-- What set 2 was searched for, for the window's numbers.
+	if W.dual then
+		facts.weapon_set2 = { skill = W.skill2_name, goal = W.goal2, dps_stat = W.base_stat2, weight = W.w1 }
+	end
 	return facts
 end
 
@@ -5580,7 +8232,20 @@ rotation_numbers_of = function(env, out)
 	local cast = skill.activeEffect and skill.activeEffect.grantedEffect and num(skill.activeEffect.grantedEffect.castTime)
 	facts.speed = speed
 	facts.use_time = (rate and rate > 0) and 1 / rate or cast
-	facts.cooldown = num(out.Cooldown)
+	-- A thrown trap's cooldown is PoB's TrapCooldown (Cooldown stays
+	-- empty for it), and its stored uses (Shrapnel Trap 4, Poison Trap 3)
+	-- are StoredUses: the rotation counts both (one use comes back at a
+	-- time).
+	facts.cooldown = num(out.Cooldown) or num(out.TrapCooldown)
+	local stored = num(out.StoredUses)
+	if stored and stored > 1 then facts.stored_uses = stored end
+	-- The weapon set PoB worked the skill out with (the set its group is
+	-- in), and how long a weapon swap takes (PoB's WeaponSwapSpeed, in ms:
+	-- 250 ms base, sped up by "increased Weapon Swap Speed"): the rotation
+	-- swaps between steps of different sets.
+	facts.weapon_set = num(env.weaponSet)
+	local swap = num(out.WeaponSwapSpeed)
+	if swap and swap > 0 then facts.swap_time = swap / 1000 end
 	local avg = num(out.AverageDamage)
 	if avg and avg > 0 then
 		facts.hit = avg * (num(out.DpsMultiplier) or 1)
@@ -5588,6 +8253,37 @@ rotation_numbers_of = function(env, out)
 		facts.hit = num(out.TotalDPS) / speed
 	end
 	facts.mana_cost = num(out.ManaCost)
+	-- The chance one use crits the main target: PoB's CritChance (a
+	-- percentage, both hands combined when dual wielding) times its chance
+	-- to hit. The rotation plays out "Have you Crit Recently?" from it
+	-- (rotation.rs CRIT_RECENTLY): PoB only has the Configuration tick, off
+	-- by default, which credited "if you haven't dealt a Critical Hit
+	-- Recently" (Moment of Truth) to builds that crit all the time (Ches's
+	-- optimizer, 2026-12-19). One hit a use is counted: a use that hits
+	-- several times crits more often than this, so a build near the middle
+	-- is, if anything, still given "haven't" a little too often.
+	local crit = num(out.CritChance)
+	if crit and crit > 0 and facts.hit and facts.hit > 0 then
+		facts.crit_chance = math.min(crit, 100) / 100 * math.min(num(out.HitChance) or 100, 100) / 100
+	end
+	-- The skill's area, in metres: PoB's radius after the build's area
+	-- modifiers (AreaOfEffectRadiusMetres, the game's units / 10). On a
+	-- pack layout the rotation reaches the enemies within it of the main
+	-- target (rotation.rs Play::targets); a skill without an area (a
+	-- strike that hits only its target) has none. Under this variant's
+	-- settings: Pestilent Volley's is 1 m wider on a Poisoned target.
+	local radius = num(out.AreaOfEffectRadiusMetres)
+	if radius and radius > 0 then facts.radius = radius end
+	-- The skill's effect duration: how long Whispers of the Damned links
+	-- the enemies it reaches (rotation.rs mechanics/whispers.rs).
+	local duration = num(out.Duration)
+	if duration and duration > 0 then facts.duration = duration end
+	-- Herald of Plague: "killing a Poisoned enemy spreads its Poison to
+	-- other nearby enemies", PoisonProlifRange on you while it is up
+	-- (15: 1.5 m). PoB never uses the mod; the rotation plays it out on a
+	-- pack whose enemies die. The build's, the same on every step.
+	local prolif = env.player.modDB and env.player.modDB:Sum("BASE", nil, "PoisonProlifRange")
+	if prolif and prolif > 0 then facts.poison_spread_on_kill = prolif / 10 end
 	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
 	-- the rotation keeps Shroud's Stealth past it.
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
@@ -5600,13 +8296,40 @@ rotation_numbers_of = function(env, out)
 	end
 	local cfg = skill.skillCfg
 	local mods = skill.skillModList
-	local necrotic = false
-	pcall(function() necrotic = mods:Flag(cfg, "Condition:NecroticPoison") and true or false end)
+	-- Necrotic Poison (no stack limit): our patch's condition, or PoB's own
+	-- since 0.27 (skillFlags.necroticPoison, output.NecroticPoison: it maps
+	-- Viper's Bite's serpent's "poisons you inflict can stack infinitely").
+	local necrotic = out.NecroticPoison and true or false
+	if skill.skillFlags and skill.skillFlags.necroticPoison then necrotic = true end
+	pcall(function() necrotic = necrotic or (mods:Flag(cfg, "Condition:NecroticPoison") and true or false) end)
 	for _, kind in ipairs(ROTATION_AILMENTS) do
 		local dps, dur = num(out[kind .. "DPS"]), num(out[kind .. "Duration"])
-		local max, potential = num(out[kind .. "StacksMax"]) or 1, num(out[kind .. "StackPotential"])
-		if dps and dps > 0 and dur and dur > 0 and potential and potential > 0 then
-			local stacks = potential * max
+		local raw_max = tonumber(out[kind .. "StacksMax"])
+		local max, potential = num(raw_max) or 1, num(out[kind .. "StackPotential"])
+		-- No limit (PoB 0.27's Necrotic sets StacksMax to math.huge, and
+		-- other "ignore the limit" lines can): PoB's StackPotential is
+		-- stacks / max = 0, so the stacks are worked out as CalcOffence
+		-- does before that division: hit chance x chance to apply x the
+		-- skill's DPS multiplier x duration over the time between uses.
+		-- Read as potential x 1, the serpent's poison came to nothing
+		-- (Ches's long search on PoB 0.27, 2026-12-20).
+		local unlimited = raw_max and raw_max == math.huge
+		local stacks
+		if unlimited and dps and dps > 0 and dur and dur > 0 then
+			local chance = (num(out.HitChance) or 100) / 100 * (num(out[kind .. "ChancePerHit"]) or 0) / 100
+				* (num(out.DpsMultiplier) or 1)
+			if facts.cooldown and facts.cooldown > 0 then
+				stacks = chance * dur / math.max(facts.cooldown, num(out.HitTime) or num(out.Time) or 0)
+			elseif speed and speed > 0 then
+				stacks = chance * dur * speed
+			end
+			if kind == "Poison" then necrotic = true end
+			-- Limitless: no limit to cap the overlap at.
+			max = math.huge
+		elseif potential and potential > 0 then
+			stacks = potential * max
+		end
+		if dps and dps > 0 and dur and dur > 0 and stacks and stacks > 0 then
 			local per_use
 			if facts.cooldown and facts.cooldown > 0 then
 				per_use = stacks * math.max(facts.cooldown, num(out.HitTime) or num(out.Time) or 0) / dur
@@ -5646,9 +8369,21 @@ rotation_numbers_of = function(env, out)
 					-- or max` until the skill rotation audit, 2026-12-18,
 					-- which is always `max`: Lua's `and nil` is falsy; harmless,
 					-- as the rotation goes by `necrotic`.)
-					limit = not (kind == "Poison" and necrotic) and max or nil,
+					limit = not (kind == "Poison" and necrotic) and num(max) or nil,
 					necrotic = (kind == "Poison" and necrotic) or nil,
 				}
+				-- A trap's gas cloud's poison (the gas_traps patch): one on
+				-- each enemy in the cloud, every time (not PoB's stacks for
+				-- a skill used at its speed), held up while the cloud lasts
+				-- (its skill duration, PoB's Duration: 8 s for Poison Trap).
+				local gas = false
+				pcall(function() gas = mods:Flag(cfg, "GasCloudPoison") and true or false end)
+				if gas and kind == "Poison" then
+					local a = facts.ailments[#facts.ailments]
+					a.per_use = 1
+					a.gas = true
+					a.cloud = num(out.Duration)
+				end
 			end
 		end
 	end
@@ -5688,8 +8423,24 @@ rotation_numbers_of = function(env, out)
 	-- Extracts Impales (rotation.rs).
 	pcall(function()
 		local no_hit = mods:Flag(cfg, "NoHitDamage")
+		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
+		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
+		-- "Critical Hits Impale" (the impale patch's line): a hit Impales
+		-- at least as often as it crits (PoB's CritChance, a percentage).
+		if mods:Flag(cfg, "ImpaleOnCrit") then
+			chance = math.max(chance, math.min(num(out.CritChance) or 0, 100) / 100)
+		end
+		local per_hit = math.max(times, chance)
 		local shotgun = 1
-		if mods:Flag(cfg, "ProjectilesCanShotgun") then
+		-- Every projectile counted only for a skill that Impales (Ethereal
+		-- Knives' fan, what this was written for) or when the Configuration
+		-- says how many hit. Any other shotgun skill keeps PoB's own one
+		-- projectile, so the rotation of that skill alone is PoB's number:
+		-- counting all ten of Fragmentation Rounds' bolts made the fixture
+		-- build's rotation 10x PoB's (test
+		-- a_copy_of_pobs_source_answers_on_any_system, found 2026-12-19).
+		local said = mods:Override(cfg, "ImpaleProjectilesOnTarget")
+		if mods:Flag(cfg, "ProjectilesCanShotgun") and (per_hit > 0 or said) then
 			-- PoB-PoE2 0.26 leaves this attack's ProjectileCount out of the
 			-- outputs the driver is given (neither the whole's nor either
 			-- hand's has it: checked on Ches's PC, 2026-12-19, where the fan
@@ -5703,25 +8454,33 @@ rotation_numbers_of = function(env, out)
 				num(out.OffHand and out.OffHand.ProjectileCount) or 0,
 				num(worked) or 0)
 			if hands <= 0 then hands = nil end
-			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or hands or 1
+			shotgun = said or hands or 1
 			shotgun = math.max(shotgun, 1)
 			if facts.hit then facts.hit = facts.hit * shotgun end
 		end
 		if no_hit then facts.hit = 0 end
-		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
-		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
-		local per_hit = math.max(times, chance)
 		local phys = num(out.PhysicalStoredCombinedAvg)
 		if per_hit > 0 and phys and phys > 0 then
 			local landed = (num(out.HitChance) or 100) / 100
+			-- "You can apply +N Maximum Impales on targets": on top of the
+			-- game's 20 (rotation.rs IMPALE_LIMIT). Sent only when raised,
+			-- so a build without such lines answers as before.
+			local more = mods:Sum("BASE", cfg, "ImpaleMaxStacks")
 			facts.impales = {
 				per_use = per_hit * shotgun * landed,
 				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
 				spectral = mods:Flag(cfg, "SpectralImpale") or false,
+				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
 			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
 			facts.attack_hit = true
+			-- "N% Surpassing chance to extract an additional Impale": each
+			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
+			-- certain, the rest a chance; the same average). Sent only when
+			-- more than one.
+			local extra = mods:Sum("BASE", cfg, "ImpaleExtraExtractChance")
+			if extra > 0 then facts.extracts = 1 + extra / 100 end
 		end
 	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
@@ -5731,11 +8490,48 @@ rotation_numbers_of = function(env, out)
 		local ok, g = pcall(glory, env, skill, out)
 		if ok and type(g) == "table" then facts.glory = g end
 	end
+	-- Darkness (patches/darkness.lua): the pool, how it fills, and what
+	-- this skill does with it (Conceal, Dark Torture), for the rotation
+	-- to keep the pool and tell each ambush what it expends. Absent with
+	-- the patch off: PoB's full pool stands.
+	local darkness = patch_fn("darkness", "rotation_facts")
+	if darkness then
+		local ok, d = pcall(darkness, env, skill, out)
+		if ok and type(d) == "table" then facts.darkness = d end
+	end
+	-- Bursting Plague on this skill (patches/plague.lua maps the support's
+	-- stats): "Poison from Supported Skills also adds 100% of Damage per
+	-- Second to Enemy as Plague, up to a maximum of 20% of Enemy's maximum
+	-- Life". The rotation builds each enemy's Plague from the skill's
+	-- poisons and bursts it when the enemy dies (rotation.rs).
+	pcall(function()
+		local share = mods:Sum("BASE", cfg, "BurstingPlagueStore")
+		if share > 0 then
+			facts.plague = { share = share / 100, cap = mods:Sum("BASE", cfg, "BurstingPlagueCap") / 100 }
+		end
+	end)
 	return facts
 end
 local function rotation_numbers(b)
 	return rotation_numbers_of(b.calcsTab.mainEnv, b.calcsTab.mainOutput)
 end
+-- A normal monster's life at the enemy level the build's calculations
+-- use (CalcSetup: the Configuration's enemy level, else the character's,
+-- at most the game's highest), from PoB's monster life table, times its
+-- map level multiplier (1 at every level in PoB-PoE2 0.26). The skill
+-- rotation's enemies have this life when they die and no life is given
+-- (rotation.rs Rotation::kills), and Plague Burst is worked out at 20%
+-- of it.
+normal_monster_life = function(b)
+	local d = b.data or data
+	local level = b.configTab.enemyLevel
+		or math.min((d.misc and d.misc.MaxEnemyLevel) or 100, b.characterLevel or 1)
+	level = math.max(1, math.min(level, #d.monsterLifeTable))
+	return d.monsterLifeTable[level] * ((d.mapLevelLifeMult or {})[level] or 1)
+end
+-- Bursting Plague's Plague Burst, as PoB-PoE2 names the skill the support
+-- grants (Data/Skills/sup_dex.lua).
+local PLAGUE_BURST_ID = "PlagueBurstPlayer"
 
 function ops.rotation(req)
 	local b = build()
@@ -5836,8 +8632,27 @@ function ops.rotation(req)
 			local put_back = use_part(display.activeEffect, step.part)
 			pick_main(b, { group = tonumber(step.group), active = active })
 			local variants = setmetatable({}, { __jsontype = "array" })
+			-- Plague Burst deals "Physical Damage equal to 100% of Plague on
+			-- Triggering Enemy": PoB has no Plague, so the plague patch
+			-- makes its base damage the Configuration's "Plague on the
+			-- enemy". It's worked out at 20% of a normal monster's life
+			-- (the cap, where an enemy's Plague nearly always is when it
+			-- dies), or at what the step asks, and sent as damage for one
+			-- Plague: the rotation multiplies it by each dead enemy's own.
+			-- (Not exactly linear: the enemy's armour takes less from a
+			-- bigger hit. At the cap it's right for the bursts that matter.)
+			local is_burst = display.activeEffect.grantedEffect.id == PLAGUE_BURST_ID
 			for v, overrides in ipairs(step.variants or { {} }) do
 				local was = {}
+				local stored
+				if is_burst then
+					stored = tonumber(overrides.plagueStored)
+					if not stored or stored <= 0 then
+						stored = math.max(1, math.floor(0.2 * normal_monster_life(b) + 0.5))
+						was.plagueStored = { value = input.plagueStored }
+						input.plagueStored = stored
+					end
+				end
 				for var, value in pairs(overrides) do
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
@@ -5856,6 +8671,56 @@ function ops.rotation(req)
 				recalc(b)
 				local got = rotation_numbers(b)
 				got.name = main_skill_name(b)
+				got.enemy_life = normal_monster_life(b)
+				if is_burst then
+					got.plague_burst = (got.hit or 0) / stored
+					got.hit = nil
+				end
+				-- A thrown trap: the throw is a skill of its own (its time,
+				-- cooldown and stored uses) and what the trap does when it
+				-- is set off is another of the same gem, TriggeredByTrap
+				-- (Poison Trap's gas cloud, Shrapnel Trap's shards). The
+				-- step takes the throw's time and the triggered skill's
+				-- damage. A trap is thrown without breaking Stealth (the
+				-- game's Stealth rules), and set off only once Stealth ends
+				-- (trap: the rotation holds its damage until then).
+				-- A trap: the throw and what it sets off are two skills of
+				-- the one gem (Poison Trap: PoisonTrapThrowPlayer throws,
+				-- PoisonTrapPlayer is its gas cloud; Shrapnel Trap the
+				-- same), either of which the step may name. The step takes
+				-- the throw's time, cooldown and stored uses, and the
+				-- damage of what it sets off. A trap is thrown without
+				-- breaking Stealth and goes off only once Stealth ends (the
+				-- game's "Traps cannot be triggered while you are in
+				-- Stealth"): `trap`, which the rotation plays out.
+				local throw_at, off_at
+				for t, other in ipairs(group.displaySkillList or {}) do
+					local types = other.activeEffect and other.activeEffect.grantedEffect.skillTypes or {}
+					if types[SkillType.ThrowsTrap] then throw_at = throw_at or t
+					elseif types[SkillType.TriggeredByTrap] then off_at = off_at or t end
+				end
+				if (active == throw_at or active == off_at) and throw_at and off_at then
+					local name = got.name
+					pick_main(b, { group = tonumber(step.group), active = throw_at })
+					local throw = rotation_numbers(b)
+					pick_main(b, { group = tonumber(step.group), active = off_at })
+					local set_off = rotation_numbers(b)
+					pick_main(b, { group = tonumber(step.group), active = active })
+					got = throw
+					got.name = name
+					got.hit = set_off.hit
+					got.ailments = set_off.ailments
+					got.impales = set_off.impales
+					got.attack_hit = set_off.attack_hit
+					got.extracts = set_off.extracts
+					got.crit_chance = set_off.crit_chance
+					got.reinflict = set_off.reinflict
+					-- The trap's area is what it sets off (Poison Trap's
+					-- cloud, Shrapnel Trap's shards), not the throw's.
+					got.radius = set_off.radius
+					got.trap = true
+					got.keeps_stealth = true
+				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
 			end

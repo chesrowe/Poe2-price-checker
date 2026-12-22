@@ -280,7 +280,7 @@ fn describe_bulk(q: &BulkQuote) -> String {
     out
 }
 
-fn seller_text(seller: Seller) -> &'static str {
+pub(crate) fn seller_text(seller: Seller) -> &'static str {
     match seller {
         Seller::Online => "online",
         Seller::Afk => "afk",

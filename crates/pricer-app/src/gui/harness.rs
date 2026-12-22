@@ -453,12 +453,26 @@ fn mock_call(
 #[serde(deny_unknown_fields)]
 pub struct StateCheck {
     path: String,
-    #[serde(default)]
+    /// `"equals": null` is a check that the value is JSON null (the state
+    /// dumps an option that's off as null: the rotation's `result_kills`).
+    /// A plain `Option<Value>` reads an explicit null as no check at all
+    /// (serde maps null to None), so the field is read as a Value whenever
+    /// it's present, and is None only when it's left out.
+    #[serde(default, deserialize_with = "present_value")]
     equals: Option<serde_json::Value>,
     #[serde(default)]
     contains: Option<String>,
     #[serde(default)]
     exists: Option<bool>,
+}
+
+/// A field that's present is `Some`, even as JSON null (see
+/// [`StateCheck::equals`]); serde's `default` makes a missing one `None`.
+fn present_value<'de, D>(d: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(d).map(Some)
 }
 
 impl StateCheck {
@@ -1175,6 +1189,10 @@ impl Harness {
             serde_json::to_vec_pretty(&state(app)).unwrap_or_default(),
         );
         *self.outcome.lock().unwrap() = Some(Err(format!("step {}: {why}", self.i)));
+        // A long search the script started is its own process: left
+        // running, it held harness_mock.py's run for good (found on Ches's
+        // PC). Only those this run started are stopped, never the user's.
+        super::stop_long_searches_started();
         // One last picture, then close.
         self.request_shot(ctx, self.out_dir.join("failed.png"));
         self.done = true;
@@ -1230,6 +1248,7 @@ impl Harness {
             return;
         }
         let Some(step) = self.steps.get(self.i).cloned() else {
+            super::stop_long_searches_started();
             *self.outcome.lock().unwrap() = Some(Ok(()));
             self.done = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2479,6 +2498,34 @@ mod tests {
             .unwrap_err();
         assert!(why.contains("\"pricing\""), "{why}");
         assert!(!ok(&check(r#"{"path": "/nope", "contains": "x"}"#)));
+    }
+
+    /// `"equals": null` checks for JSON null (an option that's off, as the
+    /// rotation's `result_kills`), rather than being read as no check at
+    /// all, which the script parser then refused.
+    #[test]
+    fn a_state_check_can_ask_for_null() {
+        let state = json!({"rotation": {"result_kills": null, "kills": false}});
+        let check = |text: &str| -> StateCheck { serde_json::from_str(text).unwrap() };
+        let null = check(r#"{"path": "/rotation/result_kills", "equals": null}"#);
+        assert_eq!(null.equals, Some(serde_json::Value::Null));
+        assert!(null.holds(&state).is_ok());
+        // Something there that isn't null fails it; so does nothing there.
+        assert!(
+            check(r#"{"path": "/rotation/kills", "equals": null}"#)
+                .holds(&state)
+                .is_err()
+        );
+        assert!(
+            check(r#"{"path": "/nope", "equals": null}"#)
+                .holds(&state)
+                .is_err()
+        );
+        // Left out, it's still no check.
+        assert_eq!(
+            check(r#"{"path": "/rotation", "exists": true}"#).equals,
+            None
+        );
     }
 
     #[test]

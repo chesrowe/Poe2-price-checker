@@ -83,18 +83,41 @@ pub struct Written {
     pub missing: Vec<String>,
     /// Why NeverSink's file is an old copy, when it is.
     pub neversink_stale: Option<String>,
+    /// Where the exceptional bases' prices came from, and how many.
+    pub exceptional_source: crate::exceptional_scan::Source,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub exceptional_prices: usize,
+    /// Why MrW's published scan couldn't be refreshed, when it couldn't.
+    pub exceptional_stale: Option<String>,
+    /// Our own slow scan should run (MrW's prices aren't current).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub scan_due: bool,
+    /// The stackables poe.ninja priced, uncut gems aside (they have their
+    /// own sliders): the window lists them under their kinds so each can be
+    /// shown or hidden by name.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub currency: Vec<pricer_core::loot_filter::prices::CurrencyPrice>,
 }
 
 impl Written {
     /// One line for the window and the CLI.
     pub fn summary(&self) -> String {
         let s = &self.stats;
+        use crate::exceptional_scan::Source;
+        let from = match self.exceptional_source {
+            Source::Shared => "MrW's scan",
+            Source::Own => "our own scan",
+            Source::None => "no prices yet",
+        };
         format!(
-            "{} valuable and {} cheap stackables, {} valuable and {} cheap unique bases, {} stack rules ({} league)",
+            "{} valuable and {} cheap stackables, {} valuable and {} cheap unique bases, \
+             {} valuable and {} cheap exceptional bases ({from}), {} stack rules ({} league)",
             s.valuable_currency,
             s.cheap_currency,
             s.valuable_uniques,
             s.cheap_uniques,
+            s.valuable_exceptional,
+            s.cheap_exceptional,
             s.stack_rules,
             self.league
         )
@@ -119,6 +142,11 @@ impl Written {
         }
         if let Some(why) = &self.neversink_stale {
             out.push(format!("Using the kept copy of NeverSink's filter: {why}"));
+        }
+        if let Some(why) = &self.exceptional_stale {
+            out.push(format!(
+                "MrW's published base prices weren't refreshed: {why}"
+            ));
         }
         out
     }
@@ -154,7 +182,7 @@ pub fn update(
         .ok()
         .filter(|u| !u.trim().is_empty())
         .unwrap_or_else(|| pricer_net::neversink::RAW_BASE.to_owned());
-    let (copy, prices) = runtime.block_on(async {
+    let (copy, mut prices, (shared, exceptional_stale)) = runtime.block_on(async {
         let copy = pricer_net::neversink::ensure(
             contact,
             &neversink_base,
@@ -167,15 +195,38 @@ pub fn update(
             .loot_filter_prices()
             .await
             .context("getting poe.ninja's prices")?;
-        anyhow::Ok((copy, prices))
+        let shared =
+            crate::exceptional_scan::shared_prices(contact, cache_dir, &prices.league).await;
+        anyhow::Ok((copy, prices, shared))
     })?;
     let at = SystemTime::now();
+    // MrW's published prices while current, else our own scan's.
+    let own = crate::exceptional_scan::OwnScan::load(cache_dir);
+    let scan_due = crate::exceptional_scan::sweep_due(&shared, &own, &prices.league, at);
+    let (exceptional, exceptional_source) =
+        crate::exceptional_scan::choose(shared, &own, &prices.league, at);
+    let max_age = match exceptional_source {
+        crate::exceptional_scan::Source::Own => {
+            pricer_core::loot_filter::exceptional::MAX_AGE_TO_HIDE_OWN
+        }
+        _ => pricer_core::loot_filter::exceptional::MAX_AGE_TO_HIDE_SHARED,
+    };
+    let exceptional_prices = exceptional.len();
+    prices.prices.set_exceptional(exceptional, at, max_age);
     let (text, stats) = loot_filter::build(
         settings,
         &prices.prices,
         &copy.text,
         &loot_filter::utc_text(at),
     );
+    let kinds = pricer_core::loot_filter::prices::currency_kinds();
+    let currency = prices
+        .prices
+        .currency
+        .iter()
+        .filter(|c| kinds.contains(&c.category.as_str()))
+        .cloned()
+        .collect();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -188,7 +239,52 @@ pub fn update(
         at,
         missing: prices.missing,
         neversink_stale: copy.stale.map(|e| e.to_string()),
+        exceptional_source,
+        exceptional_prices,
+        exceptional_stale,
+        scan_due,
+        currency,
     })
+}
+
+/// NeverSink's filter as last kept (the bases our scan prices come from
+/// its exceptional tiers), fetched first when none is kept.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn kept_neversink(cache_dir: &Path, settings: &Settings) -> Option<String> {
+    std::fs::read_to_string(cache_dir.join("neversink").join(settings.neversink_file())).ok()
+}
+
+/// `poe2-pricer loot-filter --scan-bases`: one sweep of our own scan in
+/// the foreground, its progress printed.
+pub fn scan_bases(config: &Config, config_file: &Path, cache_dir: &Path) -> Result<()> {
+    let settings = load_settings(&settings_path(config_file));
+    if kept_neversink(cache_dir, &settings).is_none() {
+        // Writing once fetches and keeps it.
+        update(
+            config,
+            cache_dir,
+            &settings,
+            Some(&cache_dir.join("loot_filter").join("scratch.filter")),
+        )?;
+    }
+    let neversink = kept_neversink(cache_dir, &settings)
+        .ok_or_else(|| anyhow!("no NeverSink filter kept to take the bases from"))?;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let done = crate::exceptional_scan::sweep(config, cache_dir, &neversink, &stop, |p| {
+        eprintln!(
+            "exceptional bases: {}/{} priced{}",
+            p.done,
+            p.total,
+            p.error
+                .as_deref()
+                .map(|e| format!(" (last error: {e})"))
+                .unwrap_or_default()
+        );
+    })?;
+    if !done.finished {
+        eprintln!("the sweep stopped early; run it again to carry on");
+    }
+    Ok(())
 }
 
 /// `poe2-pricer loot-filter`: one update, printed.

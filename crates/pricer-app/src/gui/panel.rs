@@ -2382,13 +2382,22 @@ pub(super) fn skill_picker_labelled(
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(RichText::new(words).small().color(MUTED));
         let current = build.main_name().unwrap_or(BUILDS_OWN_SKILL);
+        let icon = super::gem_icons::size_for(ui, egui::TextStyle::Small);
         // Rows: the build's own pick, then each skill (a count only: it
         // decides whether the list gets a search box).
         super::dropdown::combo(
             ui,
             "pob skill",
             build.skills.len() + 1,
-            |c| c.selected_text(RichText::new(current).small()),
+            |c| match build.main_name() {
+                // The skill's icon beside its name, in the box as in the
+                // list (Ches: every skill mentioned gets its icon).
+                Some(name) => c.selected_text((
+                    super::gem_icons::skill_atom(name, icon),
+                    RichText::new(current).small(),
+                )),
+                None => c.selected_text(RichText::new(current).small()),
+            },
             |ui, search| {
                 if let Some(row) = search.row(ui, false, RichText::new(BUILDS_OWN_SKILL).small()) {
                     row.response
@@ -2406,7 +2415,7 @@ pub(super) fn skill_picker_labelled(
                     seen.push(&skill.name);
                     let on = build.main == Some(skill.at);
                     if search
-                        .row(ui, on, RichText::new(&skill.name).small())
+                        .skill_row_small(ui, on, &skill.name, RichText::new(&skill.name).small())
                         .is_some_and(|r| r.picked)
                         && !on
                     {

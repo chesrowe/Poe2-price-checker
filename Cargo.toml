@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/pricer-core", "crates/pricer-net", "crates/pricer-bundle", "crates/pricer-app"]
 
 [workspace.package]
-version = "0.1.124"
+version = "0.1.168"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -17,6 +17,7 @@ ddsfile = "0.6.0"
 oozextract = { version = "0.5.7", default-features = false }
 png = "0.18.1"
 image-webp = "0.2.5"
+ruzstd = "0.8"
 texture2ddecoder = "0.1.2"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }

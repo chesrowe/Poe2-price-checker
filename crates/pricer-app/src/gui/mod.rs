@@ -27,6 +27,7 @@ mod loot_filter;
 mod market;
 mod menu;
 mod optimizer;
+mod pack_grid;
 mod panel;
 mod pob_config;
 mod preview;
@@ -39,7 +40,7 @@ mod textures;
 mod title_bar;
 mod trader;
 mod tree;
-mod win;
+pub(crate) mod win;
 mod worker;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -58,6 +59,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
+use crate::clip_watch::ClipWatch;
 use crate::paths::Paths;
 pub use harness::Harness;
 use panel::{Action, Bulk, Content, Failure};
@@ -154,12 +156,9 @@ struct Shared {
     /// The game (or one of our windows) is the foreground window: the
     /// menu button shows only then.
     game_in_front: AtomicBool,
-    /// A hotkey copy is under way: the clipboard changes it makes (the
-    /// game's copy, then what was there put back) aren't the game's own.
-    capturing: AtomicBool,
-    /// The clipboard's sequence number last looked at by the clipboard
-    /// thread (or left by a hotkey copy).
-    clip_seen: AtomicU32,
+    /// Which clipboard changes are the game's (or another program's) and
+    /// which the app made itself: a hotkey copy, the filter's reload.
+    clip: Arc<ClipWatch>,
     /// The windows' hotkeys in place: each one's id and its window.
     window_keys: Mutex<Vec<(u32, menu::Entry)>>,
     /// Windows whose hotkey was pressed, for the UI to open or close.
@@ -425,9 +424,16 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         // A preview or a harness run: no tray, no hotkey, no saved session.
         let scripted = job.is_some() || harness.is_some();
+        // One watcher for everything that writes the clipboard: the hotkey's
+        // copy and the loot filter's reload both tell it.
+        let clip = Arc::new(ClipWatch::new(capture::clipboard_sequence));
         // Read before `paths` moves into the app.
-        let loot_filter =
-            loot_filter::LootFilter::new(&paths.config_file, !paths.config_read_only, scripted);
+        let loot_filter = loot_filter::LootFilter::new(
+            &paths.config_file,
+            !paths.config_read_only,
+            scripted,
+            Arc::clone(&clip),
+        );
         let stage = job
             .as_ref()
             .map(|j| j.screen)
@@ -467,8 +473,7 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             game_in_front: AtomicBool::new(false),
-            capturing: AtomicBool::new(false),
-            clip_seen: AtomicU32::new(capture::clipboard_sequence()),
+            clip: Arc::clone(&clip),
             window_keys: Mutex::new(Vec::new()),
             window_pressed: Mutex::new(Vec::new()),
         });
@@ -3434,6 +3439,24 @@ impl App {
                 (_, Some(_)) => {}
             }
         }
+        // A long search asked for in the window: its own headless process
+        // (it runs for days, so it mustn't end with the overlay).
+        if let Some(mut ask) = self.optimizer.long.take_start() {
+            if ask.currency.is_empty() {
+                ask.currency = config.display_currency.clone();
+            }
+            match self.pob.path().map(std::path::Path::to_owned) {
+                Some(build) => {
+                    if let Err(e) = start_long_search(&self.paths, &build, &ask) {
+                        self.optimizer.long.problem =
+                            Some(format!("The long search didn't start: {e:#}"));
+                    }
+                }
+                None => {
+                    self.optimizer.long.problem = Some("No Path of Building build".into());
+                }
+            }
+        }
         if let Some(preview) = self.optimizer.take_show_tree() {
             self.pob_tree.preview = Some(preview);
             self.pob_tree.open = true;
@@ -3467,6 +3490,9 @@ impl App {
         }
         self.optimizer
             .set_store(self.paths.cache_dir.join("pob-calc").join("optimizer.json"));
+        if self.optimizer.long.cache_dir.is_none() {
+            self.optimizer.long.cache_dir = Some(self.paths.cache_dir.clone());
+        }
         for ask in self.calcs.take_edits() {
             if !self.ask_plan(calcs::CALCS, ask) {
                 self.calcs.problem = Some("no Path of Building build".into());
@@ -3719,6 +3745,11 @@ impl App {
                 c.passives_rank = rank.clone();
             });
         }
+        if let Some(name) = self.pob_tree.take_keep_rotation() {
+            self.change_config("the skill rotation Next passives ranks by", |c| {
+                c.passives_rotation = name.clone();
+            });
+        }
         for ask in self.pob_tree.take_edits() {
             if self.ask_plan(tree::TREE, ask) {
                 self.pob_tree.editing += 1;
@@ -3901,6 +3932,20 @@ impl App {
     /// window while open.
     fn show_loot_filter(&mut self, ctx: &egui::Context) {
         let config = self.config();
+        // "Gear your character can't use" follows the character being
+        // played: its class and weapons, from the build the app is on.
+        if self.loot_filter.wants_build() {
+            let build = self.pob.current(&config.pob_build);
+            // The build's file name names the character (one build per
+            // character, the app's rule): its extra weapons are its own.
+            let name = self
+                .pob
+                .path()
+                .and_then(|p| p.file_stem())
+                .map(|n| n.to_string_lossy().into_owned());
+            self.loot_filter
+                .follow_build(build.as_deref(), name.as_deref());
+        }
         self.loot_filter.tick(ctx, &config, &self.paths.cache_dir);
         // A preview or harness run shows it in the panel.
         if self.preview.is_some() || self.harness.is_some() {
@@ -4870,11 +4915,7 @@ fn spawn_clipboard_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
         .spawn(move || {
             loop {
                 std::thread::sleep(CLIPBOARD_EVERY);
-                let now = capture::clipboard_sequence();
-                if shared.capturing.load(Ordering::SeqCst) {
-                    continue;
-                }
-                if shared.clip_seen.swap(now, Ordering::SeqCst) == now {
+                if !shared.clip.changed() {
                     continue;
                 }
                 let (enabled, title) = {
@@ -4955,12 +4996,11 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Cont
                 }
                 let config = shared.config.lock().unwrap().clone();
                 let started = Instant::now();
-                shared.capturing.store(true, Ordering::SeqCst);
+                // What the copy does to the clipboard (the game's copy, then
+                // what was there put back) isn't a copy of the game's own.
+                let own = shared.clip.own_writes();
                 let result = capture::capture(&config.window_title, capture::main_key_vk(&config.hotkey), config.restore_clipboard);
-                // What the copy did to the clipboard is seen, before the
-                // clipboard thread may look again.
-                shared.clip_seen.store(capture::clipboard_sequence(), Ordering::SeqCst);
-                shared.capturing.store(false, Ordering::SeqCst);
+                drop(own);
                 match result {
                     Ok(captured) => {
                         let anchor = Anchor { area: win::work_area_of(captured.game) };
@@ -5114,6 +5154,147 @@ fn restart_waits_for(
     ]
     .into_iter()
     .find_map(|(busy, what)| busy.then_some(what))
+}
+
+/// Starts `poe2-pricer optimize --long` on `build` with the window's
+/// set-up `ask` (written beside the long search's state for the program
+/// to read), headless and detached from the overlay: closing the overlay,
+/// or an update restarting it, doesn't end it. Its output goes to a log
+/// file beside its state.
+fn start_long_search(
+    paths: &crate::paths::Paths,
+    build: &std::path::Path,
+    ask: &pricer_core::optimize::OptimizeRequest,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    let state = crate::long_search::state_path(&paths.cache_dir, build, ask);
+    let dir = state.parent().context("no folder for the long search")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let ask_file = state.with_extension("ask.json");
+    std::fs::write(&ask_file, serde_json::to_string_pretty(ask)?)
+        .with_context(|| format!("writing {}", ask_file.display()))?;
+    let log = std::fs::File::create(state.with_extension("log"))
+        .context("creating the long search's log")?;
+    // Windows hands a new process every handle of ours marked inheritable,
+    // whatever its own stdio: the overlay's stdout and stderr (a pipe, when
+    // something such as harness_mock.py reads them) went to the long search
+    // too, and whoever waited for that pipe to close waited on a search
+    // that runs for days (found on Ches's PC). The overlay needs no child
+    // to inherit them: its helpers get pipes of their own.
+    keep_our_stdio_to_ourselves();
+    let exe = long_search_exe(&paths.cache_dir)?;
+    std::process::Command::new(exe)
+        .arg("--config")
+        .arg(&paths.config_file)
+        .arg("--cache-dir")
+        .arg(&paths.cache_dir)
+        .arg("optimize")
+        .arg("--file")
+        .arg(build)
+        .arg("--long")
+        .arg("--ask-file")
+        .arg(&ask_file)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | BELOW_NORMAL_PRIORITY_CLASS)
+        .spawn()
+        .context("starting poe2-pricer optimize --long")?;
+    LONG_STARTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(state);
+    Ok(())
+}
+
+/// The program a long search runs from: a copy of this one, kept in the
+/// long searches' folder (`bin/poe2-pricer-<version>.exe`), not the
+/// overlay's own file. Ches (2026-12-19): an update stopped his
+/// optimizer, and a long search must run on through the overlay's
+/// self-updates and restarts. The overlay's own exe is renamed and
+/// replaced by an update (and its old file deleted at the next one), and
+/// the search starts helpers from its own program again every 12 hours
+/// and when the build changes; its own copy is never touched by an
+/// update. Copies of other versions are deleted when nothing runs them
+/// (Windows refuses to delete a running program, which keeps those).
+fn long_search_exe(cache_dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    use anyhow::Context;
+    let ours = std::env::current_exe().context("finding poe2-pricer")?;
+    let bin = crate::long_search::dir(cache_dir).join("bin");
+    std::fs::create_dir_all(&bin).with_context(|| format!("creating {}", bin.display()))?;
+    let name = format!("poe2-pricer-{}.exe", env!("CARGO_PKG_VERSION"));
+    let copy = bin.join(&name);
+    if let Ok(list) = std::fs::read_dir(&bin) {
+        for entry in list.flatten() {
+            if entry.file_name().to_string_lossy() != name {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    // The same size as ours: copied whole (a copy cut short by a crash
+    // would be the wrong size and is made again).
+    let same = |a: &std::path::Path, b: &std::path::Path| matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.len() == y.len());
+    if !same(&ours, &copy) {
+        // Written beside, then renamed in: never a half-written program
+        // under the name a search starts.
+        let part = bin.join(format!("{name}.part"));
+        std::fs::copy(&ours, &part)
+            .with_context(|| format!("copying poe2-pricer to {}", part.display()))?;
+        if let Err(e) = std::fs::rename(&part, &copy) {
+            // A copy of this version running already (same name, can't be
+            // replaced): it's the same program, use it.
+            let _ = std::fs::remove_file(&part);
+            if !copy.exists() {
+                return Err(e).with_context(|| format!("putting {} in place", copy.display()));
+            }
+        }
+    }
+    Ok(copy)
+}
+
+/// The long searches this run of the app started (their state files),
+/// for the harness to stop when its script ends.
+static LONG_STARTED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Asks every long search this run started to stop (the harness, at the
+/// end of a script: a test's search mustn't outlive it).
+fn stop_long_searches_started() {
+    let started = std::mem::take(
+        &mut *LONG_STARTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for state in started {
+        if let Err(e) = crate::long_search::ask_stop(&state) {
+            tracing::warn!(error = format!("{e:#}"), "asking a long search to stop");
+        }
+    }
+}
+
+/// Marks this process's standard handles not to be inherited (see
+/// start_long_search).
+fn keep_our_stdio_to_ourselves() {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{
+        HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
+    };
+    for raw in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        if raw.is_null() {
+            continue;
+        }
+        // SAFETY: a handle of this process's own (or a stale value, which
+        // the call refuses); only its inherit flag is changed.
+        let _ =
+            unsafe { SetHandleInformation(HANDLE(raw), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
 }
 
 #[cfg(test)]

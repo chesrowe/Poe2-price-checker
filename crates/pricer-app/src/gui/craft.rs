@@ -1603,9 +1603,24 @@ fn socket_pickers(
                         }
                     })
                     .collect();
+                // A limited one already in another socket ("Limited to: 1",
+                // per character) is shown greyed, its reason on hover,
+                // rather than refused only once clicked.
+                let refused = s.item.socket_refuses(i, &f.name);
+                let mut hover = format!("{} ({})", effects.join("\n"), f.kind.label());
+                if let Some(l) = socketables::limit(&f.name) {
+                    hover.push_str(&format!("\n{}", l.text()));
+                }
                 if ui
-                    .selectable_label(s.item.in_socket(i) == Some(f.name.as_str()), &f.name)
-                    .on_hover_text(format!("{} ({})", effects.join("\n"), f.kind.label()))
+                    .add_enabled(
+                        refused.is_none(),
+                        egui::Button::selectable(
+                            s.item.in_socket(i) == Some(f.name.as_str()),
+                            &f.name,
+                        ),
+                    )
+                    .on_hover_text(hover)
+                    .on_disabled_hover_text(refused.unwrap_or_default())
                     .clicked()
                 {
                     picked = Some(f.name.clone());

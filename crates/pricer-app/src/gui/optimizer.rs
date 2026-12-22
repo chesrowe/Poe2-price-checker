@@ -43,7 +43,8 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::optimize::{
-    Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource, UniquePrices,
+    ANY_KIND, Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource,
+    UniquePrices, WEAPON_KINDS,
 };
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::rotation::Rotation;
@@ -51,6 +52,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::craft::stable;
+
+#[path = "optimizer_long.rs"]
+pub mod long;
 
 use super::panel::{BAD, MUTED, PRICE, RISING};
 use crate::pob_calc::{OptimizeEvent, TraderAnswer, TraderAsk};
@@ -84,6 +88,15 @@ pub struct Kept {
     pub slot_budgets: BTreeMap<String, f64>,
     /// Slots the search leaves alone (PoB's names, and `Jewels`).
     pub skip_slots: BTreeSet<String>,
+    /// The kinds each weapon slot may take, by the build file's path, then
+    /// slot (see [`OptimizeRequest::slot_kinds`]). Per build, unlike the
+    /// budgets: "main hand daggers only" is one build's (Ches: on another
+    /// build he'd lock the shield instead).
+    pub slot_kinds: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// How much survival counts beside the goal (see
+    /// [`OptimizeRequest::survival`]), by the build file's path: Ches
+    /// turns it up as a character nears level 100, build by build.
+    pub survival: BTreeMap<String, f64>,
     /// The trade site's id of the currency the budgets were set in. Kept
     /// because poe.ninja's prices come in the display currency, which can
     /// change between runs: a bare number set as 50 exalted was read as 50
@@ -93,6 +106,10 @@ pub struct Kept {
     /// Where the rares come from, as last picked (none: bought, the
     /// default). Kept so a choice of crafting isn't lost on the next run.
     pub rares_from: Option<pricer_core::optimize::RareSource>,
+    /// Weapon set 2's side, for builds searched over both weapon sets, by
+    /// the build file's path (its skill is the build's own). Per build,
+    /// unlike the slots: a skill is a build's.
+    pub weapon_sets: BTreeMap<String, pricer_core::optimize::WeaponSets>,
 }
 
 impl Kept {
@@ -138,6 +155,8 @@ pub enum Page {
     Improve,
     /// Support gems for one skill, ranked (`super::gems`).
     Supports,
+    /// The long search's finds and where it's at (`long`).
+    Long,
 }
 
 impl Page {
@@ -145,6 +164,7 @@ impl Page {
         match self {
             Page::Improve => "Optimize build",
             Page::Supports => "Support gems",
+            Page::Long => "Long search",
         }
     }
 
@@ -152,6 +172,7 @@ impl Page {
         match self {
             Page::Improve => "improve",
             Page::Supports => "supports",
+            Page::Long => "long",
         }
     }
 }
@@ -202,6 +223,9 @@ pub struct Optimizer {
     pub run_whose: Option<String>,
     /// The build in use now (from the app).
     pub build_now: Option<PathBuf>,
+    /// The build whose weapon set 2 settings are in `ask` (they're read
+    /// from `kept` when the build in use changes).
+    weapon_sets_for: Option<String>,
     edits: Vec<TraderAsk>,
     pub editing: usize,
     pub failed: Option<String>,
@@ -222,6 +246,8 @@ pub struct Optimizer {
     /// The slot whose settings show under the set-up's inventory (PoB's
     /// name, or `Jewels`): the one last clicked.
     slot_picked: Option<String>,
+    /// A weapon slot set to "Only these" kinds with none ticked yet.
+    kinds_ticking: Option<String>,
     /// The amount the "every slot" button puts on every searched slot.
     every_budget: f64,
     /// Where [`Kept`] is, and what it holds.
@@ -280,12 +306,15 @@ pub struct Optimizer {
     /// that window's kept rotations, so a rotation edited or picked there
     /// is what the next search uses (none: the goal isn't offered).
     pub rotation: Option<Rotation>,
-    /// Enemies in the pack for the rotation goal (0: the rotation's own).
-    /// Kept here rather than written to the rotation: Ches asked to set it
-    /// for a search, and the Skill rotation window's own pack shouldn't
-    /// change behind its back. 0 so a later change of the rotation's pack
-    /// still shows here until this one is set.
-    pack: u32,
+    /// Where the rotation goal's enemies stand (none: the rotation's own,
+    /// as the Skill rotation window has it). Kept here rather than written
+    /// to the rotation: Ches asked to set the pack for a search, and the
+    /// Skill rotation window's own shouldn't change behind its back. None
+    /// so a later change of the rotation's still shows here until this one
+    /// is set. (A pack size until the pack layout, 2026-12-20.)
+    layout: Option<pricer_core::pack_layout::Layout>,
+    /// The Long search tab's state.
+    pub long: long::LongPage,
 }
 
 /// A rare to look for on the trade site: the game's text for one like it
@@ -326,6 +355,7 @@ impl Optimizer {
             run_build: None,
             run_whose: None,
             build_now: None,
+            weapon_sets_for: None,
             edits: Vec::new(),
             editing: 0,
             failed: None,
@@ -335,6 +365,7 @@ impl Optimizer {
             prices: None,
             prices_asked: false,
             slot_picked: None,
+            kinds_ticking: None,
             every_budget: 50.0,
             store: None,
             kept: Kept::default(),
@@ -361,7 +392,8 @@ impl Optimizer {
             sending_planner: false,
             planner: None,
             rotation: None,
-            pack: 0,
+            layout: None,
+            long: long::LongPage::default(),
         }
     }
 
@@ -414,11 +446,85 @@ impl Optimizer {
         self.build_now.as_ref().map(|p| p.display().to_string())
     }
 
+    /// The survival weight set for the build in use (0: the goal alone).
+    fn survival(&self) -> f64 {
+        self.build_key()
+            .and_then(|k| self.kept.survival.get(&k).copied())
+            .unwrap_or(0.0)
+    }
+
+    fn set_survival(&mut self, v: f64) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        if v > 0.0 {
+            self.kept.survival.insert(key, v);
+        } else {
+            self.kept.survival.remove(&key);
+        }
+        self.keep();
+    }
+
+    /// The weapon slots' kinds set for the build in use.
+    fn slot_kinds(&self) -> BTreeMap<String, Vec<String>> {
+        self.build_key()
+            .and_then(|k| self.kept.slot_kinds.get(&k).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Sets a weapon slot's kinds for the build in use (none: the kind
+    /// worn).
+    fn set_slot_kinds(&mut self, slot: &str, kinds: Vec<String>) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        let map = self.kept.slot_kinds.entry(key.clone()).or_default();
+        if kinds.is_empty() {
+            map.remove(slot);
+        } else {
+            map.insert(slot.to_owned(), kinds);
+        }
+        if map.is_empty() {
+            self.kept.slot_kinds.remove(&key);
+        }
+        self.keep();
+    }
+
     /// The passives always had, for the build in use.
     pub fn always(&self) -> Vec<u32> {
         self.build_key()
             .and_then(|k| self.kept.always.get(&k).cloned())
             .unwrap_or_default()
+    }
+
+    /// Weapon set 2's settings for the build in use, read from what's
+    /// kept when the build changed since they were last read.
+    fn sync_weapon_sets(&mut self) {
+        let key = self.build_key();
+        if key == self.weapon_sets_for {
+            return;
+        }
+        self.ask.weapon_sets = key
+            .as_ref()
+            .and_then(|k| self.kept.weapon_sets.get(k).cloned());
+        self.weapon_sets_for = key;
+    }
+
+    /// Keeps weapon set 2's settings (or that it's off) for the build in
+    /// use.
+    fn keep_weapon_sets(&mut self) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        match &self.ask.weapon_sets {
+            Some(ws) => {
+                self.kept.weapon_sets.insert(key, ws.clone());
+            }
+            None => {
+                self.kept.weapon_sets.remove(&key);
+            }
+        }
+        self.keep();
     }
 
     fn set_always(&mut self, ids: Vec<u32>) {
@@ -529,17 +635,25 @@ impl Optimizer {
     fn request(&self) -> OptimizeRequest {
         let mut ask = self.ask.clone();
         ask.always = self.always();
+        // Weapon set 2's side as kept for the build in use (what the
+        // set-up shows once drawn; read here so a search started before
+        // the set-up was drawn for this build has it too).
+        ask.weapon_sets = self
+            .build_key()
+            .and_then(|k| self.kept.weapon_sets.get(&k).cloned());
         if ask.goal == ROTATION_GOAL {
             ask.rotation = self.rotation.clone();
             if let Some(r) = ask.rotation.as_mut()
-                && self.pack > 0
+                && let Some(l) = self.layout
             {
-                r.pack = self.pack;
+                r.layout = Some(l);
             }
         }
         // The slots left alone, and each slot's budget. No overall
         // budget: the slots' are the only ones (Ches, 2026-12-19).
         ask.skip_slots = self.kept.skip_slots.iter().cloned().collect();
+        ask.slot_kinds = self.slot_kinds();
+        ask.survival = self.survival();
         ask.budget = 0.0;
         // The helper reads a budget of 0 as "any price" (as the CLI's
         // default has it), so a budget set to 0 would try everything,
@@ -568,10 +682,10 @@ impl Optimizer {
 
     /// Enemies in the pack the rotation goal counts.
     fn pack_shown(&self) -> u32 {
-        match (self.pack, &self.rotation) {
-            (0, Some(r)) => r.pack(),
-            (0, None) => 1,
-            (n, _) => n,
+        match (self.layout, &self.rotation) {
+            (Some(l), _) => l.count() as u32,
+            (None, Some(r)) => r.pack(),
+            (None, None) => 1,
         }
     }
 
@@ -820,6 +934,11 @@ impl Optimizer {
         let mut v = json!({
             "open": self.open,
             "page": self.page.word(),
+            "long": self.long.state(),
+            // Plan edits asked for and not yet sent to PoB, or on their way
+            // (a "Put in plan" changes this at once: the harness tells a
+            // click taken by the state changing).
+            "edits_pending": self.edits.len() + self.editing,
             "asking": self.asking.is_some(),
             "problem": self.problem,
             "goal": self.ask.goal,
@@ -850,10 +969,13 @@ impl Optimizer {
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "slot_budgets": self.kept.slot_budgets,
             "skip_slots": self.kept.skip_slots,
+            "slot_kinds": self.slot_kinds(),
+            "survival": self.survival(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
             "pack": self.pack_shown(),
+            "weapon_sets": self.ask.weapon_sets,
         });
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
@@ -884,6 +1006,10 @@ impl Optimizer {
                             "mods": m.rare.as_ref().map(|r| r.lines().collect::<Vec<_>>()),
                             "seller": m.listing.as_ref().map(|b| b.seller()),
                             "asking": m.listing.as_ref().and_then(|b| b.asking()).map(|a| a.to_string()),
+                            // PoB's comparison (an item's) and its gem
+                            // text (a gem's), as the rows' tooltips show.
+                            "lines": (!m.lines.is_empty()).then(|| m.lines.iter().map(|l| &l.text).collect::<Vec<_>>()),
+                            "tip": (!m.tip.is_empty()).then_some(&m.tip),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -896,6 +1022,10 @@ impl Optimizer {
             v["ending"] = json!(format!("{:?}", best.ending()));
             v["step_gains"] = json!(best.step_gains());
             v["summary"] = json!(best.summary());
+            // What weapon set 2 was searched for, and the passives the
+            // search gave one set (by node id), when both sets were.
+            v["weapon_set2"] = json!(best.weapon_set2);
+            v["tree_weapon_sets"] = json!(best.tree_weapon_sets);
             v["inventory"] = json!(
                 self.inventory(best)
                     .iter()
@@ -1095,7 +1225,11 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
         Kind {
             title: "Jewels",
             detail: "in your jewel sockets".into(),
-            hover: "PoB's unique jewels (radius ones too) in your tree's allocated jewel sockets",
+            // Sockets not yet allocated cost points, so they're tried only
+            // with Passives ticked (they compete per point with passives).
+            hover: "PoB's unique jewels (radius ones too) in your tree's jewel sockets, and your own \
+                    radius jewels moved to where they give most. With Passives ticked, sockets your \
+                    points can reach are tried too (the socket and the way to it bought with the jewel)",
         },
         Kind {
             title: "Socketables",
@@ -1249,33 +1383,211 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
             } else if facts.build.skills.len() < 2
                 && let Some(name) = facts.build.main_name()
             {
-                ui.label(RichText::new(format!("for {name}")).size(16.0));
+                ui.label(RichText::new("for").size(16.0));
+                let size = super::gem_icons::size_for(ui, egui::TextStyle::Heading);
+                super::gem_icons::paint_skill(ui, name, size);
+                ui.label(RichText::new(name).size(16.0));
             }
         });
         if rotation_goal && o.rotation.is_some() {
             ui.horizontal(|ui| {
-                ui.label("Enemies in the pack");
-                let mut n = o.pack_shown();
-                let r =
-                    ui.add(egui::DragValue::new(&mut n).range(1..=pricer_core::rotation::PACK_MAX));
-                if r.changed() {
-                    o.pack = n;
-                }
-                r.on_hover_text(
-                    "1: one target. More: the DPS to the whole pack, each step reaching as \
-                     many as it does in the Skill rotation window",
+                use pricer_core::pack_layout::{Layout, Preset};
+                ui.label("Where the enemies stand").on_hover_text(
+                    "The pack the rotation's DPS is counted on: one target, or dots on a grid \
+                     in metres, each step reaching the enemies within its area (so increased \
+                     Area of Effect counts). As in the Skill rotation window to start with.",
                 );
-                ui.label(
-                    RichText::new("(the Skill rotation window's to start with)")
-                        .small()
-                        .color(MUTED),
-                );
+                let own = o
+                    .rotation
+                    .as_ref()
+                    .map(|r| r.layout().label())
+                    .unwrap_or_default();
+                let shown = match o.layout {
+                    Some(l) => l.label(),
+                    None => format!("as the rotation's ({own})"),
+                };
+                egui::ComboBox::from_id_salt("optimizer-layout")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                o.layout.is_none(),
+                                format!("as the rotation's ({own})"),
+                            )
+                            .clicked()
+                        {
+                            o.layout = None;
+                        }
+                        for p in Preset::OFFERED {
+                            let on = o.layout.map(|l| l.preset) == Some(p);
+                            if ui.selectable_label(on, p.label()).clicked() {
+                                o.layout = Some(Layout::of(p));
+                            }
+                        }
+                    });
             });
         }
+        if !matches!(o.ask.goal.as_str(), "defence" | "both") {
+            survival_row(ui, o);
+        }
+        weapon_sets_line(ui, o, facts);
         if let Some(now) = now_line(facts) {
             ui.label(RichText::new(now).color(MUTED));
         }
     });
+}
+
+/// The survival weight: how much more EHP counts beside the goal (Ches,
+/// 2026-12-19: damage first while levelling, tankier near level 100).
+/// Kept per build.
+fn survival_row(ui: &mut Ui, o: &mut Optimizer) {
+    if o.build_key().is_none() {
+        return;
+    }
+    let was = o.survival();
+    let mut v = was;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Survival counts");
+        ui.add(
+            egui::Slider::new(&mut v, 0.0..=pricer_core::optimize::SURVIVAL_MAX)
+                .step_by(0.25)
+                .fixed_decimals(2),
+        )
+        .on_hover_text(
+            "0: the goal alone. 1: 1% more EHP is worth 1% more of the goal; 2: worth 2%. \
+             The search scores the goal times EHP's growth to this power. Kept for this build",
+        );
+        let words = if v <= 0.0 {
+            "not at all: the goal alone".to_owned()
+        } else {
+            format!("1% more EHP is worth {}% more of the goal", trim_number(v))
+        };
+        ui.label(RichText::new(words).color(MUTED));
+    });
+    if v != was {
+        o.set_survival(v);
+    }
+}
+
+/// 1.0 -> "1", 1.25 -> "1.25".
+fn trim_number(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// Both weapon sets searched together (Ches, 2026-12-19: "set one for
+/// mapping, set two for single target"): a tick, then weapon set 2's goal
+/// and skill, and how much each set counts. Kept for each build.
+fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    o.sync_weapon_sets();
+    let was = o.ask.weapon_sets.clone();
+    let mut on = was.is_some();
+    let tick = ui.checkbox(&mut on, "Weapon set 2 too").on_hover_text(
+        "Search both weapon sets together: the goal above is weapon set 1's, and set 2 gets          its own. Set 2's weapons are judged on set 2, armour and jewellery must serve both,          and a passive can go to one set when that's worth more (a set 1 passive and a set 2          one share a point, up to 24 each).",
+    );
+    if tick.changed() {
+        o.ask.weapon_sets = on.then(|| pricer_core::optimize::WeaponSets {
+            // The skill picked above to start with: the same skill with
+            // set 2's weapons is the likeliest second set.
+            skill: facts
+                .build
+                .main_name()
+                .map(str::to_owned)
+                .or_else(|| facts.build.skills.first().map(|s| s.name.clone()))
+                .unwrap_or_default(),
+            ..Default::default()
+        });
+    }
+    if let Some(ws) = o.ask.weapon_sets.as_mut() {
+        // Set 2's goals: damage or one of PoB's stats. Not defence or
+        // "both" (each set is one goal; the guards keep EHP), nor the
+        // rotation (kept for the main skill).
+        let choices: Vec<(String, String)> = goal_choices(facts, None)
+            .into_iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "defence" | "both"))
+            .collect();
+        let shown = choices
+            .iter()
+            .find(|(k, _)| *k == ws.goal)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| ws.goal.clone());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Weapon set 2: the most").size(15.0));
+            super::dropdown::combo(
+                ui,
+                "optimizer-set2-goal",
+                choices.len(),
+                |c| {
+                    c.selected_text(RichText::new(shown).size(14.0))
+                        .height(400.0)
+                },
+                |ui, search| {
+                    for (key, label) in &choices {
+                        search.value(ui, &mut ws.goal, key.clone(), label);
+                    }
+                },
+            );
+            ui.label(RichText::new("for").size(15.0));
+            let skill_shown = if ws.skill.is_empty() {
+                "(pick a skill)".to_owned()
+            } else {
+                ws.skill.clone()
+            };
+            let mut names: Vec<&str> = Vec::new();
+            for s in &facts.build.skills {
+                if !names.contains(&s.name.as_str()) {
+                    names.push(&s.name);
+                }
+            }
+            let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+            let picked = ws.skill.clone();
+            super::dropdown::combo(
+                ui,
+                "optimizer-set2-skill",
+                names.len(),
+                |c| {
+                    if picked.is_empty() {
+                        c.selected_text(RichText::new(skill_shown).size(14.0))
+                    } else {
+                        c.selected_text((
+                            super::gem_icons::skill_atom(&picked, icon),
+                            RichText::new(skill_shown).size(14.0),
+                        ))
+                    }
+                },
+                |ui, search| {
+                    for name in &names {
+                        let on = ws.skill == *name;
+                        if search
+                            .skill_row(ui, on, name, *name)
+                            .is_some_and(|r| r.picked)
+                            && !on
+                        {
+                            ws.skill = (*name).to_owned();
+                        }
+                    }
+                },
+            );
+        });
+        ui.horizontal(|ui| {
+            let (one, _) = ws.shares();
+            let mut pct = one;
+            ui.label("Set 1 counts");
+            if ui
+                .add(egui::Slider::new(&mut pct, 0..=100).suffix("%"))
+                .on_hover_text(
+                    "How much each set's gain counts. Each set is measured against where it                      starts, so a 20% gain counts the same in either.",
+                )
+                .changed()
+            {
+                ws.weight = f64::from(pct) / 100.0;
+            }
+            ui.label(format!("set 2 counts {}%", 100 - pct));
+        });
+    }
+    if o.ask.weapon_sets != was {
+        o.keep_weapon_sets();
+    }
 }
 
 /// "Right now: 1,013 Poison DPS · 4,820 EHP": the build's numbers the
@@ -1434,6 +1746,14 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     }
     if o.ask.higher_level {
         parts.push("above your level too".into());
+    }
+    if o.survival() > 0.0 && !matches!(o.ask.goal.as_str(), "defence" | "both") {
+        parts.push(format!("survival ×{}", trim_number(o.survival())));
+    }
+    for (slot, kinds) in o.slot_kinds() {
+        if o.slot_searched(&slot) {
+            parts.push(format!("{slot}: {}", kinds_text(&kinds)));
+        }
     }
     parts.push(if o.minutes == 0 {
         "stops when nothing more gains".into()
@@ -1595,6 +1915,21 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
         if let Some(slot) = clicked {
             o.slot_picked = Some(slot.to_owned());
         }
+        // Weapon set 2's weapons, when both sets are searched: the
+        // inventory shows set 1's. With no budget of their own they take
+        // set 1's weapon's (the helper falls back on it).
+        if o.ask.weapon_sets.is_some() {
+            for (slot, label) in [
+                ("Weapon 1 Swap", "Weapon set 2's main hand"),
+                ("Weapon 2 Swap", "Weapon set 2's off hand"),
+            ] {
+                let picked = o.slot_picked.as_deref() == Some(slot);
+                let text = format!("{label}: {}", slot_summary(o, slot));
+                if ui.selectable_label(picked, text).clicked() {
+                    o.slot_picked = Some(slot.to_owned());
+                }
+            }
+        }
         if o.ask.jewels {
             let picked = o.slot_picked.as_deref() == Some(JEWELS);
             let text = format!("Jewel sockets: {}", slot_summary(o, JEWELS));
@@ -1621,14 +1956,106 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
     });
 }
 
-/// A slot's settings in words: "any price", "up to 50 ex", "left alone".
+/// A slot's settings in words: "any price", "up to 50 ex", "left alone",
+/// and a weapon slot's kinds ("Dagger only", "any kind").
 fn slot_summary(o: &Optimizer, slot: &str) -> String {
     if !o.slot_searched(slot) {
         return "left alone".into();
     }
-    match o.slot_budget(slot) {
+    let price = match o.slot_budget(slot) {
         Some(b) => format!("up to {}", o.budget_shown(b)),
         None => "any price".into(),
+    };
+    match o.slot_kinds().get(slot) {
+        Some(kinds) => format!("{}, {price}", kinds_text(kinds)),
+        None => price,
+    }
+}
+
+/// A weapon slot's kinds in words.
+fn kinds_text(kinds: &[String]) -> String {
+    if kinds.iter().any(|k| k == ANY_KIND) {
+        "any kind".into()
+    } else {
+        format!("{} only", kinds.join(" or "))
+    }
+}
+
+/// The slots that take kinds: the weapon slots (Ches's main hand and
+/// off-hand; a weapon set's own slots follow them).
+fn takes_kinds(slot: &str) -> bool {
+    matches!(slot, "Weapon 1" | "Weapon 2")
+}
+
+/// A weapon slot's kinds: the kind worn (as always), any that PoB lets it
+/// hold, or only those ticked (Ches, 2026-12-19: main hand daggers only,
+/// the off-hand free to be whatever does best).
+fn kinds_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
+    if o.build_key().is_none() {
+        return;
+    }
+    #[derive(PartialEq, Clone, Copy)]
+    enum Mode {
+        Worn,
+        Any,
+        Only,
+    }
+    let was = o.slot_kinds().get(slot).cloned().unwrap_or_default();
+    // "Only these" picked, nothing ticked yet: shown as picked (kept in
+    // the window, not the file: none ticked is the kind worn).
+    let picking = o.kinds_ticking.as_deref() == Some(slot);
+    let was_mode = if was.is_empty() && picking {
+        Mode::Only
+    } else if was.is_empty() {
+        Mode::Worn
+    } else if was.iter().any(|k| k == ANY_KIND) {
+        Mode::Any
+    } else {
+        Mode::Only
+    };
+    let mut mode = was_mode;
+    let mut ticked: BTreeSet<String> = was.iter().filter(|k| *k != ANY_KIND).cloned().collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Kinds of item:");
+        ui.radio_value(&mut mode, Mode::Worn, "The kind worn")
+            .on_hover_text("As it always was: a dagger stays a dagger");
+        ui.radio_value(&mut mode, Mode::Any, "Any kind")
+            .on_hover_text(
+                "Whatever Path of Building lets this hand hold (beside the other hand's \
+                 weapon): uniques and rares of every kind",
+            );
+        ui.radio_value(&mut mode, Mode::Only, "Only these:")
+            .on_hover_text("This build only: other builds keep their own");
+    });
+    if mode == Mode::Only {
+        ui.horizontal_wrapped(|ui| {
+            for kind in WEAPON_KINDS {
+                let mut on = ticked.contains(*kind);
+                if ui.checkbox(&mut on, *kind).changed() {
+                    if on {
+                        ticked.insert((*kind).to_owned());
+                    } else {
+                        ticked.remove(*kind);
+                    }
+                }
+            }
+        });
+        if ticked.is_empty() {
+            ui.label(
+                RichText::new("Tick at least one: none ticked keeps the kind worn.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+    }
+    let now: Vec<String> = match mode {
+        Mode::Worn => Vec::new(),
+        Mode::Any => vec![ANY_KIND.to_owned()],
+        Mode::Only => ticked.into_iter().collect(),
+    };
+    o.kinds_ticking = (mode == Mode::Only && now.is_empty()).then(|| slot.to_owned());
+    if now != was {
+        o.set_slot_kinds(slot, now);
     }
 }
 
@@ -1669,6 +2096,9 @@ fn slot_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
             }
         });
     });
+    if on && takes_kinds(slot) {
+        kinds_editor(ui, o, slot);
+    }
     let budget = capped.then_some(amount);
     if (on, budget) != (was_on, was_budget) {
         if on {
@@ -1917,11 +2347,17 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                     ui.set_min_width(words);
                     ui.set_max_width(words);
                     ui.label(RichText::new(goal).strong());
-                    // One label, so the "·" never ends a line alone.
-                    ui.label(format!(
-                        "for {skill} · {}",
-                        ticked.join(", ").to_lowercase()
-                    ));
+                    // One label, so the "·" never ends a line alone; the
+                    // skill's icon before it (none for "the main skill").
+                    let rest = format!("for {skill} · {}", ticked.join(", ").to_lowercase());
+                    match facts.build.main_name() {
+                        Some(name) => {
+                            super::gem_icons::skill_label(ui, name, rest);
+                        }
+                        None => {
+                            ui.label(rest);
+                        }
+                    }
                 },
             );
             if ui
@@ -2208,17 +2644,46 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
             // The first summary line is the goal's own: shown above.
             let skip = usize::from(!matches!(goal, "damage" | "defence"));
             let rest: Vec<&String> = summary.iter().skip(skip).collect();
-            // "Damage 1 to 2" for the damage goal is the headline already.
+            // "Damage 1 to 2" for the damage goal is the headline already
+            // (with both weapon sets, "Set 1: Damage ...": the headline is
+            // set 1's).
             let rest: Vec<&str> = rest
                 .into_iter()
                 .filter(|l| {
+                    let l = l.strip_prefix("Set 1: ").unwrap_or(l);
                     !((goal == "damage" && l.starts_with("Damage "))
                         || (goal == "defence" && l.starts_with("EHP ")))
                 })
                 .map(String::as_str)
                 .collect();
-            if !rest.is_empty() {
-                ui.label(RichText::new(rest.join(" · ")).small().color(MUTED));
+            // Weapon set 2's numbers on a line of their own.
+            let (two, one): (Vec<&str>, Vec<&str>) =
+                rest.into_iter().partition(|l| l.starts_with("Set 2: "));
+            if !one.is_empty() {
+                ui.label(RichText::new(one.join(" · ")).small().color(MUTED));
+            }
+            if !two.is_empty() {
+                let two: Vec<&str> = two
+                    .iter()
+                    .map(|l| l.trim_start_matches("Set 2: "))
+                    .collect();
+                let skill = best.weapon_set2.as_ref().and_then(|w| w.skill.as_deref());
+                match skill {
+                    Some(skill) => {
+                        super::gem_icons::skill_label(
+                            ui,
+                            skill,
+                            RichText::new(format!("Weapon set 2 ({skill}): {}", two.join(" · ")))
+                                .color(RISING),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new(format!("Weapon set 2: {}", two.join(" · ")))
+                                .color(RISING),
+                        );
+                    }
+                }
             }
         }
         None => {
@@ -2485,8 +2950,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
             }
             // The header, in the rows' columns.
             ui.horizontal(|ui| {
-                let change_w =
-                    (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * 8.0).max(140.0);
+                let change_w = change_width(ui);
                 ui.add_space(TICK_W + 8.0);
                 let head = |t: &str| RichText::new(t).small().strong().color(MUTED);
                 ui.allocate_ui_with_layout(
@@ -2524,6 +2988,9 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                     continue;
                 }
                 ui.separator();
+                // The slot this change fills, if the inventory lays it
+                // out: the row's tooltip compares with what's worn there.
+                let slot = inventory.iter().find(|s| s.move_at == Some(at));
                 row(
                     ui,
                     o,
@@ -2532,6 +2999,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                     m,
                     steps[at],
                     priced.as_ref(),
+                    slot,
                     &mut want_icons,
                 );
                 // A rare's card, the list's whole width, under its row.
@@ -2648,6 +3116,7 @@ fn row(
     m: &Move,
     step: f64,
     priced: Option<&UniquePrices>,
+    slot: Option<&pricer_core::inventory::Slot>,
     want_icons: &mut bool,
 ) {
     // The tick: a passive's is the whole tree's (they go in together).
@@ -2665,8 +3134,16 @@ fn row(
     // Fixed widths for the tick, the numbers and the price, the change
     // taking the rest: a grid's columns, sized by their cells, squeezed
     // the change's words to a letter or two a line on Ches's PC.
-    let change_w = (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * 8.0).max(140.0);
+    let change_w = change_width(ui);
     let cell = |align| egui::Layout::top_down(align);
+    // An item's change: the item it puts on, for its picture and its
+    // tooltip (the slot's, when the inventory lays the slot out, has
+    // what's worn there too).
+    let item = slot
+        .and_then(|s| s.new.clone())
+        .or_else(|| pricer_core::inventory::move_item(m));
+    let worn = slot.and_then(|s| s.worn.as_ref());
+    let slot_name = slot.map_or("", |s| s.place.slot);
     ui.horizontal_top(|ui| {
         let r = ui
             .allocate_ui_with_layout(egui::vec2(TICK_W, ROW_ICON), cell(egui::Align::Min), |ui| {
@@ -2692,7 +3169,12 @@ fn row(
                 ui.set_width(change_w);
                 match &m.change {
                     pricer_core::pob::Change::AddGem { name, .. } => {
-                        super::gem_icons::show(ui, name, ROW_ICON);
+                        let r = ui
+                            .scope(|ui| super::gem_icons::show(ui, name, ROW_ICON))
+                            .response;
+                        if !m.tip.is_empty() {
+                            r.on_hover_ui(|ui| gem_tip(ui, m));
+                        }
                     }
                     pricer_core::pob::Change::Alloc { node, .. }
                     | pricer_core::pob::Change::Dealloc { node } => match o.icons.as_mut() {
@@ -2702,9 +3184,19 @@ fn row(
                             ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
                         }
                     },
-                    _ => {
-                        ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
-                    }
+                    _ => match &item {
+                        // An item's picture, as the inventory shows it
+                        // (Ches asked for it on the item rows).
+                        Some(new) => {
+                            let r = super::inventory::picture(ui, new, ROW_ICON);
+                            r.on_hover_ui(|ui| {
+                                super::inventory::compare(ui, slot_name, new, worn, m, priced)
+                            });
+                        }
+                        None => {
+                            ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+                        }
+                    },
                 }
                 ui.vertical(|ui| {
                     ui.set_max_width(change_w - ROW_ICON - 8.0);
@@ -2714,7 +3206,16 @@ fn row(
                             .color(MUTED),
                     );
                     let text = RichText::new(&m.text);
-                    ui.label(if dim { text.color(MUTED) } else { text });
+                    let r = ui.label(if dim { text.color(MUTED) } else { text });
+                    // The item's name too shows the comparison: the
+                    // picture is small to aim at.
+                    if let Some(new) = &item {
+                        r.on_hover_ui(|ui| {
+                            super::inventory::compare(ui, slot_name, new, worn, m, priced)
+                        });
+                    } else if !m.tip.is_empty() {
+                        r.on_hover_ui(|ui| gem_tip(ui, m));
+                    }
                     if let Some(bought) = &m.listing {
                         ui.horizontal_wrapped(|ui| {
                             if !bought.seller().is_empty() {
@@ -2785,6 +3286,21 @@ fn row(
             } else if let Some(s) = share {
                 ui.label(RichText::new(format!("{s:+.1}%")).strong().color(colour));
             }
+            // A respec row's worth in the finished plan: its own gain above
+            // is counted from where the refunds before it left the build.
+            if let Some(net) = m.net {
+                ui.label(
+                    RichText::new(format!("{net:+.1}% in the plan"))
+                        .small()
+                        .color(MUTED),
+                )
+                .on_hover_text(
+                    "The finished plan with this change against the plan without it. \
+                         The number above counts from where the refunds before it left \
+                         the build, which can make a passive look worth far more (or less) \
+                         than it is.",
+                );
+            }
             if m.wanted {
                 ui.label(RichText::new("you asked for it").small().color(MUTED));
             }
@@ -2811,7 +3327,36 @@ fn row(
     });
 }
 
-/// The rows' pictures: a gem's, a passive's.
+/// A gem's text, as Path of Building's own gem tooltip has it (its
+/// name, tags, level, what it does), in PoB's colours: shown when a gem's
+/// row in the change list is hovered, its picture or its words (Ches,
+/// 2026-12-19: "hovering over a support gem in the change list should
+/// show its item text"). The driver sends it with the move, so the
+/// tooltip needs no question to PoB while the mouse is over it.
+fn gem_tip(ui: &mut Ui, m: &Move) {
+    ui.set_max_width(420.0);
+    for line in &m.tip {
+        if line.is_empty() {
+            ui.separator();
+        } else {
+            ui.label(super::sheet::coloured(ui, line));
+        }
+    }
+}
+
+/// The change column's width: what's left of the list's after the fixed
+/// columns, the gaps between them, and the room on the right the list's
+/// scroll bar is drawn over. egui's bars float over a scroll area's
+/// content (they take no room of their own), and the price column, right
+/// up against the edge, had its last letters drawn under the bar (Ches's
+/// screenshot, 2026-12-19: "3 c" read "3 C" half hidden, "PRICE" too).
+fn change_width(ui: &Ui) -> f32 {
+    let s = ui.spacing();
+    let gutter = s.scroll.bar_width + s.scroll.bar_inner_margin + s.scroll.bar_outer_margin;
+    (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * s.item_spacing.x - gutter).max(140.0)
+}
+
+/// The rows' pictures: a gem's, a passive's, an item's.
 const ROW_ICON: f32 = 28.0;
 /// The rows' fixed columns: the tick, what it added, the price.
 const TICK_W: f32 = 22.0;
@@ -2922,7 +3467,7 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
 /// The tab strip at the window's top.
 fn page_tabs(ui: &mut Ui, o: &mut Optimizer) {
     ui.horizontal(|ui| {
-        for page in [Page::Improve, Page::Supports] {
+        for page in [Page::Improve, Page::Supports, Page::Long] {
             let mut text = RichText::new(page.label()).strong();
             if page == Page::Improve && o.running() && o.page != page {
                 // A search goes on while the other tab shows: say so on
@@ -2974,6 +3519,10 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, heigh
     page_tabs(ui, o);
     if o.page == Page::Supports {
         supports_page(ui, o, g, height);
+        return;
+    }
+    if o.page == Page::Long {
+        long::page(ui, o, height);
         return;
     }
     if let Some(problem) = &o.problem {
@@ -3092,6 +3641,40 @@ mod tests {
         assert_eq!(slot_summary(&o, "Ring 2"), "left alone");
         assert_eq!(slot_summary(&o, "Belt"), "any price");
         assert!(slot_summary(&o, "Helmet").starts_with("up to 30"));
+    }
+
+    /// Ches (2026-12-19): a weapon slot's kinds are the build's own: the
+    /// build in use sends them, another build doesn't, and "none ticked"
+    /// is the kind worn.
+    #[test]
+    fn weapon_kinds_are_per_build() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        o.set_slot_kinds("Weapon 1", vec!["Dagger".into()]);
+        o.set_slot_kinds("Weapon 2", vec![ANY_KIND.into()]);
+        let ask = o.request();
+        assert_eq!(ask.slot_kinds["Weapon 1"], vec!["Dagger".to_owned()]);
+        assert_eq!(ask.slot_kinds["Weapon 2"], vec!["any".to_owned()]);
+        assert_eq!(slot_summary(&o, "Weapon 1"), "Dagger only, any price");
+        assert_eq!(slot_summary(&o, "Weapon 2"), "any kind, any price");
+        o.set_slot_kinds("Weapon 2", Vec::new());
+        assert!(!o.request().slot_kinds.contains_key("Weapon 2"));
+        o.build_now = Some(PathBuf::from("/b/other.xml"));
+        assert!(o.request().slot_kinds.is_empty());
+    }
+
+    /// The survival weight is the build's own, and goes to the search.
+    #[test]
+    fn survival_is_per_build() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        assert_eq!(o.request().survival, 0.0);
+        o.set_survival(1.5);
+        assert_eq!(o.request().survival, 1.5);
+        o.build_now = Some(PathBuf::from("/b/other.xml"));
+        assert_eq!(o.request().survival, 0.0);
+        assert_eq!(trim_number(1.0), "1");
+        assert_eq!(trim_number(1.25), "1.25");
     }
 
     /// A unique budget kept from before slots had budgets becomes every

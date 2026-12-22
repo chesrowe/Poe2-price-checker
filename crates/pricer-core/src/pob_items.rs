@@ -47,6 +47,15 @@ pub struct BuildItem {
     /// Its text, as PoB's "Edit..." shows it.
     #[serde(default)]
     pub raw: String,
+    /// A jewel's "Limited to: N": how many a character may have socketed
+    /// (PoB's `item.limit`; unique jewels such as Grand Spectrum's 3).
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// What that limit counts, as PoB's CalcSetup counts it: every
+    /// Timeless jewel together (`Historic`, "Limited to: 1 Historic"),
+    /// any other by its name (each Grand Spectrum, whatever its base).
+    #[serde(default)]
+    pub limit_key: Option<String>,
 }
 
 impl ItemsInfo {
@@ -307,6 +316,17 @@ pub struct Rune {
     pub lines: Vec<String>,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
+    /// How many a character may have ("Limited to: 1" in the game's
+    /// tooltip: across everything worn, not per item), when limited.
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// What the limit counts: its own name, or a group's (PoB's
+    /// `limitId`, e.g. `AncientAugment`) several share.
+    #[serde(default)]
+    pub limit_key: Option<String>,
+    /// How many of `limit_key` the build's other worn items hold.
+    #[serde(default)]
+    pub elsewhere: Option<u32>,
 }
 
 /// A line of an item's text (as PoB writes it) with a roll range, such

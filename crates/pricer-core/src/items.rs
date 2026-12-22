@@ -105,6 +105,64 @@ pub fn gem_art(name: &str) -> Option<String> {
     })
 }
 
+/// Skills' own icons from the game's tables (`use_skill_art`), by the
+/// name the game shows: the skill bar's picture, which every skill has,
+/// gem or not.
+static SKILL_ART: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
+
+/// Takes skills' icons from the game's tables from now on.
+pub fn use_skill_art(skills: &[crate::game_data::GemArt]) {
+    let map = skills
+        .iter()
+        .map(|g| (g.name.clone(), g.art.clone()))
+        .collect();
+    *SKILL_ART.write().unwrap_or_else(|e| e.into_inner()) = Some(map);
+}
+
+/// A skill's picture, by the name a window shows it under (Path of
+/// Building's, mostly): the game's own skill icon, the one its skill bar
+/// and skill menu show (`ActiveSkills`), which every active skill has,
+/// gem or not (one an item or the ascendancy grants, Bloodstalker); else
+/// its gem's picture (a support, or before the game's tables are read).
+/// PoB adds a part to some names ("Raise Zombie: Slam", "Pestilent
+/// Volley (Cloud)"): the name before it is tried next.
+///
+/// Why the skill icon before the gem's picture: the icon is what a
+/// player knows the skill by in play (the skill bar); a gem's picture is
+/// how the gem looks as an item. The Skills window, drawn as the game's
+/// gem menu, keeps the gems' pictures.
+pub fn skill_art(name: &str) -> Option<String> {
+    let exact = |name: &str| {
+        SKILL_ART
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(name).cloned())
+            .or_else(|| gem_art(name))
+    };
+    let name = name.trim();
+    exact(name).or_else(|| {
+        let cut = name.find([':', '(']).map(|at| name[..at].trim())?;
+        (!cut.is_empty()).then(|| exact(cut)).flatten()
+    })
+}
+
+/// The skill an item's "Grants Skill: Level 17 Purity of Lightning" line
+/// names (`None` for any other line), so the line can be drawn with that
+/// skill's icon.
+pub fn granted_skill(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("Grants Skill:")?.trim();
+    // "Level 17 " before the name, when the line has one.
+    let name = match rest.strip_prefix("Level ") {
+        Some(after) => after
+            .split_once(' ')
+            .filter(|(level, _)| level.chars().all(|c| c.is_ascii_digit()))
+            .map_or(rest, |(_, name)| name),
+        None => rest,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
 /// The index, built on first use.
 pub fn index() -> &'static ItemIndex {
     static INDEX: OnceLock<ItemIndex> = OnceLock::new();
@@ -296,6 +354,45 @@ mod tests {
         assert_eq!(gem_art("Viper Strike").as_deref(), Some(viper));
         assert_eq!(gem_art("Brutality I").as_deref(), Some(ee2));
         assert_eq!(gem_art("No Such Gem"), None);
+    }
+
+    #[test]
+    fn a_grants_skill_line_names_its_skill() {
+        assert_eq!(
+            granted_skill("Grants Skill: Level 17 Purity of Lightning"),
+            Some("Purity of Lightning")
+        );
+        assert_eq!(granted_skill("Grants Skill: Thorns"), Some("Thorns"));
+        assert_eq!(granted_skill("Grants Skill: Level Up"), Some("Level Up"));
+        assert_eq!(granted_skill("Grants Skill:"), None);
+        assert_eq!(granted_skill("+10 to Strength"), None);
+    }
+
+    /// A skill is drawn with the game's skill icon, else its gem's
+    /// picture (a support), PoB's part names trimmed.
+    #[test]
+    fn a_skills_picture_is_its_icon_else_its_gems() {
+        // Only EE2's gems here (`use_gem_art` is global, and another test
+        // sets it): Brutality I is in EE2's list, never in that test's.
+        let gem = "Art/2DItems/Gems/New/NewSupport/BrutalitySupportGem.dds";
+        let stalker = "Art/2DArt/SkillIcons/AssassinBloodstalkerSkill.dds";
+        use_skill_art(&[crate::game_data::GemArt {
+            name: "Bloodstalker".into(),
+            art: stalker.into(),
+        }]);
+        assert_eq!(skill_art("Bloodstalker").as_deref(), Some(stalker));
+        assert_eq!(
+            skill_art("Brutality I").as_deref(),
+            Some(gem),
+            "no icon: the gem's"
+        );
+        assert_eq!(skill_art("Brutality I: Part").as_deref(), Some(gem));
+        assert_eq!(
+            skill_art("Bloodstalker (Stealth)").as_deref(),
+            Some(stalker)
+        );
+        assert_eq!(skill_art("No Such Skill"), None);
+        assert_eq!(skill_art(": nothing"), None);
     }
 
     #[test]

@@ -13,7 +13,7 @@ local ambushing = { type = "Condition", var = "Ambushing" }
 return {
 	name = "ambush",
 	label = "Ambushing",
-	about = "Damage, critical hit and other lines \"with Ambushing Skills\", and Ambushing Hits that are Lucky, count while the hit is Ambushing.",
+	about = "Damage, critical hit and other lines \"with Ambushing Skills\", Ambushing Hits that are Lucky or inflict Bleeding or Poison, count while the hit is Ambushing.",
 	-- PoB reading this line itself means it handles this: the patch stands aside.
 	pob_reads = "13% increased Damage with Ambushing Skills",
 	lines = {
@@ -25,6 +25,23 @@ return {
 		end),
 		P.exact("damage of ambushing hits is lucky", function()
 			return { P.mod("LuckyHitsChance", "BASE", 100, ambushing) }
+		end),
+		-- The Obsidian Dagger's and Midnight Dirk's implicit (added
+		-- 2026-12-19, Ches comparing dagger bases): every Ambushing Hit
+		-- inflicts Bleeding. PoB has Bleeding (chance, magnitude, the
+		-- rotation counts it) but reads no line for it with Ambushing.
+		-- "With this weapon" is taken as every hit, as the Lucky line is:
+		-- right for one dagger (and a shield or nothing) in the off hand.
+		P.exact("ambushing hits with this weapon inflict bleeding", function()
+			return { P.mod("BleedChance", "BASE", 100, ambushing) }
+		end),
+		-- Atsak's Sight (helmet; found by the unique review, 2026-12-20):
+		-- every Ambushing Hit Poisons. Viper Strike already poisons on
+		-- every hit, so it adds nothing there (Ches pointed this out); it
+		-- matters for an opener that doesn't poison by itself, which is
+		-- what lets the rotation try other skills as the opener.
+		P.exact("ambushing hits inflict poison", function()
+			return { P.mod("PoisonChance", "BASE", 100, ambushing) }
 		end),
 	},
 	config = {

@@ -20,6 +20,52 @@ use crate::price::{BIG_CURRENCY, Money, Rates};
 use crate::trader::StatChoice;
 
 /// What to search for, and what to search.
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// The most [`OptimizeRequest::survival`] can be set to.
+pub const SURVIVAL_MAX: f64 = 5.0;
+
+/// A goal's label with the survival weight, when there's one: what a
+/// score blended with EHP is called ("Poison DPS × EHP").
+pub fn survival_label(goal_label: &str, goal: &str, survival: f64) -> String {
+    if survival > 0.0 && !matches!(goal, "defence" | "both") {
+        format!("{goal_label}, survival ×{survival:.1}")
+    } else {
+        goal_label.to_owned()
+    }
+}
+
+/// In [`OptimizeRequest::slot_kinds`]: any kind PoB lets the slot hold.
+pub const ANY_KIND: &str = "any";
+
+/// The kinds a weapon slot can be locked to, as PoB 0.26 names its base
+/// types: what the window offers. One-handed weapons first (main hand or
+/// a second one), then off-hand only, then two-handed.
+pub const WEAPON_KINDS: &[&str] = &[
+    "Dagger",
+    "Claw",
+    "One Hand Sword",
+    "One Hand Axe",
+    "One Hand Mace",
+    "Sceptre",
+    "Spear",
+    "Flail",
+    "Wand",
+    "Shield",
+    "Focus",
+    "Quiver",
+    "Bow",
+    "Crossbow",
+    "Staff",
+    "Two Hand Sword",
+    "Two Hand Axe",
+    "Two Hand Mace",
+    "Talisman",
+    "Trap",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OptimizeRequest {
     /// `damage`, `defence`, `both`, or one of PoB's power stats by its id
@@ -48,7 +94,10 @@ pub struct OptimizeRequest {
     /// Anoints on the build's amulet (the game's recipes).
     #[serde(default = "yes")]
     pub anoints: bool,
-    /// PoB's unique jewels in the tree's allocated jewel sockets.
+    /// PoB's unique jewels in the tree's jewel sockets, and the build's own
+    /// radius jewels moved to where they give most. Sockets the tree hasn't
+    /// allocated are tried by the passives' spending (they cost points), so
+    /// only with `passives` too.
     #[serde(default = "yes")]
     pub jewels: bool,
     /// Runes, soul cores and idols in the sockets of the build's items.
@@ -101,6 +150,23 @@ pub struct OptimizeRequest {
     /// [`budget`](Self::budget).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub slot_budgets: BTreeMap<String, f64>,
+    /// The kinds of item a weapon slot may take (Ches, 2026-12-19: "lock
+    /// the main hand to daggers only, but the off-hand could freely switch
+    /// between whatever"; on another build, the off-hand to shields), by
+    /// slot (`Weapon 1`, `Weapon 2`; a weapon set's own slots follow them)
+    /// and PoB's base types (`Dagger`, `Shield`, `Focus`...), or
+    /// [`ANY_KIND`] for whatever PoB lets the slot hold. A slot not here
+    /// keeps the kind worn (the build's skills may need it), as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub slot_kinds: BTreeMap<String, Vec<String>>,
+    /// How much survival counts beside the goal (Ches, 2026-12-19: damage
+    /// first while levelling, tankier toward level 100, where a death
+    /// costs days): the score is the goal times (EHP / EHP now) to this
+    /// power. 0: the goal alone (as before); 1: 1% more EHP is worth 1%
+    /// more of the goal; 2: worth 2%. Not for the defence or both goals
+    /// (EHP is in them already). The "keep x% EHP" guard still holds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub survival: f64,
     /// Passives the build must have, by node id: kept from refunds, and
     /// taken first (with the way to them) when not yet allocated, whatever
     /// they add.
@@ -110,6 +176,66 @@ pub struct OptimizeRequest {
     /// the build in the Skill rotation window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<crate::rotation::Rotation>,
+    /// Both weapon sets searched together (Ches, 2026-12-19: "set one for
+    /// mapping, set two for single target"): weapon set 1 is told by
+    /// `goal` and the main skill, set 2 by these. None: set 1 alone, as
+    /// before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_sets: Option<WeaponSets>,
+}
+
+/// Weapon set 2's side of a search over both weapon sets.
+///
+/// Each try is worked out by PoB as each set (its weapons, its main
+/// skill, the passives allocated to it) and scored as each set's goal
+/// against where that set started, the two added by their weights: a 20%
+/// gain counts the same in either set. Set 2's weapons count for set 2
+/// only, armour and jewellery for both, and a passive may go to one set
+/// when that's worth more (the game's weapon set points: a set 1 passive
+/// and a set 2 passive share a point). The guards (resistances,
+/// attributes, speed, mana, EHP) hold in both sets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WeaponSets {
+    /// Set 2's skill, by its name in the build's skill list.
+    pub skill: String,
+    /// Where that skill sits in the build: filled in by whoever loaded
+    /// the build (the helper is asked by place, as for the main skill).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<crate::pob::SkillAt>,
+    /// Set 2's goal: `damage` or one of PoB's power stats (`PoisonDPS`).
+    /// Not the skill rotation, which is kept for the main skill.
+    #[serde(default = "damage_goal")]
+    pub goal: String,
+    /// How much set 1 counts, from 0 to 1; set 2 counts the rest.
+    #[serde(default = "half")]
+    pub weight: f64,
+}
+
+fn damage_goal() -> String {
+    "damage".into()
+}
+
+fn half() -> f64 {
+    0.5
+}
+
+impl Default for WeaponSets {
+    fn default() -> WeaponSets {
+        WeaponSets {
+            skill: String::new(),
+            main: None,
+            goal: damage_goal(),
+            weight: half(),
+        }
+    }
+}
+
+impl WeaponSets {
+    /// Set 1's share as a whole percentage, and set 2's (`60`, `40`).
+    pub fn shares(&self) -> (u32, u32) {
+        let one = (self.weight.clamp(0.0, 1.0) * 100.0).round() as u32;
+        (one, 100 - one)
+    }
 }
 
 /// Where the optimizer's rares come from.
@@ -168,8 +294,11 @@ impl Default for OptimizeRequest {
             budget: 0.0,
             skip_slots: Vec::new(),
             slot_budgets: BTreeMap::new(),
+            slot_kinds: BTreeMap::new(),
+            survival: 0.0,
             always: Vec::new(),
             rotation: None,
+            weapon_sets: None,
         }
     }
 }
@@ -308,8 +437,32 @@ pub struct OptimizeInfo {
     /// What its attribute passives give at the end, by node id.
     #[serde(default)]
     pub tree_chosen: BTreeMap<String, String>,
+    /// The passives allocated to one weapon set at the end (1 or 2), by
+    /// node id; the rest are shared. None from a helper that didn't say
+    /// (then the plan leaves the build's own sets alone).
+    #[serde(default)]
+    pub tree_weapon_sets: Option<BTreeMap<String, u8>>,
+    /// What weapon set 2 was searched for, when both were.
+    #[serde(default)]
+    pub weapon_set2: Option<WeaponSet2>,
     #[serde(flatten)]
     pub build: CalcBuild,
+}
+
+/// What weapon set 2 was searched for, as the helper says it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WeaponSet2 {
+    /// Its skill, as PoB names it.
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// The damage number set 2's skill is told by (`CombinedDPS`...).
+    #[serde(default)]
+    pub dps_stat: Option<String>,
+    /// How much set 1 counted (0 to 1).
+    #[serde(default)]
+    pub weight: Option<f64>,
 }
 
 /// A passive that can be asked for ([`OptimizeRequest::always`]).
@@ -492,11 +645,23 @@ impl UniquePrices {
     }
 }
 
+/// A number the helper may send as null: its JSON writes an infinite or
+/// NaN number (PoB's output holds math.huge for an EHP nothing gets
+/// through, NaN after a 0/0) as null. Read as 0. These numbers are only
+/// shown, and a whole answer or long-search find lost to one of them is
+/// worse: Ches's overnight run (2026-12-20) dropped finds to "invalid
+/// type: null, expected f64".
+fn null_as_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.0))
+}
+
 /// A build's numbers, before or after.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Numbers {
     /// The goal's value (for `both`: damage and EHP against the build's,
-    /// added: 2 at the start).
+    /// added: 2 at the start). Null from the helper (not a finite number)
+    /// reads as 0.
+    #[serde(deserialize_with = "null_as_zero")]
     pub score: f64,
     #[serde(default)]
     pub dps: Option<f64>,
@@ -521,6 +686,11 @@ pub struct Numbers {
     /// How long the mana lasts attacking nonstop (none: it keeps up).
     #[serde(default)]
     pub mana_seconds: Option<f64>,
+    /// Weapon set 2's numbers, when both sets were searched: its goal's
+    /// value, its skill's damage, and its defences (its weapons give
+    /// their own resistances).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set2: Option<Box<Numbers>>,
 }
 
 impl Numbers {
@@ -545,12 +715,22 @@ pub struct Move {
     pub change: Change,
     /// What it gained toward the goal (`+4.2%`); a refund loses.
     pub gain: String,
-    #[serde(default)]
+    /// The score after it (null from the helper, not a finite number,
+    /// reads as 0: it's only shown).
+    #[serde(default, deserialize_with = "null_as_zero")]
     pub score_after: f64,
     /// A unique's price, in the request's prices' currency (none: not
     /// priced, or not an item).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<f64>,
+    /// A respec's row: what it is worth in the finished plan, in percent
+    /// (the plan with it against the plan without it). The rows' own
+    /// gains add up from the tree before the respec, so a passive bought
+    /// after refunds counts from the low point they leave (Ches,
+    /// 2026-12-20: a Poison Duration path shown at +84% was worth under
+    /// 1%: a refund had dropped his serpent under its threshold).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<f64>,
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
@@ -565,6 +745,24 @@ pub struct Move {
     /// The trade site's listing of a bought rare, and its search's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listing: Option<Box<Bought>>,
+    /// An item's move: PoB's own comparison of the build with the item
+    /// and without (`+12.3% Poison DPS`, `-8% Fire Resistance`), as its
+    /// item tooltips list them. The optimizer's item tooltips show them
+    /// as what makes the new item better than the one it replaces (Ches
+    /// asked, 2026-12-19): the goal's single number doesn't say why.
+    /// Empty for other moves, and for a search from before they came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<crate::pob::CalcLine>,
+    /// A gem's move: PoB's own tooltip for the gem put in (its name,
+    /// tags, level, what it does), each line with PoB's colour codes,
+    /// `""` between parts. Shown when the gem's row is hovered, as the
+    /// game shows a gem's text (Ches asked, 2026-12-19).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tip: Vec<String>,
+    /// A unique's move: the unique's text as PoB holds it, for its mod
+    /// lines in the tooltip (the change names the unique only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_text: Option<String>,
 }
 
 /// A listing the search picked: what the trade site said of it, and the
@@ -751,6 +949,8 @@ impl Move {
             "socket" => "Socketable",
             "flask" => "Flask or charm",
             "respec" => "Refund",
+            // Set 2's skill turned on for set 2 (both weapon sets).
+            "skill" => "Skill",
             _ => "Passive",
         }
     }
@@ -866,6 +1066,39 @@ impl OptimizeInfo {
         };
         if let (Some(mb), Some(ma)) = (b.mana_text(), a.mana_text()) {
             lines.push(format!("Mana attacking nonstop: {mb}, then {ma}"));
+        }
+        // Both weapon sets: each set's own lines, named (set 2's goal,
+        // its skill's damage, its EHP: its weapons give their own).
+        if let (Some(b2), Some(a2)) = (&b.set2, &a.set2) {
+            for line in &mut lines {
+                *line = format!("Set 1: {line}");
+            }
+            let goal2 = self
+                .weapon_set2
+                .as_ref()
+                .and_then(|w| w.goal.as_deref())
+                .unwrap_or("damage");
+            if goal2 != "damage" {
+                lines.push(format!(
+                    "Set 2: {} {} to {}{}",
+                    self.goal_label(goal2),
+                    dps_number(b2.score),
+                    dps_number(a2.score),
+                    pct(b2.score, a2.score)
+                ));
+            }
+            lines.push(format!(
+                "Set 2: Damage {} to {}{}",
+                dps_number(dps(b2)),
+                dps_number(dps(a2)),
+                pct(dps(b2), dps(a2))
+            ));
+            lines.push(format!(
+                "Set 2: EHP {} to {}{}",
+                thousands(ehp(b2)),
+                thousands(ehp(a2)),
+                pct(ehp(b2), ehp(a2))
+            ));
         }
         lines
     }
@@ -991,6 +1224,7 @@ impl OptimizeInfo {
         let mut out = vec![Change::SetTree {
             nodes: self.tree_alloc.clone(),
             chosen: self.tree_chosen.clone(),
+            weapon_sets: self.tree_weapon_sets.clone(),
         }];
         out.extend(
             self.moves
@@ -1005,6 +1239,21 @@ impl OptimizeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The survival weight shows in the goal's name, except where EHP is
+    /// the goal already.
+    #[test]
+    fn survival_names_the_blend() {
+        assert_eq!(survival_label("Poison DPS", "PoisonDPS", 0.0), "Poison DPS");
+        assert_eq!(
+            survival_label("Poison DPS", "PoisonDPS", 1.5),
+            "Poison DPS, survival ×1.5"
+        );
+        assert_eq!(
+            survival_label("defence (EHP)", "defence", 2.0),
+            "defence (EHP)"
+        );
+    }
 
     const ANSWER: &str = r#"{
         "ok": true,
@@ -1057,7 +1306,8 @@ mod tests {
                 Change::Dealloc { node: 7 },
                 Change::Alloc {
                     node: 42,
-                    attribute: None
+                    attribute: None,
+                    weapon_set: None
                 },
             ]
         );
@@ -1121,10 +1371,14 @@ mod tests {
             gain: String::new(),
             score_after: 0.0,
             price: None,
+            net: None,
             wanted: false,
             rare: None,
             trade_ref: None,
             listing: None,
+            lines: Vec::new(),
+            tip: Vec::new(),
+            item_text: None,
         };
         let mut info = OptimizeInfo {
             moves: vec![
@@ -1133,10 +1387,12 @@ mod tests {
                 mv(Change::Alloc {
                     node: 3,
                     attribute: None,
+                    weapon_set: None,
                 }),
                 mv(Change::Alloc {
                     node: 4,
                     attribute: None,
+                    weapon_set: None,
                 }),
             ],
             ..Default::default()
@@ -1147,6 +1403,7 @@ mod tests {
         info.moves.push(mv(Change::Alloc {
             node: 2,
             attribute: None,
+            weapon_set: None,
         }));
         assert!(info.undone(1) && info.undone(4));
         // Taken, refunded, taken: the last stands.
@@ -1154,6 +1411,7 @@ mod tests {
         info.moves.push(mv(Change::Alloc {
             node: 3,
             attribute: None,
+            weapon_set: None,
         }));
         assert!(info.undone(2) && info.undone(5) && !info.undone(6));
         info.moves.truncate(4);
@@ -1477,5 +1735,93 @@ mod tests {
 
     fn pricer_core_parse_ok(text: &str) -> bool {
         crate::parse(text).is_ok()
+    }
+
+    /// Both weapon sets: each set's numbers named, set 2's from its own
+    /// numbers; the tree's sets go into the plan's tree; a set 2 share is
+    /// what's left of set 1's.
+    #[test]
+    fn both_weapon_sets_read_as_each_sets_own() {
+        let n = |score: f64, dps: f64, ehp: f64| Numbers {
+            score,
+            dps: Some(dps),
+            ehp: Some(ehp),
+            ..Default::default()
+        };
+        let mut before = n(100.0, 100.0, 1000.0);
+        before.set2 = Some(Box::new(n(50.0, 200.0, 900.0)));
+        let mut after = n(120.0, 120.0, 1000.0);
+        after.set2 = Some(Box::new(n(75.0, 210.0, 990.0)));
+        let info = OptimizeInfo {
+            goal: Some("damage".into()),
+            before: Some(before),
+            after: Some(after),
+            weapon_set2: Some(WeaponSet2 {
+                skill: Some("High Velocity Rounds".into()),
+                goal: Some("PoisonDPS".into()),
+                ..Default::default()
+            }),
+            tree_alloc: vec![1, 2, 3],
+            tree_weapon_sets: Some(BTreeMap::from([("2".to_owned(), 1), ("3".to_owned(), 2)])),
+            moves: vec![Move {
+                kind: "passive".into(),
+                text: "Allocate X (weapon set 1)".into(),
+                change: Change::Alloc {
+                    node: 2,
+                    attribute: None,
+                    weapon_set: Some(1),
+                },
+                gain: "set 1 +20.0%, set 2 ±0".into(),
+                score_after: 0.0,
+                price: None,
+                net: None,
+                wanted: false,
+                rare: None,
+                trade_ref: None,
+                listing: None,
+                lines: Vec::new(),
+                tip: Vec::new(),
+                item_text: None,
+            }],
+            ..Default::default()
+        };
+        let lines = info.summary();
+        assert_eq!(lines[0], "Set 1: Damage 100 to 120 (+20.0%)", "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Set 2: ") && l.contains("50.0 to 75.0 (+50.0%)")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"Set 2: Damage 200 to 210 (+5.0%)".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"Set 2: EHP 900 to 990 (+10.0%)".to_owned()),
+            "{lines:?}"
+        );
+        // The plan's tree names each passive's set.
+        let tree = serde_json::to_value(&info.changes()[0]).unwrap();
+        assert_eq!(tree["weapon_sets"], serde_json::json!({ "2": 1, "3": 2 }));
+        // A helper that didn't say: the build's own sets are left alone.
+        let old = OptimizeInfo {
+            tree_weapon_sets: None,
+            ..info.clone()
+        };
+        assert!(
+            serde_json::to_value(&old.changes()[0])
+                .unwrap()
+                .get("weapon_sets")
+                .is_none()
+        );
+        let ws = WeaponSets {
+            weight: 0.6,
+            ..Default::default()
+        };
+        assert_eq!(ws.shares(), (60, 40));
+        // As the window and CLI send it, and the defaults read back.
+        let back: WeaponSets = serde_json::from_str(r#"{"skill": "Viper Strike"}"#).unwrap();
+        assert_eq!((back.goal.as_str(), back.weight), ("damage", 0.5));
     }
 }
