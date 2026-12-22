@@ -1406,6 +1406,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Passive tree window (PoB's tree)
 
+- [ ] Signed in, after spending a point in game (and changing zone):
+      "Re-import character" shows it on the tree, with "Imported ..."
+      under the button. With a planned passive the button reads "Drop plan
+      and re-import" and does both.
 - [ ] (Harness, `pob_tree`) On the fixture build: the tree is laid out
       with nothing allocated; Fast Acting Toxins found and shown, hovered
       for PoB's tooltip (16 points to node); a click plans 16 passives,
