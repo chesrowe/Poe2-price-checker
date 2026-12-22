@@ -1431,6 +1431,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       passives that add damage, and not a notable whose tooltip says
       "No changes from allocating this node" (A Debt to Darkness on a
       build its Darkness does nothing for); Next passives leaves it out.
+- [ ] On your own character, Next passives ranked by a skill rotation: a
+      passive's tooltip gives that rotation's DPS, the same change as its
+      row in the list, and no single skill's DPS; "Numbers for" names the
+      rotation, and picking a skill there goes back to that skill's. A
+      rotation changed in its window is taken in once the pointer is back
+      over the tree.
 - [ ] On your own character: the allocated passives match PoB's tree;
       dragging and the mouse wheel move and zoom smoothly; a planned
       passive changes the Character window's numbers as PoB does;

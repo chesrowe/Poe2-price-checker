@@ -1230,7 +1230,12 @@ both. GGG's copy of the character can lag behind the game: if points are
 still missing, change zone and press it again. Drag to move it, the mouse wheel zooms, "Fit" shows it
 all. Hover a passive for PoB's own tooltip (what taking it and the
 passives on the way would change; the way is lit green, or red for what
-taking an allocated one back would drop). A click plans it and the way to
+taking an allocated one back would drop). "Numbers for" says what the DPS
+in this window is for, and changes it: one of your skills, or one of your
+skill rotations (made in the Skill rotation window). Ranking Next passives
+by "Skill rotation DPS" switches it to the rotation by itself; the
+tooltips, the list and the DPS above the tree then all tell that
+rotation's DPS, and one skill's is left out. A click plans it and the way to
 it, a click on an allocated one takes it back; "Attributes give" picks
 what attribute passives planned give, and a right-click on an allocated
 attribute passive switches it. "Find" rings passives by name or line, and

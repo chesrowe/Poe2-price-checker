@@ -3917,6 +3917,7 @@ impl App {
     fn show_pob_tree(&mut self, ctx: &egui::Context) {
         let config = self.config();
         self.pob_tree.configure(&config);
+        self.pob_tree.rotations_kept(self.rotation.kept_times());
         if let Some(skill) = self.pob_tree.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
         }

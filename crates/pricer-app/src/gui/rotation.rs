@@ -51,6 +51,8 @@ pub struct RotationWindow {
     build: Option<PathBuf>,
     store: Option<PathBuf>,
     kept: Kept,
+    /// Times it was kept ([`RotationWindow::kept_times`]).
+    kept_times: u64,
     /// The name box's text while it's being typed in.
     name_edit: String,
     /// A text box (the name box) has the keyboard focus. The window is
@@ -95,6 +97,7 @@ impl RotationWindow {
             build: None,
             store: None,
             kept: Kept::default(),
+            kept_times: 0,
             name_edit: String::new(),
             typing: false,
             keyboard: false,
@@ -146,6 +149,13 @@ impl RotationWindow {
         if let Err(e) = crate::rotation::write_kept(store, &self.kept) {
             tracing::warn!(error = format!("{e:#}"), "the rotation not kept");
         }
+        self.kept_times += 1;
+    }
+
+    /// How many times a rotation was kept (changed, renamed, picked,
+    /// removed): the passive tree looks at it to know its numbers are old.
+    pub fn kept_times(&self) -> u64 {
+        self.kept_times
     }
 
     /// The build's rotations' names, the one shown first.
