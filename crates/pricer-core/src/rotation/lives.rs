@@ -31,7 +31,7 @@ const SPREAD: f64 = 0.5;
 /// one (the words of the outcome, conditions and notes, are that one's).
 ///
 /// Measured on 2026-12-22 against 161 lives, over about 30 passives each
-/// on three set-ups (a pack of 6, a loose pack of 8, a boss): 11 lives
+/// on two set-ups (a loose pack of 8, a boss alone): 11 lives
 /// were still up to 7% off a passive's gain, 21 up to 3.6%, 41 about 1%.
 const LIVES: usize = 41;
 
