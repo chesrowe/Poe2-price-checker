@@ -80,6 +80,11 @@ pub(super) struct Use<'n> {
     pub(super) step: usize,
     /// PoB's numbers for it under the settings it was used with.
     pub(super) numbers: &'n StepNumbers,
+    /// PoB's numbers for the enemies it reaches whose Opening Blow
+    /// differs from the main target's (none: all are alike). Only the
+    /// core's landing uses them: what a mechanic takes from a use (its
+    /// Impales, its Glory) goes by the main target's.
+    pub(super) others: Option<&'n StepNumbers>,
     pub(super) now: f64,
     /// It was used Ambushing.
     pub(super) ambushing: bool,

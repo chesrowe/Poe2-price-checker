@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::opening::OPENING_BLOW;
 use serde::{Deserialize, Serialize};
 
 /// PoB's Configuration settings a step is worked out under, by PoB's
@@ -89,7 +90,7 @@ pub const EFFECT_CHOICES: &[(&str, &str)] = &[
     (IN_STEALTH, "in Stealth"),
     (AMBUSHING, "Ambushing"),
     (STEALTH_BROKEN, "Stealth broken recently"),
-    ("conditionOpeningBlow", "Opening Blow"),
+    (OPENING_BLOW, "Opening Blow"),
     ("conditionEnemyHindered", "enemy Hindered (slowed)"),
     ("conditionEnemyBlinded", "enemy Blinded"),
     ("conditionEnemyMaimed", "enemy Maimed"),
@@ -125,6 +126,9 @@ pub const MODELLED: &[&str] = &[
     HIT_PROJECTILE_RECENTLY,
     NECROTIC_ALL,
     CRIT_RECENTLY,
+    // Ticked in the Configuration it would count on every hit; the
+    // rotation goes by each enemy's life (the `opening` module).
+    OPENING_BLOW,
 ];
 
 /// A setting's name in the window ("enemy Hindered (slowed)"), PoB's own

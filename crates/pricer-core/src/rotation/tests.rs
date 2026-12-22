@@ -3291,3 +3291,201 @@ fn shroud_isnt_reset_by_its_own_kill_or_one_in_stealth() {
         hidden.cycle_seconds
     );
 }
+
+/// A step's answer with its hit as an Opening Blow and as any other.
+fn opening_answer(step: &Step, plain: f64, opening: f64) -> StepAnswer {
+    let mut asked = Vec::new();
+    let mut variants = Vec::new();
+    for (on, hit) in [(false, plain), (true, opening)] {
+        let mut s = step.settings_with(&[], false);
+        s.insert(OPENING_BLOW.into(), on.into());
+        asked.push(s);
+        variants.push(numbers(1.0, hit, vec![]));
+    }
+    StepAnswer { variants, asked }
+}
+
+/// `step` over and over on a stacked pack of enemies with `life` each.
+fn opening_fight(
+    step: &Step,
+    hits: (f64, f64),
+    pack: u32,
+    life: Option<f64>,
+    tough: Option<f64>,
+    enemy: Option<Enemy>,
+) -> RotationResult {
+    simulate_enemies(
+        std::slice::from_ref(step),
+        &[opening_answer(step, hits.0, hits.1)],
+        1,
+        None,
+        None,
+        Layout::from_pack(pack),
+        &[],
+        life,
+        tough,
+        enemy,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_hit_is_an_opening_blow_while_the_enemy_has_most_of_its_life() {
+    // 1,000 life, 200 a hit as an Opening Blow, 100 otherwise. A normal
+    // enemy (65%): the hits at 1,000 and 800 open, then six of 100 kill:
+    // 2 of 8, 25%. A rare (90%) and a unique (95%): only the first of 9,
+    // 11%. (A few points more over the play-out, which ends with an enemy
+    // just begun.)
+    let a = step("A");
+    for (enemy, least) in [
+        (None, 25),
+        (Some(Enemy::Normal), 25),
+        (Some(Enemy::Rare), 11),
+        (Some(Enemy::Boss), 11),
+        (Some(Enemy::Pinnacle), 11),
+    ] {
+        let r = opening_fight(&a, (100.0, 200.0), 1, Some(1000.0), None, enemy);
+        let told = &r.steps[0].conditions;
+        let share: u32 = told
+            .iter()
+            .find_map(|c| c.strip_prefix("Opening Blow on ")?.split_once('%'))
+            .and_then(|(p, _)| p.parse().ok())
+            .unwrap_or_else(|| panic!("{enemy:?}: {told:?}"));
+        assert!((least..least + 4).contains(&share), "{enemy:?}: {told:?}");
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+    }
+}
+
+#[test]
+fn the_life_left_is_looked_at_before_the_hit_and_the_line_itself_counts() {
+    // 350 of 1,000 taken leaves 65% exactly: "65% or higher" still opens.
+    let a = step("A");
+    let r = opening_fight(&a, (300.0, 350.0), 1, Some(1000.0), None, None);
+    // 350, 350, 300: three hits.
+    assert!(close(r.kills.unwrap().pack_seconds.unwrap(), 3.0));
+}
+
+#[test]
+fn each_enemy_of_a_pack_has_its_own_opening_blow() {
+    // B hits the main target alone, then A the whole pack: the main
+    // target is down to half, the other two are whole.
+    let b = step("B");
+    let a = Step {
+        targets: 0,
+        ..step("A")
+    };
+    let r = simulate_enemies(
+        &[b.clone(), a.clone()],
+        &[
+            opening_answer(&b, 500.0, 500.0),
+            opening_answer(&a, 10.0, 1000.0),
+        ],
+        2,
+        None,
+        None,
+        Layout::from_pack(3),
+        &[],
+        Some(1000.0),
+        None,
+        None,
+    )
+    .unwrap();
+    // First cycle: 500, then 10 to the main target and 1,000 to each of
+    // the others, which die of it. The main target's next B kills it.
+    assert!(r.missing.is_empty(), "{:?}", r.missing);
+    assert_eq!(r.steps[1].name, "A");
+    assert!(
+        r.steps[1]
+            .conditions
+            .iter()
+            .any(|c| c.starts_with("Opening Blow on")),
+        "{:?}",
+        r.steps[1].conditions
+    );
+    // B, A, B, then the fresh pack takes A (all three whole: dead), and
+    // over again: six dead every 4 s.
+    let k = r.kills.unwrap();
+    assert!((k.pack_seconds.unwrap() - 2.0).abs() < 0.05, "{k:?}");
+}
+
+#[test]
+fn the_other_enemies_opening_blow_is_asked_for() {
+    // PoB hasn't worked the Opening Blow out yet: it's missing, for the
+    // main target and for the ones beside it.
+    let b = step("B");
+    let a = Step {
+        targets: 0,
+        ..step("A")
+    };
+    let only_plain = |s: &Step, hit| StepAnswer {
+        asked: vec![s.settings_with(&[], false)],
+        variants: vec![numbers(1.0, hit, vec![])],
+    };
+    let r = simulate_enemies(
+        &[b.clone(), a.clone()],
+        &[only_plain(&b, 400.0), only_plain(&a, 10.0)],
+        2,
+        None,
+        None,
+        Layout::from_pack(2),
+        &[],
+        Some(1000.0),
+        None,
+        None,
+    )
+    .unwrap();
+    for i in [0, 1] {
+        assert!(
+            r.missing
+                .iter()
+                .any(|(at, s)| *at == i && s.get(OPENING_BLOW) == Some(&true.into())),
+            "step {i}: {:?}",
+            r.missing
+        );
+    }
+}
+
+#[test]
+fn an_enemy_that_never_dies_takes_no_opening_blow() {
+    let a = step("A");
+    let r = opening_fight(&a, (100.0, 200.0), 2, None, None, Some(Enemy::Boss));
+    assert!(close(r.dps, 100.0), "{}", r.dps);
+    assert!(!r.steps[0].conditions.iter().any(|c| c.contains("Opening")));
+    // Ticked by hand, it holds whatever the life.
+    let mut by_hand = step("A");
+    by_hand.settings.insert(OPENING_BLOW.into(), true.into());
+    let r = opening_fight(&by_hand, (100.0, 200.0), 2, None, None, None);
+    assert!(close(r.dps, 200.0), "{}", r.dps);
+    assert!(r.steps[0].conditions.contains(&"Opening Blow".to_owned()));
+}
+
+#[test]
+fn a_tough_enemy_opens_as_a_rare_or_the_boss_it_is() {
+    let t = Thresholds::new(None, Preset::TightClump);
+    assert_eq!((t.each, t.tough), (0.65, 0.90));
+    let t = Thresholds::new(None, Preset::BossAndAdds);
+    assert_eq!((t.each, t.tough), (0.65, 0.95));
+    let t = Thresholds::new(Some(Enemy::Pinnacle), Preset::TightClump);
+    assert_eq!((t.each, t.tough), (0.95, 0.95));
+    // 10 times the others' 100 life: hits of 60 open at 1,000 and 940
+    // (90%), not at 880; the one beside it dies of its first two hits.
+    let a = Step {
+        targets: 0,
+        ..step("A")
+    };
+    let r = opening_fight(&a, (40.0, 60.0), 2, Some(100.0), Some(10.0), None);
+    // 60 + 60, then 880 / 40 = 22 more: 24 uses, one each second (were
+    // only its first hit one, 25).
+    assert!(
+        close(r.kills.as_ref().unwrap().tough_seconds.unwrap(), 24.0),
+        "{:?}",
+        r.kills
+    );
+}
+
+#[test]
+fn an_opening_blow_ticked_in_the_configuration_doesnt_leak_in() {
+    for s in step("A").variants() {
+        assert_eq!(s.get(OPENING_BLOW), Some(&false.into()));
+    }
+}

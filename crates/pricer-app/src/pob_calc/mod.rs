@@ -1355,7 +1355,10 @@ impl Calc {
                 Ok(r) => r.missing,
                 Err(_) => Vec::new(),
             };
-            if missing.is_empty() || round >= 4 {
+            // Six rounds, not the four it was until 2026-12-22: which hits
+            // are Opening Blows depends on the damage of the hits before,
+            // so better numbers can show one more setting to ask for.
+            if missing.is_empty() || round >= 6 {
                 break;
             }
             asks = rotation
@@ -8633,6 +8636,87 @@ mod tests {
         assert!(info.crit_recently.as_ref().unwrap().assumed);
         let base = info.rotation_base.unwrap();
         assert!(near(base, alone), "{base} vs {alone}");
+    }
+
+    /// Ches asked (2026-12-22) whether Opening Blows are modelled: First
+    /// Approach ("Opening Blows deal 60% increased Damage") scored 0. With
+    /// enemies that die, PoB is asked for each step's hit as an Opening
+    /// Blow too, and the line counts on those alone, in the rotation and
+    /// in the quicker path the passives and the optimizer go by. A build
+    /// with no such line gets the same numbers for both, unasked
+    /// (driver.lua's `opening`).
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_counts_opening_blows_by_the_enemies_life() {
+        use pricer_core::rotation::{OPENING_BLOW, Rotation, Step, StepAnswer};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let dying = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            pack: 3,
+            kills: true,
+            ..Rotation::default()
+        };
+        let forever = Rotation {
+            kills: false,
+            ..dying.clone()
+        };
+        // Each step's hits: (as an Opening Blow, the same settings not).
+        let twins = |numbers: &[StepAnswer]| -> Vec<(f64, f64)> {
+            let mut out = Vec::new();
+            for a in numbers {
+                for (s, n) in a.asked.iter().zip(&a.variants) {
+                    if s.get(OPENING_BLOW) != Some(&true.into()) {
+                        continue;
+                    }
+                    let mut plain = s.clone();
+                    plain.insert(OPENING_BLOW.into(), false.into());
+                    if let Some(k) = a.asked.iter().position(|o| *o == plain) {
+                        out.push((n.hit.unwrap(), a.variants[k].hit.unwrap()));
+                    }
+                }
+            }
+            out
+        };
+        let pack_dps = |calc: &mut Calc, r: &Rotation| {
+            let w = calc.work_rotation(&b, r, None).unwrap();
+            (w.result.unwrap().pack_dps, twins(&w.numbers))
+        };
+        let (before, same) = pack_dps(&mut calc, &dying);
+        assert!(!same.is_empty(), "no hit was asked for both ways");
+        assert!(same.iter().all(|(o, p)| o == p && *o > 0.0), "{same:?}");
+        let (boss_before, none) = pack_dps(&mut calc, &forever);
+        assert!(none.is_empty(), "an enemy that never dies: {none:?}");
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "First Approach".into(),
+                    enabled: true,
+                    text: "Opening Blows deal 300% increased Damage".into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let (after, apart) = pack_dps(&mut calc, &dying);
+        assert!(apart.iter().any(|(o, p)| o > p), "{apart:?}");
+        assert!(after > before, "{after} vs {before}");
+        // Only the Opening Blows gained: the other hits are as they were.
+        assert_eq!(apart[0].1, same[0].1);
+        let (boss_after, _) = pack_dps(&mut calc, &forever);
+        assert_eq!(boss_after, boss_before);
+        // The passives' path works the same rotation out alike.
+        let info = calc
+            .passives_with(1, None, Some((&dying, SmallRotation::No)))
+            .unwrap();
+        assert_eq!(info.rotation_problem, None);
+        let got = info.rotation_base.unwrap();
+        assert!((got - after).abs() <= 1e-6 * after, "{got} vs {after}");
     }
 
     /// (Ches, 2026-12-21) Next passives said "the rotation deals no

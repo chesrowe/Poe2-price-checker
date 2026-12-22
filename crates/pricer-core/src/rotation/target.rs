@@ -53,6 +53,9 @@ pub(super) struct Target {
     /// Its life, when the rotation's enemies die ([`Rotation::kills`]);
     /// none: it never dies.
     pub(super) life: Option<f64>,
+    /// The share of `life` it must still have for a hit on it to be an
+    /// Opening Blow ([`Thresholds`]: by its rarity).
+    pub(super) opens_at: f64,
     /// All the damage it has taken (hits and ailments), against `life`.
     pub(super) taken: f64,
     /// When it died (it takes nothing more from then on).
@@ -188,6 +191,13 @@ impl Target {
                 strongest_of(i, n, limit, limit)
             })
             .collect()
+    }
+
+    /// Whether a hit on it now would be an Opening Blow: it has a life,
+    /// and still that much of it.
+    pub(super) fn opens(&self) -> bool {
+        self.life
+            .is_some_and(|l| l - self.taken >= self.opens_at * l)
     }
 
     /// The damage its poisons (regular and Necrotic) have still to deal
