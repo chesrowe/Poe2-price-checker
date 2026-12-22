@@ -3937,6 +3937,21 @@ impl App {
                 self.pob_tree.failed = Some("no Path of Building build".into());
             }
         }
+        self.pob_tree.import = tree::Import {
+            signed_in: self.importer.account.is_some(),
+            busy: self.importer.busy(),
+            status: self.importer.status.clone(),
+        };
+        if self.pob_tree.take_import() {
+            // A scripted run is never signed in, so it never imports.
+            if self.importer.account.is_some() && self.harness.is_none() {
+                let req = self.import_request(&config);
+                let waker = ctx.clone();
+                self.importer.import(req, move || waker.request_repaint());
+            } else {
+                self.open_settings();
+            }
+        }
         if !self.pob_tree.open {
             self.pob_tree_iconed = false;
             if std::mem::take(&mut self.pob_tree.keyboard)
