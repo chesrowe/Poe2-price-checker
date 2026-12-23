@@ -261,6 +261,11 @@ pub struct Tree {
     finished: bool,
     /// The window is folded up to its title bar.
     folded: bool,
+    /// Pixels a point on the monitor the window is on (0: not drawn yet).
+    /// The main window's says nothing of it: on Ches's PC the monitors
+    /// are at 150% and 125%, and a bar folded by the wrong one's scale had
+    /// a black strip under it.
+    pub ppp: f32,
     /// The passive found that "Show" centres on next.
     shown: usize,
     /// Next passives, beside the tree.
@@ -326,6 +331,7 @@ impl Tree {
             finishing: false,
             finished: false,
             folded: false,
+            ppp: 0.0,
             hovered: None,
             art: None,
             typing: false,
@@ -475,7 +481,7 @@ impl Tree {
             format!("{WINDOW_TITLE}: working, {}", took(since.elapsed()))
         } else if matches!(self.power_info, Some(Err(_))) || self.problem.is_some() {
             // Said in the window: a bar has no room for why.
-            format!("{WINDOW_TITLE}: couldn't be worked out")
+            format!("{WINDOW_TITLE}: failed")
         } else if self.power_info.is_some() {
             format!("{WINDOW_TITLE}: ready")
         } else {
@@ -863,6 +869,7 @@ pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hol
             egui::ViewportId::from_hash_of("pob_tree"),
             builder,
             |ui, _class| {
+                t.ppp = ui.ctx().pixels_per_point();
                 let used = super::title_bar::show_folding(ui, &t.bar_title(), t.folded);
                 if used.closed || ui.ctx().input(|i| i.viewport().close_requested()) {
                     t.open = false;

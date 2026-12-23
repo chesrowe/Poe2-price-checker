@@ -4046,8 +4046,7 @@ impl App {
         // from the next frame, once Windows has its new least size.
         let folded = self.pob_tree.folded_size();
         let hold = tree::window(ctx, &mut self.pob_tree);
-        self.pob_tree_window
-            .fold(folded.map(|size| points_to_pixels(ctx, size)));
+        self.pob_tree_window.fold(folded, self.pob_tree.ppp);
         let saved = [
             config.pob_tree_window_x,
             config.pob_tree_window_y,
@@ -5569,6 +5568,16 @@ mod tests {
         assert!(restart_waits_for(&rows(None), false, false, false, false, true).is_some());
     }
 
+    /// Ches's side monitors are at 150% and 125%.
+    #[test]
+    fn a_folded_window_goes_by_its_own_monitors_scale() {
+        assert_eq!(in_pixels([340.0, 32.0], 1.5), (510, 48));
+        assert_eq!(in_pixels([340.0, 32.0], 1.25), (425, 40));
+        assert_eq!(rescaled((1200, 1000), 1.5, 1.5), (1200, 1000));
+        assert_eq!(rescaled((1200, 960), 1.5, 1.25), (1000, 800));
+        assert_eq!(rescaled((1200, 1000), 0.0, 1.25), (1200, 1000));
+    }
+
     fn item(name: &str) -> ParsedItem {
         let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
         pricer_core::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
@@ -5862,9 +5871,22 @@ mod tests {
 }
 
 /// Points (`[w, h]`) as whole pixels at the UI's scale.
-fn points_to_pixels(ctx: &egui::Context, [w, h]: [f32; 2]) -> (i32, i32) {
-    let ppp = ctx.pixels_per_point();
+fn points_to_pixels(ctx: &egui::Context, size: [f32; 2]) -> (i32, i32) {
+    in_pixels(size, ctx.pixels_per_point())
+}
+
+/// `size` points in pixels, at `ppp` pixels a point.
+fn in_pixels([w, h]: [f32; 2], ppp: f32) -> (i32, i32) {
     ((w * ppp).round() as i32, (h * ppp).round() as i32)
+}
+
+/// A size in pixels on a monitor of `was` pixels a point, on one of `now`:
+/// as many points (as Windows does for a window dragged between them).
+fn rescaled((w, h): (i32, i32), was: f32, now: f32) -> (i32, i32) {
+    if was <= 0.0 || now <= 0.0 {
+        return (w, h);
+    }
+    in_pixels([w as f32 / was, h as f32 / was], now)
 }
 
 /// A window of its own that opens where it was last left, at the size it
@@ -5874,34 +5896,44 @@ fn points_to_pixels(ctx: &egui::Context, [w, h]: [f32; 2]) -> (i32, i32) {
 struct Placed {
     window: Option<Window>,
     grab: Option<win::Grab>,
-    /// Folded up to its title bar: its size whole, to open out to.
-    whole: Option<(i32, i32)>,
+    /// Folded up to its title bar: its size whole, to open out to, and
+    /// the pixels a point it had then.
+    whole: Option<((i32, i32), f32)>,
 }
 
 impl Placed {
-    /// Folds the window to `size` pixels (its title bar), or opens it out
-    /// to what it was (none), where that changes. Called each frame before
+    /// Folds the window to `size` points (its title bar), or opens it out
+    /// to what it was (none), where that changes. `ppp`: the pixels a point
+    /// on the monitor it is on. Called each frame before
     /// [`Placed::keep`], which goes on saving the size it has whole.
-    fn fold(&mut self, size: Option<(i32, i32)>) {
+    fn fold(&mut self, size: Option<[f32; 2]>, ppp: f32) {
         let Some(window) = self.window else { return };
         let (Some(at), Some(now)) = (win::window_at(window), win::window_size(window)) else {
             return;
         };
         let to = match (size, self.whole) {
             (Some(bar), None) => {
-                self.whole = Some(now);
-                bar
+                self.whole = Some((now, ppp));
+                in_pixels(bar, ppp)
             }
-            (None, Some(whole)) => {
+            (None, Some((whole, was))) => {
                 self.whole = None;
-                whole
+                rescaled(whole, was, ppp)
             }
             _ => return,
         };
-        // A bar left at the screen's bottom opens out up the screen.
-        let (x, y) = match win::work_area_of(window) {
-            Some(area) => win::keep_inside(at, to, area),
-            None => at,
+        // A bar left at the screen's bottom opens out up the screen, and
+        // one taken to a smaller monitor no bigger than that: it would
+        // spill onto the next one, the game's perhaps.
+        let (to, (x, y)) = match win::work_area_of(window) {
+            Some(area) => {
+                let to = (
+                    to.0.min(area.right - area.left),
+                    to.1.min(area.bottom - area.top),
+                );
+                (to, win::keep_inside(at, to, area))
+            }
+            None => (to, at),
         };
         win::place(window, x, y, to.0, to.1);
     }
@@ -5962,7 +5994,10 @@ impl Placed {
         {
             self.grab = None;
         }
-        let size = self.whole.or_else(|| win::window_size(window));
+        let size = match self.whole {
+            Some((whole, _)) => Some(whole),
+            None => win::window_size(window),
+        };
         if let (Some((x, y)), Some((w, h))) = (win::window_at(window), size)
             && [x, y, w, h] != saved
             && win::is_restored(window)
