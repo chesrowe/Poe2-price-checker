@@ -738,7 +738,7 @@ fn tip(ui: &mut Ui, tip: Option<&Result<Vec<String>, String>>) {
 
 pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
     if let Some(problem) = &it.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let working = it.asking.is_some() || it.editing > 0;
@@ -884,9 +884,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                     }
                                     if ui
                                         .small_button("Edit")
-                                        .on_hover_text(
-                                            "Change the item's text, as PoB's Edit... does",
-                                        )
+                                        .on_hover_text("Change the item's text")
                                         .clicked()
                                     {
                                         it.editor = editor_for(&info, item.id);

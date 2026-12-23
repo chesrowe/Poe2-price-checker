@@ -898,7 +898,7 @@ pub fn window(ctx: &egui::Context, t: &mut Trader) {
 /// are at most `height` tall.
 pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
     if let Some(problem) = &t.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     match &t.info {
@@ -1493,9 +1493,8 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
                 && ui
                     .button("Put in build")
                     .on_hover_text(
-                        "Path of Building's Import Item: the picked listing added to your \
-                         build and worn here, and the build saved (the old file is kept in \
-                         the app's cache). If PoB has the build open, open it again there.",
+                        "The picked listing is added to your build and worn here, and the build saved \
+                         (the old file is kept in the app's cache).",
                     )
                     .clicked()
             {

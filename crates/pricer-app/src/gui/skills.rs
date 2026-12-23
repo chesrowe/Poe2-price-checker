@@ -711,7 +711,7 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
 
 pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
     if let Some(problem) = &s.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let working = s.asking.is_some() || s.editing > 0;

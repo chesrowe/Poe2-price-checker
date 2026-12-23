@@ -114,7 +114,7 @@ fn pob_hint(setting: &str) -> String {
         }
         None => watched
             .problem
-            .unwrap_or_else(|| "no Path of Building build found".to_owned()),
+            .unwrap_or_else(|| crate::pob::NO_BUILD.to_owned()),
     }
 }
 
@@ -289,24 +289,23 @@ pub(super) fn contents(
             );
             ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(game_found()));
             ui.end_row();
-            ui.label("PoB build").on_hover_text(
-                "The Path of Building build whose gear the panel compares items with: \
-                 a build file, or a folder (its newest build with gear). Empty: the \
-                 newest in PoB's own folder. Read again whenever PoB saves it",
+            ui.label("Build").on_hover_text(
+                "Leave this empty: the app uses the build of the character you're playing, \
+                 which it makes when it imports them. Or name another build file (.xml), \
+                 or a folder of them",
             );
             ui.vertical(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut c.pob_build)
-                        .hint_text("newest Path of Building build"),
+                        .hint_text("your character's"),
                 );
                 ui.label(RichText::new(&s.pob_found).small().weak());
             });
             ui.end_row();
-            ui.label("PoB install").on_hover_text(
-                "Path of Building's folder: its own calculations say how an item \
-                 changes your build's DPS, life and defences. It runs without its \
-                 window, offline, and never sees your PoB settings. Empty: the \
-                 usual install",
+            ui.label("PoB folder").on_hover_text(
+                "Leave this empty. The app works builds out with its own copy of Path of \
+                 Building, which it fetches and keeps up to date by itself; nothing needs \
+                 installing. Only name a folder to run another copy instead",
             );
             // On the install's row: a row more would push Save below the
             // window's edge on small screens.
@@ -325,10 +324,9 @@ pub(super) fn contents(
                 if ui
                     .small_button("Newest PoB")
                     .on_hover_text(
-                        "The app keeps its own copy of Path of Building (used while this \
-                         is empty), updated with the app: fetched from PoB's GitHub, \
-                         checked by running it, used only if every check passes. This \
-                         fetches and checks PoB's newest release now.",
+                        "Fetches Path of Building's newest release for the app's own copy now, \
+                         and uses it if it passes the app's checks. (The app does this by \
+                         itself too.)",
                     )
                     .clicked()
                 {
@@ -336,24 +334,23 @@ pub(super) fn contents(
                 }
                 if ui
                     .small_button("Back")
-                    .on_hover_text("Uses the PoB version from before the last update.")
+                    .on_hover_text("Goes back to the version from before the last update.")
                     .clicked()
                 {
                     outcome = Outcome::PobGoBack;
                 }
             });
             ui.end_row();
-            ui.label("PoB character").on_hover_text(
-                "The character imported into the PoB build. Empty: the one the build \
-                 was imported from, else the one you played last",
+            ui.label("Character").on_hover_text(
+                "The character to import. Empty: the one you're playing",
             );
             ui.add(
                 egui::TextEdit::singleline(&mut c.pob_character)
-                    .hint_text("the build's, else last played"),
+                    .hint_text("the one you're playing"),
             );
             ui.end_row();
-            ui.label("PoB import every").on_hover_text(
-                "Once signed in below, the character is imported into the PoB build at \
+            ui.label("Import every").on_hover_text(
+                "Once signed in below, your character is imported at \
                  start and, when you price an item, if this many minutes have passed. \
                  0: only when you press Import now",
             );
@@ -457,11 +454,11 @@ pub(super) fn contents(
     ui.label(RichText::new(crate::NOT_AFFILIATED).small().weak());
 
     super::look::separator(ui);
-    super::look::heading(ui, "Path of Building import");
+    super::look::heading(ui, "Character import");
     ui.label(
-        "Imports your character's items, skills and passive tree into the PoB build, as \
-         PoB's Import tab does, without opening PoB, so the panel's \"vs your\" gear and \
-         DPS stay current. It signs in to GGG as Path of Building does (in your browser).",
+        "Brings in your character's items, skills and passive tree, so \"vs your\" gear, DPS \
+         and every build window are about the character you're playing. Sign in to GGG once \
+         (in your browser); after that it happens by itself.",
     );
     ui.horizontal_wrapped(|ui| {
         ui.label(match &s.pob_account {
@@ -512,9 +509,8 @@ pub(super) fn contents(
         RichText::new(
             "The sign-in uses Path of Building's own GGG client, which GGG's rules don't allow \
              other tools to use. It also goes with the Trader's searches (the trade site takes \
-             them only signed in), as PoB's own do; nothing else is sent signed in. It is kept encrypted for your Windows account only. The build \
-             is overwritten (the old one is kept in the cache); if PoB has it open, reopen it \
-             there to see the import.",
+             them only signed in); nothing else is sent signed in. It is kept encrypted for your Windows account only. An \
+             import replaces the character's build (the old one is kept in the cache).",
         )
         .small()
         .weak(),
@@ -746,8 +742,8 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
 pub fn pob_copy_line(cache_dir: &std::path::Path) -> String {
     let state = crate::pob_copy::load_state(cache_dir);
     let mut line = match crate::pob_copy::in_use(cache_dir) {
-        Some((v, _)) => format!("the app's PoB {v}"),
-        None => "the app's PoB (fetched at start)".to_owned(),
+        Some((v, _)) => format!("the app's own, {v}"),
+        None => "the app's own (being fetched)".to_owned(),
     };
     if let Some(p) = &state.previous {
         line.push_str(&format!(", {p} kept"));

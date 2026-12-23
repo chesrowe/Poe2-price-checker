@@ -67,6 +67,6 @@
     {"click": "Sign in to re-import"},
     {"wait_ms": 300},
     {"expect_state": {"path": "/panel/content/kind", "equals": "settings"}},
-    {"expect_text": "Path of Building import"}
+    {"expect_text": "Character import"}
   ]
 }

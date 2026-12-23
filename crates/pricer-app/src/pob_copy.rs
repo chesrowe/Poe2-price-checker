@@ -92,12 +92,38 @@ impl std::fmt::Display for Outcome {
 /// Checks the newest release and, if it's newer than the copy in use (and
 /// not held back, unless `force`), fetches it, checks it with `check` and
 /// switches to it. `progress` is told how many of how many files landed.
+/// With no copy to stay on, a newest that fails gives way to
+/// [`pob_copy::KNOWN_GOOD`].
 pub fn update(
     rt: &tokio::runtime::Handle,
     contact_email: &str,
     cache_dir: &Path,
     raw: &str,
     force: bool,
+    check: &dyn Fn(&Path) -> Result<()>,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> Result<Outcome> {
+    update_or(
+        rt,
+        contact_email,
+        cache_dir,
+        raw,
+        force,
+        pob_copy::KNOWN_GOOD,
+        check,
+        progress,
+    )
+}
+
+/// [`update`], with the version to fall back on named (for tests).
+#[allow(clippy::too_many_arguments)]
+fn update_or(
+    rt: &tokio::runtime::Handle,
+    contact_email: &str,
+    cache_dir: &Path,
+    raw: &str,
+    force: bool,
+    known_good: &str,
     check: &dyn Fn(&Path) -> Result<()>,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<Outcome> {
@@ -108,6 +134,10 @@ pub fn update(
         // A state naming a copy that's gone: start again.
         state.in_use = None;
     }
+    if force && state.fallback_failed.take().is_some() {
+        // Asked for by hand: the fallback gets another try too.
+        save_state(cache_dir, &state)?;
+    }
     let wanted = if force {
         current
             .as_ref()
@@ -115,13 +145,60 @@ pub fn update(
     } else {
         state.wants(&newest.version)
     };
-    if !wanted {
-        return Ok(Outcome::UpToDate {
-            version: state.in_use,
-        });
+    let outcome = if wanted {
+        take(
+            rt,
+            contact_email,
+            cache_dir,
+            raw,
+            &newest.version,
+            check,
+            progress,
+        )?
+    } else {
+        Outcome::UpToDate {
+            version: state.in_use.clone(),
+        }
+    };
+    // Nothing to stay on and the newest is no good: the version the app was
+    // made with, or every Path of Building window would be empty until PoB's
+    // or the app's next release.
+    let after = load_state(cache_dir);
+    let Some(known) = after.fallback(&newest.version, known_good) else {
+        return Ok(outcome);
+    };
+    let held = after.held_back;
+    match take(rt, contact_email, cache_dir, raw, &known, check, progress)? {
+        Outcome::HeldBack { .. } => {
+            // The newest stays the one held back (so it isn't fetched again
+            // at the next check); this one is noted beside it.
+            let mut state = load_state(cache_dir);
+            state.held_back = held;
+            state.fallback_failed = Some(known);
+            save_state(cache_dir, &state)?;
+            Ok(outcome)
+        }
+        taken => Ok(taken),
     }
-    let version = newest.version.clone();
-    let tag = pob_copy::tag(&version);
+}
+
+/// Fetches `version` (unless its copy is whole already), checks it, and
+/// uses it if every check passes; holds it back if not.
+fn take(
+    rt: &tokio::runtime::Handle,
+    contact_email: &str,
+    cache_dir: &Path,
+    raw: &str,
+    version: &str,
+    check: &dyn Fn(&Path) -> Result<()>,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> Result<Outcome> {
+    let mut state = load_state(cache_dir);
+    let current = in_use(cache_dir);
+    if current.is_none() {
+        state.in_use = None;
+    }
+    let tag = pob_copy::tag(version);
     // The release's own manifest (the branch may move on meanwhile).
     let manifest = rt.block_on(pricer_net::pob_copy::manifest(contact_email, raw, &tag))?;
     if manifest.version != version {
@@ -130,7 +207,7 @@ pub fn update(
             manifest.version
         );
     }
-    let dir = match copy_of(cache_dir, &version) {
+    let dir = match copy_of(cache_dir, version) {
         Some(dir) => dir,
         None => fetch_copy(
             rt,
@@ -146,20 +223,26 @@ pub fn update(
     let from = state.in_use.clone();
     match check(&dir) {
         Ok(()) => {
-            state.switch_to(&version);
+            state.switch_to(version);
             save_state(cache_dir, &state)?;
             prune(cache_dir, &state);
-            Ok(Outcome::Switched { from, to: version })
+            Ok(Outcome::Switched {
+                from,
+                to: version.to_owned(),
+            })
         }
         Err(e) => {
             let reason = format!("{e:#}");
             state.held_back = Some(HeldBack {
-                version: version.clone(),
+                version: version.to_owned(),
                 reason: reason.clone(),
             });
             save_state(cache_dir, &state)?;
             prune(cache_dir, &state);
-            Ok(Outcome::HeldBack { version, reason })
+            Ok(Outcome::HeldBack {
+                version: version.to_owned(),
+                reason,
+            })
         }
     }
 }
@@ -243,6 +326,22 @@ fn prune(cache_dir: &Path, state: &State) {
         if e.path().is_dir() && !keep.contains(&name.as_str()) {
             let _ = std::fs::remove_dir_all(e.path());
         }
+    }
+}
+
+/// Why there is no copy to run yet, and what to do about it: shown wherever
+/// a number of Path of Building's would be.
+pub fn not_ready(cache_dir: &Path) -> String {
+    match load_state(cache_dir).held_back {
+        Some(h) => format!(
+            "Path of Building {} didn't pass the app's checks ({}), so there are no numbers yet. \
+             To try again: Settings > Newest PoB.",
+            h.version, h.reason
+        ),
+        None => "The app hasn't finished setting up its build calculations. It fetches them by \
+                 itself soon after its first start, once your contact email is set. To do it \
+                 now: Settings > Newest PoB."
+            .to_owned(),
     }
 }
 
@@ -611,6 +710,66 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(dirs, ["0.26.0"]);
+    }
+
+    /// Nobody is expected to have PoB installed, so a first start whose
+    /// newest PoB fails its checks takes the version the app knows.
+    #[test]
+    fn with_no_copy_a_failed_newest_gives_way_to_the_known_good_one() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let server = rt.block_on(MockServer::start());
+        // The later mock of `master` would lose to the first: newest first.
+        rt.block_on(release(&server, "0.28.0", &[("src/Launch.lua", "-- 28")]));
+        rt.block_on(release(&server, "0.27.0", &[("src/Launch.lua", "-- 27")]));
+        let go = |check: &dyn Fn(&Path) -> Result<()>| {
+            update_or(
+                rt.handle(),
+                CONTACT,
+                cache.path(),
+                &server.uri(),
+                false,
+                "0.27.0",
+                check,
+                &|_, _| {},
+            )
+            .unwrap()
+        };
+        // Both fail: the newest is held back, neither is fetched again.
+        go(&|_| bail!("no numbers"));
+        assert!(in_use(cache.path()).is_none());
+        let held = load_state(cache.path()).held_back.unwrap();
+        assert_eq!(held.version, "0.28.0");
+        assert!(not_ready(cache.path()).contains("no numbers"));
+        let before = rt.block_on(server.received_requests()).unwrap().len();
+        go(&|_| Ok(()));
+        let after = rt.block_on(server.received_requests()).unwrap().len();
+        assert_eq!(after, before + 1, "only the newest manifest is asked for");
+
+        // Only the newest fails: the known one is used.
+        std::fs::remove_dir_all(copies_dir(cache.path())).unwrap();
+        let out = go(&|dir| {
+            let text = std::fs::read_to_string(dir.join("Launch.lua"))?;
+            if text.contains("28") {
+                bail!("gems: no answer")
+            }
+            Ok(())
+        });
+        assert_eq!(
+            out,
+            Outcome::Switched {
+                from: None,
+                to: "0.27.0".into()
+            }
+        );
+        assert_eq!(in_use(cache.path()).unwrap().0, "0.27.0");
+        // And the newest stays held back.
+        assert_eq!(
+            go(&|_| Ok(())),
+            Outcome::UpToDate {
+                version: Some("0.27.0".into())
+            }
+        );
     }
 
     #[test]

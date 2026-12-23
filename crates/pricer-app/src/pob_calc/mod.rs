@@ -123,7 +123,20 @@ pub fn resolve(setting: &str, cache_dir: &Path) -> Result<PathBuf> {
     {
         return Ok(dir);
     }
-    find(setting)
+    match find(setting) {
+        Ok(dir) => Ok(dir),
+        // No install named and no copy yet: that is the app's to put right,
+        // not a missing program the user should go and install.
+        Err(_) if setting.trim().is_empty() => bail!("{}", crate::pob_copy::not_ready(cache_dir)),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the app is still to fetch the PoB it runs (no install named, no
+/// copy yet): an import by itself waits for it instead of failing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn not_fetched(setting: &str, cache_dir: &Path) -> bool {
+    setting.trim().is_empty() && resolve(setting, cache_dir).is_err()
 }
 
 /// The PoB install the setting names (empty: the usual one), checked: the
@@ -145,14 +158,19 @@ pub fn find(setting: &str) -> Result<PathBuf> {
     };
     if !dir.join("Launch.lua").is_file() {
         bail!(
-            "no Path of Building (PoE2) install at {} (Launch.lua)",
+            "no Path of Building (PoE2) at {} (Launch.lua): clear \"PoB folder\" in the Settings \
+             to use the app's own copy",
             dir.display()
         );
     }
     // A fresh install updates itself (online) on its first start: let PoB
     // do that itself, once.
     if dir.join("first.run").exists() {
-        bail!("Path of Building hasn't finished installing: start it once");
+        bail!(
+            "the Path of Building at {} isn't finished installing: clear \"PoB folder\" in the \
+             Settings to use the app's own copy",
+            dir.display()
+        );
     }
     Ok(dir)
 }
@@ -3060,7 +3078,12 @@ mod tests {
         std::fs::write(dir.path().join("Launch.lua"), "").unwrap();
         assert_eq!(find(d).unwrap(), dir.path());
         std::fs::write(dir.path().join("first.run"), "").unwrap();
-        assert!(find(d).unwrap_err().to_string().contains("start it once"));
+        assert!(
+            find(d)
+                .unwrap_err()
+                .to_string()
+                .contains("isn't finished installing")
+        );
     }
 
     #[test]

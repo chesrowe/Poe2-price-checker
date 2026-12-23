@@ -63,7 +63,12 @@ pub enum ToUi {
         result: Result<Check, NetError>,
     },
     /// The app's PoB copy: what an update is doing, or did.
-    PobCopy(String),
+    PobCopy {
+        /// For the Settings.
+        note: String,
+        /// The app had no copy before, and has one now.
+        first: bool,
+    },
     /// The crafting simulator's data, or why there is none.
     CraftData(Result<Arc<super::craft::Loaded>, String>),
     /// The currency icons on disk were checked or written: load them again.
@@ -157,6 +162,10 @@ pub struct Worker {
     /// `preview --live`: live sockets go to the stand-in trade site (with
     /// a made-up session). Never set in the overlay.
     live_stand_in: bool,
+    /// Held while PoB's copy is updated. The first start, a saved email and
+    /// "Newest PoB" can all ask at once, and two fetches would write the
+    /// same half-made folder.
+    pob_updating: tokio::sync::Mutex<()>,
 }
 
 impl Worker {
@@ -185,6 +194,7 @@ impl Worker {
             item_art_next: Arc::new(Mutex::new(None)),
             lives: Mutex::new(std::collections::HashMap::new()),
             live_stand_in,
+            pob_updating: tokio::sync::Mutex::new(()),
         });
         worker.reload(config);
         Ok(worker)
@@ -306,7 +316,7 @@ impl Worker {
     }
 
     pub(super) fn send_pob_copy(&self, note: String) {
-        self.send(ToUi::PobCopy(note));
+        self.send(ToUi::PobCopy { note, first: false });
     }
 
     fn send(&self, message: ToUi) {
@@ -925,7 +935,8 @@ impl Worker {
     }
 
     /// Keeps the app's own copy of Path of Building up to date: a check 90 s
-    /// after start and then every [`CHECK_EVERY`](crate::self_update::CHECK_EVERY),
+    /// after start (a few seconds with no copy yet, as nothing about builds
+    /// works until it's in) and then every [`CHECK_EVERY`](crate::self_update::CHECK_EVERY),
     /// while `settings()` (the contact email, and whether `auto_update` is
     /// on) allow. Without a copy (and the setting naming no install) the
     /// first one is fetched then.
@@ -935,7 +946,11 @@ impl Worker {
     ) {
         let worker = Arc::clone(self);
         self.runtime.spawn(crate::self_update::every_while_allowed(
-            std::time::Duration::from_secs(90),
+            std::time::Duration::from_secs(if crate::pob_copy::in_use(&self.cache_dir).is_none() {
+                3
+            } else {
+                90
+            }),
             crate::self_update::CHECK_EVERY,
             settings,
             move |contact| {
@@ -946,6 +961,15 @@ impl Worker {
                 }
             },
         ));
+    }
+
+    /// Fetches the app's first copy of PoB now (see [`Self::auto_pob_update`],
+    /// which would only look again some minutes later).
+    pub fn first_pob_copy(self: &Arc<Self>, contact: String) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            run_pob_update(&worker, contact, false, false).await;
+        });
     }
 
     /// Fetches and checks PoB's newest release now ("Use newest PoB now"),
@@ -1090,6 +1114,10 @@ async fn load_craft(
 /// blocking thread (the check runs PoB); what it does is told to the UI.
 /// `asked`: by hand, so "already the newest" is said too.
 async fn run_pob_update(worker: &Arc<Worker>, contact: String, force: bool, asked: bool) {
+    // One at a time: whoever asks second has nothing to add.
+    let Ok(_one) = worker.pob_updating.try_lock() else {
+        return;
+    };
     let handle = tokio::runtime::Handle::current();
     let cache = worker.cache_dir.clone();
     let w = Arc::clone(worker);
@@ -1097,12 +1125,12 @@ async fn run_pob_update(worker: &Arc<Worker>, contact: String, force: bool, aske
         let progress = |n: usize, total: usize| {
             if n == 0 || n.is_multiple_of(100) {
                 w.send_pob_copy(format!(
-                    "Fetching Path of Building: {n} of {total} files..."
+                    "Fetching the build calculations: {n} of {total} files..."
                 ));
             }
         };
         let check = |dir: &std::path::Path| {
-            w.send_pob_copy("Checking the new Path of Building...".to_owned());
+            w.send_pob_copy("Checking the new build calculations...".to_owned());
             crate::pob_copy::check(dir, &cache)
         };
         crate::pob_copy::update(
@@ -1116,6 +1144,10 @@ async fn run_pob_update(worker: &Arc<Worker>, contact: String, force: bool, aske
         )
     })
     .await;
+    let first = matches!(
+        &result,
+        Ok(Ok(crate::pob_copy::Outcome::Switched { from: None, .. }))
+    );
     let note = match result {
         Ok(Ok(outcome @ crate::pob_copy::Outcome::UpToDate { .. })) if !asked => {
             tracing::debug!(%outcome, "PoB copy");
@@ -1127,11 +1159,11 @@ async fn run_pob_update(worker: &Arc<Worker>, contact: String, force: bool, aske
         }
         Ok(Err(e)) => {
             tracing::warn!(error = %format!("{e:#}"), "PoB copy not updated");
-            format!("Couldn't update Path of Building: {e:#}")
+            format!("Couldn't update the build calculations: {e:#}")
         }
-        Err(e) => format!("Couldn't update Path of Building: {e}"),
+        Err(e) => format!("Couldn't update the build calculations: {e}"),
     };
-    worker.send(ToUi::PobCopy(note));
+    worker.send(ToUi::PobCopy { note, first });
 }
 
 #[cfg(test)]

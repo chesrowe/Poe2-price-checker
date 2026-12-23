@@ -294,7 +294,7 @@ pub fn window(ctx: &egui::Context, b: &mut BuildWindow) -> Option<super::title_b
 
 pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
     if let Some(problem) = &b.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let notes = match &b.notes {
@@ -338,7 +338,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                 RichText::new(if notes.edits.unsaved {
                     "As the app has it, planned changes included."
                 } else {
-                    "PoB's build code: paste it into Path of Building's Import."
+                    "A code others can import the build from, or a link to it."
                 })
                 .small()
                 .color(MUTED),
@@ -346,7 +346,9 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(b.asking_code.is_none(), egui::Button::new("Build code"))
-                    .on_hover_text("Path of Building's code for this build (Generate)")
+                    .on_hover_text(
+                        "Makes the code (the kind Path of Building and build sites read)",
+                    )
                     .clicked()
                 {
                     b.link = None;
@@ -427,7 +429,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
             ui.label(RichText::new("Notes").strong());
             ui.label(
                 RichText::new(
-                    "The build's notes, as Path of Building's Notes tab has them \
+                    "Your notes on the build \
                      (^xRRGGBB colours a line from there on). Saved with the build.",
                 )
                 .small()
@@ -454,7 +456,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                 }
             });
             if !b.held.trim().is_empty() {
-                ui.collapsing("As PoB shows them", |ui| {
+                ui.collapsing("As they show, with colours", |ui| {
                     for line in b.held.lines() {
                         ui.label(super::sheet::coloured(ui, line));
                     }

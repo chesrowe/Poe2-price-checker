@@ -955,13 +955,13 @@ fn class_gear_ui(ui: &mut Ui, s: &mut Settings) {
     ui.add_enabled_ui(s.hide_off_class, |ui| {
         ui.checkbox(
             &mut s.follow_character,
-            "Follow the character you're playing (its Path of Building build)",
+            "Follow the character you're playing (once imported)",
         );
         ui.horizontal(|ui| {
             ui.label("Class");
             if s.follow_character {
                 let shown = if s.class.is_empty() {
-                    "not known yet: save the build in Path of Building".to_owned()
+                    "not known yet: import your character (Settings)".to_owned()
                 } else {
                     s.class.clone()
                 };
