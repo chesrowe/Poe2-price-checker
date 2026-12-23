@@ -320,11 +320,24 @@ impl OptimizeRequest {
         self.budget > 0.0 || self.slot_budgets.values().any(|b| *b > 0.0)
     }
 
-    /// Whether poe.ninja's unique prices are wanted: some kind of change
-    /// that tries PoB's uniques is ticked (gear, flasks and charms,
-    /// jewels: each is held to its slot's budget by its price).
-    pub fn tries_uniques(&self) -> bool {
-        self.items || self.flasks || self.jewels
+    /// Whether poe.ninja's prices are wanted: some kind of change that a
+    /// slot's budget holds by them is ticked. That is PoB's uniques (gear,
+    /// flasks and charms, jewels), an anoint's emotions, the socketables,
+    /// and a bought rare, whose copied runes and anoint cost too. A crafted
+    /// rare has no price, nor have gems or passives.
+    ///
+    /// The driver doesn't try what it has no price for in a slot with a
+    /// budget, so a kind missing here is silently never tried when it's
+    /// ticked alone: it was only the uniques' kinds until Ches ticked just
+    /// Anoints (2026-12-23), and the search ended with 0 calculations and
+    /// "Nothing it tried gains".
+    pub fn needs_prices(&self) -> bool {
+        self.items
+            || self.flasks
+            || self.jewels
+            || self.anoints
+            || self.socketables
+            || (self.rares && self.rares_from == RareSource::Trade)
     }
 
     /// Whether anything is to be searched.
@@ -1476,6 +1489,44 @@ mod tests {
         assert!(info.summary().is_empty());
         assert!(info.moves.is_empty());
         assert_eq!(info.gain_pct(), None);
+    }
+
+    /// Ches (2026-12-23): with only Anoints ticked the search was sent no
+    /// prices, so with a budget on the amulet it tried none. Every kind a
+    /// budget holds by price asks for them on its own.
+    #[test]
+    fn each_kind_a_budget_holds_needs_prices() {
+        let none = OptimizeRequest {
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            ..OptimizeRequest::default()
+        };
+        assert!(!none.needs_prices(), "gems and passives cost nothing");
+        type Tick = fn(&mut OptimizeRequest);
+        let kinds: [(&str, Tick); 6] = [
+            ("uniques", |r| r.items = true),
+            ("anoints", |r| r.anoints = true),
+            ("jewels", |r| r.jewels = true),
+            ("socketables", |r| r.socketables = true),
+            ("flasks", |r| r.flasks = true),
+            ("bought rares", |r| {
+                r.rares = true;
+                r.rares_from = RareSource::Trade;
+            }),
+        ];
+        for (name, tick) in kinds {
+            let mut r = none.clone();
+            tick(&mut r);
+            assert!(r.needs_prices(), "{name}");
+        }
+        let mut r = none.clone();
+        r.rares = true;
+        r.rares_from = RareSource::Craft;
+        assert!(!r.needs_prices(), "a crafted rare has no price");
     }
 
     #[test]

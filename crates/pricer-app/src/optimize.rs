@@ -239,7 +239,7 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
         ask.always.push(one.id);
     }
     let mut priced = None;
-    if ask.tries_uniques() {
+    if ask.needs_prices() {
         priced = unique_prices(req)?;
         if let Some(p) = &priced {
             ask.prices = p.prices.clone();
