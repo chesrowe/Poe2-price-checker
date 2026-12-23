@@ -517,7 +517,8 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         pricer_core::pob::thousands(score),
                                         sh.state
                                             .gain_text(score)
-                                            .map(|g| format!(" ({g} over the optimizer's answer)"))
+                                            .zip(sh.state.measure())
+                                            .map(|(g, m)| format!(" ({g} over {})", m.name()))
                                             .unwrap_or_default(),
                                     );
                                     for item in items {
@@ -939,6 +940,12 @@ fn print_state(state: &LongState, at: u64) {
         println!(
             "  the optimizer's answer: {}",
             pricer_core::pob::thousands(seed.score)
+        );
+    } else if let Some(m) = state.measure() {
+        println!(
+            "  {}: {} (the optimizer's answer isn't in yet)",
+            m.name(),
+            pricer_core::pob::thousands(m.score())
         );
     }
     for (i, f) in state.top.iter().enumerate() {

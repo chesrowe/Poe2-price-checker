@@ -4475,10 +4475,17 @@ mod tests {
             ..LongAsk::default()
         };
         // Every find, and the last checkpoint, once a tree has been
-        // searched around (or time's up).
+        // searched around after the seed (or time's up).
+        let after_seed = |c: &Value| {
+            c["trees"]["sig"]
+                .as_str()
+                .is_some_and(|s| !s.starts_with("first/"))
+        };
         let run = |calc: &mut Calc, ask: &OptimizeRequest, long: &LongAsk| {
             let mut finds: Vec<Find> = Vec::new();
             let mut last = Value::Null;
+            // The checkpoint with the first trees done, the seed not.
+            let mut first_over = None;
             let started = std::time::Instant::now();
             calc.optimize_long_test(ask, None, long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) => {
@@ -4487,13 +4494,18 @@ mod tests {
                     true
                 }
                 LongEvent::Tick { cursor, .. } => {
+                    if !after_seed(&cursor) && cursor["trees"]["over"] == true {
+                        first_over = Some(cursor.clone());
+                    }
                     last = cursor;
-                    (finds.len() < 2 || last["trees"]["round"].as_u64() < Some(1))
+                    (finds.len() < 2
+                        || !after_seed(&last)
+                        || last["trees"]["round"].as_u64() < Some(1))
                         && started.elapsed() < Duration::from_secs(300)
                 }
             })
             .unwrap();
-            (finds, last)
+            (finds, last, first_over)
         };
         let cache = tempfile::tempdir().unwrap();
         let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
@@ -4510,11 +4522,27 @@ mod tests {
             respec: 0,
             ..OptimizeRequest::default()
         };
-        let (finds, last) = run(&mut calc, &ask, &long);
-        assert_eq!(finds[0].stage, "seed");
-        let best = finds.last().unwrap();
-        assert_eq!(best.stage, "trees", "no better tree: {last}");
-        assert!(best.score > finds[0].score);
+        let (finds, last, first_over) = run(&mut calc, &ask, &long);
+        // Trees come first, while the optimizer's own answer (the seed)
+        // isn't in yet: with a skill rotation that can take most of an hour.
+        assert_eq!(finds[0].stage, "trees");
+        let seed = finds.iter().find(|f| f.stage == "seed").expect("a seed");
+        let start = last["start_score"].as_f64().unwrap();
+        assert!(finds[0].score > start, "{} vs {start}", finds[0].score);
+        let best = finds
+            .iter()
+            .filter(|f| f.stage == "trees")
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+            .unwrap();
+        assert!(best.score > seed.score, "no better tree: {last}");
+        // Each tree told before the seed beats the one before it.
+        let told = |fs: &[Find]| -> Vec<f64> {
+            fs.iter()
+                .take_while(|f| f.stage == "trees")
+                .map(|f| f.score)
+                .collect()
+        };
+        assert!(told(&finds).is_sorted(), "{:?}", told(&finds));
         assert!(best.tree_alloc.len() <= 10, "{:?}", best.tree_alloc);
         // The rows end at the find's score, and name every passive taken.
         let last_row = best.moves.last().unwrap().score_after;
@@ -4540,7 +4568,8 @@ mod tests {
             always: vec![always],
             ..ask.clone()
         };
-        let (swapped, _) = run(&mut calc, &swaps, &long);
+        let (swapped, ..) = run(&mut calc, &swaps, &long);
+        assert!(told(&swapped).is_sorted(), "{:?}", told(&swapped));
         for f in &swapped {
             let refunded = had.iter().filter(|id| !f.tree_alloc.contains(id)).count();
             let rows = f
@@ -4553,6 +4582,26 @@ mod tests {
             assert!(f.tree_alloc.len() <= had.len());
             assert!(f.tree_alloc.contains(&always));
         }
+        // Each of them put in the build: PoB has the numbers it said.
+        for f in &swapped {
+            let changes = f.info().changes();
+            let mut ehp = None;
+            for c in &changes {
+                ehp = calc.edit(c, None).unwrap().build.ehp;
+            }
+            // The tree search's own quick calculations once left out the
+            // attribute passives on the way, and so did the optimizer's
+            // answer (1,161.6 where PoB has 1,179.9).
+            let (said, has) = (f.after.as_ref().unwrap().ehp.unwrap(), ehp.unwrap());
+            assert!(
+                (said - has).abs() < 1e-6 * has,
+                "{}: {said} vs {has}",
+                f.stage
+            );
+            for _ in &changes {
+                calc.undo(None).unwrap();
+            }
+        }
         drop(calc);
 
         // Resumed (in a cache of its own: the first has the plan above).
@@ -4561,9 +4610,44 @@ mod tests {
         calc.load(&build).unwrap();
         let again = LongAsk {
             resume: Some(last.clone()),
-            seed: LongSeed::of(&finds[0]),
-            ..long
+            seed: LongSeed::of(seed),
+            ..long.clone()
         };
+        // The seed is what it would be with no trees searched before it:
+        // the build is put back, or it wouldn't measure what they gain.
+        // Its search stops at the first tick after it.
+        let seed_of = |calc: &mut Calc, ask: &OptimizeRequest, long: &LongAsk| {
+            let mut stages = Vec::new();
+            let mut found = None;
+            calc.optimize_long_test(ask, None, long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) => {
+                    stages.push(f.stage.clone());
+                    if f.stage == "seed" {
+                        found = Some(f.score);
+                    }
+                    true
+                }
+                LongEvent::Tick { .. } => found.is_none(),
+            })
+            .unwrap();
+            (found.unwrap(), stages)
+        };
+        let plain = OptimizeRequest {
+            deep_passives: false,
+            ..ask.clone()
+        };
+        let (alone, _) = seed_of(&mut calc, &plain, &long);
+        assert!((alone - seed.score).abs() < 1e-9 * alone.abs());
+        // Stopped after the first trees but before the seed was in: they
+        // aren't searched again, the seed comes straight away.
+        let early = first_over.expect("a tick between the first trees and the seed's end");
+        let resumed = LongAsk {
+            resume: Some(early),
+            ..long.clone()
+        };
+        let (_, stages) = seed_of(&mut calc, &ask, &resumed);
+        assert_eq!(stages[0], "seed");
+
         let mut first = None;
         calc.optimize_long_test(&ask, None, &again, &mut |_| {}, &mut |e| match e {
             LongEvent::Tick { cursor, .. } if cursor["doing"] == "trees" => {
