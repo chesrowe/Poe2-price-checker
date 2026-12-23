@@ -1195,10 +1195,13 @@ Expand all and Collapse all do every row. The gems of an open row show
 in their colours. Find a gem by name and click it to add
 it (or start a new group with it), change a gem's level or quality with
 - and +, turn a gem or a group off, count a group in Full DPS, label or
-remove a group. Each change is a plan: every PoB number in the app
+remove a group. "Weapon sets" picks the sets a skill is used in ("Set 1",
+"Set 2"); a box is greyed out where that set's weapon can't use the skill,
+and a skill not on every set says so on its row ("Set 2"). Importing your
+character keeps what you pick. Each change is a plan: every PoB number in the app
 (price checks, Character, Calcs, support gems...) shows it at once, until
 you "Save plan" into the build or "Drop plan"; Undo and Redo step
-through it. Groups an item gives can't be changed, as in PoB. "Compare
+through it. The gems of a group an item gives can't be changed. "Compare
 supports" on an open group opens the build optimizer's Support gems tab
 for that group's skill (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
@@ -1451,7 +1454,7 @@ passives get each its own for one point. Each change says what it did for
 each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
-A skill kept to one weapon set in PoB's Skills tab (a Duelist's Cyclone on
+A skill kept to one weapon set in the Skills window (a Duelist's Cyclone on
 set 2 only) is worked out in that set: searched alone, its set's weapons
 are the ones tried, and a skill rotation step with it uses that set's
 weapons and passives, as the Skill rotation window does.
@@ -1593,7 +1596,12 @@ empty it for any). A build with more than one weapon set gets "Weapon
 set I / II": the rows show that set's weapons, and every search and score
 is worked out with that set in use (its own skill when the main one isn't
 used in it), as PoB's Items tab's I / II buttons would; picking another
-set clears what was found. "Must have..." adds mods every search must have, each
+set clears what was found. It opens on the set your main skill is used in.
+A line says so when the build keeps the skill to one set; change that in
+the Skills window. (GGG's data
+doesn't say which set a skill is used in: importing takes a skill off a
+set whose weapon can't use it, and puts it back once the weapon fits. A
+set you took it off yourself stays off.) "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing

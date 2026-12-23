@@ -1369,6 +1369,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       row is open at first, a click on it closes it and another opens it,
       Collapse all and Expand all work. With the game's files the rows
       are the game's skill menu art (`row_art`).
+- [ ] (Harness, `skills_weapon_sets`) On the fixture build: "Set 1"
+      unticked leaves the main skill on set 2, whose box is then greyed
+      out, and its row says "Set 2"; ticked again, both. The crossbow's own
+      attack says why its boxes are greyed out. Needs PoB.
+- [ ] On your own character: untick a skill's set in the Skills window,
+      Save plan, import the character: it's still off that set, also after
+      a support gem of it was changed in the game.
 - [ ] On your own character: each row's supports sit in the sockets
       beside its skill gem, in the game's order and colours; the titles
       fit their name boxes.
@@ -1765,6 +1772,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Weapon set I / II"; II lists "Weapon 1 Swap" / "Weapon 2 Swap"
       with set II's weapons, "Find best" there scores by set II's skill,
       and PoB's own Items tab is still on the set it was on afterwards.
+- [ ] Take the weapon out of set I, import the character, put it back and
+      import again: skills that use it are on set I again (the Trader
+      doesn't say the build has them on set II only).
+- [ ] (Harness, `trader_weapon_sets`) With the main skill's group ticked
+      for weapon set II only and the build on set I, the Trader opens on
+      II with set II's weapons and says the build has the skill on II
+      only; picking I gives I's weapons and a skill used there.
 - [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
       and "Add a mod" take typing at once and list only what matches;
       Enter adds the first; a required mod goes with the next search.
