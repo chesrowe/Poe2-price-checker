@@ -375,7 +375,7 @@ pub(super) fn breakdown_tip(ui: &mut Ui, b: Option<&Result<Breakdown, String>>) 
 /// run. The stats are at most `height` tall.
 pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
     if let Some(problem) = &s.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let working = s.asking.is_some();

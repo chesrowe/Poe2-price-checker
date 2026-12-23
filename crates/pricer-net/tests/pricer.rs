@@ -1287,7 +1287,7 @@ async fn the_real_site_without_a_sign_in_is_refused_before_anything_is_sent() {
         .trader_search(&weighted_query(), 20, None)
         .await
         .unwrap_err();
-    assert!(e.to_string().contains("Path of Building import"), "{e}");
+    assert!(e.to_string().contains("Character import"), "{e}");
 }
 
 #[tokio::test]

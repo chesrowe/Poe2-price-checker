@@ -28,6 +28,7 @@ mod look;
 mod loot_filter;
 mod market;
 mod menu;
+mod no_build;
 mod optimizer;
 mod pack_grid;
 mod panel;
@@ -198,7 +199,7 @@ struct Open {
     /// once the panel is drawn.
     yours: Option<Vec<pricer_core::pob::Yours>>,
     /// Which build that gear is from and when PoB saved it ("Poison
-    /// Shadow, saved in Path of Building 2 days ago").
+    /// Shadow, last saved 2 days ago").
     pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
@@ -399,6 +400,8 @@ struct App {
     calc: crate::pob_calc::Service,
     /// Importing the character into the PoB build (signed in to GGG).
     importer: crate::pob_import::Importer,
+    /// The app's first copy of PoB just came in ([`App::first_pob_copy`]).
+    pob_copy_first: bool,
     /// The character playing when last looked: another one playing is
     /// imported into their own build at once (made if they have none).
     imported_for: Option<String>,
@@ -648,6 +651,7 @@ impl App {
                 crate::pob_calc::Service::new(move || waker.request_repaint())
             },
             importer,
+            pob_copy_first: false,
         };
         app.refresh_look(&ctx);
         app.market.history = history;
@@ -713,12 +717,17 @@ impl App {
             .filter(|exe| !crate::self_update::is_dev_build(exe));
         if !scripted {
             let shared = Arc::clone(&shared);
+            let cache_dir = app.paths.cache_dir.clone();
             worker.auto_pob_update(move || {
-                let config = shared.config.lock().unwrap();
-                // A PoB install named in the settings is used instead.
+                let config = shared.config.lock().unwrap().clone();
+                // A PoB folder named in the settings is used instead. The
+                // first copy is fetched even with updates off: without it
+                // the app has no numbers at all, and it asks nobody to
+                // install PoB. Turning updates off keeps the copy there is.
+                let wanted = config.auto_update || crate::pob_copy::in_use(&cache_dir).is_none();
                 (
-                    config.contact_email.clone(),
-                    config.auto_update && config.pob_dir.trim().is_empty(),
+                    config.contact_email,
+                    wanted && config.pob_dir.trim().is_empty(),
                 )
             });
         }
@@ -1217,7 +1226,8 @@ impl App {
                     *until = (*until).max(Instant::now() + crate::self_update::NOTES_FOR);
                 }
             }
-            ToUi::PobCopy(note) => {
+            ToUi::PobCopy { note, first } => {
+                self.pob_copy_first |= first;
                 if let Some(settings) = &mut self.settings {
                     settings.update_note = Some((note, None));
                     settings.pob_copy = settings::pob_copy_line(&self.paths.cache_dir);
@@ -1390,6 +1400,38 @@ impl App {
         ));
     }
 
+    /// Why there is no build and how the app makes one, for a window.
+    fn no_build(&self) -> String {
+        crate::pob::no_build_advice(self.pob.problem.as_deref(), self.importer.account.is_some())
+    }
+
+    /// Import pressed in a build window: the character is imported, or the
+    /// Settings open for the sign-in it needs. (A scripted run is never
+    /// signed in, so it never imports.)
+    fn import_pressed(&mut self, ctx: &egui::Context, config: &Config) {
+        if self.importer.account.is_some() && self.harness.is_none() {
+            let req = self.import_request(config);
+            let waker = ctx.clone();
+            self.importer.import(req, move || waker.request_repaint());
+        } else {
+            self.open_settings();
+        }
+    }
+
+    /// The app's first copy of Path of Building is in: whatever waited for
+    /// it goes ahead. The windows and the open panel ask again (they show
+    /// why there were no numbers), and the character is imported.
+    fn first_pob_copy(&mut self, ctx: &egui::Context) {
+        self.pob_windows_changed();
+        self.trader.build_changed(false);
+        if let Some(open) = self.open.as_mut() {
+            open.pob = None;
+        }
+        let config = self.config();
+        self.import_on_switch(ctx, &config);
+        self.import_if_due(ctx, &config);
+    }
+
     /// What an import is asked with: the config's PoB settings.
     fn import_request(&self, config: &Config) -> crate::pob_import::Request {
         crate::pob_import::Request {
@@ -1440,6 +1482,8 @@ impl App {
             || !config.pob_character.trim().is_empty()
             || self.importer.account.is_none()
             || self.importer.busy()
+            // Nothing to import with yet: `first_pob_copy` comes back here.
+            || crate::pob_calc::not_fetched(&config.pob_dir, &self.paths.cache_dir)
         {
             return;
         }
@@ -1472,6 +1516,8 @@ impl App {
             || self.preview.is_some()
             || config.contact().is_none()
             || !self.importer.due(config.pob_import_minutes)
+            // As above: a failed try now would put off the real one.
+            || crate::pob_calc::not_fetched(&config.pob_dir, &self.paths.cache_dir)
             // A plan on the build: the import waits (it would bring the
             // game's state in under it), whether open in the helper or
             // kept from an earlier run and not loaded yet.
@@ -2376,6 +2422,17 @@ impl eframe::App for App {
         {
             let config = self.config();
             self.import_on_switch(&ctx, &config);
+            no_build::tell(
+                &ctx,
+                no_build::Import {
+                    signed_in: self.importer.account.is_some(),
+                    busy: self.importer.busy(),
+                    status: self.importer.status.clone(),
+                },
+            );
+            if no_build::take_press(&ctx) {
+                self.import_pressed(&ctx, &config);
+            }
         }
         if self.window.is_none()
             && let Ok(handle) = frame.window_handle()
@@ -2407,6 +2464,9 @@ impl eframe::App for App {
                 continue;
             }
             self.handle(message);
+        }
+        if std::mem::take(&mut self.pob_copy_first) {
+            self.first_pob_copy(&ctx);
         }
         self.send_travels();
         self.follow_login(&ctx);
@@ -2725,13 +2785,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.trader.problem = Some(format!(
-                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.trader.problem = Some(self.no_build());
                 }
             }
         }
@@ -2753,8 +2807,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.trader
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.trader.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -2825,9 +2878,8 @@ impl App {
         };
         let mismatch = match (&playing, theirs) {
             (Some(n), false) => Some(format!(
-                "You're playing {n}, but no Path of Building build was imported \
-                 from {n}: these numbers are for \"{name}\". Import {n} into a \
-                 build (Settings > Path of Building import) to see theirs."
+                "You're playing {n}, who hasn't been imported yet: these numbers are for \
+                 \"{name}\". Import {n} (Settings > Character import) to see theirs."
             )),
             _ => None,
         };
@@ -2870,14 +2922,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.sheet.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.sheet.problem = Some(self.no_build());
                 }
             }
         }
@@ -2899,8 +2944,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.sheet
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.sheet.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -2969,14 +3013,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.calcs.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.calcs.problem = Some(self.no_build());
                 }
             }
         }
@@ -2998,8 +3035,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.calcs
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.calcs.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3067,14 +3103,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.rotation.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.rotation.problem = Some(self.no_build());
                 }
             }
         }
@@ -3096,8 +3125,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.rotation
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.rotation.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3200,7 +3228,7 @@ impl App {
             ) {
                 self.pob_config.setting += 1;
             } else {
-                self.pob_config.failed = Some("no Path of Building build".into());
+                self.pob_config.failed = Some("no build yet".into());
             }
         }
         if !self.pob_config.open {
@@ -3235,14 +3263,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.pob_config.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.pob_config.problem = Some(self.no_build());
                 }
             }
         }
@@ -3264,8 +3285,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.pob_config
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.pob_config.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3322,7 +3342,7 @@ impl App {
             if self.ask_plan(skills::SKILLS, ask) {
                 self.skills.editing += 1;
             } else {
-                self.skills.failed = Some("no Path of Building build".into());
+                self.skills.failed = Some("no build yet".into());
             }
         }
         if !self.skills.open {
@@ -3357,14 +3377,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.skills.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.skills.problem = Some(self.no_build());
                 }
             }
         }
@@ -3386,8 +3399,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.skills
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.skills.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3439,14 +3451,14 @@ impl App {
             if self.ask_plan(craft::CRAFT_PLAN, ask) {
                 self.craft.editing += 1;
             } else {
-                self.craft.put_refused("no Path of Building build");
+                self.craft.put_refused("no build yet");
             }
         }
         for ask in self.items.take_edits() {
             if self.ask_plan(items::ITEMS, ask) {
                 self.items.editing += 1;
             } else {
-                self.items.failed = Some("no Path of Building build".into());
+                self.items.failed = Some("no build yet".into());
             }
         }
         if !self.items.open {
@@ -3477,14 +3489,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.items.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.items.problem = Some(self.no_build());
                 }
             }
         }
@@ -3506,8 +3511,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.items
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.items.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3628,7 +3632,7 @@ impl App {
                     ));
                     self.optimizer.started(path, whose);
                 }
-                (None, _) => self.optimizer.failed = Some("no Path of Building build".into()),
+                (None, _) => self.optimizer.failed = Some("no build yet".into()),
                 (_, Some(_)) => {}
             }
         }
@@ -3646,7 +3650,7 @@ impl App {
                     }
                 }
                 None => {
-                    self.optimizer.long.problem = Some("No Path of Building build".into());
+                    self.optimizer.long.problem = Some(self.no_build());
                 }
             }
         }
@@ -3688,14 +3692,14 @@ impl App {
         }
         for ask in self.calcs.take_edits() {
             if !self.ask_plan(calcs::CALCS, ask) {
-                self.calcs.problem = Some("no Path of Building build".into());
+                self.calcs.problem = Some("no build yet".into());
             }
         }
         for ask in self.optimizer.take_edits() {
             if self.ask_plan(optimizer::OPTIMIZER, ask) {
                 self.optimizer.editing += 1;
             } else {
-                self.optimizer.failed = Some("no Path of Building build".into());
+                self.optimizer.failed = Some("no build yet".into());
             }
         }
         self.optimizer.build_now = self.pob.path().map(std::path::Path::to_owned);
@@ -3727,14 +3731,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.optimizer.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.optimizer.problem = Some(self.no_build());
                 }
             }
         }
@@ -3756,8 +3753,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.optimizer
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.optimizer.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3807,7 +3803,7 @@ impl App {
             if self.ask_plan(build::BUILD, crate::pob_calc::TraderAsk::SetConfig(change)) {
                 self.build_win.setting += 1;
             } else {
-                self.build_win.failed = Some("no Path of Building build".into());
+                self.build_win.failed = Some("no build yet".into());
             }
         }
         if let Some((site, code)) = self.build_win.take_share() {
@@ -3853,14 +3849,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.build_win.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.build_win.problem = Some(self.no_build());
                 }
             }
         }
@@ -3882,8 +3871,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.build_win
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.build_win.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -3948,7 +3936,7 @@ impl App {
             if self.ask_plan(tree::TREE, ask) {
                 self.pob_tree.editing += 1;
             } else {
-                self.pob_tree.failed = Some("no Path of Building build".into());
+                self.pob_tree.failed = Some("no build yet".into());
             }
         }
         self.pob_tree.import = tree::Import {
@@ -3957,14 +3945,7 @@ impl App {
             status: self.importer.status.clone(),
         };
         if self.pob_tree.take_import() {
-            // A scripted run is never signed in, so it never imports.
-            if self.importer.account.is_some() && self.harness.is_none() {
-                let req = self.import_request(&config);
-                let waker = ctx.clone();
-                self.importer.import(req, move || waker.request_repaint());
-            } else {
-                self.open_settings();
-            }
+            self.import_pressed(ctx, &config);
         }
         if !self.pob_tree.open {
             self.pob_tree_iconed = false;
@@ -4002,14 +3983,7 @@ impl App {
                     }
                 }
                 _ => {
-                    self.pob_tree.problem = Some(format!(
-                        "{}: play a character the app can import, save a build in Path of \
-                         Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
+                    self.pob_tree.problem = Some(self.no_build());
                 }
             }
         }
@@ -4032,8 +4006,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.pob_tree
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.pob_tree.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -4120,8 +4093,7 @@ impl App {
                         self.gems.refresh();
                     }
                 }
-                // The optimizer's own tab says why at length.
-                _ => self.gems.problem = Some("No Path of Building build".into()),
+                _ => self.gems.problem = Some(self.no_build()),
             }
         }
         let asks = self.gems.take_asks();
@@ -4142,8 +4114,7 @@ impl App {
                 }
                 None => {
                     for (id, _) in asks {
-                        self.gems
-                            .answered(id, Err("no Path of Building build".into()));
+                        self.gems.answered(id, Err("no build yet".into()));
                     }
                 }
             }
@@ -4923,6 +4894,18 @@ impl App {
                             let look_changed = saved.game_look != before.game_look;
                             *self.shared.config.lock().unwrap() = saved.clone();
                             self.worker.reload(&saved);
+                            // The email just given is what the first copy
+                            // of PoB waited for: a new user would otherwise
+                            // sit for minutes until the next look.
+                            if self.harness.is_none()
+                                && saved.contact().is_some()
+                                && crate::pob_calc::not_fetched(
+                                    &saved.pob_dir,
+                                    &self.paths.cache_dir,
+                                )
+                            {
+                                self.worker.first_pob_copy(saved.contact_email.clone());
+                            }
                             self.market.pricer_rebuilt();
                             self.craft.settings_changed();
                             if look_changed {
@@ -4956,7 +4939,7 @@ impl App {
             }
             settings::Outcome::PobUpdateNow => {
                 settings.update_note = Some((
-                    "Asking PoB's GitHub for its newest release...".to_owned(),
+                    "Asking Path of Building's GitHub for its newest release...".to_owned(),
                     None,
                 ));
                 self.worker.pob_update_now(self.config().contact_email);
@@ -4965,7 +4948,7 @@ impl App {
             settings::Outcome::PobGoBack => {
                 let note = match crate::pob_copy::go_back(&self.paths.cache_dir) {
                     Ok(Some((from, to))) => format!("Back to PoB {to} (from {from})."),
-                    Ok(None) => "There's no earlier PoB copy to go back to.".to_owned(),
+                    Ok(None) => "There's no earlier version to go back to.".to_owned(),
                     Err(e) => format!("Couldn't go back: {e:#}"),
                 };
                 settings.pob_copy = settings::pob_copy_line(&self.paths.cache_dir);

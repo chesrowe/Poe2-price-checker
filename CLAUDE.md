@@ -246,6 +246,7 @@ crates/
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
                                        optimizer_long.rs: its Long search tab);
+                                       no_build.rs: what a build window shows with no build;
                                        rotation.rs: the Skill rotation window
                                        (pack_grid.rs: its layout picker and grid picture);
                                        dropdown.rs: long drop-down lists with a search box;
@@ -408,6 +409,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **Recorded vs hand-written data:** say which in the fixture folder's README.
   The trade API fixtures are hand-written because GGG answered the build
   container with 403.
+- **Nobody has Path of Building installed** (Ches, 2026-12-23): it is ported
+  into the app. No text, error, default or feature may expect a separate
+  PoB; point to the app's own windows, and add there what's missing. Builds
+  people do have in PoB's own folder keep loading (`pob.rs`).
 - **Keep one source of truth.**
   - Currency conversion lives only in `price::Rates`.
   - Routing lives only in `route.rs` (the exchange category -> poe.ninja

@@ -264,7 +264,7 @@ enum Command {
     /// reads PoB's saved build files.
     Pob {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// An item's text: compare it with what the build wears in its slot.
@@ -273,7 +273,7 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
-        /// With --item: also ask the installed Path of Building how the
+        /// With --item: also ask Path of Building's calculations how the
         /// item changes the build's DPS, life and defences (Windows).
         #[arg(long, requires = "item")]
         dps: bool,
@@ -294,7 +294,7 @@ enum Command {
     /// {"kind":"level","level":90}, or "undo" / "redo".
     PobEdit {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The skill PoB's numbers are for (default: the config's
@@ -323,7 +323,7 @@ enum Command {
     /// running. Sending the same build again replaces its file.
     Planner {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The name the game lists it by (default: the build's own).
@@ -348,7 +348,7 @@ enum Command {
     /// old one is kept in the cache).
     PobImport {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The character (default: the config's pob_character, else the
@@ -371,7 +371,7 @@ enum Command {
     /// by PoB against the build.
     Trader {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The slot: `Helmet`, `Ring 1`, `Weapon 1`...
@@ -411,7 +411,7 @@ enum Command {
     /// PoB build is read; nothing is allocated.
     Passives {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// How many points away to look.
@@ -449,7 +449,7 @@ enum Command {
     /// read; nothing is changed in it.
     Gems {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// What to rank by: damage, both, defence, or one of Path of
@@ -479,7 +479,7 @@ enum Command {
     /// changes in order; nothing is changed in the build.
     Optimize {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// damage, defence, both, rotation (the skill rotation's DPS: the
@@ -662,7 +662,7 @@ enum Command {
     /// re-inflicted). Nothing is changed in the build.
     Rotation {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// A step, in order (repeat for each): the skill's name, then `+`
@@ -758,7 +758,7 @@ enum Command {
     /// failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: the config's pob_build, else the
-        /// newest build in PoB's folder).
+        /// your character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The skill PoB's numbers are for (default: the config's
@@ -1367,7 +1367,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             #[cfg(not(windows))]
             {
                 let _ = (config, file, character, items_only, sign_in, sign_out);
-                anyhow::bail!("pob-import needs Windows (Path of Building runs there)")
+                anyhow::bail!("pob-import needs Windows (its GGG sign-in is kept there)")
             }
         }
         Some(Command::Trader {

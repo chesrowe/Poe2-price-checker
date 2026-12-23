@@ -148,13 +148,12 @@ impl Entry {
                  rank every support gem for one skill in its Support gems tab"
             }
             Entry::Build => {
-                "The build's notes, Path of Building's build code, and a pobb.in or \
+                "The build's notes, its build code, and a pobb.in or \
                  poe.ninja link to share it"
             }
             Entry::Tree => {
                 "Path of Building's passive tree for the character you're playing: \
-                 plan passives, see what each would change, and the best next ones \
-                 (it also opens with the game's passive tree)"
+                 plan passives, see what each would change, and the best next ones"
             }
             Entry::Skills => {
                 "Path of Building's Skills tab for the character you're playing: \

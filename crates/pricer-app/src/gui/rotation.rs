@@ -911,7 +911,7 @@ fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
 
 pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
     if let Some(problem) = &r.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let working = r.asking.is_some();

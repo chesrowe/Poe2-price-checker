@@ -22,6 +22,12 @@ pub const RAW: &str = "https://raw.githubusercontent.com";
 /// The branch PoB's releases are made from: its manifest names the
 /// newest released version.
 pub const RELEASED_BRANCH: &str = "master";
+/// The PoB version this release of the app was made and tested with. The
+/// newest one is taken first; this is what an app with no copy at all
+/// falls back on when the newest fails its checks, since there is then no
+/// older copy to stay on and nobody is expected to have PoB installed.
+/// Raise it when a newer PoB has passed the PoB tests.
+pub const KNOWN_GOOD: &str = "0.27.0";
 
 /// One file of PoB's manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +288,11 @@ pub struct State {
     /// until a newer one comes (or it's asked for by hand).
     #[serde(default)]
     pub held_back: Option<HeldBack>,
+    /// The [`KNOWN_GOOD`] version tried as a fallback that failed too: not
+    /// fetched again at every check (hundreds of files each time), only
+    /// once a release of the app names another or the user asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_failed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +310,17 @@ impl State {
             .is_none_or(|v| compare_versions(newest, v) == Ordering::Greater);
         let held = self.held_back.as_ref().is_some_and(|h| h.version == newest);
         newer && !held
+    }
+
+    /// The version to try when there is no copy and `newest` is held back:
+    /// `known_good`, unless that is the one that failed.
+    pub fn fallback(&self, newest: &str, known_good: &str) -> Option<String> {
+        let held = self.held_back.as_ref().is_some_and(|h| h.version == newest);
+        (self.in_use.is_none()
+            && held
+            && known_good != newest
+            && self.fallback_failed.as_deref() != Some(known_good))
+        .then(|| known_good.to_owned())
     }
 
     /// `version` passed its checks: it's used from now on.

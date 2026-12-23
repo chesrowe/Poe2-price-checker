@@ -346,8 +346,7 @@ fn group_picker(ui: &mut Ui, g: &mut Gems, info: &GemsInfo) {
 /// optimizer window sends it as a plan edit).
 pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, hold: bool) -> Option<Change> {
     if let Some(problem) = &g.problem {
-        // The optimizer's own tab says it at length; here, one line.
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return None;
     }
     let working = g.asking.is_some();
@@ -509,7 +508,7 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, hold: bool) -> Option<Ch
                 super::gem_icons::show(ui, &s.name, super::skills::ICON);
                 ui.label(RichText::new(&s.name).color(colour));
                 if !s.enabled {
-                    ui.label(RichText::new("turned off in PoB").color(MUTED));
+                    ui.label(RichText::new("turned off (Skills window)").color(MUTED));
                     return;
                 }
                 match weak.iter().find(|(w, _)| w.index == s.index) {
