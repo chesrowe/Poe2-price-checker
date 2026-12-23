@@ -540,6 +540,10 @@ enum Command {
         /// Allocated passives it may refund and spend elsewhere.
         #[arg(long, default_value_t = 0)]
         respec: u32,
+        /// With --long: don't search whole passive trees (branches given up
+        /// for ones further off), only add and refund a passive at a time.
+        #[arg(long)]
+        no_deep_passives: bool,
         /// The share (percent) of the other side to keep: EHP for a
         /// damage goal, damage for a defence goal; 0: no matter.
         #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(0..=100))]
@@ -1475,6 +1479,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             only,
             points,
             respec,
+            no_deep_passives,
             keep,
             any_resists,
             any_speed,
@@ -1540,6 +1545,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 // u32::MAX: PoB's count of points unspent.
                 points: points.unwrap_or(u32::MAX),
                 respec,
+                deep_passives: !no_deep_passives,
                 keep: f64::from(keep) / 100.0,
                 keep_resists: !any_resists,
                 keep_speed: !any_speed,

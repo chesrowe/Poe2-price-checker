@@ -45,6 +45,11 @@ mod native;
 
 /// The driver run with LuaJIT.
 pub const DRIVER: &str = include_str!("driver.lua");
+/// The long search's search over whole passive trees, the part that needs
+/// no PoB: a module of its own (the driver's global `POE2_PRICER_TREES`),
+/// so it's tested on small made-up trees without PoB, and adds nothing to
+/// `ops.optimize`, which is near Lua's limit of 200 locals.
+pub const TREE_SEARCH: &str = include_str!("tree_search.lua");
 
 /// The app's patches to PoB (`patches/*.lua`): mod lines and options PoB
 /// doesn't have yet, each used only where PoB's own reading fails. Name,
@@ -195,10 +200,20 @@ pub fn host(dir: &Path) -> Result<()> {
     native::install(&lua).map_err(|e| anyhow!("the native helpers: {e}"))?;
     install_patches(&lua).map_err(|e| anyhow!("the patches: {e}"))?;
     install_anoints(&lua).map_err(|e| anyhow!("the anoints: {e}"))?;
+    install_tree_search(&lua).map_err(|e| anyhow!("the tree search: {e}"))?;
     lua.load(DRIVER)
         .set_name("=poe2-pricer-driver")
         .exec()
         .map_err(|e| anyhow!("the driver stopped: {e}"))
+}
+
+/// [`TREE_SEARCH`]'s functions, as the driver's global.
+fn install_tree_search(lua: &mlua::Lua) -> mlua::Result<()> {
+    let module: mlua::Table = lua
+        .load(TREE_SEARCH)
+        .set_name("=poe2-pricer-trees")
+        .eval()?;
+    lua.globals().set("POE2_PRICER_TREES", module)
 }
 
 /// The patches, and the names of those turned off (from the environment
@@ -2980,12 +2995,178 @@ mod tests {
             .set_name("=poe2-pricer-driver")
             .into_function()
             .unwrap_or_else(|e| panic!("the driver doesn't compile: {e}"));
+        lua.load(TREE_SEARCH)
+            .set_name("=poe2-pricer-trees")
+            .into_function()
+            .unwrap_or_else(|e| panic!("the tree search doesn't compile: {e}"));
         for (name, source) in PATCHES {
             lua.load(*source)
                 .set_name(format!("={name}"))
                 .into_function()
                 .unwrap_or_else(|e| panic!("patch {name} doesn't compile: {e}"));
         }
+    }
+
+    /// A made-up tree for [`TREE_SEARCH`], and what's asked of it. The
+    /// class starts at 1; the build has 2, 3 and 4 (a way out ending in 4,
+    /// worth little). Off 2: a bare way of seven (11 to 17) to a rich
+    /// passive, 18, past the optimizer's own reach. Off 1: 21, then 22;
+    /// neither worth anything alone, much together. 31, off 4, is a
+    /// keystone.
+    const SMALL_TREE: &str = r#"
+        local M = ...
+        local joined = {
+            {1, 2}, {2, 3}, {3, 4}, {2, 11}, {11, 12}, {12, 13}, {13, 14}, {14, 15}, {15, 16},
+            {16, 17}, {17, 18}, {1, 21}, {21, 22}, {4, 31},
+        }
+        local links = {}
+        for _, j in ipairs(joined) do
+            for i = 1, 2 do
+                links[j[i]] = links[j[i]] or {}
+                table.insert(links[j[i]], j[3 - i])
+            end
+        end
+        local seed = 1
+        function searcher(o)
+            local g = {
+                links = links, global = { [31] = true }, named = { [4] = true, [18] = true, [22] = true },
+                flex = {}, roots = { 1 }, start = { [2] = 0, [3] = 0, [4] = 0 }, fixed = {}, free = {},
+                points = 0, respec = 0, modes = { 0 }, cap = 24,
+                rand = function()
+                    seed = (seed * 48271) % 2147483647
+                    return (seed - 1) / 2147483646
+                end,
+            }
+            for k, v in pairs(o) do g[k] = v end
+            return M.new(g)
+        end
+        function measured(o)
+            local m = {
+                base = { [2] = 0, [3] = 0, [4] = 0 },
+                worth = { [0] = { [4] = 0.01, [18] = 0.5 }, {}, {} }, pairs = {}, moves = {}, slack = {},
+            }
+            for k, v in pairs(o) do m[k] = v end
+            return m
+        end
+        function ids(tree)
+            local l = {}
+            for id, set in pairs(tree) do l[#l + 1] = set == 0 and tostring(id) or id .. "/" .. set end
+            table.sort(l)
+            return table.concat(l, " ")
+        end
+    "#;
+
+    fn small_tree(check: &str) {
+        let lua = mlua::Lua::new();
+        let module: mlua::Table = lua.load(TREE_SEARCH).eval().unwrap();
+        lua.load(SMALL_TREE).call::<()>(module).unwrap();
+        lua.load(check)
+            .exec()
+            .unwrap_or_else(|e| panic!("{check}\n{e}"));
+    }
+
+    /// What the optimizer's own passive search can't do: give up what the
+    /// build has for something eight passives away.
+    #[test]
+    fn the_tree_search_gives_up_a_branch_for_one_further_off() {
+        small_tree(
+            r#"
+            local s = searcher({ points = 6, respec = 2 })
+            local list = s:propose(measured({}), { [2] = 0, [3] = 0, [4] = 0 }, 300, 5)
+            assert(ids(list[1].tree) == "11 12 13 14 15 16 17 18 2", ids(list[1].tree))
+            assert(s:valid(list[1].tree))
+            -- One refund fewer doesn't reach it, and the search knows.
+            local short = searcher({ points = 6, respec = 1 })
+            for _, e in ipairs(short:propose(measured({}), { [2] = 0, [3] = 0, [4] = 0 }, 300, 5)) do
+                assert(not e.tree[18] and short:valid(e.tree), ids(e.tree))
+            end
+        "#,
+        );
+    }
+
+    /// Two passives worth nothing alone, much together, are found as a
+    /// pair; without the pair known they aren't taken.
+    #[test]
+    fn the_tree_search_takes_passives_that_pay_off_together() {
+        small_tree(
+            r#"
+            local start = { [2] = 0, [3] = 0, [4] = 0 }
+            local s = searcher({ points = 2 })
+            local list = s:propose(measured({ pairs = { { a = 21, b = 22, extra = 0.3 } } }), start, 300, 5)
+            assert(ids(list[1].tree) == "2 21 22 3 4", ids(list[1].tree))
+            assert(math.abs(list[1].guess - 0.3) < 1e-9, list[1].guess)
+            assert(ids(searcher({ points = 2 }):propose(measured({}), start, 300, 5)[1].tree) == "2 3 4")
+        "#,
+        );
+    }
+
+    /// The rules a tree must keep: a passive that must stay is never torn
+    /// out, nor the way to it; no more points or refunds than allowed; a
+    /// shared passive never hangs from a weapon set's; a keystone is never
+    /// one set's; the two sets' passives share points.
+    #[test]
+    fn the_tree_search_keeps_the_games_rules() {
+        small_tree(
+            r#"
+            local s = searcher({ points = 6, respec = 3, fixed = { [4] = true } })
+            assert(s:without({ [2] = 0, [3] = 0, [4] = 0 }, 3) == nil)
+            for _, e in ipairs(s:propose(measured({}), { [2] = 0, [3] = 0, [4] = 0 }, 300, 5)) do
+                assert(e.tree[4] and e.tree[3] and e.tree[2], ids(e.tree))
+            end
+            local function refused(o, tree)
+                assert(not searcher(o):valid(tree), ids(tree))
+            end
+            local all = { points = 9, respec = 9, modes = { 0, 1, 2 } }
+            refused(all, { [3] = 0, [4] = 0 })
+            refused({ points = 0 }, { [2] = 0, [3] = 0, [4] = 0, [11] = 0 })
+            refused({ points = 0 }, { [2] = 0, [3] = 0 })
+            refused(all, { [2] = 0, [3] = 1, [4] = 0 })
+            refused(all, { [2] = 0, [3] = 1, [4] = 2 })
+            refused(all, { [2] = 0, [3] = 0, [4] = 0, [31] = 1 })
+            refused({ points = 9, respec = 9, cap = 1 }, { [2] = 0, [3] = 1, [4] = 1 })
+            local both = searcher(all)
+            assert(both:valid({ [2] = 0, [3] = 1, [4] = 1, [11] = 2 }))
+            assert(both:used({ [2] = 0, [3] = 1, [4] = 1, [11] = 2 }) == 3)
+        "#,
+        );
+    }
+
+    /// A tree that breaks a guard by the sums is guessed worse, not put
+    /// first; and what PoB says of the trees tried brings an overshooting
+    /// worth down.
+    #[test]
+    fn the_tree_search_heeds_the_guards_and_learns_from_misses() {
+        small_tree(
+            r#"
+            local start = { [2] = 0, [3] = 0, [4] = 0 }
+            local far = { [2] = 0, [3] = 0, [4] = 0 }
+            for id = 11, 18 do far[id] = 0 end
+            local s = searcher({ points = 8 })
+            local m = measured({ slack = { 0 }, moves = { [18] = { -2 } } })
+            assert(s:guess(m, far) < 0, s:guess(m, far))
+            m = measured({ slack = { 3 }, moves = { [18] = { -2 } } })
+            assert(math.abs(s:guess(m, far) - 0.5) < 1e-9)
+            -- PoB made it 10%, not 50%.
+            s:learn(m, { { tree = far, gain = 0.1, slack = { 1 } } })
+            assert(math.abs(s:guess(m, far) - 0.1) < 0.05, s:guess(m, far))
+        "#,
+        );
+    }
+
+    /// The rows a tree is told in: what's refunded, then each step to a
+    /// passive worth naming with what's picked up on the way.
+    #[test]
+    fn a_searched_tree_is_told_in_steps() {
+        small_tree(
+            r#"
+            local tree = { [2] = 0, [21] = 0, [22] = 0 }
+            for id = 11, 18 do tree[id] = 0 end
+            local refunds, rows = searcher({ points = 8, respec = 2 }):rows(tree)
+            assert(table.concat(refunds, " ") == "3 4")
+            assert(#rows == 2 and rows[1].id == 22 and #rows[1].ids == 2, #rows)
+            assert(rows[2].id == 18 and #rows[2].ids == 8)
+        "#,
+        );
     }
 
     /// A plan kept from an earlier run holds the due import back, though
@@ -4210,6 +4391,132 @@ mod tests {
                 || first["pool_sig"] != last["pool_sig"],
             "{first} vs {last}"
         );
+    }
+
+    /// The deeper passive search (Ches, 2026-12-23) on the fixture (it has
+    /// no passives yet). With 10 points: at least as good as the greedy's
+    /// answer it starts from, never past the points, and its tree, put in
+    /// as the plan does, gives the damage it said. On that tree, for EHP
+    /// with 4 swaps and no points: never past the swaps, and the passive
+    /// always wanted stays. Resumed from its last checkpoint, it has the
+    /// trees it had.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn the_long_search_searches_whole_passive_trees() {
+        use pricer_core::long_search::{Find, LongAsk, LongSeed};
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        // Every find, and the last checkpoint, once a tree has been
+        // searched around (or time's up).
+        let run = |calc: &mut Calc, ask: &OptimizeRequest, long: &LongAsk| {
+            let mut finds: Vec<Find> = Vec::new();
+            let mut last = Value::Null;
+            let started = std::time::Instant::now();
+            calc.optimize_long_test(ask, None, long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) => {
+                    println!("{} {} {:?}", f.stage, f.score, started.elapsed());
+                    finds.push(*f);
+                    true
+                }
+                LongEvent::Tick { cursor, .. } => {
+                    last = cursor;
+                    (finds.len() < 2 || last["trees"]["round"].as_u64() < Some(1))
+                        && started.elapsed() < Duration::from_secs(300)
+                }
+            })
+            .unwrap();
+            (finds, last)
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let before = calc.load(&build).unwrap().clone();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 10,
+            respec: 0,
+            ..OptimizeRequest::default()
+        };
+        let (finds, last) = run(&mut calc, &ask, &long);
+        assert_eq!(finds[0].stage, "seed");
+        let best = finds.last().unwrap();
+        assert_eq!(best.stage, "trees", "no better tree: {last}");
+        assert!(best.score > finds[0].score);
+        assert!(best.tree_alloc.len() <= 10, "{:?}", best.tree_alloc);
+        // The rows end at the find's score, and name every passive taken.
+        let last_row = best.moves.last().unwrap().score_after;
+        assert!((last_row - best.score).abs() < 1e-6 * best.score.abs());
+        // Left as it was; then the find put in: PoB has what it said.
+        assert_eq!(calc.optimize_facts(None).unwrap().build.dps, before.dps);
+        let mut put_in = None;
+        for c in best.info().changes() {
+            put_in = Some(calc.edit(&c, None).unwrap());
+        }
+        let planned = put_in.unwrap().build.dps.unwrap();
+        let said = best.after.as_ref().unwrap().dps.unwrap();
+        assert!((planned - said).abs() < 1e-6 * said, "{planned} vs {said}");
+
+        // Swaps, on the tree just put in.
+        let had = best.tree_alloc.clone();
+        let always = had[0];
+        let swaps = OptimizeRequest {
+            goal: "defence".into(),
+            points: 0,
+            respec: 4,
+            keep: 0.0,
+            always: vec![always],
+            ..ask.clone()
+        };
+        let (swapped, _) = run(&mut calc, &swaps, &long);
+        for f in &swapped {
+            let refunded = had.iter().filter(|id| !f.tree_alloc.contains(id)).count();
+            let rows = f
+                .moves
+                .iter()
+                .filter(|m| matches!(m.change, pricer_core::pob::Change::Dealloc { .. }))
+                .count();
+            assert!(refunded <= 4, "{refunded} refunded");
+            assert_eq!(rows, refunded, "{:#?}", f.moves);
+            assert!(f.tree_alloc.len() <= had.len());
+            assert!(f.tree_alloc.contains(&always));
+        }
+        drop(calc);
+
+        // Resumed (in a cache of its own: the first has the plan above).
+        let cache2 = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache2.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let again = LongAsk {
+            resume: Some(last.clone()),
+            seed: LongSeed::of(&finds[0]),
+            ..long
+        };
+        let mut first = None;
+        calc.optimize_long_test(&ask, None, &again, &mut |_| {}, &mut |e| match e {
+            LongEvent::Tick { cursor, .. } if cursor["doing"] == "trees" => {
+                first = Some(cursor);
+                false
+            }
+            _ => true,
+        })
+        .unwrap();
+        let first = first.expect("back at the trees");
+        assert_eq!(first["trees"]["pool"], last["trees"]["pool"]);
+        assert!(first["trees"]["round"].as_u64() >= Some(1), "{first}");
     }
 
     /// The long search's smarter stages (Ches, 2026-12-20: "more

@@ -880,6 +880,7 @@ pub fn stage_label(stage: &str) -> &str {
     match stage {
         "seed" => "the optimizer's own search",
         "rescore" => "trying the old finds again",
+        "trees" => "whole passive trees",
         // A cursor from before the smarter stages (2026-12-20).
         "jewelry" => "every jewelry combination",
         "singles" => "every unique on its own",
@@ -888,6 +889,20 @@ pub fn stage_label(stage: &str) -> &str {
         "quads" => "fours from the best and the pairs that work together",
         "explore" => "exploring, led by what scored well",
         other => other,
+    }
+}
+
+/// How far a worker searching whole passive trees is, after its stage's
+/// name (nothing at another stage): a share of the way can't be told, as
+/// each better tree found adds its own neighbours to search.
+pub fn trees_text(worker: &pricer_core::long_search::WorkerState) -> String {
+    match worker.trees() {
+        Some((weighed, worked)) if weighed > 0 => format!(
+            ": {} weighed, the best {} worked out in full",
+            thousands(weighed),
+            thousands(worked)
+        ),
+        _ => String::new(),
     }
 }
 
@@ -914,7 +929,11 @@ fn print_state(state: &LongState, at: u64) {
             .progress()
             .map(|(done, total)| format!(" ({} of {})", thousands(done), thousands(total)))
             .unwrap_or_default();
-        println!("  worker {w}: {}{progress}", stage_label(s.doing()));
+        println!(
+            "  worker {w}: {}{progress}{}",
+            stage_label(s.doing()),
+            trees_text(s)
+        );
     }
     if let Some(seed) = &state.seed {
         println!(
