@@ -13,7 +13,7 @@
     {"expect_text": "Expand all"},
     {"expect_no_text": "Socket groups"},
     {"shot": "skills.png"},
-    {"click": {"role": "TextInput", "nth": 1}},
+    {"click": {"role": "TextInput", "nth": 0}},
     {"type": "brutality i"},
     {"wait_ms": 300},
     {"click": {"label": "Brutality I", "role": "Button"}},
