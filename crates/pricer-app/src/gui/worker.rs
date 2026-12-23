@@ -163,7 +163,7 @@ pub struct Worker {
     /// a made-up session). Never set in the overlay.
     live_stand_in: bool,
     /// Held while PoB's copy is updated. The first start, a saved email and
-    /// "Newest PoB" can all ask at once, and two fetches would write the
+    /// Settings' "Update" can all ask at once, and two fetches would write the
     /// same half-made folder.
     pob_updating: tokio::sync::Mutex<()>,
 }
@@ -294,7 +294,7 @@ impl Worker {
     pub fn craft_data(self: &Arc<Self>, config: &Config) {
         let worker = Arc::clone(self);
         let (game_dir, email) = (config.game_dir.clone(), config.contact_email.clone());
-        let pob_dir = crate::pob_calc::resolve(&config.pob_dir, &self.cache_dir).ok();
+        let pob_dir = crate::pob_calc::resolve(&self.cache_dir).ok();
         self.runtime.spawn(async move {
             let cache_dir = worker.cache_dir.clone();
             let result = load_craft(game_dir, email, cache_dir, pob_dir).await;
@@ -938,7 +938,7 @@ impl Worker {
     /// after start (a few seconds with no copy yet, as nothing about builds
     /// works until it's in) and then every [`CHECK_EVERY`](crate::self_update::CHECK_EVERY),
     /// while `settings()` (the contact email, and whether `auto_update` is
-    /// on) allow. Without a copy (and the setting naming no install) the
+    /// on) allow. Without a copy the
     /// first one is fetched then.
     pub fn auto_pob_update(
         self: &Arc<Self>,
@@ -972,7 +972,7 @@ impl Worker {
         });
     }
 
-    /// Fetches and checks PoB's newest release now ("Use newest PoB now"),
+    /// Fetches and checks PoB's newest release now (Settings' "Update"),
     /// even one held back.
     pub fn pob_update_now(self: &Arc<Self>, contact: String) {
         let worker = Arc::clone(self);

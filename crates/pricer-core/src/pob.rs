@@ -726,7 +726,7 @@ fn note(d: &Delta, build: &Build) -> Option<String> {
 }
 
 /// What Path of Building's own calculation says about a build
-/// (`poe2-pricer pob-calc`, run with the installed PoB).
+/// (`poe2-pricer pob-calc`, run with the app's copy of PoB).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CalcBuild {
     /// The main skill PoB's build has selected.

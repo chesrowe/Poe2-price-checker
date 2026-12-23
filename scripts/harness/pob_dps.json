@@ -1,5 +1,5 @@
 {
-  "about": "Path of Building's own numbers (the installed PoB): a ring in both ring slots, each line naming the build's main skill, its full list on hover; then gloves, and the ring's lines gone.",
+  "about": "Path of Building's own numbers (the app's copy): a ring in both ring slots, each line naming the build's main skill, its full list on hover; then gloves, and the ring's lines gone.",
   "needs": [
     "pob"
   ],

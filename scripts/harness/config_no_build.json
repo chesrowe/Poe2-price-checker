@@ -1,7 +1,7 @@
 {
-  "about": "A config step in the running app: pob_build naming no file, the gear comparison goes.",
+  "about": "The build in use changed in the running app to a file that isn't there: the gear comparison goes.",
   "steps": [
-    {"config": {"pob_build": "Z:/no/such/build.xml"}},
+    {"pob_build": "Z:/no/such/build.xml"},
     {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
     {"wait": "ready"},
     {"expect_no_text": "vs your Gloves"},

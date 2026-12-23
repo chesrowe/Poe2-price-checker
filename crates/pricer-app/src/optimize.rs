@@ -135,8 +135,8 @@ fn passive_line(p: &PassiveChoice) -> String {
 /// found, the prices fetched. None when only passives were listed
 /// (`--find-passive`).
 pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let path = crate::trader::build_path(req.file.as_deref())?;
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
     let main = build.skill_named(&req.config.pob_skill);

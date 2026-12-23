@@ -88,7 +88,7 @@ pub struct Request {
 }
 
 pub fn run(req: Request) -> Result<()> {
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
+    let path = crate::trader::build_path(req.file.as_deref())?;
     let store = store(&req.cache_dir);
     let mut kept = read_kept(&store);
     let key = build_key(&path);
@@ -148,7 +148,7 @@ pub fn run(req: Request) -> Result<()> {
         enemy: req.enemy.clone(),
     }
     .apply(&mut rotation)?;
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
     if rotation.steps.is_empty() {

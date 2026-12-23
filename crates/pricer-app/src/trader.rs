@@ -60,12 +60,12 @@ pub struct Request {
 }
 
 /// The build file: `--file`, else the one the panel uses.
-pub(crate) fn build_path(config: &Config, file: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn build_path(file: Option<&Path>) -> Result<PathBuf> {
     if let Some(f) = file {
         return Ok(f.to_owned());
     }
     let mut watched = crate::pob::Watched::default();
-    watched.current(&config.pob_build);
+    watched.current(&crate::pob::place());
     match watched.path() {
         Some(p) => Ok(p.to_owned()),
         None => anyhow::bail!(
@@ -82,8 +82,8 @@ pub fn run(req: Request) -> Result<()> {
     use pricer_core::trader::{Found, score_text, sorted};
     use pricer_net::pricer::Pricer;
 
-    let path = build_path(&req.config, req.file.as_deref())?;
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let path = build_path(req.file.as_deref())?;
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
     let mut info = calc.trader(main, req.weapon_set)?;
@@ -234,8 +234,9 @@ pub fn run(req: Request) -> Result<()> {
 
 #[cfg(not(windows))]
 pub fn run(req: Request) -> Result<()> {
-    let path = build_path(&req.config, req.file.as_deref())?;
+    let path = build_path(req.file.as_deref())?;
     let _ = (
+        req.config,
         req.slot,
         req.search,
         req.listings,

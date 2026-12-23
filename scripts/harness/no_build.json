@@ -1,7 +1,7 @@
 {
   "about": "No build at all, as on a PC where Path of Building was never installed: the build windows say how the app gets one, never to use Path of Building, and the button leads to the sign-in.",
   "steps": [
-    {"config": {"pob_build": "Z:/no/such/build.xml"}},
+    {"pob_build": "Z:/no/such/build.xml"},
     "sheet",
     {"wait": "ready"},
     {"expect_state": {"path": "/sheet/problem", "contains": "Sign in to GGG and the app imports your character"}},

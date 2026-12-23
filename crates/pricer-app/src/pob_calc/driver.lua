@@ -1,5 +1,5 @@
 -- poe2-pricer's driver for Path of Building's own calculations, run with
--- the LuaJIT built into `poe2-pricer pob-calc`, in the installed PoB's
+-- the LuaJIT built into `poe2-pricer pob-calc`, in PoB's
 -- folder (or a copy of PoB's source: its src folder), with no window.
 --
 -- Adapted from Path of Building's HeadlessWrapper.lua and
@@ -569,7 +569,7 @@ end
 -- PoB keeps its settings and builds in our folder, or it doesn't run (a
 -- portable or dev install would use its own folder, or a drive's root).
 if not inside(userPath .. "x") then
-	reply({ ok = false, error = "use an installed PoB: this one (portable or dev) keeps its settings beside itself" })
+	reply({ ok = false, error = "this PoB (portable or dev) can't be used: it keeps its settings beside itself" })
 	return
 end
 
