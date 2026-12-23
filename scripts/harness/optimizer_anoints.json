@@ -1,0 +1,28 @@
+{
+  "about": "Only Anoints ticked with a budget on every slot (Ches, 2026-12-23: 0 calculations, and the window said nothing it tried gains). poe.ninja's prices are asked for with Anoints alone, and a search that couldn't try any says why instead of saying nothing gains. The fixture build wears no amulet, so that is the reason here; the prices and budgets themselves are checked by the_optimizer_anoints_the_amulet.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
+    {"click": "Passives"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/anoints", "equals": true}},
+    {"click": {"label": "Up to this each", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Amulet", "equals": 50.0}},
+    {"wait_ms": 1500},
+    {"expect_state": {"path": "/optimizer/priced", "exists": true}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"wait_ms": 500},
+    {"shot": "optimizer-anoints-none.png"},
+    {"expect_text": "Finished without trying anything"},
+    {"expect_state": {"path": "/optimizer/notes/0", "equals": "Anoints weren't tried: the build wears no amulet to anoint."}}
+  ]
+}
