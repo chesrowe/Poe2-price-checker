@@ -9,7 +9,7 @@ keys of its own beside the steps:
 
     "about":    what it shows (printed when it doesn't end as it should)
     "needs":    ["lists"] (GGG's stat lists: run with --lists), ["pob"]
-                (the installed Path of Building: skipped with --no-pob) or
+                (the app's own PoB copy: skipped with --no-pob) or
                 ["game"] (the game's Steam install: skipped with --no-game)
     "fails":    {"step": 3, "with": "text"}: it must fail at that step, the
                 failure's note holding the text (a check that must catch
@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness_mock import DEFAULT_EXE, run  # noqa: E402
+from harness_mock import DEFAULT_EXE, app_pob, run  # noqa: E402
 from preview_mock import REPO  # noqa: E402
 
 SUITE = REPO / "scripts" / "harness"
@@ -75,7 +75,8 @@ def main():
     ap.add_argument("names", nargs="*", help="only these scripts (file names without .json)")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
-    ap.add_argument("--no-pob", action="store_true", help="skip scripts that need Path of Building")
+    ap.add_argument("--no-pob", action="store_true", help="skip scripts that need PoB")
+    ap.add_argument("--pob-dir", type=Path, help="the PoB to run on (default: the app's own copy)")
     ap.add_argument("--no-game", action="store_true", help="skip scripts that need the game's files")
     ap.add_argument("--exe", type=Path, default=DEFAULT_EXE)
     ap.add_argument("--screen", choices=("other", "off", "main"), default="other",
@@ -92,6 +93,9 @@ def main():
         if missing:
             sys.exit(f"no such script: {', '.join(sorted(missing))}")
 
+    # Said up front: PoB's numbers, and so some checks, go by its version.
+    pob = a.pob_dir or app_pob()
+    print(f"PoB: {pob or 'no copy of the app found, so any installed one'}", flush=True)
     bad, skipped = [], []
     for script in scripts:
         meta = json.loads(script.read_text(encoding="utf-8"))
@@ -100,7 +104,7 @@ def main():
             skipped.append((script.stem, "needs --lists"))
             continue
         if "pob" in needs and a.no_pob:
-            skipped.append((script.stem, "needs Path of Building"))
+            skipped.append((script.stem, "needs PoB"))
             continue
         if "game" in needs and a.no_game:
             skipped.append((script.stem, "needs the game's files"))
@@ -110,7 +114,7 @@ def main():
         shutil.rmtree(out, ignore_errors=True)
         started = time.monotonic()
         done = run(script, out, scenario=meta.get("scenario", "varied"), lists=a.lists,
-                   config=meta.get("config"), exe=a.exe, screen=a.screen)
+                   config=meta.get("config"), exe=a.exe, screen=a.screen, pob_dir=pob)
         why = judge(meta, done, transcript(out))
         took = time.monotonic() - started
         mark = "ok  " if why is None else "BAD "

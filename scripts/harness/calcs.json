@@ -8,14 +8,14 @@
     {"expect_state": {"path": "/calcs/error", "exists": false}},
     {"expect_state": {"path": "/calcs/column", "equals": "offence"}},
     {"expect_state": {"path": "/calcs/boxes/HitDamage/title", "equals": "Skill Hit Damage"}},
-    {"expect_state": {"path": "/calcs/boxes/Life/rows/Total Base/0", "equals": "1,268"}},
+    {"expect_state": {"path": "/calcs/boxes/Life/rows/Total Base/0", "equals": "1,248"}},
     {"expect_text": "Skill Hit Damage:"},
     {"shot": "calcs-offence.png"},
     {"click": "Attributes and pools"},
     {"wait": "ready"},
     {"expect_state": {"path": "/calcs/column", "equals": "pools"}},
     {"expect_text": "Total Base"},
-    {"hover": "1,268"},
+    {"hover": "1,248"},
     {"wait": "ready"},
     {"expect_text": "Strength"},
     {"shot": "calcs-life-breakdown.png"},
@@ -28,6 +28,6 @@
     {"expect_log": "the build's plan dropped"},
     {"wait": "ready"},
     {"expect_state": {"path": "/calcs/planned", "equals": false}},
-    {"expect_state": {"path": "/calcs/boxes/Life/rows/Total Base/0", "equals": "1,268"}}
+    {"expect_state": {"path": "/calcs/boxes/Life/rows/Total Base/0", "equals": "1,248"}}
   ]
 }

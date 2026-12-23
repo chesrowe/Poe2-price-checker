@@ -1,8 +1,11 @@
 //! The Path of Building build whose gear the panel compares items with:
 //! found from the config's `pob_build`, read with [`pricer_core::pob`], and
-//! read again whenever PoB saves it (its modified time changes), so a
-//! character re-imported in PoB shows on the next price check. Only read,
-//! never written; PoB's `Settings.xml` (which holds its sign-in) is never
+//! read again whenever it is saved (its modified time changes), so a
+//! character imported again shows on the next price check.
+//!
+//! Nobody is expected to have Path of Building installed: the app imports
+//! characters into builds of its own ([`own_folder`]). Builds in PoB's own
+//! folder are found too, for those who have some. Only read here; PoB's `Settings.xml` (which holds its sign-in) is never
 //! opened.
 
 use std::collections::HashMap;
@@ -14,10 +17,32 @@ use anyhow::{Context, Result};
 use pricer_core::pob::{self, Build};
 
 /// PoB (PoE2)'s builds folder: `Documents\Path of Building (PoE2)\Builds`
-/// (Documents wherever Windows keeps it, OneDrive included).
-pub fn default_folder() -> Option<PathBuf> {
+/// (Documents wherever Windows keeps it, OneDrive included). There only if
+/// PoB was installed at some time, or an app from before 2026-12-23 made it.
+fn pob_folder() -> Option<PathBuf> {
     let docs = directories::UserDirs::new()?.document_dir()?.to_owned();
     Some(docs.join("Path of Building (PoE2)").join("Builds"))
+}
+
+/// The app's own builds folder, beside its config
+/// (`%APPDATA%\poe2-pricer\builds`): not in the cache, which may be deleted.
+fn own_folder() -> Option<PathBuf> {
+    let config = crate::paths::Paths::discover().ok()?.config_file;
+    Some(config.parent()?.join("builds"))
+}
+
+/// Where builds are looked for when the setting is empty: PoB's folder and
+/// the app's own, whichever exist.
+fn default_folders() -> Vec<PathBuf> {
+    [pob_folder(), own_folder()].into_iter().flatten().collect()
+}
+
+/// Where a new build goes when the setting is empty: beside the builds
+/// already in PoB's folder (`pob_s`) when there is such a folder, else the
+/// app's own. So nobody's builds move, and nobody without PoB gets a PoB
+/// folder in their Documents.
+fn new_builds_folder(pob_s: Option<PathBuf>, own: Option<PathBuf>) -> Option<PathBuf> {
+    pob_s.filter(|p| p.is_dir()).or(own)
 }
 
 /// The most build files looked at under a folder (PoB allows subfolders).
@@ -28,33 +53,34 @@ const MAX_ENTRIES: usize = 50_000;
 const MAX_READ: usize = 20;
 
 /// The build files the setting names, newest first: the file itself, or
-/// every `.xml` under the folder it names, or under PoB's folder when
-/// empty.
+/// every `.xml` under the folder it names, or under the usual folders
+/// ([`default_folders`]) when empty.
 pub fn candidates(setting: &str) -> Vec<(PathBuf, SystemTime)> {
     let setting = setting.trim();
-    let path = if setting.is_empty() {
-        match default_folder() {
-            Some(f) => f,
-            None => return Vec::new(),
-        }
-    } else {
-        PathBuf::from(setting)
-    };
+    if setting.is_empty() {
+        return candidates_in(default_folders());
+    }
+    candidates_in(vec![PathBuf::from(setting)])
+}
+
+/// [`candidates`] for these places (each a file or a folder).
+fn candidates_in(places: Vec<PathBuf>) -> Vec<(PathBuf, SystemTime)> {
     let modified = |p: &Path| {
         std::fs::metadata(p)
             .and_then(|m| m.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH)
     };
-    if path.is_file() {
-        if is_pob_settings(&path) {
-            return Vec::new();
-        }
-        let t = modified(&path);
-        return vec![(path, t)];
-    }
     let mut found = Vec::new();
+    let mut stack = Vec::new();
+    for path in places {
+        if !path.is_file() {
+            stack.push(path);
+        } else if !is_pob_settings(&path) {
+            let t = modified(&path);
+            found.push((path, t));
+        }
+    }
     let mut seen = 0usize;
-    let mut stack = vec![path];
     'walk: while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -136,19 +162,55 @@ fn load_printed(path: &Path) -> Result<(Build, u64)> {
 }
 
 /// Where a character's own build is looked for, and a new one made: the
-/// folder the setting names, the folder of the file it names, or PoB's
-/// builds folder when empty.
+/// folder the setting names, the folder of the file it names, or when
+/// empty the usual one ([`new_builds_folder`]).
 pub fn builds_folder(setting: &str) -> Option<PathBuf> {
     let setting = setting.trim();
     if setting.is_empty() {
-        return default_folder();
+        return new_builds_folder(pob_folder(), own_folder());
     }
     let path = PathBuf::from(setting);
     if path.is_file() {
         return path.parent().map(Path::to_owned);
     }
+    // A build file that isn't there (moved, or a drive unplugged): its
+    // folder, not a new folder with the file's name.
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+        && !path.is_dir()
+    {
+        return path.parent().map(Path::to_owned);
+    }
     Some(path)
 }
+
+/// Why there is no build, with the setting empty.
+pub const NO_BUILD: &str = "no build for your character yet";
+
+/// What to do about there being no build, for a window's text. The app
+/// makes a build by importing the character, so that needs the GGG sign-in
+/// and nothing else.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn no_build_advice(problem: Option<&str>, signed_in: bool) -> String {
+    let next = if signed_in {
+        "Import your character and the app makes their build."
+    } else {
+        "Sign in to GGG and the app imports your character and makes their build."
+    };
+    let problem = problem.unwrap_or(NO_BUILD);
+    // A sentence, whichever message it is.
+    let mut chars = problem.chars();
+    let problem: String = chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    format!("{}. {next}", problem.trim_end_matches('.'))
+}
+
+/// The command line's advice when there is no build.
+pub const CLI_NO_BUILD: &str =
+    ": import your character (`poe2-pricer pob-import`), or set pob_build (or --file)";
 
 /// The most builds read when looking for a character's own.
 const MAX_READ_THEIRS: usize = 200;
@@ -216,12 +278,17 @@ impl Watched {
         self.read[path].1.clone()
     }
 
-    /// The newest build in the setting's folder (see [`builds_folder`])
+    /// The newest build in the setting's folder (see [`builds_folder`];
+    /// the usual ones when empty, so a build made in the app's own folder
+    /// is still found once PoB's folder exists too)
     /// imported from the character `name`.
     pub fn theirs(&mut self, setting: &str, name: &str) -> Option<(PathBuf, Arc<Build>)> {
-        let folder = builds_folder(setting)?;
         let hash = pricer_net::account::character_hash(name);
-        let found = candidates(&folder.to_string_lossy());
+        let found = if setting.trim().is_empty() {
+            candidates(setting)
+        } else {
+            candidates(&builds_folder(setting)?.to_string_lossy())
+        };
         for (path, modified) in found.into_iter().take(MAX_READ_THEIRS) {
             if let Ok(build) = self.read_cached(&path, modified)
                 && build
@@ -251,7 +318,7 @@ impl Watched {
         if found.is_empty() {
             self.chosen = None;
             self.problem = Some(if setting.trim().is_empty() {
-                "no Path of Building build found".to_owned()
+                NO_BUILD.to_owned()
             } else {
                 format!("no build at {setting}")
             });
@@ -339,9 +406,9 @@ impl Watched {
     }
 }
 
-/// "Poison Shadow, saved in Path of Building 2 days ago": which build the
-/// gear comes from and how old it is, so a re-import PoB hasn't saved yet
-/// (it keeps one in memory until Ctrl+S) shows as old gear.
+/// "Poison Shadow, last saved 2 days ago": which build the gear comes from
+/// and how old it is, so gear changed in game since the last import shows
+/// as old.
 pub fn saved_note(path: &Path, saved: SystemTime, now: SystemTime) -> String {
     let name = path
         .file_stem()
@@ -349,10 +416,7 @@ pub fn saved_note(path: &Path, saved: SystemTime, now: SystemTime) -> String {
         .unwrap_or_default();
     // A time ahead of now (a clock moved): "just now".
     let secs = now.duration_since(saved).map(|d| d.as_secs()).unwrap_or(0);
-    format!(
-        "{name}, saved in Path of Building {}",
-        pricer_core::history::ago(secs)
-    )
+    format!("{name}, last saved {}", pricer_core::history::ago(secs))
 }
 
 /// Where Path of Building's calculations run from (`pob --dps`).
@@ -379,10 +443,9 @@ pub fn run(
         Some(f) => (f.to_owned(), Arc::new(load(f)?)),
         None => {
             let mut watched = Watched::default();
-            let build = watched.current(setting).with_context(|| {
-                watched.problem.clone().unwrap_or_default()
-                    + ": save a build in PoB, or set pob_build (or --file)"
-            })?;
+            let build = watched
+                .current(setting)
+                .with_context(|| watched.problem.clone().unwrap_or_default() + CLI_NO_BUILD)?;
             (watched.path().unwrap_or(Path::new("")).to_owned(), build)
         }
     };
@@ -470,10 +533,9 @@ fn build_path(setting: &str, file: Option<&Path>) -> Result<PathBuf> {
         Some(f) => f.to_owned(),
         None => {
             let mut watched = Watched::default();
-            watched.current(setting).with_context(|| {
-                watched.problem.clone().unwrap_or_default()
-                    + ": save a build in PoB, or set pob_build (or --file)"
-            })?;
+            watched
+                .current(setting)
+                .with_context(|| watched.problem.clone().unwrap_or_default() + CLI_NO_BUILD)?;
             watched.path().unwrap_or(Path::new("")).to_owned()
         }
     })
@@ -749,6 +811,42 @@ mod tests {
         assert_eq!(w.path(), Some(ranger.as_path()));
     }
 
+    /// Ches (2026-12-23): nothing may assume PoB is installed. A first
+    /// character's build used to go into a PoB folder made for it.
+    #[test]
+    fn without_pob_s_folder_builds_go_in_the_app_s_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let pob_s = dir.path().join("Path of Building (PoE2)").join("Builds");
+        let own = dir.path().join("poe2-pricer").join("builds");
+        let new = || new_builds_folder(Some(pob_s.clone()), Some(own.clone()));
+        assert_eq!(new(), Some(own.clone()));
+        // Builds already in PoB's folder: new ones go beside them.
+        std::fs::create_dir_all(&pob_s).unwrap();
+        assert_eq!(new(), Some(pob_s.clone()));
+        // Both are looked in, so neither's builds are lost.
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::copy(FIXTURE, pob_s.join("old.xml")).unwrap();
+        std::fs::copy(FIXTURE, own.join("new.xml")).unwrap();
+        assert_eq!(candidates_in(vec![pob_s, own]).len(), 2);
+    }
+
+    #[test]
+    fn no_build_says_how_to_get_one_from_the_app() {
+        let out = no_build_advice(None, false);
+        assert!(
+            out.starts_with("No build for your character yet. Sign in"),
+            "{out}"
+        );
+        let named = no_build_advice(Some("no build at Z:/x.xml"), true);
+        assert_eq!(
+            named,
+            "No build at Z:/x.xml. Import your character and the app makes their build."
+        );
+        for text in [out, named] {
+            assert!(!text.contains("Path of Building"), "{text}");
+        }
+    }
+
     #[test]
     fn a_file_named_gives_way_to_the_build_of_the_character_playing() {
         let dir = tempfile::tempdir().unwrap();
@@ -785,6 +883,12 @@ mod tests {
         assert!(w.theirs(named, "NewWitch").is_none());
         // Where a new character's build goes: beside, never over another.
         assert_eq!(builds_folder(named), Some(dir.path().to_owned()));
+        // Beside a file that's gone too, not in a folder named after it.
+        let gone = dir.path().join("Gone.xml");
+        assert_eq!(
+            builds_folder(gone.to_str().unwrap()),
+            Some(dir.path().to_owned())
+        );
         assert_eq!(
             builds_folder(dir.path().to_str().unwrap()),
             Some(dir.path().to_owned())
@@ -821,16 +925,16 @@ mod tests {
         let day = std::time::Duration::from_secs(86_400);
         assert_eq!(
             saved_note(&path, saved, saved + 2 * day),
-            "Poison Shadow, saved in Path of Building 2 days ago"
+            "Poison Shadow, last saved 2 days ago"
         );
         assert_eq!(
             saved_note(&path, saved, saved + day / 24),
-            "Poison Shadow, saved in Path of Building 1 h ago"
+            "Poison Shadow, last saved 1 h ago"
         );
         // A clock behind the file's time.
         assert_eq!(
             saved_note(&path, saved + day, saved),
-            "Poison Shadow, saved in Path of Building just now"
+            "Poison Shadow, last saved just now"
         );
         // A newer save is what it says.
         touch(&path, 60);

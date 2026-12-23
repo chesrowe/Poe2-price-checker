@@ -69,8 +69,9 @@ pub(crate) fn build_path(config: &Config, file: Option<&Path>) -> Result<PathBuf
     match watched.path() {
         Some(p) => Ok(p.to_owned()),
         None => anyhow::bail!(
-            "{}: save a build in PoB, or set pob_build (or --file)",
-            watched.problem.unwrap_or_default()
+            "{}{}",
+            watched.problem.unwrap_or_default(),
+            crate::pob::CLI_NO_BUILD
         ),
     }
 }

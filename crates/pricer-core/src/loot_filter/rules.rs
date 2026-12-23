@@ -1027,7 +1027,7 @@ fn off_class(b: &mut Builder, s: &Settings, st: &mut Stats) {
     let Some(attrs) = attrs else {
         st.warnings.push(if s.class.is_empty() {
             "No class known yet for \"gear your character can't use\": no armour is hidden \
-             (pick one, or save the character's build in Path of Building)."
+             (pick one, or import your character in the Settings)."
                 .to_owned()
         } else {
             format!(
@@ -1071,7 +1071,7 @@ fn off_class(b: &mut Builder, s: &Settings, st: &mut Stats) {
     if weapons.is_empty() {
         st.warnings.push(
             "No weapons known for \"gear your character can't use\": weapons aren't hidden \
-             (tick the ones you use, or save the character's build in Path of Building)."
+             (tick the ones you use, or import your character in the Settings)."
                 .to_owned(),
         );
     } else {

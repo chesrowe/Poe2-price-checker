@@ -78,14 +78,17 @@ game; everything listed above works today. Live search alerts are built
 but [hidden](#live-search-alerts) while the trade site refuses live search
 connections. The Path of Building work is ongoing: the aim is to bring
 essentially all of PoB into the app, in its own windows, on the character
-being played. Next up is the passive tree.
+being played.
 
 ## Installing
 
 Unzip `poe2-pricer-<version>-windows-x64.zip` (from a release, or made with
 `pwsh scripts\package.ps1`, which builds it into `dist\`) anywhere and run
 `poe2-pricer.exe`. The first run opens Settings: set a contact email (both
-sites ask every tool for one) and save.
+sites ask every tool for one) and save. For the build windows and the DPS
+numbers, also press Sign in under "Character import": the app imports the
+character you're playing and makes their build. Nothing else needs
+installing, Path of Building included: the app fetches its own copy.
 
 **Updates install themselves.** A minute after start, and then every 30
 minutes, the app asks GitHub for the newest release (once the contact email is
@@ -578,7 +581,7 @@ app's written on top from poe.ninja's prices. The rules are ported from
   can't use" hides normal and magic armour of a defence your class doesn't
   use (a Shadow keeps evasion and energy shield bases, so armour and its
   hybrids go) and weapons you don't wield. It follows the character you're
-  playing: the class and the weapons in its Path of Building build (every
+  playing: the class and the weapons in its build (every
   weapon set), read again when they change, so it works for any class
   and switches with the character you play. Tick more weapons to keep (a
   trap you mean to use): each character keeps its own. Or switch
@@ -686,8 +689,8 @@ you set each value. Undo and Start over take steps back.
 An Orb of Chance (on a Normal item) lists the uniques made on its base,
 with their pictures, and Destroyed: you pick which happened (the game
 keeps the odds on its servers, so there is no Roll). A unique is shown by
-its name and priced by poe.ninja like any unique. With Path of Building
-installed, its modifiers are rolled from Path of Building's own list of
+its name and priced by poe.ninja like any unique. Its
+modifiers are rolled from Path of Building's own list of
 uniques (the current version's lines), so a later Vaal Orb has something
 to change. A destroyed item takes nothing more; Undo brings it back.
 
@@ -758,7 +761,7 @@ modifier at most; Essence of the Breach's is fractured too. Which
 modifier each essence adds comes from Craft of Exile; the names and text
 from the game's files.
 
-With a Path of Building build set up (as for the panel's "PoB" lines),
+With your character imported (as for the panel's "PoB" lines),
 the simulator shows under the item what Path of Building's own
 calculation says it would do to your build in each slot it fits, against
 what you wear there: the DPS change and life, energy shield and effective
@@ -791,8 +794,12 @@ the price it had without asking the trade site again.
 
 ### Path of Building
 
-**Your gear, from Path of Building:** the panel compares the item with what
-your Path of Building build wears in its slot (both rings for a ring):
+Path of Building is built in: the app runs its own copy, makes your
+character's build and has a window for each part of it. You never need to
+install or open Path of Building.
+
+**Your gear:** the panel compares the item with what
+your character's build wears in its slot (both rings for a ring):
 "vs your Gloves (Grim Grasp): +40 armour · +30 life · -30% fire res (uncaps
 you by 10%)". Life, mana, each resistance, the attributes, spirit, movement
 speed and an armour piece's defences are added up from both items' mods;
@@ -800,19 +807,22 @@ PoB's own numbers for the character say when a lost resistance drops below
 its cap, or an attribute below what the gear needs. Hover the worn item's
 name for its mods. Weapon damage isn't added up here ("no change to life,
 resistances or attributes" says only that): the PoB line below has it.
-Import your character in PoB and save the build: the app
-uses the newest build in `Documents\Path of Building (PoE2)\Builds` that
-wears anything (or the one `pob_build` names), and reads it again whenever
-PoB saves it, so the next price check shows your new gear. Below the
-comparison, "Poison Shadow, saved in Path of Building 2 days ago" names the
-build and when it was last saved: PoB keeps an import in memory until you
-press Ctrl+S, so an old date means the import isn't saved yet. PoB's own
-settings (which hold its sign-in) are never opened. Settings shows which
-build is in use; `poe2-pricer pob` lists its gear.
+The build comes from importing your character (below), and is read again
+whenever it changes, so the next price check shows your new gear. Below the
+comparison, "Poison Shadow, last saved 2 days ago" names the build and how
+old it is. Settings shows which build is in use; `poe2-pricer pob` lists
+its gear.
 
-**Importing your character into PoB, by itself:** in Settings, under "Path
-of Building import", press Sign in: GGG's sign-in page opens in your
-browser, as it does for PoB's own import. From then on the app imports your
+**Where builds are kept:** in the app's own folder
+(`%APPDATA%\poe2-pricer\builds`). If you have builds in Path of Building's
+folder (`Documents\Path of Building (PoE2)\Builds`), they are used too, and
+new ones are made beside them. `pob_build` ("Build" in Settings) names
+another folder or one build file. PoB's own settings (which hold its
+sign-in) are never opened.
+
+**Importing your character, by itself:** in Settings, under "Character
+import", press Sign in: GGG's sign-in page opens in your browser. A build
+window opened with no build yet has the same button. From then on the app imports your
 character into the build it uses, as PoB's Import tab does ("Import items
 and skills" and "Import passive tree and jewels", old items and skills
 cleared), with PoB's own import code run without its window, and saves the
@@ -826,13 +836,13 @@ you played last. The build is that character's own: each character has a
 build of their own, and the app follows the one you play. Switch
 characters in the game and the app imports the new one at once into their
 build (the newest one imported from them, in the folder `pob_build` names
-or holds, else PoB's Builds folder), or makes them one, `<name>.xml` in
+or holds, else the usual ones above), or makes them one, `<name>.xml` in
 that folder, when they have none; another character's build is never
 written over. Each build keeps its own Configuration (PoB's settings for
 the enemy, buffs, conditions), which an import leaves alone. The build as
 it was is kept in the cache
-(`pob-import\backups`, the last 10 of each build); if PoB has the build open, reopen it
-there to see the import (PoB would save its own copy over it otherwise).
+(`pob-import\backups`, the last 10 of each build); if you also keep the build open in a separate PoB, reopen it
+there (it would save its own copy over the import otherwise).
 `poe2-pricer pob-import` does the same in a terminal (`--sign-in`,
 `--sign-out`, `--character`, `--items-only`). GGG takes no new API apps, so
 the sign-in uses Path of Building's own GGG client, which GGG's rules don't
@@ -851,7 +861,7 @@ Strike, its Combined Total Damage, poison included: "+33.8% damage"),
 named on the line. When the build has more than one skill, a dropdown
 above the lines ("PoB's numbers for [skill]") picks the skill the numbers
 are for; the choice is kept for later checks (`pob_skill`), and "the
-build's main skill" goes back to the one picked in PoB. Your build file
+build's main skill" goes back to the build's own. Your build file
 isn't changed. "DPS unchanged" for a
 weapon usually means that skill's damage doesn't come from the weapon
 (Thorns, say): pick your attack in the dropdown. Hover the line for every change PoB lists, as its item
@@ -862,26 +872,28 @@ with the LuaJIT built into the app (none of PoB's DLLs is loaded).
 **The app's own copy of PoB:** PoB doesn't need to be installed. The app
 keeps its own copy in its cache (`pob\<version>`), fetched from PoB's
 GitHub (raw.githubusercontent.com, PoB's own update source, with the app's
-User-Agent): about 1,500 files (90 MB) the first time, a minute or two
-after the overlay starts, and only the changed files after that. With the
+User-Agent): about 1,500 files (90 MB) the first time, as soon as
+the contact email is set (even with "Install updates" off, since the build
+windows need it), and only the changed files after that. With the
 app's own update check (every 30 minutes, while "Install updates" is on)
 it asks once for PoB's newest release; a new one is fetched beside the
 version in use, checked by running it (a build loaded, an item compared,
 next passives and support gems worked out), and used from then on only if
 every check passes. One that fails is held back (the Settings say why) and
-the version in use stays. The version before is kept: Settings, beside
-"PoB install", has **Newest PoB** (fetch and check the newest now, even
+the version in use stays; with none in use yet, the version this release
+of the app was made with is taken instead. The version before is kept: Settings, beside
+"PoB folder", has **Newest PoB** (fetch and check the newest now, even
 one held back) and **Back** (use the version before). `poe2-pricer
 pob-update` does the same from the terminal (`--now`, `--back`). Until the
 first copy is fetched, an installed PoB is used; a folder named in "PoB
-install" (`pob_dir`) is always used instead of the copy. The same helper
+folder" (`pob_dir`) is always used instead of the copy. The same helper
 runs on Linux (with the app's copy, or `pob_dir` naming a clone of
 PathOfBuilding-PoE2), so `pob --dps`, `passives` and `gems` work there
 too. The helper is offline (PoB's network library is
 never loaded), keeps PoB's settings in the app's cache folder (your own PoB
 settings, which hold its sign-in, are never read), and lets PoB write files
 only there. The first answer takes a few seconds while PoB starts; later
-ones a fraction of a second. If PoB isn't installed, or a PoB update
+ones a fraction of a second. Until the first copy is in, or if a PoB update
 changes what the app uses, the panel says so and the rest works as before.
 `poe2-pricer pob-edit` edits the build in PoB's memory as PoB's own tabs
 do (allocate or unallocate a passive, a Configuration setting, a gem's
@@ -899,7 +911,7 @@ price panel says so under the build's gear, with **Save plan** and **Drop
 plan**. While a build has a plan, the automatic import leaves it alone
 ("Import now" still imports into the file; saving the plan after that is
 refused unless forced), and the Trader's "Put in build" waits until it's
-saved or dropped. The app's own windows for making changes come later.
+saved or dropped.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 
@@ -1284,7 +1296,7 @@ plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 list or the tray shows the build's notes (Path of Building's Notes tab;
 `^xRRGGBB` colours as in PoB), saved with the build at once, or with the
 open plan. "Build code" makes Path of Building's own code for the build as
-the app has it (a plan included), to copy into PoB's Import. "Share" sends
+the app has it (a plan included), to paste into any Path of Building or build site. "Share" sends
 that code to pobb.in or poe.ninja, as PoB's own Share does, and gives the
 link: the build is public there, and nothing is sent until you press it.
 "Send to in-game planner" writes the build (a plan included) for PoE2's own
@@ -1317,7 +1329,7 @@ every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
 (bought on the trade site by default: for each slot, Path of Building's
 own weighted search for your goal, as the Trader's "Find best" makes it,
-is sent once a search with the GGG sign-in (Settings > Path of Building
+is sent once a search with the GGG sign-in (Settings > Character
 import, with trade access) and its listings are tried in your build; the
 best one that keeps your rules is listed as "Buy ... for <slot>" with its
 asking price and seller, "Open on trade site" opens that listing and
@@ -1535,8 +1547,8 @@ done, a price check's "vs your gear" numbers wait for it.
 Small passives are left out unless ticked, and so is a passive that
 adds nothing itself, however good the small ones on the way to it are. The game's own tree
 key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
-command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
-Building installed and a saved build.
+command line (`--by damage`, `--small`, `--depth 3`). Needs your
+character's build.
 
 **Support gems (the skill gem planner):** the build optimizer's second
 tab (or "Compare supports" on a group in the Skills window): how each
@@ -1563,7 +1575,7 @@ group) as a plan, like any change in the Skills window; Save plan and
 Drop plan show at the tab's top. A skill an item grants can be ranked but
 nothing put in (PoB doesn't let its gems be changed).
 `poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
-`--all`). Needs Path of Building installed and a saved build.
+`--all`). Needs your character's build.
 
 **Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
 in the menu button's list or the tray's menu opens a window
@@ -1624,10 +1636,10 @@ match, as PoB does, or a higher one when too many; fewer mods if the
 site says the search is too complex) and fetches `trader_listings` (20)
 listings, ten at a time, under the same rate limits as a price check.
 The trade site takes these weighted searches only signed in, so they go
-with your GGG sign-in from Settings > Path of Building import, as PoB's
+with your GGG sign-in from Settings > Character import, as PoB's
 own Trader's do (nothing else is sent signed in). A sign-in made before
-the Trader came can't trade: sign out and in again once. Needs Path of
-Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
+the Trader came can't trade: sign out and in again once. Needs your
+character's build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
 the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
@@ -1645,7 +1657,7 @@ the books when the game's log says you got the points, and the bonuses
 (choices too, showing which one you took) from your character on GGG's
 site, asked when the app starts, after each change of zone (at most
 every 90 seconds), every 5 minutes in the same zone, and when you open
-the window, when you've signed in for the Path of Building import; the
+the window, when you've signed in under Character import; the
 game's log no longer says when you receive one. The log doesn't name
 your character when you log in either (only at its next level-up), so
 GGG's list of your characters says which one you're playing: asked at
@@ -1657,8 +1669,7 @@ do with them and what they lead to; the log doesn't say when one is
 picked up, so tick those yourself (tick or untick anything: the log's
 own record comes back if you change your mind). It shows only the
 character you're playing: party members never count (the log tells
-their level-ups too), and once you've signed in for the Path of Building
-import, only your account's characters can be the one playing. Each of
+their level-ups too), and once you've signed in under Character import, only your account's characters can be the one playing. Each of
 your characters keeps its own ticks. "Hide done" leaves only what's left, and stays ticked next time. Kept in `campaign.json` in the cache.
 
 **The game's log:** `poe2-pricer log` reads the game's own log,
@@ -1861,8 +1872,8 @@ key (`alert_move_pct: invalid type …`).
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
-| `pob_dir` | `""` | Path of Building's folder, for its DPS numbers; empty = the app's own copy (or `%APPDATA%\Path of Building Community (PoE2)` until it has one) |
-| `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
+| `pob_dir` | `""` | Path of Building's folder, for its DPS numbers; empty (normal) = the app's own copy |
+| `pob_import_minutes` | `15` | Once signed in, import the character at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
@@ -1872,7 +1883,7 @@ key (`alert_move_pct: invalid type …`).
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
-| `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
+| `pob_build` | `""` | The build in use: a build file, or a folder of them; empty = your character's, else the newest with gear (see "Where builds are kept") |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
 ## Building and testing

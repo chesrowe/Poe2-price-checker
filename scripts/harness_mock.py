@@ -42,13 +42,41 @@ def first_item(script: Path):
     return None
 
 
+def app_pob():
+    """The app's own PoB copy on this machine (its folder), or None. The
+    scripts run on it because it's what users run: a Path of Building
+    installed here can be another version, with other numbers (0.27 no longer
+    counts quest rewards kept in a build's Config, so life differs)."""
+    copies = Path(os.environ.get("LOCALAPPDATA", "")) / "poe2-pricer" / "cache" / "pob"
+    try:
+        version = json.loads((copies / "state.json").read_text(encoding="utf-8")).get("in_use")
+    except (OSError, ValueError):
+        return None
+    return copies / version if version and (copies / version / "Launch.lua").is_file() else None
+
+
+def with_pob(script: Path, config, pob_dir):
+    """The script's extra config, naming `pob_dir` if the script needs PoB.
+    Named rather than copied (it's hundreds of MB a script) or linked (an
+    update tidies old copies away, and would reach the real cache's). The
+    other scripts stay without, so "no PoB folder set" is still run."""
+    data = json.loads(script.read_text(encoding="utf-8"))
+    needs = data.get("needs", []) if isinstance(data, dict) else []
+    config = config or ""
+    if pob_dir is None or "pob" not in needs or "pob_dir" in config:
+        return config
+    return f"pob_dir = {json.dumps(Path(pob_dir).resolve().as_posix())}\n{config}"
+
+
 DEFAULT_EXE = REPO / "target" / "release" / "poe2-pricer.exe"
 
 
 def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150),
-        lists=None, config=None, timeout=600, exe=DEFAULT_EXE, screen="other"):
+        lists=None, config=None, timeout=600, exe=DEFAULT_EXE, screen="other",
+        pob_dir=None):
     """Runs one script against the stand-in sites, its output in `out`:
-    the finished process (returncode, stdout, stderr)."""
+    the finished process (returncode, stdout, stderr). `pob_dir` is the PoB
+    it runs on (default: the app's own copy, `app_pob`)."""
     if not exe.exists():
         sys.exit(f"{exe} not found: run `cargo build --release -p pricer-app` first")
     out = out.resolve()
@@ -80,7 +108,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
         if (real / name).is_dir() and not (cache / name).exists():
             shutil.copytree(real / name, cache / name)
     config_file = out / "config.toml"
-    config_file.write_text(scratch_config(config), encoding="utf-8")
+    config_file.write_text(scratch_config(with_pob(script, config, pob_dir or app_pob())),
+                           encoding="utf-8")
     log = out / "requests.jsonl"
     log.unlink(missing_ok=True)
     (out / "transcript.jsonl").unlink(missing_ok=True)
@@ -119,10 +148,12 @@ def main():
     ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
     ap.add_argument("--timeout", type=int, default=600, help="seconds for the whole run")
     ap.add_argument("--exe", type=Path, default=DEFAULT_EXE)
+    ap.add_argument("--pob-dir", type=Path, help="the PoB to run on (default: the app's own copy)")
     a = ap.parse_args()
 
     done = run(a.script, a.out_dir, scenario=a.scenario, results=a.results, at=a.at,
-               lists=a.lists, config=a.config, timeout=a.timeout, exe=a.exe, screen=a.screen)
+               lists=a.lists, config=a.config, timeout=a.timeout, exe=a.exe, screen=a.screen,
+               pob_dir=a.pob_dir)
     sys.stdout.write(done.stdout)
     if done.returncode != 0:
         sys.stderr.write(done.stderr)

@@ -752,7 +752,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       a mock harness run the panel showed it and the worn item's mods on
       hover, Settings named the build, and a build edited mid-run showed
       on the next price check.
-- [ ] In game: re-import the character in PoB, save, price an item of a
+- [ ] In game: wear something else, press Import from game, price an item of a
       changed slot: the panel shows the new gear.
       Partly automated: a build edited mid-run shows (`pob_gear` script).
       Re-importing in game needs a person.
@@ -760,8 +760,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the old dagger (the file was two days old). Since then the panel
       names the build and when it was saved ("..., saved in Path of
       Building 2 days ago"), so an unsaved import is easy to spot.
-- [ ] Importing the character into PoB (`pob-import`, Settings' "Path of
-      Building import"): sign in once in the browser (GGG's page for PoB's
+- [ ] Importing the character into PoB (`pob-import`, Settings' "Character
+      import"): sign in once in the browser (GGG's page for PoB's
       client), then "Import now": the build is saved with the character's
       items, skills and tree, the old one is in `pob-import\backups`, and
       the next price check compares with the new gear. With the overlay
@@ -988,7 +988,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       build"; in a map, white and blue armour pieces (and armour/evasion
       hybrids) and other weapons are hidden; evasion and energy shield
       pieces, rares and uniques still show. Equip a different weapon class
-      in PoB and save: within seconds it is lit too and the filter written.
+      in game and import the character: within seconds it is lit too and the filter written.
 - [ ] Leave the app running past "Update every": the file's time changes.
 - [ ] Valuable bases: after a write the window says "... prices from MrW's
       published scan". In the filter file, the "VALUABLE EXCEPTIONAL BASES"
@@ -1095,9 +1095,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 ### Character window (PoB's sidebar)
 
 - [ ] (Harness, `sheet`) On the fixture build the window shows Level 90
-      Ranger, Total Life 1,331 and PoB's requirement warnings; a level-1
+      Ranger, Total Life 1,248 (PoB 0.27) and PoB's requirement warnings; a level-1
       plan shows at once, and Drop plan in the window takes it back;
-      hovering Total Life shows PoB's breakdown (1268 base, = 1331).
+      hovering Total Life shows PoB's breakdown (1096 from levels, then each source).
       Needs PoB.
 - [ ] Hover a few stats on your own character (DPS, a resistance, life,
       evasion): each breakdown matches what hovering the same stat in
@@ -1116,7 +1116,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 ### Calcs window (PoB's Calcs tab)
 
 - [ ] (Harness, `calcs`) On the fixture build: Skill Hit Damage in
-      Offence, Life's Total Base 1,268; hovering it shows its sources
+      Offence, Life's Total Base 1,248; hovering it shows its sources
       (Strength...); a plan's level shows at once. Needs PoB.
 - [ ] On your own character: the boxes and numbers match PoB's Calcs tab
       for the same skill, and hovering a few numbers matches PoB's hover.
@@ -1679,9 +1679,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The app's own copy of Path of Building
 
-- [ ] With no PoB copy yet (no `pob` folder in the cache) and "PoB install"
+- [ ] A PC (or Windows user) where Path of Building was never installed: after
+      the contact email is saved, Settings shows the build calculations being
+      fetched at once; the Character window says there's no build yet and its
+      button opens the sign-in; signed in, the character is imported into
+      `%APPDATA%\poe2-pricer\builds` and no Path of Building folder appears
+      in Documents.
+- [ ] With no PoB copy yet (no `pob` folder in the cache) and "PoB folder"
       empty, start the overlay: a minute or two later the cache has
-      `pob\<version>` and `pob\state.json`, and Settings' "PoB install"
+      `pob\<version>` and `pob\state.json`, and Settings' "PoB folder"
       hint reads "the app's PoB <version>". The panel's "vs your" lines
       still come (from the copy now; the log says which folder).
 - [ ] Settings, "Newest PoB" when already on the newest: the note says
@@ -1747,7 +1753,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       showing that very listing (seller, price and mods match).
 - [ ] `poe2-pricer trader --slot Helmet` on your own build: PoB weighs
       the slot's mods (the count and time printed) and prints its search.
-- [ ] A sign-in from before the Trader: Settings > Path of Building
+- [ ] A sign-in from before the Trader: Settings > Character
       import says it can't search the trade site; after signing out and
       in again (GGG's page asks for trade too) the note is gone.
 - [ ] `poe2-pricer trader --slot Helmet --search`, signed in: the live
