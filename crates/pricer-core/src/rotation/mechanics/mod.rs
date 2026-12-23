@@ -111,6 +111,9 @@ pub(super) struct Landing {
     pub(super) targets: Vec<usize>,
     /// The chance it landed an ailment on the main target.
     pub(super) main_chance: f64,
+    /// The Poisons it inflicted, on average, over every enemy it reached
+    /// ([`Inflicted::poisons`]).
+    pub(super) poisons: f64,
 }
 
 /// A game mechanic, joined to the play-out by these hooks. Each does

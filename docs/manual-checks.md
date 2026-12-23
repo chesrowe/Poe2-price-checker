@@ -1191,6 +1191,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       that rotation gives First Approach a gain. Not checked against the
       game: the life an enemy must have left (65% normal, 80% magic, 90%
       rare, 95% unique, from poe2k.com's and wikily.gg's glossaries).
+- [ ] Poisons inflicted recently (2026-12-23): Next passives ranked by a
+      rotation that poisons a boss gives Escalating Toxins a large gain
+      (it was about nothing), and the tree's tooltip for it agrees. Not
+      checked against the game: that Necrotic Poisons count, that a pack's
+      count enemy by enemy, and that Lethal Venom's re-inflicted ones,
+      turned ones (Viper's Bite) and spread ones (gas clouds, Herald of
+      Plague) don't.
 - [ ] Tough enemy and one target alone (2026-12-21): in the Skill rotation
       window with Boss + adds and "Enemies die", "The boss is tougher"
       with x5 draws the boss large and yellow, says "The boss dies N s

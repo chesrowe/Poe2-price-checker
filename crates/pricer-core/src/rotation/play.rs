@@ -635,6 +635,7 @@ impl<'a> Play<'a> {
         // nearly every serpent: Ches's pack took 10.2 s, not 6.3 s.
         let mut heavy = 0.0;
         let mut main_chance = 0.0;
+        let mut poisons = 0.0;
         for &k in &targets {
             let e = &mut self.enemies[k];
             // An enemy that died earlier in this use (its own hit, a
@@ -644,9 +645,10 @@ impl<'a> Play<'a> {
             }
             let n = numbers_for(e.id);
             e.take_hit_by(hit_of(n), now, Some(i));
-            let chance = e.inflict(n, i, now);
+            let inflicted = e.inflict(n, i, now);
+            poisons += inflicted.poisons;
             if k == 0 {
-                main_chance = chance;
+                main_chance = inflicted.chance;
             }
             if step.necrotic {
                 let t = e.turn_necrotic(now);
@@ -661,6 +663,7 @@ impl<'a> Play<'a> {
         let landing = Landing {
             targets,
             main_chance,
+            poisons,
         };
         self.each(|m, play| m.landed(play, u, &landing));
         (turned, heavy)
