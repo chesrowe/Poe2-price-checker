@@ -1758,6 +1758,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Weapon set I / II"; II lists "Weapon 1 Swap" / "Weapon 2 Swap"
       with set II's weapons, "Find best" there scores by set II's skill,
       and PoB's own Items tab is still on the set it was on afterwards.
+- [ ] Take the weapon out of set I, import the character, put it back and
+      import again: skills that use it are on set I again (the Trader
+      doesn't say the build has them on set II only).
+- [ ] (Harness, `trader_weapon_sets`) With the main skill's group ticked
+      for weapon set II only and the build on set I, the Trader opens on
+      II with set II's weapons and says the build has the skill on II
+      only; picking I gives I's weapons and a skill used there.
 - [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
       and "Add a mod" take typing at once and list only what matches;
       Enter adds the first; a required mod goes with the next search.
