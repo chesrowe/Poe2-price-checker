@@ -696,7 +696,7 @@ impl App {
         app.register_hotkey(&config.hotkey);
         // Get Path of Building started and the build loaded now, so the
         // first price check doesn't wait for it.
-        if app.pob.current(&config.pob_build).is_some()
+        if app.pob.current(&crate::pob::place()).is_some()
             && let Some(path) = app.pob.path()
         {
             app.calc.ask(crate::pob_calc::Job {
@@ -1432,7 +1432,7 @@ impl App {
         crate::pob_import::Request {
             contact_email: config.contact_email.clone(),
             cache_dir: self.paths.cache_dir.clone(),
-            pob_build: config.pob_build.clone(),
+            pob_build: crate::pob::place(),
             // Always the one playing: no setting names another.
             character: String::new(),
             playing: self.pob.playing.clone().filter(|n| !n.trim().is_empty()),
@@ -1483,7 +1483,7 @@ impl App {
         let first = self.imported_for.is_none();
         self.imported_for.clone_from(&playing);
         let name = playing.unwrap_or_default();
-        let theirs = self.pob.theirs(&config.pob_build, &name).map(|t| t.0);
+        let theirs = self.pob.theirs(&crate::pob::place(), &name).map(|t| t.0);
         let has_build = theirs.is_some();
         if first && has_build {
             return;
@@ -1589,7 +1589,7 @@ impl App {
         if open.yours.is_none()
             && let Some(item) = &open.item
         {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             open.yours = Some(
                 build
                     .as_ref()
@@ -2756,7 +2756,7 @@ impl App {
         if !self.trader.open {
             self.trader_iconed = false;
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(_), Some(path)) => {
                     self.trader.problem = None;
@@ -2893,7 +2893,7 @@ impl App {
         if !self.sheet.open {
             self.sheet_iconed = false;
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.sheet.problem = None;
@@ -2983,7 +2983,7 @@ impl App {
         if !self.calcs.open {
             self.calcs_iconed = false;
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.calcs.problem = None;
@@ -3071,7 +3071,7 @@ impl App {
         if !self.rotation.open {
             self.rotation_iconed = false;
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.rotation.problem = None;
@@ -3227,7 +3227,7 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.pob_config.problem = None;
@@ -3340,7 +3340,7 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.skills.problem = None;
@@ -3455,7 +3455,7 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.items.problem = None;
@@ -3695,7 +3695,7 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.optimizer.problem = None;
@@ -3808,7 +3808,7 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.build_win.problem = None;
@@ -3942,7 +3942,7 @@ impl App {
         }
         // Closed too, while Next passives are still being worked out.
         if self.pob_tree.watching() {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.pob_tree.problem = None;
@@ -4058,7 +4058,7 @@ impl App {
         }
         self.gems.open = self.optimizer.open && self.optimizer.page == optimizer::Page::Supports;
         if self.gems.open {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(_), Some(path)) => {
                     self.gems.problem = None;
@@ -4108,7 +4108,7 @@ impl App {
         // "Gear your character can't use" follows the character being
         // played: its class and weapons, from the build the app is on.
         if self.loot_filter.wants_build() {
-            let build = self.pob.current(&config.pob_build);
+            let build = self.pob.current(&crate::pob::place());
             // The build's file name names the character (one build per
             // character, the app's rule): its extra weapons are its own.
             let name = self
@@ -4179,7 +4179,7 @@ impl App {
         // Path of Building's numbers for the item as crafted, after each orb.
         if let Some((id, item)) = self.craft.wants_pob() {
             let config = self.config();
-            let build = self.pob.current(&config.pob_build).is_some();
+            let build = self.pob.current(&crate::pob::place()).is_some();
             match (build, self.pob.path()) {
                 (true, Some(path)) => {
                     self.craft.pob.no_build = false;

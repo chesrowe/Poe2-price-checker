@@ -816,8 +816,7 @@ its gear.
 **Where builds are kept:** in the app's own folder
 (`%APPDATA%\poe2-pricer\builds`). If you have builds in Path of Building's
 folder (`Documents\Path of Building (PoE2)\Builds`), they are used too, and
-new ones are made beside them. `pob_build` ("Build" in Settings) names
-another folder or one build file. PoB's own settings (which hold its
+new ones are made beside them. PoB's own settings (which hold its
 sign-in) are never opened.
 
 **Importing your character, by itself:** in Settings, under "Character
@@ -835,8 +834,7 @@ log tells), else the one the build was last imported from, else the one
 you played last. The build is that character's own: each character has a
 build of their own, and the app follows the one you play. Switch
 characters in the game and the app imports the new one at once into their
-build (the newest one imported from them, in the folder `pob_build` names
-or holds, else the usual ones above), or makes them one, `<name>.xml` in
+build (the newest one imported from them, in the folders above), or makes them one, `<name>.xml` in
 that folder, when they have none; another character's build is never
 written over. Each build keeps its own Configuration (PoB's settings for
 the enemy, buffs, conditions), which an import leaves alone. The build as
@@ -1876,7 +1874,6 @@ key (`alert_move_pct: invalid type …`).
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
-| `pob_build` | `""` | The build in use: a build file, or a folder of them; empty = your character's, else the newest with gear (see "Where builds are kept") |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
 ## Building and testing

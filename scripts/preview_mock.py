@@ -33,10 +33,9 @@ REPO = Path(__file__).resolve().parent.parent
 # The gear "vs your ..." compares with: the hand-written build, not
 # whatever Path of Building build this machine has.
 POB_BUILD = (REPO / "fixtures" / "pob" / "build.xml").as_posix()
-CONFIG = f"""contact_email = "harness@example.invalid"
+CONFIG = """contact_email = "harness@example.invalid"
 league = "Standard"
 display_currency = "exalted"
-pob_build = "{POB_BUILD}"
 """
 
 
@@ -106,7 +105,7 @@ def main():
     server = mock_sites.start(results=a.results, scenario=a.scenario, log=log, lists=a.lists)
     url = f"http://127.0.0.1:{server.server_port}"
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url,
-               POE2_PRICER_POB_DIR=str(app_pob() or ""))
+               POE2_PRICER_POB_DIR=str(app_pob() or ""), POE2_PRICER_POB_BUILD=POB_BUILD)
 
     failed = 0
     jobs = [(item, item.stem) for item in a.items]

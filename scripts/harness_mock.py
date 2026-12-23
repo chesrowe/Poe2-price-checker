@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_sites  # noqa: E402
-from preview_mock import REPO, app_pob, scratch_config  # noqa: E402
+from preview_mock import POB_BUILD, REPO, app_pob, scratch_config  # noqa: E402
 
 
 def first_item(script: Path):
@@ -111,7 +111,7 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
                POE2_PRICER_CLIENT_LOG=str(client_log),
                POE2_PRICER_NEVERSINK_URL=f"{url}/neversink/",
                POE2_PRICER_FILTER_DIR=str(filters),
-               **pob_env(script, pob_dir or app_pob()))
+               POE2_PRICER_POB_BUILD=POB_BUILD, **pob_env(script, pob_dir or app_pob()))
     cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
            "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
            "--screen", screen]

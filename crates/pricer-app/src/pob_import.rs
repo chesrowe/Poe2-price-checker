@@ -286,12 +286,12 @@ pub fn signed_in(cache_dir: &Path) -> bool {
 pub struct Request {
     pub contact_email: String,
     pub cache_dir: PathBuf,
-    /// The config's `pob_build`.
+    /// [`pob::place`]: empty but in tests and the harness.
     pub pob_build: String,
     /// A character named by hand (`pob-import --character`); empty (the
     /// overlay, always): the one playing.
     pub character: String,
-    /// A build file named instead of `pob_build`'s.
+    /// A build file named by hand (`--file`).
     pub file: Option<PathBuf>,
     /// The character the game's log says is playing: imported (unless
     /// `character` names one) into their own build, made when they have
@@ -496,8 +496,7 @@ fn target(
     if let Some((path, _)) = watched.theirs(&req.pob_build, name) {
         return Target::existing(path);
     }
-    let folder =
-        pob::builds_folder(&req.pob_build).context("no folder for builds (set pob_build)")?;
+    let folder = pob::builds_folder(&req.pob_build).context("no folder for builds")?;
     Ok(Target::New(pob::new_build_path(&folder, name)))
 }
 

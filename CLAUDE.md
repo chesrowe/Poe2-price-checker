@@ -371,7 +371,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   points the "Updated to" notice's release notes and the loot filter's MrW
   scan (`/repos/kadircelebi/poe2-filtre-data/...`) at a stand-in GitHub API.
   `POE2_PRICER_POB_DIR` names a PoB to run instead of the app's own copy
-  (a clone; not a setting). `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
+  (a clone; not a setting), `POE2_PRICER_POB_BUILD` a build file or folder
+  to use instead of the played character's. `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_LOGIN_URL` points a "live" harness
   run's login window at a stand-in login page (ignored outside one);
   `POE2_PRICER_SHARE_URL` points Share at a

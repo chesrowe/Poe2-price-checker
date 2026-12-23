@@ -125,10 +125,6 @@ pub struct Config {
     /// A normal or magic item's base worth at least this many exalted orbs
     /// is called a good base.
     pub good_base_min: u32,
-    /// The Path of Building build whose gear the panel compares items
-    /// with: a build file, or a folder (its newest build); empty means the
-    /// newest build in PoB's own folder.
-    pub pob_build: String,
     /// Import the character into the PoB build by itself (once signed in
     /// to GGG, as Path of Building does): at start and before a price check
     /// at most this often, in minutes; 0 = only when asked.
@@ -261,7 +257,6 @@ impl Default for Config {
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
-            pob_build: String::new(),
             pob_import_minutes: 15,
             pob_skill: String::new(),
             pob_patches_off: Vec::new(),
@@ -336,12 +331,14 @@ const RETIRED: &[&str] = &[
     "passives_window_height",
     // The game's tree key no longer opens a window (Ches, 2026-12-17).
     "passive_tree_key",
-    // Another Path of Building to run, and a character to import instead of
-    // the one being played (Ches, 2026-12-23: neither needs to exist). The
-    // app runs its own copy of PoB and follows the character played;
-    // whoever had set one gets that too, with nothing to do.
+    // Another Path of Building to run, a character to import instead of
+    // the one being played, and a build file or folder to use instead of
+    // theirs (Ches, 2026-12-23: none needs to exist). The app runs its own
+    // copy of PoB and follows the character played; whoever had set one
+    // gets that too, with nothing to do. A build named is left as it is.
     "pob_dir",
     "pob_character",
+    "pob_build",
 ];
 
 /// Retired keys whose value a new key takes when the file has no value of
@@ -510,10 +507,6 @@ const KEYS: &[(&str, &str)] = &[
     (
         "good_base_min",
         "exalted; a base worth this is called a good base",
-    ),
-    (
-        "pob_build",
-        "build (file or folder) to compare gear with; empty = your character's",
     ),
     (
         "pob_import_minutes",
@@ -885,9 +878,9 @@ mod tests {
     fn keys_are_changed_and_checked_like_a_file() {
         let base = Config::default();
         let changed = base
-            .with_toml("pob_build = \"D:/b.xml\"\nwindow_title = \"Other\"")
+            .with_toml("pob_skill = \"Viper Strike\"\nwindow_title = \"Other\"")
             .unwrap();
-        assert_eq!(changed.config.pob_build, "D:/b.xml");
+        assert_eq!(changed.config.pob_skill, "Viper Strike");
         assert_eq!(changed.config.window_title, "Other");
         assert_eq!(changed.config.league, base.league);
         assert!(changed.unknown_keys.is_empty());
@@ -895,8 +888,8 @@ mod tests {
             base.with_toml("no_such_key = 1").unwrap().unknown_keys,
             ["no_such_key"]
         );
-        assert!(base.with_toml("pob_build = 3").is_err());
-        assert!(base.with_toml("pob_build = ").is_err());
+        assert!(base.with_toml("pob_skill = 3").is_err());
+        assert!(base.with_toml("pob_skill = ").is_err());
     }
 
     #[test]
@@ -991,7 +984,6 @@ mod tests {
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
-            pob_build: "D:/PoB/Builds/Bleed.xml".into(),
             pob_import_minutes: 0,
             pob_skill: "Fragmentation Rounds".into(),
             pob_patches_off: vec!["shade".into()],
@@ -1047,23 +1039,25 @@ overlay_timeout_secs = 8
         assert!(!parsed.config.to_toml().contains("overlay_timeout_secs"));
     }
 
-    /// Whoever had named a PoB folder or a character goes back to the app's
-    /// own copy and the character being played, without a word (Ches,
+    /// Whoever had named a PoB folder, a character or a build goes back to
+    /// the app's own copy and the character being played, without a word (Ches,
     /// 2026-12-23); the rest of their file stays.
     #[test]
-    fn a_pob_folder_and_character_once_set_are_let_go() {
+    fn a_pob_folder_character_and_build_once_set_are_let_go() {
         let parsed = Config::from_toml(
-            "pob_dir = \"D:/PoB\"\npob_character = \"Alpha\"\npob_build = \"D:/b.xml\"\n",
+            "pob_dir = \"D:/PoB\"\npob_character = \"Alpha\"\npob_build = \"D:/b.xml\"\nleague = \"Standard\"\n",
         )
         .unwrap();
         let expected = Config {
-            pob_build: "D:/b.xml".into(),
+            league: "Standard".into(),
             ..Config::default()
         };
         assert_eq!(parsed.config, expected);
         assert!(parsed.unknown_keys.is_empty());
         let saved = parsed.config.to_toml();
-        assert!(!saved.contains("pob_dir") && !saved.contains("pob_character"));
+        for key in ["pob_dir", "pob_character", "pob_build"] {
+            assert!(!saved.contains(key), "{key}");
+        }
     }
 
     #[test]

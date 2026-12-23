@@ -22,7 +22,7 @@ pub struct Request {
 pub fn run(req: Request) -> Result<()> {
     use pricer_core::gems::{Filter, Place, ranked, weakest_first};
 
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
+    let path = crate::trader::build_path(req.file.as_deref())?;
     let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();

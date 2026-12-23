@@ -88,7 +88,7 @@ pub struct Request {
 }
 
 pub fn run(req: Request) -> Result<()> {
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
+    let path = crate::trader::build_path(req.file.as_deref())?;
     let store = store(&req.cache_dir);
     let mut kept = read_kept(&store);
     let key = build_key(&path);

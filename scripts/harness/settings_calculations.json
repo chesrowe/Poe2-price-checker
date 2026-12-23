@@ -8,6 +8,7 @@
     {"expect_text": "not fetched yet"},
     {"expect_no_text": "PoB folder"},
     {"expect_no_text": "the one you're playing"},
+    {"expect_text": "using build: "},
     {"expect_no_text": "Go back"},
     {"shot": "settings-calculations.png"},
     "sheet",

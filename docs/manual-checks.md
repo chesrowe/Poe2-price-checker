@@ -1699,9 +1699,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Settings, "Build calculations", "Update" when already on the newest:
       the note says "The build calculations are the newest (<version>)". "Go
       back" shows only with an earlier version kept, and goes back to it.
-- [ ] A config with `pob_dir` or `pob_character` still in it (from before
-      they were removed): no word about it, the app's own copy is used, and
-      the character being played is followed.
+- [ ] A config with `pob_dir`, `pob_character` or `pob_build` still in it (from before
+      they were removed): no word about it, the app's own copy is used,
+      the character being played is followed, and a build named isn't touched.
 - [ ] `poe2-pricer pob-update` prints the files' count, then "Build
       calculations <v> are ready" or "are the newest"; `--back` after a second
       version goes back.
@@ -1722,8 +1722,6 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       `pob-import\backups`), and the panel uses it again.
 - [ ] A Configuration setting changed in PoB on A's build survives the
       next import.
-- [ ] With `pob_build` naming A's file, playing B still uses (or makes) B's
-      build beside it.
 
 ### A plan on the PoB build
 

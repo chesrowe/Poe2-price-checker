@@ -82,7 +82,7 @@ impl Settings {
             session_unreadable: None,
             update_note: None,
             update_offer: None,
-            pob_found: pob_hint(&config.pob_build),
+            pob_found: pob_hint(&crate::pob::place()),
             pob_copy: pob_copy_line(cache_dir),
             pob_account: None,
             pob_can_trade: false,
@@ -92,7 +92,7 @@ impl Settings {
     }
 }
 
-/// The grey text under the PoB build field: the build in use and its
+/// The Settings' "Build" line: the build in use and its
 /// character, or why there is none.
 fn pob_hint(setting: &str) -> String {
     let mut watched = crate::pob::Watched::default();
@@ -282,18 +282,13 @@ pub(super) fn contents(
             );
             ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(game_found()));
             ui.end_row();
+            // Only says which: the app follows the character being played, so
+            // there is nothing to pick (Ches, 2026-12-23).
             ui.label("Build").on_hover_text(
-                "Leave this empty: the app uses the build of the character you're playing, \
-                 which it makes when it imports them. Or name another build file (.xml), \
-                 or a folder of them",
+                "The build of the character you're playing. The app makes it when it \
+                 imports them",
             );
-            ui.vertical(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.pob_build)
-                        .hint_text("your character's"),
-                );
-                ui.label(RichText::new(&s.pob_found).small().weak());
-            });
+            ui.label(&s.pob_found);
             ui.end_row();
             // Not named after Path of Building: a "PoB folder" here read as
             // a program to install (Ches, 2026-12-23). Only its version is
