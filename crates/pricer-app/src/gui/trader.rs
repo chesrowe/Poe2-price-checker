@@ -1566,6 +1566,10 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     let sort = t.sort;
     let r = &mut t.rows[i];
     let mut click = None;
+    // A jewel socket's text says which socket it is. The buttons that come
+    // with results squeezed it to "Empty (ne…" (seen on Ches's PC,
+    // 2026-12-23), so then it goes on a line of its own.
+    let below = r.jewel.is_some() && !r.found.is_empty();
     ui.horizontal(|ui| {
         ui.add_sized(
             [92.0, 18.0],
@@ -1622,10 +1626,13 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
                 click = Some(RowClick::Clear);
             }
         }
-        if let Some(text) = worn_text(r) {
+        if let Some(text) = worn_text(r).filter(|_| !below) {
             ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate());
         }
     });
+    if let Some(text) = worn_text(r).filter(|_| below) {
+        ui.label(RichText::new(text).color(MUTED));
+    }
     if let Step::Failed(e) = &r.step {
         ui.colored_label(BAD, e);
     }
