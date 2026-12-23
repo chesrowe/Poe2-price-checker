@@ -111,6 +111,16 @@ pub struct OptimizeRequest {
     pub points: u32,
     /// Allocated passives it may refund to spend elsewhere.
     pub respec: u32,
+    /// The long search looks for whole passive trees too (driver.lua's
+    /// `deep_trees`): branches given up for ones further off, passives
+    /// that only pay off together. Ches asked for it on 2026-12-23. On
+    /// unless turned off (it takes minutes to an hour before the
+    /// combinations of uniques start); the optimizer window's own search
+    /// doesn't use it. Written only when off, so a long search kept from
+    /// before it existed is still the same search (its file is named by
+    /// its set-up) and goes on, with it.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub deep_passives: bool,
     /// The share of the other side kept (EHP for a damage goal, damage
     /// for a defence goal), from 0 (no matter) to 1.
     pub keep: f64,
@@ -299,6 +309,7 @@ impl Default for OptimizeRequest {
             always: Vec::new(),
             rotation: None,
             weapon_sets: None,
+            deep_passives: true,
         }
     }
 }
@@ -350,6 +361,10 @@ impl OptimizeRequest {
             _ => Some("defence (EHP)"),
         }
     }
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 fn yes() -> bool {
@@ -1262,6 +1277,25 @@ impl OptimizeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The deeper passive search is on unless turned off, and only being
+    /// off is written: a long search's file is named by its set-up, and
+    /// one kept from before the choice existed must still be found.
+    #[test]
+    fn the_deeper_passive_search_is_written_only_when_off() {
+        let on = OptimizeRequest::default();
+        let text = serde_json::to_string(&on).unwrap();
+        assert!(!text.contains("deep_passives"), "{text}");
+        let back: OptimizeRequest = serde_json::from_str(&text).unwrap();
+        assert!(back.deep_passives);
+        let off = OptimizeRequest {
+            deep_passives: false,
+            ..on
+        };
+        let back: OptimizeRequest =
+            serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.deep_passives);
+    }
 
     /// The survival weight shows in the goal's name, except where EHP is
     /// the goal already.

@@ -1,5 +1,6 @@
 {
-  "about": "The long search (Ches, 2026-12-19): started from the optimizer window's Long search tab with the set-up (uniques alone, quick), it runs as its own program, the tab shows it running, the optimizer's own answer and the best builds found, each on the inventory (Ches, 2026-12-21); a find goes in the plan while it keeps searching; Stop stops it and Continue is offered.",
+  "about": "The long search (Ches, 2026-12-19): started from the optimizer window's Long search tab with the set-up (uniques alone, quick), it runs as its own program, the tab shows it running, the optimizer's own answer and the best builds found, each on the inventory (Ches, 2026-12-21); a find goes in the plan while it keeps searching; Stop stops it and Continue is offered. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever.",
+  "config": "window_title = \"poe2-pricer harness\"",
   "needs": [
     "pob"
   ],

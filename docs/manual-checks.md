@@ -1555,6 +1555,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. Needs PoB.
+- [ ] (Harness, `optimizer_trees`) "Search whole passive trees" on the Long
+      search tab is on; with only Passives ticked the search goes to whole
+      passive trees, says how many it weighed, and finds one better than
+      the optimizer's own answer; unticked, it's another set-up. Needs PoB.
+- [ ] On your own character: a long search with only Passives ticked and 20
+      refunds allowed: a find from "whole passive trees", put in the plan,
+      shows in the Character or Skill rotation window the number the tab
+      said, and the tree's points and refunds are within what you set.
 - [ ] With a long search's finds showing: each find's inventory lights
       the slots it changes, hovering one compares with what's worn, and
       the inventory sits beside the find's other changes in a wide window,

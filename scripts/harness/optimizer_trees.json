@@ -1,0 +1,33 @@
+{
+  "about": "The long search over whole passive trees (Ches, 2026-12-23: \"a deeper passive search in the long search would be cool\"): \"Search whole passive trees\" is on the Long search tab, on by default; with only Passives ticked the search goes to whole trees after the optimizer's own answer and says how many it weighed; unticked, it's another set-up, with no long search of its own yet. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever.",
+  "config": "window_title = \"poe2-pricer harness\"",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/passives", "equals": true}},
+    {"click": {"label": "Long search", "exact": true}},
+    {"expect_state": {"path": "/optimizer/page", "equals": "long"}},
+    {"expect": "Search whole passive trees"},
+    {"click": {"label": "Start a long search with this set-up", "role": "Button", "exact": true}},
+    {"wait_for": "passives (whole trees)"},
+    {"wait_for": "Best builds found"},
+    {"wait_for": "worked out in full"},
+    {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": true}},
+    {"shot": "optimizer-trees.png"},
+    {"click": {"label": "Stop", "role": "Button", "exact": true}},
+    {"wait_for": {"label": "Continue", "role": "Button", "exact": true}},
+    {"click": {"label": "Search whole passive trees", "role": "CheckBox", "exact": true}},
+    {"wait_for": "Start a long search with this set-up"},
+    {"shot": "optimizer-trees-off.png"}
+  ]
+}
