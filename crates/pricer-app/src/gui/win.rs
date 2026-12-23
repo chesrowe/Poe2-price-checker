@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+    FindWindowExW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
     ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsZoomed, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW,
     MONITORINFOF_PRIMARY, SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON,
@@ -104,12 +104,29 @@ pub fn use_exe_icon(window: Window) -> bool {
     set
 }
 
-/// The top-level window with this exact title (one of ours: the menu button).
+/// This program's own top-level window with this exact title. Only its
+/// own: another copy of the app running beside it (a test build beside the
+/// user's overlay, 2026-12-23) has windows titled the same, and would have
+/// them moved, sized and folded by this one.
 pub fn find(title: &str) -> Option<Window> {
     let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
-    // SAFETY: a valid, nul-terminated title.
-    let hwnd = unsafe { FindWindowW(None, windows::core::PCWSTR(wide.as_ptr())) }.ok()?;
-    (!hwnd.is_invalid()).then_some(Window(hwnd.0 as isize))
+    let mut last = None;
+    loop {
+        // SAFETY: a valid, nul-terminated title; `last` is a window this
+        // very loop found (gone meanwhile, the call fails and the loop ends).
+        let hwnd = unsafe { FindWindowExW(None, last, None, windows::core::PCWSTR(wide.as_ptr())) }
+            .ok()?;
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut pid = 0u32;
+        // SAFETY: a plain query with a valid out pointer.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid == std::process::id() {
+            return Some(Window(hwnd.0 as isize));
+        }
+        last = Some(hwnd);
+    }
 }
 
 /// The foreground window and its title.

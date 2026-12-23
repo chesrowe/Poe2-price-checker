@@ -398,7 +398,10 @@ mod tests {
             ..Default::default()
         };
         let mut used = BarUse::default();
-        let _ = ctx.run_ui(input, |ui| used = show(ui, "Skills", fold));
+        let mut output = ctx.run_ui(input, |ui| used = show(ui, "Skills", fold));
+        // Nothing is painted here, and egui panics (in a debug build) when
+        // pictures it was given to upload are dropped unseen.
+        output.textures_delta.clear();
         used
     }
 
