@@ -1270,6 +1270,7 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             edits.push(TraderAsk::Edit(Change::EditItem {
                 id: ed.id,
                 item: ed.text.trim().to_owned(),
+                slot: None,
             }));
             close = true;
         }
