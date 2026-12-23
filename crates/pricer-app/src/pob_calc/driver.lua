@@ -696,8 +696,8 @@ end
 
 -- The skills the build can be told by, as PoB's sidebar lists them: each
 -- enabled socket group's active skills, by group and place in it.
--- The skills of the groups that are only in another weapon set than the
--- one in use (a trap in weapon set 2, its Shrapnel Trap and a Poison Trap
+-- The skills of the groups in another weapon set than the one PoB last
+-- worked the build out in (a trap in weapon set 2, its Shrapnel Trap and a Poison Trap
 -- socketed for it), each found once per group as it stands: PoB fills a
 -- group's displaySkillList only for the weapon set it works out (CalcSetup
 -- builds the list for groups with usingSkillSet == env.weaponSet), and it
@@ -729,13 +729,24 @@ local function skill_list(b)
 	local list = setmetatable({}, { __jsontype = "array" })
 	local calcs = b.calcsTab.calcs
 	local in_use = tonumber(b.itemsTab.activeItemSet and b.itemsTab.activeItemSet.weaponSet) or 1
+	-- The set the lists were filled for: the main skill's, which isn't
+	-- always the one in use. With a main skill on set 2 only and set 1 in
+	-- use, it is set 1's groups that are left without a list. Those were
+	-- taken to have no skills until 2026-12-23 (only groups outside the
+	-- set in use were looked up), so once a friend of Ches ticked Set 1 on
+	-- their Cyclone, with Engage on set 2 as the build's main skill, it
+	-- was gone from every list of skills. The helper's first load hid it
+	-- (every list came filled); each load after, as every import makes
+	-- one, showed it.
+	local env = b.calcsTab.mainEnv
+	local worked_out = tonumber(env and env.weaponSet) or in_use
 	local main_was, looked = b.mainSocketGroup, false
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
 		-- A group turned off in PoB isn't one the character uses.
 		if group.enabled ~= false then
 			local set = b.skillsTab:GetSocketGroupWeaponSet(group)
 			local skills = group.displaySkillList or {}
-			if set ~= in_use and #skills == 0 then
+			if set ~= worked_out and #skills == 0 then
 				local key = group_key(b, group)
 				local kept = other_set_names[group]
 				if not kept or kept.key ~= key then
@@ -752,7 +763,8 @@ local function skill_list(b)
 				end
 				for a, name in ipairs(kept.names) do
 					if name then
-						list[#list + 1] = { name = name, group = g, active = a, weapon_set = set }
+						list[#list + 1] = { name = name, group = g, active = a,
+							weapon_set = set ~= in_use and set or nil }
 					end
 				end
 			else
@@ -3885,6 +3897,10 @@ function ops.skills(req)
 	local main = main_of(b)
 	local groups = setmetatable({}, { __jsontype = "array" })
 	local set_count = weapon_set_count(b)
+	-- Has PoB list the skills of the groups in the other weapon set too
+	-- (see skill_list): each group's `skills` below are read from them,
+	-- and a group without any gets no "Use this skill" in the window.
+	skill_list(b)
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
 		-- The weapon sets the group is on, and whether each set's weapon
 		-- can use its skill (PoB works the build out in that set to tell,
