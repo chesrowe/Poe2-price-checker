@@ -800,6 +800,15 @@ impl Trader {
             self.asking_info = false;
             self.rescore_due = false;
         }
+        // Facts already asked for are of the build before this change
+        // (two passives allocated one after the other): that answer would
+        // show the old slots, so it is dropped and asked for again.
+        if self.asking_info {
+            self.pending.retain(|_, p| !matches!(p, Pending::Info));
+            self.asks
+                .retain(|(_, a)| !matches!(a, TraderAsk::Info { .. }));
+            self.asking_info = false;
+        }
         self.info = None;
         if self.open {
             self.refresh();
@@ -1994,6 +2003,26 @@ mod tests {
         assert_eq!(t.rows[1].label, "Jewel 1");
         assert_eq!(t.rows[1].kind, JewelKind::Megalomaniac);
         assert!(t.rows[1].jewel.is_some());
+    }
+
+    /// The build changed again while its facts were on their way: the late
+    /// answer (of the build before) isn't shown, the next one is.
+    #[test]
+    fn facts_asked_before_a_change_are_not_shown() {
+        let mut t = Trader::new();
+        t.open = true;
+        t.build_changed(false);
+        let [(before, TraderAsk::Info { .. })] = t.take_asks()[..] else {
+            panic!("the build's facts");
+        };
+        t.build_changed(false);
+        let [(after, TraderAsk::Info { .. })] = t.take_asks()[..] else {
+            panic!("the build's facts again");
+        };
+        assert!(!t.answered(before, Ok(info(&["Helmet"]))));
+        assert!(t.info.is_none() && t.rows.is_empty());
+        assert!(t.answered(after, Ok(info(&["Helmet", "Jewel 1"]))));
+        assert_eq!(t.rows.len(), 2);
     }
 
     /// Two sockets' searches find the same jewels: each row starts on one
