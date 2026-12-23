@@ -3544,6 +3544,89 @@ mod tests {
         path
     }
 
+    /// Every skill is listed whichever set the main one is used in (Ches,
+    /// 2026-12-23: a friend's Cyclone "isn't showing up as a skill" in the
+    /// optimizer, nor in the Skills window). The build's main skill is on
+    /// set 2 only and set 1 is the one in use: PoB works the build out in
+    /// set 2, and set 1's skills were taken to be none. Only from the
+    /// helper's second load on (PoB has every list filled in the first),
+    /// so the build is loaded twice, as an import has the app do.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_lists_set_1s_skills_beside_a_set_2_main_skill() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let first = set_locked_fixture(cache.path());
+        let xml = std::fs::read_to_string(&first).unwrap();
+        let xml = xml.replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        assert!(xml.contains("mainSocketGroup=\"2\""));
+        std::fs::write(&first, &xml).unwrap();
+        let again = cache.path().join("again.xml");
+        std::fs::write(&again, &xml).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        for path in [&first, &again] {
+            // The lists the optimizer and the skill pickers offer.
+            let build = calc.load(path).unwrap().clone();
+            assert_eq!(build.main_name(), Some("High Velocity Rounds"));
+            for name in ["Fragmentation Rounds", "High Velocity Rounds"] {
+                assert!(
+                    build.skill_named(name).is_some(),
+                    "{name} missing from {path:?}: {:?}",
+                    build.skills
+                );
+            }
+            // And the Skills window's rows.
+            for g in calc.skills(None).unwrap().groups {
+                assert!(!g.skills.is_empty(), "no skill in {}", g.title());
+            }
+        }
+    }
+
+    /// A set 1 skill picked in the optimizer sticks, with a main skill on
+    /// set 2 (Ches, 2026-12-23: "clicking cyclone will just keep the
+    /// selected skill to engage"). A pick is found by name in the build as
+    /// it was loaded, and that list was short of set 1's skills, while the
+    /// window's own answer had them once another ask had worked set 1 out:
+    /// they were offered, and picking one quietly fell back to the build's
+    /// main skill. The same asks as the app's, in that order.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_keeps_a_set_1_skill_picked_beside_a_set_2_main_skill() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let path = set_locked_fixture(cache.path());
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let xml = xml.replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        std::fs::write(&path, &xml).unwrap();
+        let again = cache.path().join("again.xml");
+        std::fs::write(&again, &xml).unwrap();
+        let start = |j: &Job| Calc::start(&pob, &j.calc_dir);
+        let (mut calc, mut memo) = (None, Memo::default());
+        let mut ask = |build: &Path, skill: &str, ask: TraderAsk| {
+            let mut job = job(1, cache.path(), false);
+            job.build = build.to_owned();
+            job.skill = skill.to_owned();
+            run_trader(&mut calc, &mut memo, &job, &ask, &start).unwrap()
+        };
+        // The first load has every list filled; the second is the case.
+        ask(&path, "", TraderAsk::OptimizeFacts);
+        // Another window works set 1 out.
+        let info = TraderAsk::Info {
+            weapon_set: Some(1),
+        };
+        ask(&again, "", info);
+        for name in ["Fragmentation Rounds", "High Velocity Rounds"] {
+            let TraderAnswer::Optimized(facts) = ask(&again, name, TraderAsk::OptimizeFacts) else {
+                panic!("not the optimizer's facts");
+            };
+            assert_eq!(facts.build.main_name(), Some(name));
+        }
+    }
+
     /// A skill rotation with a step locked to weapon set 2, searched over
     /// both weapon sets: each step is worked out in the set its skill is
     /// used in, as the Skill rotation window works it out. The search
@@ -7314,6 +7397,7 @@ mod tests {
             max_level: None,
             weapon_set: Some(2),
             rotation: None,
+            jewel: None,
         };
         let query = calc
             .trade_query("Weapon 1 Swap", &options, None, None)
@@ -7323,6 +7407,183 @@ mod tests {
         let again = calc.trader(None, None).unwrap();
         assert_eq!(slots(&again), slots(&one));
         assert_eq!(again.weapon_set, one.weapon_set);
+    }
+
+    /// The Trader's jewel sockets (Ches, 2026-12-23), on PoB's own source:
+    /// an allocated socket is listed with the kinds it takes and which one
+    /// it is, each kind makes a search of its own (its mods, or the unique
+    /// by name), a listing is scored in the socket, and "Put in build"
+    /// puts it there. An item's own jewel socket (a weapon's, which PoB's
+    /// Trader takes for the weapon) is searched for jewels too.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_trades_for_jewels() {
+        use pricer_core::trader::{Augments, JewelKind, SearchOptions};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let sockets = |info: &TraderInfo| -> Vec<pricer_core::trader::TraderSlot> {
+            info.slots
+                .iter()
+                .filter(|s| s.jewel.is_some())
+                .cloned()
+                .collect()
+        };
+        // No socket allocated: none listed.
+        assert_eq!(sockets(&calc.trader(None, None).unwrap()), vec![]);
+        calc.edit(
+            &Change::Alloc {
+                node: 60735,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        let listed = sockets(&calc.trader(None, None).unwrap());
+        eprintln!("{listed:#?}");
+        assert_eq!(listed.len(), 1);
+        let jewel = listed[0].jewel.clone().unwrap();
+        assert_eq!(listed[0].slot, "Jewel 60735");
+        assert_eq!(listed[0].name(), "Jewel 1");
+        assert_eq!(jewel.kinds, JewelKind::ALL);
+        assert!(jewel.near.is_some_and(|n| !n.is_empty()));
+        let options = |kind: JewelKind| SearchOptions {
+            status: "securable".into(),
+            weights: pricer_core::trader::default_weights(),
+            corrupted: true,
+            mirrored: false,
+            augments: Augments::CopyCurrent,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+            weapon_set: None,
+            rotation: None,
+            jewel: Some(kind),
+        };
+        let mods = |q: &Value| -> Vec<String> {
+            q["stats"][0]["filters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let category = "/filters/type_filters/filters/category/option";
+        let mut asked = std::collections::HashMap::new();
+        for kind in JewelKind::ALL {
+            let started = std::time::Instant::now();
+            // What a unique adds may be nothing to the fixture's build:
+            // then PoB says it found no mods, not a search of nothing.
+            match calc.trade_query("Jewel 60735", &options(kind), None, None) {
+                Ok(q) => {
+                    eprintln!(
+                        "{kind:?}: {} mods in {:.1}s, min {}",
+                        mods(&q).len(),
+                        started.elapsed().as_secs_f64(),
+                        q["stats"][0]["value"]["min"]
+                    );
+                    match kind {
+                        JewelKind::Regular | JewelKind::TimeLost => {
+                            assert_eq!(q.pointer(category), Some(&json!("jewel")), "{q}");
+                        }
+                        _ => assert_eq!(q["name"], kind.label(), "{q}"),
+                    }
+                    asked.insert(kind.label(), mods(&q));
+                }
+                Err(e) => {
+                    eprintln!("{kind:?}: {e:#}");
+                    assert!(!matches!(
+                        kind,
+                        JewelKind::Regular | JewelKind::Megalomaniac
+                    ));
+                    assert!(e.to_string().contains("helps the build"), "{e:#}");
+                }
+            }
+        }
+        if let Some(lost) = asked.get("Time-Lost") {
+            assert_ne!(&asked["Regular"], lost);
+        }
+        // Scored in the socket, and put in it.
+        let ruby = |line: &str| {
+            format!("Rarity: RARE\nTest Spark\nRuby\n--------\nItem Level: 80\n--------\n{line}\n")
+        };
+        let good = ruby("20% increased Projectile Damage");
+        let scores = calc
+            .trade_score(
+                "Jewel 60735",
+                &[good.clone(), ruby("10% increased Light Radius")],
+                &options(JewelKind::Regular),
+                None,
+                None,
+            )
+            .unwrap();
+        eprintln!("{scores:#?}");
+        assert!(scores.iter().all(|s| s.error.is_none()), "{scores:?}");
+        assert!(scores[0].score > scores[1].score, "{scores:?}");
+        // A Megalomaniac's notables aren't weighed up by what the jewel
+        // worn already gives. Weights are shares of the build's numbers, so
+        // a better build makes them all smaller; what must stay is how the
+        // least of them compares with the best (PoB's own way added the
+        // worn jewel's worth to each, which brings them together).
+        let spread = |c: &mut Calc| {
+            let q = c
+                .trade_query("Jewel 60735", &options(JewelKind::Megalomaniac), None, None)
+                .unwrap();
+            let weights = q["stats"][0]["filters"].as_array().unwrap().clone();
+            let of = |i: usize| weights[i]["value"]["weight"].as_f64().unwrap();
+            of(weights.len() - 1) / of(0)
+        };
+        let empty = spread(&mut calc);
+        calc.edit(
+            &Change::Equip {
+                slot: "Jewel 60735".into(),
+                item: ruby("200% increased Projectile Damage"),
+            },
+            None,
+        )
+        .unwrap();
+        let worn = spread(&mut calc);
+        eprintln!("least / best notable: {empty} with the socket empty, {worn} with a jewel in");
+        assert!((worn - empty).abs() < 0.1, "{empty} {worn}");
+        let listed = sockets(&calc.trader(None, None).unwrap());
+        assert!(listed[0].item.as_deref().unwrap().contains("Test Spark"));
+
+        // A weapon with a jewel socket of its own (weapon set I asked for:
+        // the Trader opens on the main skill's set, and this bow isn't it).
+        calc.edit(
+            &Change::Equip {
+                slot: "Weapon 1".into(),
+                item: "Rarity: RARE\nTest Bow\nCrude Bow\nItem Level: 80\nSockets: J\n\
+                       Implicits: 0\n"
+                    .into(),
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc.trader(None, Some(1)).unwrap();
+        let inside = sockets(&info)
+            .into_iter()
+            .find(|s| s.slot.starts_with("Weapon 1 Jewel Socket"));
+        eprintln!("{inside:?}");
+        let inside = inside.expect("the bow's jewel socket");
+        assert_eq!(inside.jewel.unwrap().kinds, [JewelKind::Regular]);
+        let in_set_one = |kind| SearchOptions {
+            weapon_set: Some(1),
+            ..options(kind)
+        };
+        let q = calc
+            .trade_query(&inside.slot, &in_set_one(JewelKind::Regular), None, None)
+            .unwrap();
+        assert_eq!(q.pointer(category), Some(&json!("jewel")), "{q}");
+        let e = calc
+            .trade_query(&inside.slot, &in_set_one(JewelKind::TimeLost), None, None)
+            .unwrap_err();
+        assert!(e.to_string().contains("doesn't take"), "{e:#}");
     }
 
     /// The Trader with the main skill kept to weapon set II while the build
@@ -7438,6 +7699,7 @@ mod tests {
             max_level: None,
             weapon_set: None,
             rotation: None,
+            jewel: None,
         };
         // No rotation: refused, saying where to make one.
         let e = calc
@@ -7501,6 +7763,39 @@ mod tests {
             ..options
         };
         calc.trade_query("Ring 1", &plain, main, None).unwrap();
+        // A jewel socket by the rotation: Megalomaniac's notables are
+        // worked out by allocating each, which the rotation must play out
+        // too, not only an item put in a slot.
+        calc.edit(
+            &Change::Alloc {
+                node: 60735,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        use pricer_core::trader::JewelKind;
+        for kind in [JewelKind::Regular, JewelKind::Megalomaniac] {
+            let by_rotation = SearchOptions {
+                weights: vec![StatWeight {
+                    stat: ROTATION_STAT.into(),
+                    weight: 1.0,
+                }],
+                jewel: Some(kind),
+                ..plain.clone()
+            };
+            let started = std::time::Instant::now();
+            let q = calc
+                .trade_query("Jewel 60735", &by_rotation, main, Some(&rotation))
+                .unwrap();
+            let filters = q["stats"][0]["filters"].as_array().map_or(0, Vec::len);
+            eprintln!(
+                "{kind:?} by the rotation: {filters} mods in {:.1}s",
+                started.elapsed().as_secs_f64()
+            );
+            assert!(filters > 0, "{q}");
+        }
     }
 
     /// Darkness for the skill rotation (the darkness patch, Ches asked

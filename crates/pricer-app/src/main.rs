@@ -396,6 +396,10 @@ enum Command {
         /// out, by name; default: the Skill rotation window's picked one.
         #[arg(long)]
         rotation: Option<String>,
+        /// For a jewel socket (`--slot "Jewel 60735"`, as the slots are
+        /// listed): the kind of jewel to look for; default: Regular.
+        #[arg(long, requires = "slot", value_parser = jewel_kind)]
+        jewel: Option<pricer_core::trader::JewelKind>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1001,6 +1005,15 @@ impl From<StatusArg> for pricer_core::ListingStatus {
 /// Sets the log level of messages on standard error (default `warn`).
 const LOG_VAR: &str = "POE2_PRICER_LOG";
 
+/// `trader --jewel`'s kinds, by the names the Trader window shows.
+fn jewel_kind(name: &str) -> Result<pricer_core::trader::JewelKind, String> {
+    use pricer_core::trader::JewelKind;
+    JewelKind::named(name).ok_or_else(|| {
+        let all: Vec<&str> = JewelKind::ALL.iter().map(|k| k.label()).collect();
+        format!("one of: {}", all.join(", "))
+    })
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
@@ -1359,6 +1372,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             weights,
             weapon_set,
             rotation,
+            jewel,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1373,6 +1387,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 weights,
                 weapon_set,
                 rotation,
+                jewel,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

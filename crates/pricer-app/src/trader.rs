@@ -24,6 +24,7 @@ pub fn options(config: &Config, status: Option<&str>) -> SearchOptions {
         max_level: None,
         weapon_set: None,
         rotation: None,
+        jewel: None,
     }
 }
 
@@ -53,6 +54,8 @@ pub struct Request {
     pub weapon_set: Option<u8>,
     /// `--rotation`: which kept rotation RotationDPS plays out.
     pub rotation: Option<String>,
+    /// `--jewel`: the kind of jewel to look for in a jewel socket.
+    pub jewel: Option<trader::JewelKind>,
     pub json: bool,
 }
 
@@ -113,9 +116,13 @@ pub fn run(req: Request) -> Result<()> {
         }
         for s in &info.slots {
             println!(
-                "  {:<14} {}",
+                "  {:<14} {}{}",
                 s.slot,
-                s.item.as_deref().unwrap_or("(empty)")
+                s.item.as_deref().unwrap_or("(empty)"),
+                match s.jewel.as_ref().and_then(|j| j.near.as_ref()) {
+                    Some(near) => format!("  ({}, near {near})", s.name()),
+                    None => String::new(),
+                }
             );
         }
         if !info.rotations.is_empty() {
@@ -142,6 +149,7 @@ pub fn run(req: Request) -> Result<()> {
     }
     options.weapon_set = req.weapon_set;
     options.rotation = req.rotation.clone();
+    options.jewel = req.jewel;
     let started = std::time::Instant::now();
     let query = calc
         .trade_query(&slot, &options, main, rotation.as_ref())
@@ -236,6 +244,7 @@ pub fn run(req: Request) -> Result<()> {
         req.weights,
         req.weapon_set,
         req.rotation,
+        req.jewel,
         req.json,
     );
     anyhow::bail!(
