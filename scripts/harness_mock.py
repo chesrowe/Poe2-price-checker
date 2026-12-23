@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_sites  # noqa: E402
-from preview_mock import REPO, scratch_config  # noqa: E402
+from preview_mock import POB_BUILD, REPO, app_pob, scratch_config  # noqa: E402
 
 
 def first_item(script: Path):
@@ -42,30 +42,16 @@ def first_item(script: Path):
     return None
 
 
-def app_pob():
-    """The app's own PoB copy on this machine (its folder), or None. The
-    scripts run on it because it's what users run: a Path of Building
-    installed here can be another version, with other numbers (0.27 no longer
-    counts quest rewards kept in a build's Config, so life differs)."""
-    copies = Path(os.environ.get("LOCALAPPDATA", "")) / "poe2-pricer" / "cache" / "pob"
-    try:
-        version = json.loads((copies / "state.json").read_text(encoding="utf-8")).get("in_use")
-    except (OSError, ValueError):
-        return None
-    return copies / version if version and (copies / version / "Launch.lua").is_file() else None
-
-
-def with_pob(script: Path, config, pob_dir):
-    """The script's extra config, naming `pob_dir` if the script needs PoB.
-    Named rather than copied (it's hundreds of MB a script) or linked (an
-    update tidies old copies away, and would reach the real cache's). The
-    other scripts stay without, so "no PoB folder set" is still run."""
+def pob_env(script: Path, pob_dir):
+    """The environment naming the PoB a script runs on (`POE2_PRICER_POB_DIR`).
+    Named rather than copied into the run's cache (it's 90 MB a script) or
+    linked (an update tidies old copies away, and would reach the real
+    cache's). A script with `"pob": false` runs without one, as the app is
+    before it has fetched its first."""
     data = json.loads(script.read_text(encoding="utf-8"))
-    needs = data.get("needs", []) if isinstance(data, dict) else []
-    config = config or ""
-    if pob_dir is None or "pob" not in needs or "pob_dir" in config:
-        return config
-    return f"pob_dir = {json.dumps(Path(pob_dir).resolve().as_posix())}\n{config}"
+    without = isinstance(data, dict) and data.get("pob") is False
+    # Emptied, not left out: the shell may have one set.
+    return {"POE2_PRICER_POB_DIR": "" if without or pob_dir is None else str(Path(pob_dir).resolve())}
 
 
 DEFAULT_EXE = REPO / "target" / "release" / "poe2-pricer.exe"
@@ -108,8 +94,7 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
         if (real / name).is_dir() and not (cache / name).exists():
             shutil.copytree(real / name, cache / name)
     config_file = out / "config.toml"
-    config_file.write_text(scratch_config(with_pob(script, config, pob_dir or app_pob())),
-                           encoding="utf-8")
+    config_file.write_text(scratch_config(config), encoding="utf-8")
     log = out / "requests.jsonl"
     log.unlink(missing_ok=True)
     (out / "transcript.jsonl").unlink(missing_ok=True)
@@ -125,7 +110,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
                POE2_PRICER_LOGIN_URL=url,
                POE2_PRICER_CLIENT_LOG=str(client_log),
                POE2_PRICER_NEVERSINK_URL=f"{url}/neversink/",
-               POE2_PRICER_FILTER_DIR=str(filters))
+               POE2_PRICER_FILTER_DIR=str(filters),
+               POE2_PRICER_POB_BUILD=POB_BUILD, **pob_env(script, pob_dir or app_pob()))
     cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
            "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
            "--screen", screen]

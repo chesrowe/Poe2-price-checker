@@ -816,8 +816,7 @@ its gear.
 **Where builds are kept:** in the app's own folder
 (`%APPDATA%\poe2-pricer\builds`). If you have builds in Path of Building's
 folder (`Documents\Path of Building (PoE2)\Builds`), they are used too, and
-new ones are made beside them. `pob_build` ("Build" in Settings) names
-another folder or one build file. PoB's own settings (which hold its
+new ones are made beside them. PoB's own settings (which hold its
 sign-in) are never opened.
 
 **Importing your character, by itself:** in Settings, under "Character
@@ -830,13 +829,12 @@ build. It does that when the overlay starts and, when you price an item, if
 `pob_import_minutes` (15) have passed; "Import now" in Settings, or
 "Import from game" beside the build's name in the price panel, does it at
 once (the panel then compares with the new gear). The
-character is `pob_character`, else the one you're playing (as the game's
+character is the one you're playing (as the game's
 log tells), else the one the build was last imported from, else the one
 you played last. The build is that character's own: each character has a
 build of their own, and the app follows the one you play. Switch
 characters in the game and the app imports the new one at once into their
-build (the newest one imported from them, in the folder `pob_build` names
-or holds, else the usual ones above), or makes them one, `<name>.xml` in
+build (the newest one imported from them, in the folders above), or makes them one, `<name>.xml` in
 that folder, when they have none; another character's build is never
 written over. Each build keeps its own Configuration (PoB's settings for
 the enemy, buffs, conditions), which an import leaves alone. The build as
@@ -881,14 +879,13 @@ version in use, checked by running it (a build loaded, an item compared,
 next passives and support gems worked out), and used from then on only if
 every check passes. One that fails is held back (the Settings say why) and
 the version in use stays; with none in use yet, the version this release
-of the app was made with is taken instead. The version before is kept: Settings, beside
-"PoB folder", has **Newest PoB** (fetch and check the newest now, even
-one held back) and **Back** (use the version before). `poe2-pricer
-pob-update` does the same from the terminal (`--now`, `--back`). Until the
-first copy is fetched, an installed PoB is used; a folder named in "PoB
-folder" (`pob_dir`) is always used instead of the copy. The same helper
-runs on Linux (with the app's copy, or `pob_dir` naming a clone of
-PathOfBuilding-PoE2), so `pob --dps`, `passives` and `gems` work there
+of the app was made with is taken instead. The version before is kept: Settings,
+"Build calculations", has **Update** (fetch and check the newest now, even
+one held back) and **Go back** (use the version before). `poe2-pricer
+pob-update` does the same from the terminal (`--now`, `--back`). A PoB
+installed on the PC is never used: its version could differ, and its numbers
+with it. For tests, `POE2_PRICER_POB_DIR` names another PoB to run (a clone
+of PathOfBuilding-PoE2). The same helper runs on Linux, so `pob --dps`, `passives` and `gems` work there
 too. The helper is offline (PoB's network library is
 never loaded), keeps PoB's settings in the app's cache folder (your own PoB
 settings, which hold its sign-in, are never read), and lets PoB write files
@@ -1474,7 +1471,7 @@ Optional
 hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a
-Linux box too, with a PoB copy in `pob_dir`): `poe2-pricer optimize --file
+Linux box too, with a clone of PoB named by `POE2_PRICER_POB_DIR`): `poe2-pricer optimize --file
 <build.xml> --goal PoisonDPS --respec 5 --budget 50 --slot-budget "Gloves=20"
 --skip-slot "Ring 2" --always "Silent Steps" --slot-kind "Weapon 1=Dagger"
 --slot-kind "Weapon 2=any"` (`--budget` for every slot without its own;
@@ -1875,9 +1872,7 @@ key (`alert_move_pct: invalid type …`).
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
-| `pob_dir` | `""` | Path of Building's folder, for its DPS numbers; empty (normal) = the app's own copy |
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and, on a price check, this often; 0 = only "Import now" |
-| `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
@@ -1886,7 +1881,6 @@ key (`alert_move_pct: invalid type …`).
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
-| `pob_build` | `""` | The build in use: a build file, or a folder of them; empty = your character's, else the newest with gear (see "Where builds are kept") |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
 ## Building and testing

@@ -73,8 +73,9 @@
 //!                                     // (in its case: lines start with the level)
 //!   {"expect_no_log": "WARN"},        // no log line so far holds this (in its case)
 //!   {"log": "log.txt"},               // the log lines so far
-//!   {"config": {"pob_build": ""}},    // config keys changed in the running app (not on
+//!   {"config": {"quick_mods": false}},  // config keys changed in the running app (not on
 //!                                     // disk), checked as a config file is
+//!   {"pob_build": "Z:/none.xml"},     // the build file or folder in use from now on
 //!   // The stand-in sites (only under harness_mock.py / harness_suite.py):
 //!   {"mock": {"faults": [{"on": "/search", "status": 429, "retry_after": 30, "times": 1}]}},
 //!                                     // answer as told from now on: faults (status,
@@ -281,8 +282,10 @@ pub enum Step {
     /// Fails unless the app's state (as `state` dumps it) holds this.
     ExpectState(StateCheck),
     /// Changes config keys in the running app (not on disk), checked as a
-    /// config file is: `{"config": {"pob_build": "", "league": "Standard"}}`.
+    /// config file is: `{"config": {"quick_mods": false, "league": "Standard"}}`.
     Config(serde_json::Map<String, serde_json::Value>),
+    /// Reads builds from this file or folder from now on ([`crate::pob::place`]).
+    PobBuild(String),
     /// Tells the stand-in sites how to answer from now on (only under
     /// `harness_mock.py`/`harness_suite.py`): `scenario`, `results`,
     /// `forget` (the requests seen so far) and `faults` (see `mock_sites.py`).
@@ -1821,6 +1824,10 @@ impl Harness {
                     }
                     Err(e) => self.fail(app, ctx, format!("config: {e}")),
                 }
+            }
+            Step::PobBuild(place) => {
+                crate::pob::set_place(place.clone());
+                self.next(&place);
             }
             Step::Hotkeys(text) => {
                 if app.hotkeys.is_none() {

@@ -1,5 +1,5 @@
 //! The Path of Building build whose gear the panel compares items with:
-//! found from the config's `pob_build`, read with [`pricer_core::pob`], and
+//! found in the usual folders, read with [`pricer_core::pob`], and
 //! read again whenever it is saved (its modified time changes), so a
 //! character imported again shows on the next price check.
 //!
@@ -29,6 +29,29 @@ fn pob_folder() -> Option<PathBuf> {
 fn own_folder() -> Option<PathBuf> {
     let config = crate::paths::Paths::discover().ok()?.config_file;
     Some(config.parent()?.join("builds"))
+}
+
+/// Names the build (a file, or a folder of them) to use instead of the
+/// character's own: for tests, the harness and agents. Not a setting: the
+/// app follows the character being played (Ches, 2026-12-23).
+const BUILD_VAR: &str = "POE2_PRICER_POB_BUILD";
+
+/// The harness's change of [`place`] in a running app (`pob_build` step).
+static PLACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Where builds are read from: empty (always, for users) means the usual
+/// folders, by the character playing. What the functions here call "the
+/// setting".
+pub fn place() -> String {
+    let set = PLACE.lock().unwrap().clone();
+    set.or_else(|| std::env::var(BUILD_VAR).ok())
+        .unwrap_or_default()
+}
+
+/// Changes [`place`] for this run.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn set_place(place: String) {
+    *PLACE.lock().unwrap() = Some(place);
 }
 
 /// Where builds are looked for when the setting is empty: PoB's folder and
@@ -210,7 +233,7 @@ pub fn no_build_advice(problem: Option<&str>, signed_in: bool) -> String {
 
 /// The command line's advice when there is no build.
 pub const CLI_NO_BUILD: &str =
-    ": import your character (`poe2-pricer pob-import`), or set pob_build (or --file)";
+    ": import your character (`poe2-pricer pob-import`), or name one with --file";
 
 /// The most builds read when looking for a character's own.
 const MAX_READ_THEIRS: usize = 200;
@@ -421,8 +444,6 @@ pub fn saved_note(path: &Path, saved: SystemTime, now: SystemTime) -> String {
 
 /// Where Path of Building's calculations run from (`pob --dps`).
 pub struct CalcPlace {
-    /// The config's `pob_dir` (empty: the usual install).
-    pub pob_dir: String,
     /// Where PoB keeps its settings for us.
     pub calc_dir: PathBuf,
     /// The skill to be told by (empty: the build's own main skill).
@@ -527,7 +548,7 @@ pub fn run(
 }
 
 /// The build file a command works on: `--file`, else the one the overlay
-/// would use (the config's `pob_build`, else PoB's newest).
+/// would use ([`place`]).
 fn build_path(setting: &str, file: Option<&Path>) -> Result<PathBuf> {
     Ok(match file {
         Some(f) => f.to_owned(),
@@ -560,10 +581,7 @@ pub fn planner(
     out: Option<&Path>,
 ) -> Result<()> {
     let path = build_path(setting, file)?;
-    let dir = crate::pob_calc::resolve(
-        &place.pob_dir,
-        place.calc_dir.parent().unwrap_or(&place.calc_dir),
-    )?;
+    let dir = crate::pob_calc::resolve(place.calc_dir.parent().unwrap_or(&place.calc_dir))?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     calc.load(&path)?;
     println!("build: {}", path.display());
@@ -600,10 +618,7 @@ pub fn edit(
                 .with_context(|| format!("the change {text}")),
         })
         .collect::<Result<Vec<_>>>()?;
-    let dir = crate::pob_calc::resolve(
-        &place.pob_dir,
-        place.calc_dir.parent().unwrap_or(&place.calc_dir),
-    )?;
+    let dir = crate::pob_calc::resolve(place.calc_dir.parent().unwrap_or(&place.calc_dir))?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     let mut start = calc.load(&path)?.clone();
     println!("build: {}", path.display());
@@ -667,10 +682,7 @@ fn ask_pob(
     build: &Path,
     item_text: &str,
 ) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
-    let dir = crate::pob_calc::resolve(
-        &place.pob_dir,
-        place.calc_dir.parent().unwrap_or(&place.calc_dir),
-    )?;
+    let dir = crate::pob_calc::resolve(place.calc_dir.parent().unwrap_or(&place.calc_dir))?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     let main = calc.load(build)?.skill_named(&place.skill);
     if main.is_none() && !place.skill.trim().is_empty() {
