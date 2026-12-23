@@ -1280,7 +1280,7 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
             title: "Flasks and charms",
             detail: "uniques, kept up".into(),
             hover: "PoB's unique flasks and charms, each counted as kept up (its slot ticked \
-                    active, as in PoB)",
+                    active)",
         },
     ]
 }
@@ -3621,7 +3621,7 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, heigh
         return;
     }
     if let Some(problem) = &o.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let facts = match &o.facts {

@@ -356,7 +356,7 @@ fn option_row(ui: &mut Ui, o: &ConfigOption) -> Option<Option<Value>> {
             }
             _ => {
                 ui.label(RichText::new(o.shown()).color(MUTED))
-                    .on_hover_text("Change this one in Path of Building");
+                    .on_hover_text("The app can't change this kind of option yet");
             }
         }
         if o.changed()
@@ -559,7 +559,7 @@ fn patches(ui: &mut Ui, info: &ConfigInfo, was_used: &mut bool) -> Option<(Strin
 
 pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
     if let Some(problem) = &c.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let working = c.asking.is_some() || c.setting > 0;

@@ -517,15 +517,15 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "pob_build",
-        "PoB build (file or folder) to compare gear with; empty = newest",
+        "build (file or folder) to compare gear with; empty = your character's",
     ),
     (
         "pob_dir",
-        "PoB's folder, for its DPS numbers; empty = the app's own copy",
+        "another Path of Building to run; empty = the app's own copy",
     ),
     (
         "pob_import_minutes",
-        "import the character into PoB this often (signed in); 0 = by hand",
+        "import the character this often (signed in); 0 = by hand",
     ),
     (
         "pob_character",

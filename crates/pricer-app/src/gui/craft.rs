@@ -967,8 +967,8 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                 ui.add_enabled(ready, egui::Button::new("Put in build").small())
             })
             .on_hover_text(
-                "Into your Path of Building build, worn in its slot, as a plan \
-                 (every PoB number in the app shows it until you save or drop it)",
+                "Into your build, worn in its slot, as a plan \
+                 (every number in the app shows it until you save or drop it)",
             )
             .clicked()
             {
@@ -1201,7 +1201,7 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
                         if s.item.unique_lines.is_empty() {
                             ui.label(
                                 RichText::new(
-                                    "Its modifiers aren't known (Path of Building's list of uniques wasn't found): it is priced by its name",
+                                    "Its modifiers aren't known (the app's list of uniques isn't in yet): it is priced by its name",
                                 )
                                 .small()
                                 .color(MUTED),
@@ -1301,11 +1301,9 @@ fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) -> Option<String> {
     ui.add_space(4.0);
     if pob.no_build {
         ui.label(
-            RichText::new(
-                "Path of Building: no build found (set it in the Settings) to see DPS changes",
-            )
-            .small()
-            .color(MUTED),
+            RichText::new("To see DPS changes, import your character (Settings, Character import)")
+                .small()
+                .color(MUTED),
         );
         return None;
     }

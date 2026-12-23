@@ -167,7 +167,7 @@ fn import_button(ui: &mut Ui, import: &Import, planned: bool) -> bool {
             "Bring in the passives you've spent in game, with your items and skills, from \
              your GGG account"
         } else {
-            "Opens the Settings: sign in to GGG there (Path of Building import) first"
+            "Opens the Settings: sign in to GGG there (Character import) first"
         })
         .clicked()
 }
@@ -1008,7 +1008,7 @@ fn fill(node: &TreeNode) -> Color32 {
 
 pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     if let Some(problem) = &t.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         // No build yet: the import makes the character one.
         let pressed = ui
             .horizontal(|ui| import_button(ui, &t.import, false))
@@ -1927,8 +1927,8 @@ fn next_list(
         && let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note())
     {
         ui.label(RichText::new(note).small().weak()).on_hover_text(
-            "Path of Building only counts \"Have you Crit Recently?\" when it's ticked \
-             in its Configuration. Your skill crits often enough to have nearly always \
+            "\"Have you Crit Recently?\" only counts when it's ticked in the Configuration \
+             window. Your skill crits often enough to have nearly always \
              crit in the last 4 seconds, so passives are worked out that way here, as \
              the skill rotation does.",
         );

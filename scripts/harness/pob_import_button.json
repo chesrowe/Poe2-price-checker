@@ -1,13 +1,13 @@
 {
-  "about": "Beside the build's gear, \"Import from game\": a scripted run is never signed in to GGG, so it opens the Settings' Path of Building import (Sign in) and sends nothing to GGG.",
+  "about": "Beside the build's gear, \"Import from game\": a scripted run is never signed in to GGG, so it opens the Settings' Character import (Sign in) and sends nothing to GGG.",
   "steps": [
     {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
     {"wait": "ready"},
-    {"expect_text": "saved in Path of Building"},
+    {"expect_text": "last saved"},
     {"click": "Import from game"},
     {"wait": "ready"},
     {"expect_state": {"path": "/panel/content/kind", "equals": "settings"}},
-    {"expect_text": "Path of Building import"},
+    {"expect_text": "Character import"},
     {"expect_text": "Not signed in."}
   ]
 }

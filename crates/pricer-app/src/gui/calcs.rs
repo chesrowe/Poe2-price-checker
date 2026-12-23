@@ -360,7 +360,7 @@ fn section(
 
 pub fn contents(ui: &mut Ui, c: &mut Calcs, height: f32) {
     if let Some(problem) = &c.problem {
-        ui.colored_label(BAD, problem);
+        super::no_build::show(ui, problem);
         return;
     }
     let working = c.asking.is_some();

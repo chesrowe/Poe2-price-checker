@@ -193,7 +193,7 @@ pub struct TraderFound {
 }
 
 /// Why the Trader can't search the real site: the sign-in it needs.
-pub const TRADER_SIGN_IN: &str = "the trade site only takes these searches signed in: sign in again under Settings > Path of Building import to give the Trader trade access";
+pub const TRADER_SIGN_IN: &str = "the trade site only takes these searches signed in: sign in again under Settings > Character import to give the Trader trade access";
 
 /// Now, in Unix seconds.
 fn unix_now() -> u64 {

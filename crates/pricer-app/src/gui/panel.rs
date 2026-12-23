@@ -275,11 +275,11 @@ fn import_button(ui: &mut Ui, import: &PobImport) -> bool {
     let button = ui.small_button("Import from game");
     if import.signed_in {
         button.on_hover_text(
-            "Import your character's items, skills and passive tree into this build now \
-             (PoB's own import), then compare again",
+            "Import your character's items, skills and passive tree into this build now, \
+             then compare again",
         )
     } else {
-        button.on_hover_text("Sign in to GGG in Settings first (Path of Building import)")
+        button.on_hover_text("Sign in to GGG in Settings first (Character import)")
     }
     .clicked()
 }
@@ -385,14 +385,13 @@ pub fn draw(
         for y in yours {
             versus_worn(ui, y);
         }
-        // So gear re-imported but not yet saved in PoB shows as old.
+        // So gear changed in game since the last import shows as old.
         if let Some(note) = pob_saved.filter(|_| !yours.is_empty()) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(note).small().color(MUTED))
                     .on_hover_text(
-                        "The gear compared is what this build file holds. Import from \
-                         game updates it with your character's gear, as PoB's own import \
-                         does (or import in Path of Building and save, Ctrl+S).",
+                        "The gear compared is what this build holds. Import from game updates it \
+                         with what your character wears now.",
                     );
                 if import_button(ui, &import) {
                     action = action.take().or(Some(Action::ImportPob));
@@ -2282,11 +2281,7 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
         ui.label(RichText::new(y.item.title()).small())
             .on_hover_ui(|ui| {
                 ui.label(RichText::new(y.item.title()).strong());
-                ui.label(
-                    RichText::new("in your Path of Building build")
-                        .small()
-                        .color(MUTED),
-                );
+                ui.label(RichText::new("in your build").small().color(MUTED));
                 super::look::separator(ui);
                 for m in &y.item.mods {
                     let color = match m.kind {
@@ -2439,7 +2434,7 @@ pub(super) fn skill_rows(
     let mut picked = None;
     if let Some(row) = search.row(ui, false, RichText::new(BUILDS_OWN_SKILL).small()) {
         row.response
-            .on_hover_text("The main skill the build has picked in Path of Building");
+            .on_hover_text("The main skill the build itself has picked");
         if row.picked {
             picked = Some(String::new());
         }

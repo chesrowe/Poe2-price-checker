@@ -135,7 +135,7 @@ pub fn sign_in(
     let listener = account::REDIRECT_PORTS
         .iter()
         .find_map(|&port| TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).ok())
-        .context("ports 49082 to 49084 are all in use (is Path of Building signing in?)")?;
+        .context("ports 49082 to 49084 are all in use")?;
     let port = listener.local_addr()?.port();
     let pkce = SignIn::new(&random()?);
     let url = client.authorize_url(&pkce, port);
@@ -195,7 +195,7 @@ fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String, account::
         return None;
     }
     let text = match &result {
-        Ok(_) => "Signed in. poe2-pricer can now import your character into Path of Building and search the trade site for the Trader; you can close this tab.".to_owned(),
+        Ok(_) => "Signed in. poe2-pricer can now import your character and search the trade site for the Trader; you can close this tab.".to_owned(),
         Err(e) => format!("The sign-in didn't work: {e}"),
     };
     let body = format!(
@@ -217,7 +217,7 @@ fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String, account::
 /// ended.
 async fn token(client: &AccountClient, file: &Path) -> Result<Token> {
     let saved = load_token(file).context(
-        "not signed in to GGG: sign in under Settings > Path of Building (or `poe2-pricer pob-import --sign-in`)",
+        "not signed in to GGG: sign in under Settings > Character import (or `poe2-pricer pob-import --sign-in`)",
     )?;
     if saved.fresh(now_unix()) {
         return Ok(saved);
@@ -425,7 +425,7 @@ pub fn import(req: &Request) -> Result<Outcome> {
             calc.import_new(&name, &character, req.tree)
         }
     }
-    .context("Path of Building's import")?;
+    .context("the import")?;
     drop(calc);
 
     let backup = match &target {
@@ -495,8 +495,8 @@ fn target(
     if let Some((path, _)) = watched.theirs(&req.pob_build, name) {
         return Target::existing(path);
     }
-    let folder = pob::builds_folder(&req.pob_build)
-        .context("no folder for Path of Building builds (set pob_build)")?;
+    let folder =
+        pob::builds_folder(&req.pob_build).context("no folder for builds (set pob_build)")?;
     Ok(Target::New(pob::new_build_path(&folder, name)))
 }
 
@@ -646,7 +646,7 @@ impl Importer {
             return;
         }
         self.last_import = Some(Instant::now());
-        self.status = "Importing the character into Path of Building...".into();
+        self.status = "Importing the character...".into();
         self.spawn(wake, move || {
             Done::Imported(Box::new(import(&req).map_err(|e| format!("{e:#}"))))
         });
