@@ -1,5 +1,5 @@
 {
-  "about": "Next passives go on being worked out with the passive tree window closed (Ches, 2026-12-23): closed as soon as they are asked, the build then changed by a plan (which starts them again), they finish with the window closed; opened again, they are there.",
+  "about": "Next passives go on being worked out with the passive tree window closed (Ches, 2026-12-23): closed as soon as they are asked, they finish with the window closed; opened again, they are there. (A build changed meanwhile starts them again: gui/tree.rs's tests, since here PoB may be done before the change arrives.)",
   "needs": [
     "pob"
   ],
@@ -20,15 +20,6 @@
     },
     {
       "shot": "passives-closed-working.png"
-    },
-    {
-      "pob_plan": {
-        "kind": "level",
-        "level": 80
-      }
-    },
-    {
-      "expect_log": "the build's plan changed"
     },
     {
       "wait_ms": 8000
@@ -72,12 +63,6 @@
     },
     {
       "shot": "passives-opened-again.png"
-    },
-    {
-      "pob_plan": "drop"
-    },
-    {
-      "wait": "ready"
     }
   ]
 }
