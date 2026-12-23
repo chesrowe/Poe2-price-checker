@@ -1488,7 +1488,9 @@ change at a time, the one that gains most on its own, so it never finds
 two items that only pay off together. The "Long search" tab of the
 optimizer's window starts a search that does, with the set-up of the
 "Optimize build" tab (goal, the skill rotation included, slots and their
-budgets, what may change): the optimizer's own answer first, then every
+budgets, what may change): the optimizer's own answer first, then whole
+passive trees ("Search whole passive trees", on by default; next
+paragraph), then every
 unique on its own (ranked by what it adds), every two uniques together
 (noting the pairs worth more together than apart), then threes and fours
 made only from those pairs and the best uniques alone (far fewer than
@@ -1525,6 +1527,19 @@ search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
+Whole passive trees: the optimizer adds or swaps a few passives at a time,
+so it doesn't give up a whole branch for a better one further away, or
+take passives worth something only together. With Passives ticked and
+points to spend or refunds allowed, the long search measures what every
+passive in reach is worth to your goal, uses those worths to compare
+thousands of whole trees, and has Path of Building's calculation work out
+the most promising in full: only trees worked out in full count as finds.
+It keeps to the points and refunds you set, the game's rules, "Passives
+to always have" and the limits on resistances and the rest. It moves on to
+the uniques when it finds nothing better, and searches trees again around
+each new best set of uniques. With Uniques unticked it only searches
+trees, until you stop it. The more refunds you allow, the more it can
+find. `--no-deep-passives` leaves it out on the command line.
 From the command line: `poe2-pricer optimize --long` (the same options as
 `optimize`; `--workers N`, `--hours H`, `--fresh` to forget what was
 found, `--no-pause`), `poe2-pricer optimize --long --status` and
