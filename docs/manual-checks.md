@@ -1116,7 +1116,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 ### Calcs window (PoB's Calcs tab)
 
 - [ ] (Harness, `calcs`) On the fixture build: Skill Hit Damage in
-      Offence, Life's Total Base 1,268; hovering it shows its sources
+      Offence, Life's Total Base 1,248; hovering it shows its sources
       (Strength...); a plan's level shows at once. Needs PoB.
 - [ ] On your own character: the boxes and numbers match PoB's Calcs tab
       for the same skill, and hovering a few numbers matches PoB's hover.
