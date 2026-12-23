@@ -1423,7 +1423,6 @@ impl App {
     /// why there were no numbers), and the character is imported.
     fn first_pob_copy(&mut self, ctx: &egui::Context) {
         self.pob_windows_changed();
-        self.trader.build_changed(false);
         if let Some(open) = self.open.as_mut() {
             open.pob = None;
         }
@@ -3200,6 +3199,11 @@ impl App {
         self.pob_tree.build_changed();
         self.build_win.build_changed(false);
         self.optimizer.build_changed();
+        // The Trader too: it lists the plan's slots, so a jewel socket just
+        // allocated in the tree window must show in it. (It was left out,
+        // and an open Trader kept its old slots until the build was saved:
+        // found by the harness, 2026-12-23.)
+        self.trader.build_changed(false);
     }
 
     /// The Configuration window, while open (in the panel for a harness

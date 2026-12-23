@@ -304,6 +304,8 @@ WEIGHTED_BASES = {
     "weapon.crossbow": ("Elegant Crossbow", "Bolt"),
     "weapon.dagger": ("Engraved Knife", "Fang"),
     "weapon.onemace": ("Wooden Club", "Knock"),
+    # The Trader's jewel sockets: every kind of jewel is one category.
+    "jewel": ("Ruby", "Spark"),
 }
 WEAPON_CATEGORIES = {"weapon.crossbow", "weapon.dagger", "weapon.onemace"}
 
@@ -538,6 +540,18 @@ class Mock:
                 "rarity": "Rare", "name": f"Mock {kind} {i}", "typeLine": base, "baseType": base,
                 "ilvl": 80, "identified": True, "frameType": 2,
                 "explicitMods": mods,
+                "pseudoMods": [f"Sum: {200 - 3 * i}"],
+            }
+        if category == "jewel":
+            # Jewels' own mods: life or resistance on one would be a listing
+            # the real site never has.
+            return {
+                "rarity": "Rare", "name": f"Mock {kind} {i}", "typeLine": base, "baseType": base,
+                "ilvl": 80, "identified": True, "frameType": 2,
+                "explicitMods": [
+                    f"{5 + i % 9}% increased Projectile Damage",
+                    f"{2 + i % 3}% increased Attack Speed",
+                ],
                 "pseudoMods": [f"Sum: {200 - 3 * i}"],
             }
         life = 40 + 7 * (i % 9)
