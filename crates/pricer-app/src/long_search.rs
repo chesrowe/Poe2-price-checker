@@ -779,7 +779,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         // before). A rebuild found it again already, in prepare.
         if refresh
             && !rebuild
-            && let Ok(dir) = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)
+            && let Ok(dir) = crate::pob_calc::resolve(&req.cache_dir)
         {
             pob = dir;
         }
@@ -1031,17 +1031,15 @@ mod tests {
     #[test]
     #[ignore]
     fn a_running_long_search_follows_its_build() {
-        let dir = std::env::var("POE2_PRICER_POB_DIR")
+        // `resolve` reads it: the config names no PoB.
+        std::env::var("POE2_PRICER_POB_DIR")
             .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
         let cache = tempfile::tempdir().unwrap();
         let build = cache.path().join("build.xml");
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         let text = std::fs::read_to_string(&fixture).unwrap();
         std::fs::write(&build, &text).unwrap();
-        let config = pricer_core::config::Config {
-            pob_dir: dir,
-            ..Default::default()
-        };
+        let config = pricer_core::config::Config::default();
         // Quick: no passives, no rares (they make a polish slow).
         let ask = OptimizeRequest {
             passives: false,

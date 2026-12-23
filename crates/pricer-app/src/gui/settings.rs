@@ -27,11 +27,8 @@ pub struct Settings {
     /// The Path of Building build in use, or why there is none (looked
     /// for once, when the window opens).
     pob_found: String,
-    /// The Path of Building install whose calculations give DPS, or why
-    /// there is none.
-    pob_install: String,
     /// The app's PoB copy: which version is used, and which was before.
-    pub pob_copy: String,
+    pub pob_copy: PobCopyLine,
     /// The GGG sign-in for importing the character into PoB: the account
     /// (`Some("")`: signed in, name unknown), and the last thing done.
     pub pob_account: Option<String>,
@@ -85,12 +82,8 @@ impl Settings {
             session_unreadable: None,
             update_note: None,
             update_offer: None,
-            pob_found: pob_hint(&config.pob_build),
+            pob_found: pob_hint(&crate::pob::place()),
             pob_copy: pob_copy_line(cache_dir),
-            pob_install: match crate::pob_calc::resolve(&config.pob_dir, cache_dir) {
-                Ok(dir) => format!("found: {}", dir.display()),
-                Err(e) => format!("{e:#}"),
-            },
             pob_account: None,
             pob_can_trade: false,
             pob_import_status: String::new(),
@@ -99,7 +92,7 @@ impl Settings {
     }
 }
 
-/// The grey text under the PoB build field: the build in use and its
+/// The Settings' "Build" line: the build in use and its
 /// character, or why there is none.
 fn pob_hint(setting: &str) -> String {
     let mut watched = crate::pob::Watched::default();
@@ -289,65 +282,51 @@ pub(super) fn contents(
             );
             ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(game_found()));
             ui.end_row();
+            // Only says which: the app follows the character being played, so
+            // there is nothing to pick (Ches, 2026-12-23).
             ui.label("Build").on_hover_text(
-                "Leave this empty: the app uses the build of the character you're playing, \
-                 which it makes when it imports them. Or name another build file (.xml), \
-                 or a folder of them",
+                "The build of the character you're playing. The app makes it when it \
+                 imports them",
+            );
+            // Small, so a long character name still fits beside the scrollbar.
+            ui.label(RichText::new(&s.pob_found).small());
+            ui.end_row();
+            // Not named after Path of Building: a "PoB folder" here read as
+            // a program to install (Ches, 2026-12-23). Only its version is
+            // the user's business, for when an update breaks a number.
+            ui.label("Build calculations").on_hover_text(
+                "What works out your build's damage and defences. The app fetches it and \
+                 keeps it up to date by itself",
             );
             ui.vertical(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.pob_build)
-                        .hint_text("your character's"),
-                );
-                ui.label(RichText::new(&s.pob_found).small().weak());
-            });
-            ui.end_row();
-            ui.label("PoB folder").on_hover_text(
-                "Leave this empty. The app works builds out with its own copy of Path of \
-                 Building, which it fetches and keeps up to date by itself; nothing needs \
-                 installing. Only name a folder to run another copy instead",
-            );
-            // On the install's row: a row more would push Save below the
-            // window's edge on small screens.
-            ui.horizontal(|ui| {
-                let hint = if c.pob_dir.trim().is_empty() {
-                    &s.pob_copy
-                } else {
-                    &s.pob_install
-                };
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.pob_dir)
-                        .hint_text(hint)
-                        .desired_width(220.0),
-                )
-                .on_hover_text(&s.pob_install);
-                if ui
-                    .small_button("Newest PoB")
-                    .on_hover_text(
-                        "Fetches Path of Building's newest release for the app's own copy now, \
-                         and uses it if it passes the app's checks. (The app does this by \
-                         itself too.)",
-                    )
-                    .clicked()
-                {
-                    outcome = Outcome::PobUpdateNow;
-                }
-                if ui
-                    .small_button("Back")
-                    .on_hover_text("Goes back to the version from before the last update.")
-                    .clicked()
-                {
-                    outcome = Outcome::PobGoBack;
+                ui.horizontal(|ui| {
+                    ui.label(&s.pob_copy.version);
+                    if ui
+                        .small_button("Update")
+                        .on_hover_text(
+                            "Looks for a newer version now, and uses it if it passes the app's \
+                             checks. (The app does this by itself too.)",
+                        )
+                        .clicked()
+                    {
+                        outcome = Outcome::PobUpdateNow;
+                    }
+                    // Only offered with a version to go back to.
+                    if let Some(previous) = &s.pob_copy.previous
+                        && ui
+                            .small_button("Go back")
+                            .on_hover_text(format!(
+                                "Goes back to {previous}, the version before the last update"
+                            ))
+                            .clicked()
+                    {
+                        outcome = Outcome::PobGoBack;
+                    }
+                });
+                if let Some(why) = &s.pob_copy.held_back {
+                    ui.label(RichText::new(why).small().weak());
                 }
             });
-            ui.end_row();
-            ui.label("Character").on_hover_text(
-                "The character to import. Empty: the one you're playing",
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut c.pob_character)
-                    .hint_text("the one you're playing"),
-            );
             ui.end_row();
             ui.label("Import every").on_hover_text(
                 "Once signed in below, your character is imported at \
@@ -738,20 +717,27 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
     });
 }
 
-/// The app's PoB copy, as the Settings say it.
-pub fn pob_copy_line(cache_dir: &std::path::Path) -> String {
+/// The app's PoB copy, as the Settings' "Build calculations" row says it.
+pub struct PobCopyLine {
+    pub version: String,
+    /// The version "Go back" goes to.
+    pub previous: Option<String>,
+    /// A newer version that failed the app's checks, and why.
+    pub held_back: Option<String>,
+}
+
+pub fn pob_copy_line(cache_dir: &std::path::Path) -> PobCopyLine {
     let state = crate::pob_copy::load_state(cache_dir);
-    let mut line = match crate::pob_copy::in_use(cache_dir) {
-        Some((v, _)) => format!("the app's own, {v}"),
-        None => "the app's own (being fetched)".to_owned(),
-    };
-    if let Some(p) = &state.previous {
-        line.push_str(&format!(", {p} kept"));
+    PobCopyLine {
+        version: match crate::pob_copy::in_use(cache_dir) {
+            Some((v, _)) => format!("version {v}"),
+            None => "not fetched yet".to_owned(),
+        },
+        previous: state.previous,
+        held_back: state
+            .held_back
+            .map(|h| format!("{} isn't used: {}", h.version, h.reason)),
     }
-    if let Some(h) = &state.held_back {
-        line.push_str(&format!("; {} held back: {}", h.version, h.reason));
-    }
-    line
 }
 
 #[cfg(test)]

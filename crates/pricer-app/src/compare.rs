@@ -313,7 +313,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         specs.push(parse_variant_arg(arg)?);
     }
     check_names(&specs)?;
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
+    let path = crate::trader::build_path(req.file.as_deref())?;
     let path = std::path::absolute(&path).unwrap_or(path);
     let calc_dir = req.cache_dir.join("pob-calc");
 
@@ -365,7 +365,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         .skill
         .clone()
         .unwrap_or_else(|| req.config.pob_skill.clone());
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let start = || -> Result<Calc> {
         let mut calc = Calc::start(&dir, &calc_dir)?;
         calc.scratch();

@@ -351,9 +351,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   pass `--exe target/harness/release/poe2-pricer.exe` (never stop the
   user's overlay). `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
   feeds `log --follow --file`.
-- **PoB's calculations**, run by hand with PoB installed and a build saved:
+- **PoB's calculations**, run by hand where the app has run (its PoB copy
+  fetched) and has a build:
   `cargo build -p pricer-app && cargo test -p pricer-app
-  the_installed_pob_answers -- --ignored --nocapture`. The helper keeps
+  the_apps_pob_answers -- --ignored --nocapture`. The helper keeps
   PoB to `<cache>/pob-calc` (writes, its Settings.xml); never point it at
   the user's own PoB settings. On any system, against a clone of
   PathOfBuilding-PoE2: `cargo build -p pricer-app &&
@@ -372,7 +373,9 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
   points the "Updated to" notice's release notes and the loot filter's MrW
   scan (`/repos/kadircelebi/poe2-filtre-data/...`) at a stand-in GitHub API.
-  `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
+  `POE2_PRICER_POB_DIR` names a PoB to run instead of the app's own copy
+  (a clone; not a setting), `POE2_PRICER_POB_BUILD` a build file or folder
+  to use instead of the played character's. `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_LOGIN_URL` points a "live" harness
   run's login window at a stand-in login page (ignored outside one);
   `POE2_PRICER_SHARE_URL` points Share at a

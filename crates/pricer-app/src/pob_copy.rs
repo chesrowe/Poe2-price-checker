@@ -75,15 +75,21 @@ pub enum Outcome {
 impl std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Outcome::UpToDate { version: Some(v) } => write!(f, "PoB {v} is the newest"),
-            Outcome::UpToDate { version: None } => write!(f, "no PoB copy yet"),
+            Outcome::UpToDate { version: Some(v) } => {
+                write!(f, "The build calculations are the newest ({v})")
+            }
+            Outcome::UpToDate { version: None } => write!(f, "There are no build calculations yet"),
             Outcome::Switched {
                 from: Some(old),
                 to,
-            } => write!(f, "PoB {old} -> {to}"),
-            Outcome::Switched { from: None, to } => write!(f, "PoB {to} fetched"),
+            } => write!(f, "Build calculations updated to {to} (from {old})"),
+            Outcome::Switched { from: None, to } => write!(f, "Build calculations {to} are ready"),
             Outcome::HeldBack { version, reason } => {
-                write!(f, "PoB {version} is out, but held back: {reason}")
+                write!(
+                    f,
+                    "Build calculations {version} are out, but didn't pass the app's checks, so \
+                     they aren't used: {reason}"
+                )
             }
         }
     }
@@ -334,13 +340,13 @@ fn prune(cache_dir: &Path, state: &State) {
 pub fn not_ready(cache_dir: &Path) -> String {
     match load_state(cache_dir).held_back {
         Some(h) => format!(
-            "Path of Building {} didn't pass the app's checks ({}), so there are no numbers yet. \
-             To try again: Settings > Newest PoB.",
+            "The build calculations ({}) didn't pass the app's checks ({}), so there are no numbers \
+             yet. To try again: Settings > Build calculations > Update.",
             h.version, h.reason
         ),
         None => "The app hasn't finished setting up its build calculations. It fetches them by \
                  itself soon after its first start, once your contact email is set. To do it \
-                 now: Settings > Newest PoB."
+                 now: Settings > Build calculations > Update."
             .to_owned(),
     }
 }
@@ -433,6 +439,21 @@ pub fn run(contact_email: &str, cache_dir: &Path, force: bool, back: bool) -> Re
         println!("In use: PoB {v} at {}", dir.display());
     }
     Ok(())
+}
+
+/// A copy of `version` with nothing in it, in use in `cache_dir`: for tests
+/// of what runs on a copy.
+#[cfg(test)]
+pub fn stand_in(cache_dir: &Path, version: &str) {
+    let dir = copies_dir(cache_dir).join(version);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Launch.lua"), "").unwrap();
+    std::fs::write(dir.join(DONE), "").unwrap();
+    let state = State {
+        in_use: Some(version.to_owned()),
+        ..State::default()
+    };
+    save_state(cache_dir, &state).unwrap();
 }
 
 #[cfg(test)]
