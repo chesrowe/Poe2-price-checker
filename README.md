@@ -953,7 +953,10 @@ poisons Necrotic. Ambushing, Stealth, Stealth broken recently, "a
 Damaging Ailment inflicted in the past 8 seconds", "crit recently" (a
 Critical Hit in the last 4 seconds is more likely than not, from each
 hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
-like Moment of Truth, counts only for a build that rarely crits) and
+like Moment of Truth, counts only for a build that rarely crits), how
+many Poisons you inflicted in the last 4 seconds (on any enemy, Necrotic
+ones too, not those a skill turns or spreads: what Escalating Toxins
+lengthens your poisons by, up to 10) and
 Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as

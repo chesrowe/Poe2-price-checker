@@ -4420,44 +4420,69 @@ local function bejewelled(item)
 end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
 
--- The rotation asks for most steps twice when its enemies die: as an
--- Opening Blow and not (rotation/opening.rs). Few builds have a line that
--- cares, and working every step out twice for the rest would make a
--- passive's tooltip and each of the optimizer's tries up to twice as slow
--- for the same numbers. So PoB's own look-up of a condition is listened
--- to: a variant worked out without PoB once asking whether the hit is an
--- Opening Blow has the same numbers either way, and its twin is given
--- them. Listening, rather than searching the build for such lines, holds
--- for whatever can bring one (a passive being tried, an item, a gem).
+-- The rotation asks for most steps under several settings few builds have
+-- a line for: twice when its enemies die, as an Opening Blow and not
+-- (rotation/opening.rs), and under each count of Poisons inflicted
+-- recently it is used with (rotation/mechanics/recently.rs; Escalating
+-- Toxins alone asks). Working every step out under each for the rest would
+-- make a passive's tooltip and each of the optimizer's tries many times
+-- slower for the same numbers. So PoB's own look-ups are listened to: a
+-- variant worked out without PoB once asking for such a setting has the
+-- same numbers whatever it is, and the variants that differ only in it
+-- are given them. Listening, rather than searching the build for such
+-- lines, holds for whatever can bring one (a passive being tried, an
+-- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local opening = { asked = false }
+local heard = {
+	-- The settings listened for, by the name PoB's modifiers look up.
+	setting = {
+		OpeningBlow = "conditionOpeningBlow",
+		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+	},
+	-- Those looked up since the variant being worked out began.
+	asked = {},
+}
+heard.quiet = {}
+for _, var in pairs(heard.setting) do heard.quiet[var] = true end
 
 -- PoB's classes copy what they inherit when they are made, so ModDB and
--- ModList each have a GetCondition of their own to wrap.
-function opening.listen()
-	if opening.listening then return end
-	opening.listening = true
+-- ModList each have a GetCondition and a GetMultiplier of their own to
+-- wrap.
+function heard.listen()
+	if heard.listening then return end
+	heard.listening = true
 	for _, class in pairs(common.classes) do
-		local look_up = rawget(class, "GetCondition")
-		if look_up then
-			class.GetCondition = function(self, var, cfg, no_mod)
-				if var == "OpeningBlow" then opening.asked = true end
-				return look_up(self, var, cfg, no_mod)
+		for _, name in ipairs({ "GetCondition", "GetMultiplier" }) do
+			local look_up = rawget(class, name)
+			if look_up then
+				class[name] = function(self, var, cfg, no_mod)
+					local setting = heard.setting[var]
+					if setting then heard.asked[setting] = true end
+					return look_up(self, var, cfg, no_mod)
+				end
 			end
 		end
 	end
 end
 
--- A variant's settings but the Opening Blow, as one string: twins share it.
-function opening.key(overrides)
-	local parts = {}
-	for var, value in pairs(overrides) do
-		if var ~= "conditionOpeningBlow" then
-			parts[#parts + 1] = var .. "=" .. type(value) .. ":" .. tostring(value)
+-- The numbers of a variant already worked out (`done`: each its settings,
+-- what was looked up, its numbers) that `overrides` would only repeat:
+-- they differ in nothing but settings PoB never looked up for it.
+function heard.twin(done, overrides)
+	for _, was in ipairs(done) do
+		local same = true
+		for var in pairs(heard.quiet) do
+			if was.asked[var] and was.overrides[var] ~= overrides[var] then same = false end
 		end
+		for var, value in pairs(overrides) do
+			if not heard.quiet[var] and was.overrides[var] ~= value then same = false end
+		end
+		for var in pairs(was.overrides) do
+			if not heard.quiet[var] and overrides[var] == nil then same = false end
+		end
+		if same then return was.numbers end
 	end
-	table.sort(parts)
-	return table.concat(parts, "\n")
+	return nil
 end
 
 -- A scorer of the skill rotation for tries made in CALCULATOR mode (the
@@ -4505,15 +4530,15 @@ make_rotation_dps = function(b, rot_steps)
 				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
 				local list = step.variants
 				if type(list) ~= "table" or #list == 0 then list = { {} } end
-				local same_either_way = {}
-				opening.listen()
+				local done = {}
+				heard.listen()
 				for v, overrides in ipairs(list) do
-					local key = opening.key(overrides)
-					if same_either_way[key] then
-						variants[v] = same_either_way[key]
+					local twin = heard.twin(done, overrides)
+					if twin then
+						variants[v] = twin
 						goto next_variant
 					end
-					opening.asked = false
+					heard.asked = {}
 					local was, changed = {}, false
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
@@ -4557,7 +4582,7 @@ make_rotation_dps = function(b, rot_steps)
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
 					if changed then tab:BuildModList() end
-					if not opening.asked then same_either_way[key] = variants[v] end
+					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
 				end
 				put_back()
@@ -8744,15 +8769,15 @@ function ops.rotation(req)
 			-- (Not exactly linear: the enemy's armour takes less from a
 			-- bigger hit. At the cap it's right for the bursts that matter.)
 			local is_burst = display.activeEffect.grantedEffect.id == PLAGUE_BURST_ID
-			local same_either_way = {}
-			opening.listen()
+			local done = {}
+			heard.listen()
 			for v, overrides in ipairs(step.variants or { {} }) do
-				local key = opening.key(overrides)
-				if same_either_way[key] then
-					variants[v] = same_either_way[key]
+				local twin = heard.twin(done, overrides)
+				if twin then
+					variants[v] = twin
 					goto next_variant
 				end
-				opening.asked = false
+				heard.asked = {}
 				local was = {}
 				local stored
 				if is_burst then
@@ -8833,7 +8858,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
-				if not opening.asked then same_either_way[key] = got end
+				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
 			put_back()

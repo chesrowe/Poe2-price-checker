@@ -8739,6 +8739,89 @@ mod tests {
         assert!((got - after).abs() <= 1e-6 * after, "{got} vs {after}");
     }
 
+    /// Escalating Toxins ("10% increased Poison Duration for each Poison
+    /// you have inflicted Recently, up to a maximum of 100%") was worth
+    /// nothing to a rotation: PoB's "# of Poisons applied Recently" stayed
+    /// at none (2026-12-23). Now PoB is told the rotation's own count, in
+    /// the rotation and in the quicker path the passives and the optimizer
+    /// go by. A build without such a line gets the same numbers whatever
+    /// the count (driver.lua's `heard`).
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_counts_poisons_inflicted_recently() {
+        use std::collections::BTreeMap;
+
+        use pricer_core::rotation::{POISONS_RECENTLY, Rotation, Step, StepAnswer};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            ..Rotation::default()
+        };
+        let edit = |calc: &mut Calc, text: &str| {
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![pricer_core::pob::CustomModGroup {
+                        title: "Poison".into(),
+                        enabled: true,
+                        text: text.into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+        };
+        // The step's poison duration under each count PoB was asked for.
+        let durations = |numbers: &[StepAnswer]| -> BTreeMap<i64, f64> {
+            let a = &numbers[0];
+            a.asked
+                .iter()
+                .zip(&a.variants)
+                .filter_map(|(s, n)| {
+                    let p = n.ailments.iter().find(|a| a.kind == "Poison")?;
+                    Some((s.get(POISONS_RECENTLY)?.as_i64()?, p.duration))
+                })
+                .collect()
+        };
+        let worked = |calc: &mut Calc| {
+            let w = calc.work_rotation(&b, &rotation, None).unwrap();
+            let r = w.result.unwrap();
+            assert!(r.missing.is_empty(), "{:?}", r.missing);
+            (r.dps, durations(&w.numbers))
+        };
+        // Three Poisons a use, all counting: enough in 4 seconds.
+        let poisons = "300% chance to Poison on Hit\nPoison you inflict is Necrotic";
+        edit(&mut calc, poisons);
+        let (before, same) = worked(&mut calc);
+        assert!(same.len() > 1, "only asked for {same:?}");
+        assert!(same.values().all(|d| *d == same[&0]), "{same:?}");
+        edit(
+            &mut calc,
+            &format!(
+                "{poisons}\n10% increased Poison Duration for each Poison you have \
+                 inflicted Recently, up to a maximum of 100%"
+            ),
+        );
+        let (after, longer) = worked(&mut calc);
+        for (count, d) in &longer {
+            let want = longer[&0] * (1.0 + 0.1 * *count as f64);
+            assert!((d - want).abs() <= 1e-6 * want, "{count}: {d} vs {want}");
+        }
+        assert!(after > before, "{after} vs {before}");
+        // The passives' path works the same rotation out alike.
+        let info = calc
+            .passives_with(1, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        assert_eq!(info.rotation_problem, None);
+        let got = info.rotation_base.unwrap();
+        assert!((got - after).abs() <= 1e-6 * after, "{got} vs {after}");
+    }
+
     /// (Ches, 2026-12-21) Next passives said "the rotation deals no
     /// damage" for his "Mapping" rotation, which the Skill rotation window
     /// works out fine: its enemies die, at PoB's normal monster's life (no
