@@ -3566,6 +3566,89 @@ mod tests {
         path
     }
 
+    /// Every skill is listed whichever set the main one is used in (Ches,
+    /// 2026-12-23: a friend's Cyclone "isn't showing up as a skill" in the
+    /// optimizer, nor in the Skills window). The build's main skill is on
+    /// set 2 only and set 1 is the one in use: PoB works the build out in
+    /// set 2, and set 1's skills were taken to be none. Only from the
+    /// helper's second load on (PoB has every list filled in the first),
+    /// so the build is loaded twice, as an import has the app do.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_lists_set_1s_skills_beside_a_set_2_main_skill() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let first = set_locked_fixture(cache.path());
+        let xml = std::fs::read_to_string(&first).unwrap();
+        let xml = xml.replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        assert!(xml.contains("mainSocketGroup=\"2\""));
+        std::fs::write(&first, &xml).unwrap();
+        let again = cache.path().join("again.xml");
+        std::fs::write(&again, &xml).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        for path in [&first, &again] {
+            // The lists the optimizer and the skill pickers offer.
+            let build = calc.load(path).unwrap().clone();
+            assert_eq!(build.main_name(), Some("High Velocity Rounds"));
+            for name in ["Fragmentation Rounds", "High Velocity Rounds"] {
+                assert!(
+                    build.skill_named(name).is_some(),
+                    "{name} missing from {path:?}: {:?}",
+                    build.skills
+                );
+            }
+            // And the Skills window's rows.
+            for g in calc.skills(None).unwrap().groups {
+                assert!(!g.skills.is_empty(), "no skill in {}", g.title());
+            }
+        }
+    }
+
+    /// A set 1 skill picked in the optimizer sticks, with a main skill on
+    /// set 2 (Ches, 2026-12-23: "clicking cyclone will just keep the
+    /// selected skill to engage"). A pick is found by name in the build as
+    /// it was loaded, and that list was short of set 1's skills, while the
+    /// window's own answer had them once another ask had worked set 1 out:
+    /// they were offered, and picking one quietly fell back to the build's
+    /// main skill. The same asks as the app's, in that order.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_keeps_a_set_1_skill_picked_beside_a_set_2_main_skill() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let path = set_locked_fixture(cache.path());
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let xml = xml.replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        std::fs::write(&path, &xml).unwrap();
+        let again = cache.path().join("again.xml");
+        std::fs::write(&again, &xml).unwrap();
+        let start = |j: &Job| Calc::start(&pob, &j.calc_dir);
+        let (mut calc, mut memo) = (None, Memo::default());
+        let mut ask = |build: &Path, skill: &str, ask: TraderAsk| {
+            let mut job = job(1, cache.path(), false);
+            job.build = build.to_owned();
+            job.skill = skill.to_owned();
+            run_trader(&mut calc, &mut memo, &job, &ask, &start).unwrap()
+        };
+        // The first load has every list filled; the second is the case.
+        ask(&path, "", TraderAsk::OptimizeFacts);
+        // Another window works set 1 out.
+        let info = TraderAsk::Info {
+            weapon_set: Some(1),
+        };
+        ask(&again, "", info);
+        for name in ["Fragmentation Rounds", "High Velocity Rounds"] {
+            let TraderAnswer::Optimized(facts) = ask(&again, name, TraderAsk::OptimizeFacts) else {
+                panic!("not the optimizer's facts");
+            };
+            assert_eq!(facts.build.main_name(), Some(name));
+        }
+    }
+
     /// A skill rotation with a step locked to weapon set 2, searched over
     /// both weapon sets: each step is worked out in the set its skill is
     /// used in, as the Skill rotation window works it out. The search
