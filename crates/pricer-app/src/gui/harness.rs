@@ -28,6 +28,7 @@
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
+//!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
 //!   "gems",                           // the Skills window (its support gems), in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
@@ -222,6 +223,9 @@ pub enum Step {
     Menu,
     /// The Next passives window, drawn in the panel.
     Passives,
+    /// The passive tree window closed, the menu's list in its place: what
+    /// it goes on working out is seen from there.
+    CloseTree,
     /// The build optimizer on its Support gems tab, drawn in the panel.
     Gems,
     /// The Character window, drawn in the panel.
@@ -1387,6 +1391,12 @@ impl Harness {
             Step::Passives => {
                 app.pob_tree.open = true;
                 app.open = Some(Open::new(0, None, Content::Tree, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::CloseTree => {
+                app.pob_tree.open = false;
+                app.open = Some(Open::new(0, None, Content::Menu, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }

@@ -248,6 +248,24 @@ pub struct Tree {
     power: Power,
     power_info: Option<Result<PassivesInfo, String>>,
     asking_power: Option<u64>,
+    /// When it was asked: how long PoB has been at it, shown.
+    asked_power: Option<std::time::Instant>,
+    /// The window was closed with Next passives not worked out yet: they
+    /// are worked out all the same, for when it is opened again (Ches,
+    /// 2026-12-23: by a skill rotation it takes a while, and he plays on
+    /// meanwhile). Kept up while the window is open ([`Tree::note_open`]),
+    /// so that it is right however the window is closed (its x, the menu,
+    /// its hotkey, the tray).
+    finishing: bool,
+    /// That was done, and the window not opened since: the menu says so.
+    finished: bool,
+    /// The window is folded up to its title bar.
+    folded: bool,
+    /// Pixels a point on the monitor the window is on (0: not drawn yet).
+    /// The main window's says nothing of it: on Ches's PC the monitors
+    /// are at 150% and 125%, and a bar folded by the wrong one's scale had
+    /// a black strip under it.
+    pub ppp: f32,
     /// The passive found that "Show" centres on next.
     shown: usize,
     /// Next passives, beside the tree.
@@ -309,6 +327,11 @@ impl Tree {
             power: Power::Off,
             power_info: None,
             asking_power: None,
+            asked_power: None,
+            finishing: false,
+            finished: false,
+            folded: false,
+            ppp: 0.0,
             hovered: None,
             art: None,
             typing: false,
@@ -391,6 +414,7 @@ impl Tree {
                 rotation_name: Some(self.next_list.rotation.clone()).filter(|n| !n.is_empty()),
                 small: small_rotation(self.power, &self.next_list),
             }));
+            self.asked_power = Some(std::time::Instant::now());
         }
         if self.layout.is_none() && self.asking_layout.is_none() {
             self.asking_layout = Some(self.ask(TraderAsk::Tree));
@@ -401,7 +425,73 @@ impl Tree {
     }
 
     pub fn wants_info(&self) -> bool {
-        self.alloc.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.problem.is_none()
+            && (self.alloc.is_none() && self.asking.is_none()
+                || self.finishing && self.power_info.is_none() && self.asking_power.is_none())
+    }
+
+    /// Whether PoB is asked for this window's numbers: it is open, or was
+    /// closed before Next passives were done.
+    fn active(&self) -> bool {
+        self.open || self.finishing
+    }
+
+    /// Whether the build is watched for changes: also with numbers done
+    /// and not yet looked at, which a changed build makes old. (They are
+    /// then worked out when the window opens, not again in the background:
+    /// each time would hold up a price check's "vs your gear" numbers.)
+    pub fn watching(&self) -> bool {
+        self.active() || self.finished
+    }
+
+    /// Each frame, before the window is drawn: whether closing it now
+    /// would leave Next passives unfinished.
+    pub fn note_open(&mut self) {
+        if self.open {
+            self.finishing = self.wants_power() && self.power_info.is_none();
+            self.finished = false;
+        } else {
+            // It opens whole, not as a bar.
+            self.folded = false;
+        }
+    }
+
+    /// Next passives are being worked out with the window closed: an
+    /// update waits for them.
+    pub fn finishing(&self) -> bool {
+        !self.open && self.finishing && self.problem.is_none()
+    }
+
+    /// What the menu's row says while the window is closed.
+    pub fn menu_note(&self) -> Option<&'static str> {
+        if self.open {
+            None
+        } else if self.finishing() {
+            Some("working")
+        } else {
+            self.finished.then_some("ready")
+        }
+    }
+
+    /// The bar's words: folded, whether Next passives are done.
+    fn bar_title(&self) -> String {
+        if !self.folded {
+            WINDOW_TITLE.to_owned()
+        } else if let Some(since) = self.asked_power.filter(|_| self.asking_power.is_some()) {
+            format!("{WINDOW_TITLE}: working, {}", took(since.elapsed()))
+        } else if matches!(self.power_info, Some(Err(_))) || self.problem.is_some() {
+            // Said in the window: a bar has no room for why.
+            format!("{WINDOW_TITLE}: failed")
+        } else if self.power_info.is_some() {
+            format!("{WINDOW_TITLE}: ready")
+        } else {
+            WINDOW_TITLE.to_owned()
+        }
+    }
+
+    /// The folded window's size, in points (none: not folded).
+    pub fn folded_size(&self) -> Option<[f32; 2]> {
+        self.folded.then_some(FOLDED_SIZE)
     }
 
     /// The build was saved, switched, or its plan changed: what it
@@ -413,7 +503,8 @@ impl Tree {
         // Node power is the old build's; an ask under way is dropped.
         self.power_info = None;
         self.asking_power = None;
-        if self.open {
+        self.finished = false;
+        if self.active() {
             self.refresh();
         } else {
             self.alloc = None;
@@ -515,9 +606,12 @@ impl Tree {
                 && (info.depth.is_some_and(|d| d != self.next_list.depth) || self.power_lacks())
             {
                 self.power_info = None;
-                if self.open {
+                if self.active() {
                     self.refresh();
                 }
+            } else if !self.open && std::mem::take(&mut self.finishing) {
+                // One PoB couldn't do isn't "ready": the window says why.
+                self.finished = matches!(self.power_info, Some(Ok(_)));
             }
             return;
         }
@@ -541,7 +635,7 @@ impl Tree {
         }
         self.asking = None;
         if std::mem::take(&mut self.stale) {
-            if self.open {
+            if self.active() {
                 self.refresh();
             }
             return;
@@ -584,6 +678,9 @@ impl Tree {
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
+            // Closed: Next passives still being worked out, or done since.
+            "finishing": self.finishing(),
+            "finished": self.finished,
             "asking": self.asking.is_some() || self.asking_layout.is_some(),
             "editing": self.editing,
             "failed": self.failed,
@@ -746,6 +843,17 @@ impl Tree {
 
 pub const MIN_SIZE: [f32; 2] = [520.0, 420.0];
 
+/// The window folded up: its title bar, wide enough for its words.
+const FOLDED_SIZE: [f32; 2] = [340.0, super::title_bar::HEIGHT];
+
+/// How long PoB has been at it: "35 s", "2 min 5 s".
+fn took(time: std::time::Duration) -> String {
+    match (time.as_secs() / 60, time.as_secs() % 60) {
+        (0, s) => format!("{s} s"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
 pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
@@ -753,16 +861,34 @@ pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hol
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([900.0, 800.0])
-        .with_min_inner_size(MIN_SIZE);
+        // Windows holds a window to its least size, so a folded one's is
+        // its bar.
+        .with_min_inner_size(t.folded_size().unwrap_or(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("pob_tree"),
             builder,
             |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
+                t.ppp = ui.ctx().pixels_per_point();
+                let used = super::title_bar::show_folding(ui, &t.bar_title(), t.folded);
+                if used.closed || ui.ctx().input(|i| i.viewport().close_requested()) {
                     t.open = false;
+                    return;
+                }
+                let folded = t.folded;
+                if used.fold {
+                    t.folded = !t.folded;
+                    ui.ctx().request_repaint();
+                }
+                if folded {
+                    super::title_bar::outline(ui.ctx());
+                    // No box to type in: the game gets the keyboard back.
+                    t.typing = false;
+                    if t.asking_power.is_some() {
+                        // The seconds count on.
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(1));
+                    }
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
@@ -1725,6 +1851,14 @@ fn next_list(
                 ui.spinner();
                 ui.label("Path of Building is working out each passive within reach...");
             });
+            ui.label(
+                RichText::new(
+                    "This can take a minute or more. You can fold or close the window: it goes on, \
+                     and the menu says when it's ready.",
+                )
+                .small()
+                .color(MUTED),
+            );
             return (None, false);
         }
         Some(Err(e)) => {
@@ -2342,6 +2476,100 @@ mod tests {
         assert!(t.take_edits().is_empty());
         assert!(t.take_import());
         assert_eq!(import_label(false, true), "Sign in to re-import");
+    }
+
+    /// The window open and PoB asked, as its first frames do.
+    fn opened() -> Tree {
+        let mut t = Tree::new();
+        t.open = true;
+        t.refresh();
+        t.note_open();
+        t
+    }
+
+    fn worked_out() -> Result<TraderAnswer, String> {
+        Ok(TraderAnswer::Passives(PassivesInfo::default()))
+    }
+
+    /// The Next passives asks made since last looked.
+    fn passives_asked(t: &mut Tree) -> usize {
+        let asks = t.take_asks();
+        asks.iter()
+            .filter(|(_, a)| matches!(a, TraderAsk::Passives { .. }))
+            .count()
+    }
+
+    /// Ches (2026-12-23): "Can the next passives window keep building your
+    /// tree even when you close the window?" An import while it was closed
+    /// dropped the work, and nothing asked again.
+    #[test]
+    fn closed_unfinished_the_passives_are_worked_out_all_the_same() {
+        let mut t = opened();
+        assert_eq!(passives_asked(&mut t), 1);
+        t.open = false;
+        t.note_open();
+        assert_eq!(t.menu_note(), Some("working"));
+        // The character changed meanwhile: asked again, though closed.
+        t.build_changed();
+        assert_eq!(passives_asked(&mut t), 1);
+        assert!(t.finishing());
+        t.answered(t.asking_power.unwrap(), worked_out());
+        assert_eq!(t.menu_note(), Some("ready"));
+        // Opened: there at once, nothing asked again.
+        t.open = true;
+        t.note_open();
+        assert_eq!(t.menu_note(), None);
+        assert!(matches!(t.power_info, Some(Ok(_))));
+        t.refresh();
+        assert_eq!(passives_asked(&mut t), 0);
+    }
+
+    #[test]
+    fn closed_and_done_a_changed_build_waits_for_the_window() {
+        let mut t = opened();
+        t.open = false;
+        t.answered(t.asking_power.unwrap(), worked_out());
+        t.take_asks();
+        assert!(t.watching());
+        t.build_changed();
+        assert_eq!(t.menu_note(), None, "no longer what the build is");
+        assert_eq!(passives_asked(&mut t), 0);
+        assert!(!t.watching());
+    }
+
+    #[test]
+    fn closed_with_nothing_under_way_nothing_goes_on() {
+        let mut t = opened();
+        t.answered(t.asking_power.unwrap(), worked_out());
+        t.note_open();
+        t.open = false;
+        t.note_open();
+        assert_eq!(t.menu_note(), None);
+        assert!(!t.finishing() && !t.watching());
+    }
+
+    #[test]
+    fn closed_and_failed_is_not_ready() {
+        let mut t = opened();
+        t.open = false;
+        t.answered(t.asking_power.unwrap(), Err("PoB stopped".into()));
+        assert_eq!(t.menu_note(), None);
+        assert!(!t.finishing());
+    }
+
+    #[test]
+    fn a_folded_window_says_how_far_it_is_and_opens_whole() {
+        let mut t = opened();
+        assert_eq!(t.bar_title(), "Passive tree");
+        assert_eq!(t.folded_size(), None);
+        t.folded = true;
+        assert_eq!(t.bar_title(), "Passive tree: working, 0 s");
+        t.answered(t.asking_power.unwrap(), worked_out());
+        assert_eq!(t.bar_title(), "Passive tree: ready");
+        t.open = false;
+        t.note_open();
+        assert_eq!(t.folded_size(), None);
+        assert_eq!(took(std::time::Duration::from_secs(125)), "2 min 5 s");
     }
 
     #[test]

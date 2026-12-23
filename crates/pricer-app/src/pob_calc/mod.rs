@@ -1995,12 +1995,19 @@ impl Service {
 }
 
 /// The jobs waiting, each asker's newest only (an older one a newer panel
-/// or craft replaced is dropped), in the order they were asked.
+/// or craft replaced is dropped), in the order they were asked. So with
+/// the Next passives list's: it asks again whenever the build changes and
+/// drops the answer to its ask before, and each can take PoB a minute that
+/// everything asked after it would wait out for nothing.
 fn newest_of_each(jobs: Vec<Job>) -> Vec<Job> {
     let mut kept: Vec<Job> = Vec::new();
     for job in jobs {
         if job.id & TRADER == 0 {
             kept.retain(|k| k.id & TRADER != 0 || k.id & CRAFT != job.id & CRAFT);
+        }
+        let passives = |j: &Job| matches!(j.trader, Some(TraderAsk::Passives { .. }));
+        if passives(&job) {
+            kept.retain(|k| !passives(k));
         }
         kept.push(job);
     }
@@ -3002,6 +3009,19 @@ mod tests {
         let kept = newest_of_each(vec![job(TRADER | 1), job(5), job(TRADER | 2), job(6)]);
         let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
         assert_eq!(ids, [TRADER | 1, TRADER | 2, 6]);
+        // But the passives worked out for a build changed since.
+        let passives = |id: u64| Job {
+            trader: Some(TraderAsk::Passives {
+                depth: 5,
+                rotation: false,
+                rotation_name: None,
+                small: SmallRotation::No,
+            }),
+            ..job(TRADER | id)
+        };
+        let kept = newest_of_each(vec![passives(1), job(TRADER | 2), passives(3)]);
+        let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
+        assert_eq!(ids, [TRADER | 2, TRADER | 3]);
     }
 
     #[test]

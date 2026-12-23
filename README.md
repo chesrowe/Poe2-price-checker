@@ -1523,7 +1523,13 @@ Armour...; kept in `passives_rank`).
 Each row shows the DPS, EHP, life and energy shield change; hover it for
 the passive's lines, the passives on the way and PoB's full comparison.
 Click its name to centre the tree on it, or "Plan" to plan it and the way
-to it. Small passives are left out unless ticked, and so is a passive that
+to it. Ranked by a skill rotation it can take a minute or more: close the
+window meanwhile and it goes on, the menu's row saying "working", then
+"ready"; or fold the window up to its title bar (the arrow beside the close
+button), which counts the time and says when it's done. A changed character
+starts it again; an import that finds nothing changed doesn't. Until it is
+done, a price check's "vs your gear" numbers wait for it.
+Small passives are left out unless ticked, and so is a passive that
 adds nothing itself, however good the small ones on the way to it are. The game's own tree
 key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of

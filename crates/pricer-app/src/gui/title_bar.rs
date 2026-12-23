@@ -8,7 +8,7 @@
 use eframe::egui::{self, Color32, CursorIcon, Rect, ResizeDirection, Sense, Ui, vec2};
 
 /// How tall the bar is, in points.
-const HEIGHT: f32 = 32.0;
+pub const HEIGHT: f32 = 32.0;
 /// How wide the game's close button is drawn in it.
 const CLOSE_SIDE: f32 = 24.0;
 /// How far in from each edge a drag resizes the window.
@@ -107,11 +107,23 @@ pub fn show(ui: &mut Ui, title: &str) -> bool {
 pub struct BarUse {
     pub closed: bool,
     pub settings: bool,
+    /// Fold the window up to its bar, or open it out again.
+    pub fold: bool,
 }
 
 /// [`show`], with the game's options gear left of the close button when
 /// `settings` (it opens the app's Settings).
 pub fn show_with(ui: &mut Ui, title: &str, settings: bool) -> BarUse {
+    bar(ui, title, settings, None)
+}
+
+/// [`show`], for a window that folds up to its bar (`folded`: it is now),
+/// with a button for it left of the close button.
+pub fn show_folding(ui: &mut Ui, title: &str, folded: bool) -> BarUse {
+    bar(ui, title, false, Some(folded))
+}
+
+fn bar(ui: &mut Ui, title: &str, settings: bool, folded: Option<bool>) -> BarUse {
     let mut used = BarUse::default();
     egui::Panel::top("title bar")
         .exact_size(HEIGHT)
@@ -138,6 +150,12 @@ pub fn show_with(ui: &mut Ui, title: &str, settings: bool) -> BarUse {
                 if settings {
                     used.settings = settings_gear(ui).clicked();
                 }
+                let maximized = ui.ctx().input(|i| i.viewport().maximized).unwrap_or(false);
+                // Not while it fills the screen: Windows keeps a maximized
+                // window's size its own.
+                if let Some(folded) = folded.filter(|_| !maximized) {
+                    used.fold = fold_button(ui, folded).clicked();
+                }
                 // The rest of the bar: the name, and a handle that moves it.
                 let room = ui.available_rect_before_wrap();
                 let handle = ui.allocate_rect(room, Sense::click_and_drag());
@@ -153,14 +171,49 @@ pub fn show_with(ui: &mut Ui, title: &str, settings: bool) -> BarUse {
                 if handle.drag_started() {
                     begin(ui.ctx(), Hold::Move);
                 }
-                if handle.double_clicked() {
-                    let maximized = ui.ctx().input(|i| i.viewport().maximized).unwrap_or(false);
+                if handle.double_clicked() && folded == Some(true) {
+                    // Folded, it opens out: there is nothing to maximize.
+                    used.fold = true;
+                } else if handle.double_clicked() {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
             });
         });
     used
+}
+
+/// The button that folds a window up to its bar: an arrow pointing the way
+/// it will go (painted: the game's fonts have none), the close button's
+/// size.
+fn fold_button(ui: &mut Ui, folded: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(CLOSE_SIDE, CLOSE_SIDE), Sense::click());
+    let (name, tip) = if folded {
+        ("Unfold", "Open the window out again")
+    } else {
+        (
+            "Fold",
+            "Fold the window up to this bar (what it is working out goes on)",
+        )
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    let colour = if response.hovered() {
+        Color32::WHITE
+    } else {
+        TEXT
+    };
+    // The tip's height against the ends': up to fold, down to open out.
+    let (c, rise) = (rect.center(), if folded { 3.0 } else { -3.0 });
+    let tip_at = c + vec2(0.0, rise);
+    for side in [-6.0, 6.0] {
+        ui.painter().line_segment(
+            [c + vec2(side, -rise), tip_at],
+            egui::Stroke::new(2.0, colour),
+        );
+    }
+    response
+        .on_hover_text(tip)
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// The game's options gear, as wide as the close button (a plain one
@@ -178,16 +231,7 @@ pub fn settings_gear(ui: &mut Ui) -> egui::Response {
 pub fn resize_edges(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let window = ctx.content_rect();
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::unique("window outline"),
-    ))
-    .rect_stroke(
-        window,
-        0.0,
-        egui::Stroke::new(1.0, LINE),
-        egui::StrokeKind::Inside,
-    );
+    outline(&ctx);
     if ctx.input(|i| i.viewport().maximized).unwrap_or(false) {
         return;
     }
@@ -198,6 +242,21 @@ pub fn resize_edges(ui: &mut Ui) {
             begin(&ctx, Hold::Resize(edges(direction)));
         }
     }
+}
+
+/// The window's thin gold outline alone: a folded window's, which has no
+/// edges to drag.
+pub fn outline(ctx: &egui::Context) {
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("window outline"),
+    ))
+    .rect_stroke(
+        ctx.content_rect(),
+        0.0,
+        egui::Stroke::new(1.0, LINE),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// Each edge and corner of `window`, `GRIP` deep, the way it resizes and

@@ -346,7 +346,9 @@ struct App {
     /// (changes are a plan until saved).
     pob_tree: tree::Tree,
     pob_tree_iconed: bool,
-    pob_tree_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The build its numbers are for, and what the file said
+    /// ([`crate::pob::Watched::print`]).
+    pob_tree_build: Option<(std::path::PathBuf, Option<u64>)>,
     pob_tree_window: Placed,
     /// The Build window: PoB's notes, build code and share links for the
     /// character playing.
@@ -1273,6 +1275,7 @@ impl App {
             self.market.live.iter().any(market::LiveAlert::running),
             self.optimizer_run.is_some(),
             self.importer.busy(),
+            self.pob_tree.finishing(),
         )
         .is_none()
     }
@@ -3965,12 +3968,17 @@ impl App {
         }
         if !self.pob_tree.open {
             self.pob_tree_iconed = false;
+            // Closed from the menu or its hotkey, the window isn't drawn
+            // again to say so: a fold left here would be the next one's.
+            self.pob_tree_window = Placed::default();
             if std::mem::take(&mut self.pob_tree.keyboard)
                 && let Some(game) = self.game
             {
                 win::activate(game);
             }
-        } else {
+        }
+        // Closed too, while Next passives are still being worked out.
+        if self.pob_tree.watching() {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
@@ -3978,7 +3986,10 @@ impl App {
                     let (whose, mismatch) = self.whose_build(&b, &path);
                     self.pob_tree.whose = Some(whose);
                     self.pob_tree.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
+                    // By what it says, not when it was saved: the import
+                    // writes an unchanged character again every few minutes,
+                    // and the passives take PoB a minute or more.
+                    let now = Some((path, self.pob.print()));
                     if self.pob_tree_build != now {
                         let first = self.pob_tree_build.is_none();
                         self.pob_tree_build = now;
@@ -4002,6 +4013,7 @@ impl App {
                 }
             }
         }
+        self.pob_tree.note_open();
         let asks = self.pob_tree.take_asks();
         if !asks.is_empty() {
             match self.pob_tree_build.clone() {
@@ -4030,7 +4042,11 @@ impl App {
         if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
+        // As the window is drawn now: a press of its fold button counts
+        // from the next frame, once Windows has its new least size.
+        let folded = self.pob_tree.folded_size();
         let hold = tree::window(ctx, &mut self.pob_tree);
+        self.pob_tree_window.fold(folded, self.pob_tree.ppp);
         let saved = [
             config.pob_tree_window_x,
             config.pob_tree_window_y,
@@ -4559,12 +4575,17 @@ impl App {
                     menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),
                 };
+                let note = match entry {
+                    menu::Entry::Tree => self.pob_tree.menu_note(),
+                    _ => None,
+                };
                 menu::Row {
                     entry,
                     open,
                     enabled,
                     news,
                     keys: keys.trim().to_owned(),
+                    note,
                 }
             })
             .collect()
@@ -5350,6 +5371,7 @@ fn restart_waits_for(
     live: bool,
     optimizing: bool,
     importing: bool,
+    passives: bool,
 ) -> Option<&'static str> {
     if panel {
         return Some("the panel");
@@ -5361,6 +5383,7 @@ fn restart_waits_for(
         (live, "a live alert"),
         (optimizing, "an optimizer search"),
         (importing, "an import"),
+        (passives, "the next passives"),
     ]
     .into_iter()
     .find_map(|(busy, what)| busy.then_some(what))
@@ -5524,23 +5547,35 @@ mod tests {
                     enabled: true,
                     news: 0,
                     keys: String::new(),
+                    note: None,
                 })
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            restart_waits_for(&rows(None), false, false, false, false),
+            restart_waits_for(&rows(None), false, false, false, false, false),
             None
         );
         for entry in menu::Entry::ALL {
             assert_eq!(
-                restart_waits_for(&rows(Some(entry)), false, false, false, false),
+                restart_waits_for(&rows(Some(entry)), false, false, false, false, false),
                 Some(entry.label())
             );
         }
-        assert!(restart_waits_for(&rows(None), true, false, false, false).is_some());
-        assert!(restart_waits_for(&rows(None), false, true, false, false).is_some());
-        assert!(restart_waits_for(&rows(None), false, false, true, false).is_some());
-        assert!(restart_waits_for(&rows(None), false, false, false, true).is_some());
+        assert!(restart_waits_for(&rows(None), true, false, false, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, true, false, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, true, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, false, true, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, false, false, true).is_some());
+    }
+
+    /// Ches's side monitors are at 150% and 125%.
+    #[test]
+    fn a_folded_window_goes_by_its_own_monitors_scale() {
+        assert_eq!(in_pixels([340.0, 32.0], 1.5), (510, 48));
+        assert_eq!(in_pixels([340.0, 32.0], 1.25), (425, 40));
+        assert_eq!(rescaled((1200, 1000), 1.5, 1.5), (1200, 1000));
+        assert_eq!(rescaled((1200, 960), 1.5, 1.25), (1000, 800));
+        assert_eq!(rescaled((1200, 1000), 0.0, 1.25), (1200, 1000));
     }
 
     fn item(name: &str) -> ParsedItem {
@@ -5836,9 +5871,22 @@ mod tests {
 }
 
 /// Points (`[w, h]`) as whole pixels at the UI's scale.
-fn points_to_pixels(ctx: &egui::Context, [w, h]: [f32; 2]) -> (i32, i32) {
-    let ppp = ctx.pixels_per_point();
+fn points_to_pixels(ctx: &egui::Context, size: [f32; 2]) -> (i32, i32) {
+    in_pixels(size, ctx.pixels_per_point())
+}
+
+/// `size` points in pixels, at `ppp` pixels a point.
+fn in_pixels([w, h]: [f32; 2], ppp: f32) -> (i32, i32) {
     ((w * ppp).round() as i32, (h * ppp).round() as i32)
+}
+
+/// A size in pixels on a monitor of `was` pixels a point, on one of `now`:
+/// as many points (as Windows does for a window dragged between them).
+fn rescaled((w, h): (i32, i32), was: f32, now: f32) -> (i32, i32) {
+    if was <= 0.0 || now <= 0.0 {
+        return (w, h);
+    }
+    in_pixels([w as f32 / was, h as f32 / was], now)
 }
 
 /// A window of its own that opens where it was last left, at the size it
@@ -5848,9 +5896,48 @@ fn points_to_pixels(ctx: &egui::Context, [w, h]: [f32; 2]) -> (i32, i32) {
 struct Placed {
     window: Option<Window>,
     grab: Option<win::Grab>,
+    /// Folded up to its title bar: its size whole, to open out to, and
+    /// the pixels a point it had then.
+    whole: Option<((i32, i32), f32)>,
 }
 
 impl Placed {
+    /// Folds the window to `size` points (its title bar), or opens it out
+    /// to what it was (none), where that changes. `ppp`: the pixels a point
+    /// on the monitor it is on. Called each frame before
+    /// [`Placed::keep`], which goes on saving the size it has whole.
+    fn fold(&mut self, size: Option<[f32; 2]>, ppp: f32) {
+        let Some(window) = self.window else { return };
+        let (Some(at), Some(now)) = (win::window_at(window), win::window_size(window)) else {
+            return;
+        };
+        let to = match (size, self.whole) {
+            (Some(bar), None) => {
+                self.whole = Some((now, ppp));
+                in_pixels(bar, ppp)
+            }
+            (None, Some((whole, was))) => {
+                self.whole = None;
+                rescaled(whole, was, ppp)
+            }
+            _ => return,
+        };
+        // A bar left at the screen's bottom opens out up the screen, and
+        // one taken to a smaller monitor no bigger than that: it would
+        // spill onto the next one, the game's perhaps.
+        let (to, (x, y)) = match win::work_area_of(window) {
+            Some(area) => {
+                let to = (
+                    to.0.min(area.right - area.left),
+                    to.1.min(area.bottom - area.top),
+                );
+                (to, win::keep_inside(at, to, area))
+            }
+            None => (to, at),
+        };
+        win::place(window, x, y, to.0, to.1);
+    }
+
     /// Each frame, after the window is drawn: placed where it was left
     /// (kept on the screen nearest it) when it is first found, a drag the
     /// bar or an edge began (`hold`) followed, and where it is and how big,
@@ -5869,6 +5956,7 @@ impl Placed {
         if !open {
             self.window = None;
             self.grab = None;
+            self.whole = None;
             return None;
         }
         let Some(window) = self.window else {
@@ -5906,7 +5994,11 @@ impl Placed {
         {
             self.grab = None;
         }
-        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), win::window_size(window))
+        let size = match self.whole {
+            Some((whole, _)) => Some(whole),
+            None => win::window_size(window),
+        };
+        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), size)
             && [x, y, w, h] != saved
             && win::is_restored(window)
             && !win::primary_button_down()

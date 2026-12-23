@@ -189,6 +189,9 @@ pub struct Row {
     pub news: usize,
     /// Its hotkey (`market_hotkey`...), shown on it; empty: none.
     pub keys: String,
+    /// What it is doing (or has done) while closed, shown in the hotkey's
+    /// place: "working", "ready".
+    pub note: Option<&'static str>,
 }
 
 /// What the button was used for this frame.
@@ -359,7 +362,15 @@ fn measure(ctx: &egui::Context, rows: &[Row], font: &egui::FontId) -> Measure {
                 .layout_no_wrap(row.keys.clone(), note_font(), Color32::PLACEHOLDER)
                 .size()
                 .x;
-            let note = open.max(keys).max(BADGE_WIDTH);
+            let doing = fonts
+                .layout_no_wrap(
+                    row.note.unwrap_or_default().to_owned(),
+                    note_font(),
+                    Color32::PLACEHOLDER,
+                )
+                .size()
+                .x;
+            let note = open.max(keys).max(doing).max(BADGE_WIDTH);
             width = width.max(ROW_PAD + label + NOTE_GAP + note + ROW_PAD);
         }
         let width = width.min(LIST_MAX_WIDTH).ceil();
@@ -441,6 +452,14 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
                 "open",
                 note_font(),
                 MUTED,
+            );
+        } else if let Some(note) = row.note {
+            painter.text(
+                rect.right_center() - vec2(10.0, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                note,
+                note_font(),
+                PRICE,
             );
         } else if row.news == 0 && !row.keys.is_empty() {
             painter.text(
@@ -578,6 +597,7 @@ mod tests {
                 enabled: true,
                 news: 0,
                 keys: "Ctrl+Shift+F12".to_owned(),
+                note: Some("working"),
             })
             .collect()
     }
