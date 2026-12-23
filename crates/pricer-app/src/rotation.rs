@@ -148,7 +148,7 @@ pub fn run(req: Request) -> Result<()> {
         enemy: req.enemy.clone(),
     }
     .apply(&mut rotation)?;
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
     if rotation.steps.is_empty() {

@@ -129,18 +129,10 @@ pub struct Config {
     /// with: a build file, or a folder (its newest build); empty means the
     /// newest build in PoB's own folder.
     pub pob_build: String,
-    /// Path of Building's folder, whose own calculations say how an item
-    /// changes the build's DPS; empty means the app's own copy (`pob/` in
-    /// the cache), or the usual install
-    /// (`%APPDATA%\Path of Building Community (PoE2)`) until it has one.
-    pub pob_dir: String,
     /// Import the character into the PoB build by itself (once signed in
     /// to GGG, as Path of Building does): at start and before a price check
     /// at most this often, in minutes; 0 = only when asked.
     pub pob_import_minutes: u32,
-    /// The character to import; empty = the one the build was imported
-    /// from, else the last one played.
-    pub pob_character: String,
     /// The skill Path of Building's numbers are for (picked on the price
     /// panel); empty = the build's own main skill.
     pub pob_skill: String,
@@ -270,9 +262,7 @@ impl Default for Config {
             market_favourites: Vec::new(),
             alert_move_pct: 15,
             pob_build: String::new(),
-            pob_dir: String::new(),
             pob_import_minutes: 15,
-            pob_character: String::new(),
             pob_skill: String::new(),
             pob_patches_off: Vec::new(),
             market_hotkey: String::new(),
@@ -346,6 +336,12 @@ const RETIRED: &[&str] = &[
     "passives_window_height",
     // The game's tree key no longer opens a window (Ches, 2026-12-17).
     "passive_tree_key",
+    // Another Path of Building to run, and a character to import instead of
+    // the one being played (Ches, 2026-12-23: neither needs to exist). The
+    // app runs its own copy of PoB and follows the character played;
+    // whoever had set one gets that too, with nothing to do.
+    "pob_dir",
+    "pob_character",
 ];
 
 /// Retired keys whose value a new key takes when the file has no value of
@@ -520,16 +516,8 @@ const KEYS: &[(&str, &str)] = &[
         "build (file or folder) to compare gear with; empty = your character's",
     ),
     (
-        "pob_dir",
-        "another Path of Building to run; empty = the app's own copy",
-    ),
-    (
         "pob_import_minutes",
         "import the character this often (signed in); 0 = by hand",
-    ),
-    (
-        "pob_character",
-        "character to import; empty = the build's, else last played",
     ),
     (
         "pob_skill",
@@ -1004,9 +992,7 @@ mod tests {
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
             pob_build: "D:/PoB/Builds/Bleed.xml".into(),
-            pob_dir: "D:/PoB".into(),
             pob_import_minutes: 0,
-            pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
             pob_patches_off: vec!["shade".into()],
             market_hotkey: "Ctrl+M".into(),
@@ -1059,6 +1045,25 @@ overlay_timeout_secs = 8
         assert_eq!(parsed.config, Config::default());
         assert!(parsed.unknown_keys.is_empty());
         assert!(!parsed.config.to_toml().contains("overlay_timeout_secs"));
+    }
+
+    /// Whoever had named a PoB folder or a character goes back to the app's
+    /// own copy and the character being played, without a word (Ches,
+    /// 2026-12-23); the rest of their file stays.
+    #[test]
+    fn a_pob_folder_and_character_once_set_are_let_go() {
+        let parsed = Config::from_toml(
+            "pob_dir = \"D:/PoB\"\npob_character = \"Alpha\"\npob_build = \"D:/b.xml\"\n",
+        )
+        .unwrap();
+        let expected = Config {
+            pob_build: "D:/b.xml".into(),
+            ..Config::default()
+        };
+        assert_eq!(parsed.config, expected);
+        assert!(parsed.unknown_keys.is_empty());
+        let saved = parsed.config.to_toml();
+        assert!(!saved.contains("pob_dir") && !saved.contains("pob_character"));
     }
 
     #[test]

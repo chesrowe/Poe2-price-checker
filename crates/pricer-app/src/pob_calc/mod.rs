@@ -1,12 +1,12 @@
 //! Path of Building's own calculations: how an item would change the
 //! build's DPS, life and defences, as PoB's item tooltip says it.
 //!
-//! The installed PoB (PoE2) is run without its window in a helper process,
+//! The app's own copy of PoB (PoE2) is run without its window in a helper process,
 //! `poe2-pricer pob-calc`: [`host`] runs [`DRIVER`] with the LuaJIT built
 //! into this program, which starts PoB as its headless mode does and
 //! answers JSON lines. [`Calc`] starts the helper and asks it things. A
-//! separate process, so nothing PoB does can stop the overlay. Nothing of
-//! PoB is shipped: when PoB updates itself, its numbers here do too.
+//! separate process, so nothing PoB does can stop the overlay. The copy is
+//! fetched and kept up to date by [`crate::pob_copy`], not shipped.
 //!
 //! The driver keeps PoB to our cache folder: its settings live there (the
 //! user's own `Settings.xml`, which holds PoB's sign-in, is never read),
@@ -108,49 +108,40 @@ fn normal_patches_off(names: &str) -> String {
     v.join(",")
 }
 
-/// The usual install folder: `%APPDATA%\Path of Building Community (PoE2)`.
-pub fn default_dir() -> Option<PathBuf> {
-    let roaming = directories::BaseDirs::new()?.config_dir().to_owned();
-    Some(roaming.join("Path of Building Community (PoE2)"))
-}
+/// Names another PoB to run instead of the app's own copy, as the other
+/// `POE2_PRICER_*` stand-ins do: for tests, the harness and agents on a
+/// clone of PoB's source. Not a setting: nobody using the app has, or
+/// should need, a Path of Building of their own (Ches, 2026-12-23).
+pub const POB_DIR_VAR: &str = "POE2_PRICER_POB_DIR";
 
-/// The PoB the helper runs: the install the setting names; with none, the
-/// app's own copy ([`crate::pob_copy`]) when it has one, else the usual
-/// install. `cache_dir` is the app's cache.
-pub fn resolve(setting: &str, cache_dir: &Path) -> Result<PathBuf> {
-    if setting.trim().is_empty()
-        && let Some((_, dir)) = crate::pob_copy::in_use(cache_dir)
-    {
-        return Ok(dir);
+/// The PoB the helper runs: the app's own copy ([`crate::pob_copy`]).
+/// `cache_dir` is the app's cache. An installed Path of Building is never
+/// looked for: its version could differ from the one the app was checked
+/// with, so the same build would show other numbers.
+pub fn resolve(cache_dir: &Path) -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os(POB_DIR_VAR).filter(|d| !d.is_empty()) {
+        return find(Path::new(&dir));
     }
-    match find(setting) {
-        Ok(dir) => Ok(dir),
-        // No install named and no copy yet: that is the app's to put right,
-        // not a missing program the user should go and install.
-        Err(_) if setting.trim().is_empty() => bail!("{}", crate::pob_copy::not_ready(cache_dir)),
-        Err(e) => Err(e),
+    match crate::pob_copy::in_use(cache_dir) {
+        Some((_, dir)) => Ok(dir),
+        None => bail!("{}", crate::pob_copy::not_ready(cache_dir)),
     }
 }
 
-/// Whether the app is still to fetch the PoB it runs (no install named, no
-/// copy yet): an import by itself waits for it instead of failing.
+/// Whether the app is still to fetch the PoB it runs: an import by itself
+/// waits for it instead of failing.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn not_fetched(setting: &str, cache_dir: &Path) -> bool {
-    setting.trim().is_empty() && resolve(setting, cache_dir).is_err()
+pub fn not_fetched(cache_dir: &Path) -> bool {
+    resolve(cache_dir).is_err()
 }
 
-/// The PoB install the setting names (empty: the usual one), checked: the
-/// folder PoB runs from (`Launch.lua` in it). A copy of PoB's source
-/// (its repository: `src/Launch.lua`, `runtime/lua/`) is taken too, as
-/// its `src` folder.
-pub fn find(setting: &str) -> Result<PathBuf> {
-    let dir = if setting.trim().is_empty() {
-        default_dir().context("no AppData folder")?
-    } else {
-        // Absolute: the helper starts in it, and PoB loads from it.
-        std::path::absolute(setting.trim())
-            .with_context(|| format!("the PoB install {}", setting.trim()))?
-    };
+/// The PoB at `dir`, checked: the folder it runs from (`Launch.lua` in
+/// it). A clone of PoB's source (`src/Launch.lua`, `runtime/lua/`) is
+/// taken too, as its `src` folder.
+pub fn find(dir: impl AsRef<Path>) -> Result<PathBuf> {
+    // Absolute: the helper starts in it, and PoB loads from it.
+    let dir = std::path::absolute(dir.as_ref())
+        .with_context(|| format!("the PoB at {}", dir.as_ref().display()))?;
     let dir = if !dir.join("Launch.lua").is_file() && dir.join("src").join("Launch.lua").is_file() {
         dir.join("src")
     } else {
@@ -158,17 +149,7 @@ pub fn find(setting: &str) -> Result<PathBuf> {
     };
     if !dir.join("Launch.lua").is_file() {
         bail!(
-            "no Path of Building (PoE2) at {} (Launch.lua): clear \"PoB folder\" in the Settings \
-             to use the app's own copy",
-            dir.display()
-        );
-    }
-    // A fresh install updates itself (online) on its first start: let PoB
-    // do that itself, once.
-    if dir.join("first.run").exists() {
-        bail!(
-            "the Path of Building at {} isn't finished installing: clear \"PoB folder\" in the \
-             Settings to use the app's own copy",
+            "no Path of Building (PoE2) at {} (Launch.lua)",
             dir.display()
         );
     }
@@ -283,7 +264,7 @@ pub struct Calc {
     printed: Arc<Mutex<VecDeque<String>>>,
     /// Stopped by us (a late answer): not to be used again.
     stopped: bool,
-    /// The install it runs (the setting as given, to tell a change).
+    /// The PoB it runs ([`Job::install`], to tell a change).
     pub install: String,
     /// The build loaded, by file and modified time.
     loaded: Option<(PathBuf, SystemTime)>,
@@ -1857,7 +1838,6 @@ pub struct Job {
     /// Who asks: the panel's check id, or [`CRAFT`] and the simulator's
     /// count.
     pub id: u64,
-    pub pob_dir: String,
     pub calc_dir: PathBuf,
     pub build: PathBuf,
     pub item: Option<String>,
@@ -1874,12 +1854,12 @@ impl Job {
         self.calc_dir.parent().unwrap_or(&self.calc_dir)
     }
 
-    /// The PoB this job runs on, to tell a change (the setting, or the
-    /// app's copy switched to a newer version).
+    /// The PoB this job runs on, to tell a change (the app's copy switched
+    /// to another version); empty with none yet.
     fn install(&self) -> String {
-        resolve(&self.pob_dir, self.cache_dir())
+        resolve(self.cache_dir())
             .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| self.pob_dir.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -1956,7 +1936,7 @@ impl Service {
                     waiting.extend(rx.try_iter());
                     for job in newest_of_each(waiting) {
                         let start = |job: &Job| {
-                            resolve(&job.pob_dir, job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                            resolve(job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
                         };
                         if let Some(ask) = &job.trader {
                             let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
@@ -1974,7 +1954,7 @@ impl Service {
                             continue;
                         }
                         let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
-                            resolve(&job.pob_dir, job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                            resolve(job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
                         });
                         if let Err(e) = &result {
                             tracing::warn!(error = %e, "Path of Building's calculation");
@@ -2479,7 +2459,6 @@ impl OptimizeRun {
     /// Starts the search on the build at `build` (its plan included), for
     /// the skill named `skill` (empty: the build's own main skill).
     pub fn start(
-        pob_dir: String,
         calc_dir: PathBuf,
         build: PathBuf,
         skill: String,
@@ -2496,7 +2475,7 @@ impl OptimizeRun {
             .spawn(move || {
                 let cache = dir.parent().unwrap_or(&dir).to_owned();
                 let result = (|| -> Result<pricer_core::optimize::OptimizeInfo> {
-                    let pob = resolve(&pob_dir, &cache)?;
+                    let pob = resolve(&cache)?;
                     let mut calc = Calc::start(&pob, &dir)?;
                     let loaded = calc.load(&build)?.clone();
                     let main = loaded.skill_named(&skill);
@@ -3010,7 +2989,6 @@ mod tests {
     fn the_panels_and_the_crafts_newest_jobs_are_both_kept() {
         let job = |id| Job {
             id,
-            pob_dir: String::new(),
             calc_dir: PathBuf::new(),
             build: PathBuf::new(),
             item: Some(String::new()),
@@ -3066,7 +3044,7 @@ mod tests {
     }
 
     #[test]
-    fn an_install_needs_its_files_and_a_finished_first_run() {
+    fn a_pob_named_needs_its_files() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path().to_str().unwrap();
         assert!(
@@ -3077,13 +3055,6 @@ mod tests {
         );
         std::fs::write(dir.path().join("Launch.lua"), "").unwrap();
         assert_eq!(find(d).unwrap(), dir.path());
-        std::fs::write(dir.path().join("first.run"), "").unwrap();
-        assert!(
-            find(d)
-                .unwrap_err()
-                .to_string()
-                .contains("isn't finished installing")
-        );
     }
 
     #[test]
@@ -3095,10 +3066,12 @@ mod tests {
         assert_eq!(find(dir.path().to_str().unwrap()).unwrap(), src);
     }
 
+    /// A job of the cache folder `dir`, which has a copy of PoB of its own
+    /// ([`resolve`] finds it there).
     fn job(id: u64, dir: &Path, item: bool) -> Job {
+        crate::pob_copy::stand_in(dir, "0.1.0");
         Job {
             id,
-            pob_dir: dir.to_string_lossy().into_owned(),
             calc_dir: dir.join("calc"),
             build: dir.join("b.xml"),
             item: item.then(|| "Rarity: Rare".to_owned()),
@@ -3179,7 +3152,7 @@ mod tests {
         let starts = std::cell::Cell::new(0);
         let start = |job: &Job| -> Result<Calc> {
             starts.set(starts.get() + 1);
-            Ok(dead_helper(Path::new(&job.pob_dir)))
+            Ok(dead_helper(&resolve(job.cache_dir()).unwrap()))
         };
         let mut memo = Memo::default();
         let mut calc = None;
@@ -3240,16 +3213,21 @@ mod tests {
             let _ = wake_tx.send(());
         });
         let none = tempfile::tempdir().unwrap();
-        service.ask(job(7, none.path(), true));
+        let no_copy = |id, item| {
+            let j = job(id, none.path(), item);
+            std::fs::remove_dir_all(crate::pob_copy::copies_dir(none.path())).unwrap();
+            j
+        };
+        service.ask(no_copy(7, true));
         let (id, answer) = service
             .answers
             .recv_timeout(Duration::from_secs(10))
             .unwrap();
         assert_eq!(id, 7);
-        assert!(answer.unwrap_err().contains("no Path of Building"));
+        assert!(answer.unwrap_err().contains("hasn't finished setting up"));
         assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok());
         // A warm-up (no item) sends nothing back.
-        service.ask(job(9, none.path(), false));
+        service.ask(no_copy(9, false));
         assert!(
             service
                 .answers
@@ -3919,7 +3897,6 @@ mod tests {
         // In the background, stopped at its first word.
         let (wake_tx, wake_rx) = channel();
         let run = OptimizeRun::start(
-            pob.to_string_lossy().into_owned(),
             calc_dir,
             build,
             String::new(),
@@ -3952,7 +3929,6 @@ mod tests {
         // names it after the skip was seen), and the answer lists it.
         let (wake_tx, wake_rx) = channel();
         let run = OptimizeRun::start(
-            pob.to_string_lossy().into_owned(),
             cache.path().join("pob-calc"),
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
             String::new(),
@@ -10474,13 +10450,13 @@ mod tests {
         assert_ne!(std::fs::read_to_string(&build).unwrap(), theirs);
     }
 
-    /// The real thing, with the installed PoB and its newest build: run by
-    /// hand (`cargo build`, then `--ignored`), with PoB installed and a
-    /// build saved.
+    /// The real thing, on the app's own PoB copy (or `POE2_PRICER_POB_DIR`)
+    /// and the newest build: run by hand (`cargo build`, then `--ignored`)
+    /// where the app has run and has a build.
     #[test]
     #[ignore]
-    fn the_installed_pob_answers_for_an_item() {
-        let pob = find("").unwrap();
+    fn the_apps_pob_answers_for_an_item() {
+        let pob = resolve(&crate::paths::Paths::discover().unwrap().cache_dir).unwrap();
         let cache = tempfile::tempdir().unwrap();
         let mut calc = Calc::start(&pob, cache.path()).unwrap();
         let mut watched = crate::pob::Watched::default();
@@ -10518,14 +10494,14 @@ mod tests {
         }
     }
 
-    /// The skill gem planner, with the installed PoB: run by hand like the
+    /// The skill gem planner, with the app's PoB copy: run by hand like the
     /// tests above. The fixture build's main skill gets Brutality I; PoB
     /// says what it adds, tries other supports in its place and in a new
     /// socket (Brutality's family only in its place), and keeps nothing.
     #[test]
     #[ignore]
     fn the_installed_pob_plans_support_gems() {
-        let pob = find("").unwrap();
+        let pob = resolve(&crate::paths::Paths::discover().unwrap().cache_dir).unwrap();
         let cache = tempfile::tempdir().unwrap();
         let build = cache.path().join("build.xml");
         let xml = include_str!("../../../../fixtures/pob/build.xml").replacen(
@@ -10602,7 +10578,7 @@ mod tests {
     #[test]
     #[ignore]
     fn the_installed_pob_takes_an_item_at_its_own_quality() {
-        let pob = find("").unwrap();
+        let pob = resolve(&crate::paths::Paths::discover().unwrap().cache_dir).unwrap();
         let cache = tempfile::tempdir().unwrap();
         // The fixture's crossbow at 0% quality, with fixed rolls.
         // (A Windows checkout may have turned the lines to CRLF.)
@@ -10637,13 +10613,13 @@ mod tests {
         );
     }
 
-    /// PoB's own import code, with the installed PoB: run by hand like
+    /// PoB's own import code, with the app's PoB copy: run by hand like
     /// the test above. The hand-written character's ring replaces the
     /// fixture build's rings, and the build names the character.
     #[test]
     #[ignore]
     fn the_installed_pob_imports_a_character() {
-        let pob = find("").unwrap();
+        let pob = resolve(&crate::paths::Paths::discover().unwrap().cache_dir).unwrap();
         let cache = tempfile::tempdir().unwrap();
         let build = cache.path().join("build.xml");
         std::fs::copy(

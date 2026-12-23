@@ -1692,16 +1692,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       button opens the sign-in; signed in, the character is imported into
       `%APPDATA%\poe2-pricer\builds` and no Path of Building folder appears
       in Documents.
-- [ ] With no PoB copy yet (no `pob` folder in the cache) and "PoB folder"
-      empty, start the overlay: a minute or two later the cache has
-      `pob\<version>` and `pob\state.json`, and Settings' "PoB folder"
-      hint reads "the app's PoB <version>". The panel's "vs your" lines
+- [ ] With no PoB copy yet (no `pob` folder in the cache), start
+      the overlay: a minute or two later the cache has `pob\<version>` and
+      `pob\state.json`, and Settings' "Build calculations" reads "version <version>". The panel's "vs your" lines
       still come (from the copy now; the log says which folder).
-- [ ] Settings, "Newest PoB" when already on the newest: the note says
-      "PoB <version> is the newest". "Back" with no earlier copy: "There's
-      no earlier PoB copy to go back to."
-- [ ] `poe2-pricer pob-update` prints the files' count, then "PoB <v>
-      fetched" or "is the newest"; `--back` after a second version goes back.
+- [ ] Settings, "Build calculations", "Update" when already on the newest:
+      the note says "The build calculations are the newest (<version>)". "Go
+      back" shows only with an earlier version kept, and goes back to it.
+- [ ] A config with `pob_dir` or `pob_character` still in it (from before
+      they were removed): no word about it, the app's own copy is used, and
+      the character being played is followed.
+- [ ] `poe2-pricer pob-update` prints the files' count, then "Build
+      calculations <v> are ready" or "are the newest"; `--back` after a second
+      version goes back.
 - [ ] Rename `PathOfBuilding-PoE2`'s Launch.lua in a stand-in (or set
       `POE2_PRICER_POB_RAW_URL` to one serving a broken release): the new
       version is held back with a reason, the old one stays in use.
@@ -1721,7 +1724,6 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       next import.
 - [ ] With `pob_build` naming A's file, playing B still uses (or makes) B's
       build beside it.
-- [ ] With `pob_character` set, no switching: that character is imported.
 
 ### A plan on the PoB build
 

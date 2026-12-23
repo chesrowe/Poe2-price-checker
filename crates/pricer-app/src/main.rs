@@ -351,8 +351,8 @@ enum Command {
         /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
-        /// The character (default: the config's pob_character, else the
-        /// one the build was imported from, else the last one played).
+        /// The character (default: the one playing, else the one the build
+        /// was imported from, else the last one played).
         #[arg(long)]
         character: Option<String>,
         /// Items and skills only: leave the passive tree as it is.
@@ -1256,7 +1256,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }) => {
             let config = load_config(&config_path)?.config;
             let calc = dps.then(|| pob::CalcPlace {
-                pob_dir: config.pob_dir.clone(),
                 calc_dir: paths.cache_dir.join("pob-calc"),
                 skill: skill.unwrap_or_else(|| config.pob_skill.clone()),
             });
@@ -1279,7 +1278,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }) => {
             let config = load_config(&config_path)?.config;
             let place = pob::CalcPlace {
-                pob_dir: config.pob_dir.clone(),
                 calc_dir: paths.cache_dir.join("pob-calc"),
                 skill: skill.unwrap_or_else(|| config.pob_skill.clone()),
             };
@@ -1324,7 +1322,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             let place = pob::CalcPlace {
-                pob_dir: config.pob_dir.clone(),
                 calc_dir: paths.cache_dir.join("pob-calc"),
                 skill: config.pob_skill.clone(),
             };
@@ -1350,9 +1347,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 let req = pob_import::Request {
                     contact_email: config.contact_email.clone(),
                     cache_dir: paths.cache_dir.clone(),
-                    pob_dir: config.pob_dir.clone(),
                     pob_build: config.pob_build.clone(),
-                    character: character.unwrap_or(config.pob_character),
+                    character: character.unwrap_or_default(),
                     // The character the game's log saw playing last, if
                     // the log can be read.
                     playing: campaign::playing(&config.game_dir, &paths.cache_dir, None)

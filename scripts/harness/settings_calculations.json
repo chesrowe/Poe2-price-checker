@@ -1,0 +1,17 @@
+{
+  "about": "The Settings before the app has fetched its build calculations: one row says so, with Update and nothing to go back to; no row asks for a Path of Building folder or a character. The Character window says why it has no numbers and where to press.",
+  "pob": false,
+  "steps": [
+    "settings",
+    {"wait": "ready"},
+    {"expect_text": "Build calculations"},
+    {"expect_text": "not fetched yet"},
+    {"expect_no_text": "PoB folder"},
+    {"expect_no_text": "the one you're playing"},
+    {"expect_no_text": "Go back"},
+    {"shot": "settings-calculations.png"},
+    "sheet",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/sheet/error", "contains": "Settings > Build calculations > Update"}}
+  ]
+}

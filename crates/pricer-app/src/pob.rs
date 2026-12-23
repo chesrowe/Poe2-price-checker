@@ -421,8 +421,6 @@ pub fn saved_note(path: &Path, saved: SystemTime, now: SystemTime) -> String {
 
 /// Where Path of Building's calculations run from (`pob --dps`).
 pub struct CalcPlace {
-    /// The config's `pob_dir` (empty: the usual install).
-    pub pob_dir: String,
     /// Where PoB keeps its settings for us.
     pub calc_dir: PathBuf,
     /// The skill to be told by (empty: the build's own main skill).
@@ -560,10 +558,7 @@ pub fn planner(
     out: Option<&Path>,
 ) -> Result<()> {
     let path = build_path(setting, file)?;
-    let dir = crate::pob_calc::resolve(
-        &place.pob_dir,
-        place.calc_dir.parent().unwrap_or(&place.calc_dir),
-    )?;
+    let dir = crate::pob_calc::resolve(place.calc_dir.parent().unwrap_or(&place.calc_dir))?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     calc.load(&path)?;
     println!("build: {}", path.display());
@@ -600,10 +595,7 @@ pub fn edit(
                 .with_context(|| format!("the change {text}")),
         })
         .collect::<Result<Vec<_>>>()?;
-    let dir = crate::pob_calc::resolve(
-        &place.pob_dir,
-        place.calc_dir.parent().unwrap_or(&place.calc_dir),
-    )?;
+    let dir = crate::pob_calc::resolve(place.calc_dir.parent().unwrap_or(&place.calc_dir))?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     let mut start = calc.load(&path)?.clone();
     println!("build: {}", path.display());
@@ -667,10 +659,7 @@ fn ask_pob(
     build: &Path,
     item_text: &str,
 ) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
-    let dir = crate::pob_calc::resolve(
-        &place.pob_dir,
-        place.calc_dir.parent().unwrap_or(&place.calc_dir),
-    )?;
+    let dir = crate::pob_calc::resolve(place.calc_dir.parent().unwrap_or(&place.calc_dir))?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     let main = calc.load(build)?.skill_named(&place.skill);
     if main.is_none() && !place.skill.trim().is_empty() {

@@ -19,6 +19,7 @@ preview fails.
 Put the out-dir outside the repository (the session's scratchpad).
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -37,6 +38,19 @@ league = "Standard"
 display_currency = "exalted"
 pob_build = "{POB_BUILD}"
 """
+
+
+def app_pob():
+    """The app's own PoB copy on this machine (its folder), or None. The
+    scripts run on it because it's what users run; its version
+    decides the numbers (0.27 no longer counts quest rewards kept in a
+    build's Config, so life differs from 0.26's)."""
+    copies = Path(os.environ.get("LOCALAPPDATA", "")) / "poe2-pricer" / "cache" / "pob"
+    try:
+        version = json.loads((copies / "state.json").read_text(encoding="utf-8")).get("in_use")
+    except (OSError, ValueError):
+        return None
+    return copies / version if version and (copies / version / "Launch.lua").is_file() else None
 
 
 def scratch_config(extra):
@@ -91,7 +105,8 @@ def main():
 
     server = mock_sites.start(results=a.results, scenario=a.scenario, log=log, lists=a.lists)
     url = f"http://127.0.0.1:{server.server_port}"
-    env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url)
+    env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url,
+               POE2_PRICER_POB_DIR=str(app_pob() or ""))
 
     failed = 0
     jobs = [(item, item.stem) for item in a.items]

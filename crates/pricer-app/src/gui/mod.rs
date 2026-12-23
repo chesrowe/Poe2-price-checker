@@ -701,7 +701,6 @@ impl App {
         {
             app.calc.ask(crate::pob_calc::Job {
                 id: 0,
-                pob_dir: config.pob_dir.clone(),
                 calc_dir: app.paths.cache_dir.join("pob-calc"),
                 build: path.to_owned(),
                 item: None,
@@ -720,15 +719,11 @@ impl App {
             let cache_dir = app.paths.cache_dir.clone();
             worker.auto_pob_update(move || {
                 let config = shared.config.lock().unwrap().clone();
-                // A PoB folder named in the settings is used instead. The
-                // first copy is fetched even with updates off: without it
+                // The first copy is fetched even with updates off: without it
                 // the app has no numbers at all, and it asks nobody to
                 // install PoB. Turning updates off keeps the copy there is.
                 let wanted = config.auto_update || crate::pob_copy::in_use(&cache_dir).is_none();
-                (
-                    config.contact_email,
-                    wanted && config.pob_dir.trim().is_empty(),
-                )
+                (config.contact_email, wanted)
             });
         }
         if let Some(exe) = &app.exe {
@@ -1437,9 +1432,9 @@ impl App {
         crate::pob_import::Request {
             contact_email: config.contact_email.clone(),
             cache_dir: self.paths.cache_dir.clone(),
-            pob_dir: config.pob_dir.clone(),
             pob_build: config.pob_build.clone(),
-            character: config.pob_character.clone(),
+            // Always the one playing: no setting names another.
+            character: String::new(),
             playing: self.pob.playing.clone().filter(|n| !n.trim().is_empty()),
             file: None,
             tree: true,
@@ -1456,7 +1451,6 @@ impl App {
         };
         self.calc.ask(crate::pob_calc::Job {
             id: PLAN | id,
-            pob_dir: config.pob_dir.clone(),
             calc_dir: self.paths.cache_dir.join("pob-calc"),
             build: path,
             item: None,
@@ -1479,11 +1473,10 @@ impl App {
         if self.harness.is_some()
             || self.preview.is_some()
             || config.contact().is_none()
-            || !config.pob_character.trim().is_empty()
             || self.importer.account.is_none()
             || self.importer.busy()
             // Nothing to import with yet: `first_pob_copy` comes back here.
-            || crate::pob_calc::not_fetched(&config.pob_dir, &self.paths.cache_dir)
+            || crate::pob_calc::not_fetched(&self.paths.cache_dir)
         {
             return;
         }
@@ -1517,7 +1510,7 @@ impl App {
             || config.contact().is_none()
             || !self.importer.due(config.pob_import_minutes)
             // As above: a failed try now would put off the real one.
-            || crate::pob_calc::not_fetched(&config.pob_dir, &self.paths.cache_dir)
+            || crate::pob_calc::not_fetched(&self.paths.cache_dir)
             // A plan on the build: the import waits (it would bring the
             // game's state in under it), whether open in the helper or
             // kept from an earlier run and not loaded yet.
@@ -1619,7 +1612,6 @@ impl App {
                 open.pob = Some(panel::PobCalc::Asking);
                 self.calc.ask(crate::pob_calc::Job {
                     id: open.id,
-                    pob_dir: config.pob_dir.clone(),
                     calc_dir: self.paths.cache_dir.join("pob-calc"),
                     build: path.to_owned(),
                     item: Some(item.copied.clone()),
@@ -2796,7 +2788,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -2933,7 +2924,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3024,7 +3014,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3114,7 +3103,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3274,7 +3262,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3388,7 +3375,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3500,7 +3486,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3622,7 +3607,6 @@ impl App {
                     let waker = ctx.clone();
                     let whose = self.optimizer.whose.clone();
                     self.optimizer_run = Some(crate::pob_calc::OptimizeRun::start(
-                        config.pob_dir.clone(),
                         self.paths.cache_dir.join("pob-calc"),
                         path.clone(),
                         config.pob_skill.clone(),
@@ -3742,7 +3726,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3860,7 +3843,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -3995,7 +3977,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -4103,7 +4084,6 @@ impl App {
                     for (id, ask) in asks {
                         self.calc.ask(crate::pob_calc::Job {
                             id,
-                            pob_dir: config.pob_dir.clone(),
                             calc_dir: self.paths.cache_dir.join("pob-calc"),
                             build: build.clone(),
                             item: None,
@@ -4205,7 +4185,6 @@ impl App {
                     self.craft.pob.no_build = false;
                     self.calc.ask(crate::pob_calc::Job {
                         id,
-                        pob_dir: config.pob_dir.clone(),
                         calc_dir: self.paths.cache_dir.join("pob-calc"),
                         build: path.to_owned(),
                         item: Some(item),
@@ -4899,10 +4878,7 @@ impl App {
                             // sit for minutes until the next look.
                             if self.harness.is_none()
                                 && saved.contact().is_some()
-                                && crate::pob_calc::not_fetched(
-                                    &saved.pob_dir,
-                                    &self.paths.cache_dir,
-                                )
+                                && crate::pob_calc::not_fetched(&self.paths.cache_dir)
                             {
                                 self.worker.first_pob_copy(saved.contact_email.clone());
                             }
@@ -4938,16 +4914,16 @@ impl App {
                 self.open_login(ctx);
             }
             settings::Outcome::PobUpdateNow => {
-                settings.update_note = Some((
-                    "Asking Path of Building's GitHub for its newest release...".to_owned(),
-                    None,
-                ));
+                settings.update_note =
+                    Some(("Looking for newer build calculations...".to_owned(), None));
                 self.worker.pob_update_now(self.config().contact_email);
                 self.settings = Some(settings);
             }
             settings::Outcome::PobGoBack => {
                 let note = match crate::pob_copy::go_back(&self.paths.cache_dir) {
-                    Ok(Some((from, to))) => format!("Back to PoB {to} (from {from})."),
+                    Ok(Some((from, to))) => {
+                        format!("Back to build calculations {to} (from {from}).")
+                    }
                     Ok(None) => "There's no earlier version to go back to.".to_owned(),
                     Err(e) => format!("Couldn't go back: {e:#}"),
                 };

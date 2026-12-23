@@ -365,7 +365,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         .skill
         .clone()
         .unwrap_or_else(|| req.config.pob_skill.clone());
-    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let start = || -> Result<Calc> {
         let mut calc = Calc::start(&dir, &calc_dir)?;
         calc.scratch();

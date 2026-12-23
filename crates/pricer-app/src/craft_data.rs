@@ -72,7 +72,7 @@ pub fn coe_url() -> String {
 }
 
 /// Path of Building's list of uniques' mods (`Data/Uniques/*.lua` in its
-/// install `pob_dir`), for an Orb of Chance's unique. Empty when PoB isn't
+/// copy at `pob_dir`), for an Orb of Chance's unique. Empty when PoB isn't
 /// there: the unique is then priced by its name alone.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn pob_uniques(pob_dir: &Path) -> Vec<pricer_core::craft::uniques::UniqueDef> {

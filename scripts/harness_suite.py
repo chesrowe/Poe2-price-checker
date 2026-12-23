@@ -17,6 +17,7 @@ keys of its own beside the steps:
     "refused":  "text": the harness must refuse the script before it runs,
                 saying this
     "scenario": the stand-in's scenario (varied, fixed, recorded, empty)
+    "pob":      false: run without a PoB copy, as before the first is fetched
     "config":   extra config lines (TOML) for the scratch config
 
 Without "fails" or "refused" a script must pass. Each script's pictures,
@@ -31,8 +32,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness_mock import DEFAULT_EXE, app_pob, run  # noqa: E402
-from preview_mock import REPO  # noqa: E402
+from harness_mock import DEFAULT_EXE, run  # noqa: E402
+from preview_mock import REPO, app_pob  # noqa: E402
 
 SUITE = REPO / "scripts" / "harness"
 
@@ -95,7 +96,7 @@ def main():
 
     # Said up front: PoB's numbers, and so some checks, go by its version.
     pob = a.pob_dir or app_pob()
-    print(f"PoB: {pob or 'no copy of the app found, so any installed one'}", flush=True)
+    print(f"PoB: {pob or 'no copy of the app found: give one with --pob-dir'}", flush=True)
     bad, skipped = [], []
     for script in scripts:
         meta = json.loads(script.read_text(encoding="utf-8"))

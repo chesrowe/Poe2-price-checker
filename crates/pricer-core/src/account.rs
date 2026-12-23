@@ -42,7 +42,7 @@ pub enum AccountError {
     #[error("no character named {0} on the account")]
     NoSuchCharacter(String),
     #[error(
-        "which character? The build names none the account has, and none is marked as last played: set pob_character"
+        "which character? The build names none the account has, and none is marked as last played: press Import now while playing, or name one with `pob-import --character`"
     )]
     NoCharacterChosen,
 }
