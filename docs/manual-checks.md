@@ -1772,6 +1772,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       for weapon set II only and the build on set I, the Trader opens on
       II with set II's weapons and says the build has the skill on II
       only; picking I gives I's weapons and a skill used there.
+- [ ] (Harness, `trader_jewels`) Allocated jewel sockets are listed as
+      "Jewel 1", "Jewel 2" with the notable each is near; "Find best"
+      finds jewels, scored in the socket; the kind picked beside a socket
+      clears its row; with none allocated the window says so.
+- [ ] On the live site: "Find best" on a jewel socket finds jewels for
+      Regular and, picked beside it, only Time-Lost jewels for Time-Lost;
+      Megalomaniac finds Megalomaniacs whose notables suit the build.
 - [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
       and "Add a mod" take typing at once and list only what matches;
       Enter adds the first; a required mod goes with the next search.

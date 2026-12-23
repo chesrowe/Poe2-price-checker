@@ -16,8 +16,8 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::price::{Money, Rates};
 use pricer_core::trade::FetchResult;
 use pricer_core::trader::{
-    self, Augments, Found, Required, Score, SearchOptions, SortBy, StatWeight, TraderInfo,
-    score_text, sorted,
+    self, Augments, Found, JewelKind, JewelSlot, Required, Score, SearchOptions, SortBy,
+    StatWeight, TraderInfo, score_text, sorted,
 };
 use pricer_net::pricer::TraderFound;
 use serde_json::{Value, json};
@@ -138,7 +138,12 @@ enum Step {
 /// A slot's row.
 struct Row {
     slot: String,
+    /// What the row is called ("Jewel 1"; a gear slot's own name).
+    label: String,
     worn: Option<String>,
+    /// For a jewel socket: what it takes, and the kind to look for.
+    jewel: Option<JewelSlot>,
+    kind: JewelKind,
     step: Step,
     found: Vec<Found>,
     rates: Option<Rates>,
@@ -158,8 +163,11 @@ struct Row {
 impl Row {
     fn new(slot: String, worn: Option<String>) -> Row {
         Row {
+            label: slot.clone(),
             slot,
             worn,
+            jewel: None,
+            kind: JewelKind::default(),
             step: Step::Idle,
             found: Vec::new(),
             rates: None,
@@ -171,6 +179,35 @@ impl Row {
             opening: false,
             open_failed: None,
         }
+    }
+
+    fn picked_id(&self) -> Option<&str> {
+        let f = self.found.get(self.picked?)?;
+        Some(f.result.id.as_str())
+    }
+
+    /// The best listing picked that no other row has (`taken`). Every
+    /// jewel socket's search finds much the same jewels (as two rings'
+    /// searches do the same rings), and one listing can be bought once:
+    /// picked in each, the total and "Put in build" would count one jewel
+    /// several times. With nothing else found, the best one after all.
+    fn pick_best(&mut self, sort: SortBy, taken: &std::collections::HashSet<String>) {
+        let order = sorted(&self.found, sort, self.rates.as_ref());
+        self.picked = order
+            .iter()
+            .find(|&&i| !taken.contains(&self.found[i].result.id))
+            .or(order.first())
+            .copied();
+    }
+
+    /// What was found, gone; the slot itself (and the kind of jewel
+    /// picked for it) stays.
+    fn clear(&mut self) {
+        let old = std::mem::replace(self, Row::new(self.slot.clone(), None));
+        self.label = old.label;
+        self.worn = old.worn;
+        self.jewel = old.jewel;
+        self.kind = old.kind;
     }
 
     fn busy(&self) -> bool {
@@ -327,8 +364,7 @@ impl Trader {
     pub fn clear_all(&mut self) {
         for row in &mut self.rows {
             if matches!(row.step, Step::Idle | Step::Done | Step::Failed(_)) {
-                let worn = row.worn.take();
-                *row = Row::new(row.slot.clone(), worn);
+                row.clear();
             }
         }
     }
@@ -428,7 +464,18 @@ impl Trader {
             max_level: self.max_level.trim().parse().ok().filter(|l| *l > 0),
             weapon_set: self.weapon_set,
             rotation: self.rotation.clone(),
+            // Each jewel socket's own, put in by `find_best`.
+            jewel: None,
         }
+    }
+
+    /// The listings picked in the other rows (by the site's id).
+    fn picked_elsewhere(&self, slot: &str) -> std::collections::HashSet<String> {
+        self.rows
+            .iter()
+            .filter(|r| r.slot != slot)
+            .filter_map(|r| r.picked_id().map(str::to_owned))
+            .collect()
     }
 
     fn row(&mut self, slot: &str) -> Option<&mut Row> {
@@ -446,7 +493,7 @@ impl Trader {
 
     /// "Find best" for a slot.
     pub fn find_best(&mut self, slot: &str) {
-        let options = self.options();
+        let mut options = self.options();
         match self.price_in(&options) {
             Some(c) => self.price_in.insert(slot.to_owned(), c),
             None => self.price_in.remove(slot),
@@ -455,6 +502,7 @@ impl Trader {
         if row.busy() {
             return;
         }
+        options.jewel = row.jewel.is_some().then_some(row.kind);
         row.step = Step::Weighing;
         row.note = None;
         row.equipped = None;
@@ -582,6 +630,7 @@ impl Trader {
                     return true;
                 }
                 let sort = self.sort;
+                let taken = self.picked_elsewhere(&slot);
                 let Some(row) = self.row(&slot) else {
                     return true;
                 };
@@ -591,9 +640,7 @@ impl Trader {
                             f.scored(s);
                         }
                         row.step = Step::Done;
-                        row.picked = sorted(&row.found, sort, row.rates.as_ref())
-                            .first()
-                            .copied();
+                        row.pick_best(sort, &taken);
                     }
                     Ok(_) => row.step = Step::Failed("unexpected answer".into()),
                     Err(e) => {
@@ -700,6 +747,15 @@ impl Trader {
                 .position(|r| r.slot == s.slot)
                 .map(|i| self.rows.remove(i))
                 .unwrap_or_else(|| Row::new(s.slot.clone(), None));
+            // A socket new to the window starts on the kind it holds;
+            // one already there keeps the kind picked, while it takes it.
+            if let Some(j) = &s.jewel
+                && (row.jewel.is_none() || !j.kinds.contains(&row.kind))
+            {
+                row.kind = j.worn;
+            }
+            row.label = s.name().to_owned();
+            row.jewel = s.jewel.clone();
             row.worn = s.item.clone();
             rows.push(row);
         }
@@ -751,11 +807,12 @@ impl Trader {
     }
 
     fn resort(&mut self) {
+        // From the top, each leaving what the rows above it took.
+        let mut taken = std::collections::HashSet::new();
         for row in &mut self.rows {
             if row.step == Step::Done {
-                row.picked = sorted(&row.found, self.sort, row.rates.as_ref())
-                    .first()
-                    .copied();
+                row.pick_best(self.sort, &taken);
+                taken.extend(row.picked_id().map(str::to_owned));
             }
         }
     }
@@ -808,6 +865,8 @@ impl Trader {
                     .collect();
                 json!({
                     "slot": r.slot,
+                    "label": r.label,
+                    "jewel": r.jewel.as_ref().map(|_| r.kind.label()),
                     "worn": r.worn,
                     "step": match &r.step {
                         Step::Idle => "idle".to_owned(),
@@ -944,6 +1003,14 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
                 }
                 ui.add_space(4.0);
             }
+            // Said rather than left out: a build without a socket would
+            // otherwise look as if the window couldn't search for jewels.
+            if !t.rows.iter().any(|r| r.jewel.is_some()) {
+                ui.label(
+                    RichText::new("Jewels: allocate a jewel socket on the passive tree first.")
+                        .color(MUTED),
+                );
+            }
         });
     if let Some((slot, c)) = clicked {
         match c {
@@ -953,8 +1020,7 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
             RowClick::Equip => t.equip(&slot),
             RowClick::Clear => {
                 if let Some(row) = t.row(&slot) {
-                    let worn = row.worn.take();
-                    *row = Row::new(slot.clone(), worn);
+                    row.clear();
                 }
             }
         }
@@ -1444,6 +1510,48 @@ fn t_remove_button(ui: &mut Ui) -> bool {
     ui.small_button("x").on_hover_text("Leave it out").clicked()
 }
 
+/// A jewel socket's "Regular / Time-Lost / ...": the kind of jewel its
+/// search looks for (PoB asks the same in its popup). Nothing for a slot
+/// that isn't one, or takes only regular jewels. Another kind picked
+/// clears what was found: it was the old kind's.
+fn jewel_picker(ui: &mut Ui, r: &mut Row) {
+    let Some(jewel) = r.jewel.as_ref().filter(|j| j.kinds.len() > 1) else {
+        return;
+    };
+    let kinds = jewel.kinds.clone();
+    let mut kind = r.kind;
+    egui::ComboBox::from_id_salt(("trader-jewel", &r.slot))
+        .selected_text(kind.label())
+        .show_ui(ui, |ui| {
+            for k in kinds {
+                ui.selectable_value(&mut kind, k, k.label());
+            }
+        })
+        .response
+        .on_hover_text(
+            "The kind of jewel to look for. Time-Lost jewels change the passives around \
+             the socket. The others are uniques whose mods differ from one to the next: \
+             the search finds the ones that suit your build.",
+        );
+    if kind != r.kind {
+        r.clear();
+        r.kind = kind;
+    }
+}
+
+/// What's worn in the slot; for a socket on the tree, which one it is too.
+fn worn_text(r: &Row) -> Option<String> {
+    let worn = r.worn.as_deref();
+    let Some(jewel) = &r.jewel else {
+        return worn.map(str::to_owned);
+    };
+    let worn = worn.unwrap_or("Empty");
+    Some(match &jewel.near {
+        Some(near) => format!("{worn} (near {near})"),
+        None => worn.to_owned(),
+    })
+}
+
 /// A slot's row: its name and worn item, Find best, and what was found.
 fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     let sort = t.sort;
@@ -1452,7 +1560,7 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     ui.horizontal(|ui| {
         ui.add_sized(
             [92.0, 18.0],
-            egui::Label::new(RichText::new(&r.slot).strong()).truncate(),
+            egui::Label::new(RichText::new(&r.label).strong()).truncate(),
         );
         if r.busy() {
             ui.spinner();
@@ -1465,6 +1573,7 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
                 .color(MUTED),
             );
         } else {
+            jewel_picker(ui, r);
             let label = if r.found.is_empty() {
                 "Find best"
             } else {
@@ -1505,8 +1614,8 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
                 click = Some(RowClick::Clear);
             }
         }
-        if let Some(worn) = &r.worn {
-            ui.add(egui::Label::new(RichText::new(worn).color(MUTED)).truncate());
+        if let Some(text) = worn_text(r) {
+            ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate());
         }
     });
     if let Step::Failed(e) = &r.step {
@@ -1835,6 +1944,73 @@ mod tests {
         }
         assert!(t.settled());
         t
+    }
+
+    /// A jewel socket's kind goes with its search and no other slot's, and
+    /// stays through a refresh; another kind clears what was found.
+    #[test]
+    fn a_jewel_socket_is_searched_for_the_kind_picked() {
+        let facts = || {
+            serde_json::from_value::<TraderInfo>(json!({"slots": [
+                {"slot": "Helmet", "item": "Old"},
+                {"slot": "Jewel 60735", "label": "Jewel 1", "item": "Lost Spark", "jewel": {
+                    "kinds": ["Base", "Radius", "Megalomaniac"], "worn": "Radius",
+                    "near": "Honed Instincts"}},
+                {"slot": "Jewel 61419", "label": "Jewel 2", "jewel": {"kinds": ["Base"]}},
+            ]}))
+            .unwrap()
+        };
+        let mut t = Trader::new();
+        t.use_info(facts());
+        assert_eq!(t.rows[1].label, "Jewel 1");
+        assert_eq!(
+            worn_text(&t.rows[1]).as_deref(),
+            Some("Lost Spark (near Honed Instincts)")
+        );
+        assert_eq!(worn_text(&t.rows[2]).as_deref(), Some("Empty"));
+        assert_eq!(t.rows[1].kind, JewelKind::TimeLost, "the kind it holds");
+        t.rows[1].kind = JewelKind::Megalomaniac;
+        t.use_info(facts());
+        for slot in ["Helmet", "Jewel 60735", "Jewel 61419"] {
+            t.find_best(slot);
+        }
+        let kinds: Vec<Option<JewelKind>> = t
+            .take_asks()
+            .into_iter()
+            .map(|(_, ask)| match ask {
+                TraderAsk::Query { options, .. } => options.jewel,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                None,
+                Some(JewelKind::Megalomaniac),
+                Some(JewelKind::Regular)
+            ]
+        );
+        // Cleared, it's the same socket still.
+        t.rows[1].clear();
+        assert_eq!(t.rows[1].label, "Jewel 1");
+        assert_eq!(t.rows[1].kind, JewelKind::Megalomaniac);
+        assert!(t.rows[1].jewel.is_some());
+    }
+
+    /// Two sockets' searches find the same jewels: each row starts on one
+    /// the other hasn't picked, until there is no other.
+    #[test]
+    fn one_listing_is_not_picked_in_two_rows() {
+        let mut t = scored(&["Jewel 1", "Jewel 2", "Jewel 3"]);
+        let picked = |t: &Trader| -> Vec<String> {
+            t.rows
+                .iter()
+                .map(|r| r.picked_id().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(picked(&t), ["a", "b", "a"]);
+        t.resort();
+        assert_eq!(picked(&t), ["a", "b", "a"]);
     }
 
     fn score_of(gain: f64) -> Vec<Score> {
