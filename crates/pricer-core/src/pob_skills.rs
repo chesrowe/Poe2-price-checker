@@ -165,10 +165,10 @@ impl SkillGroup {
     pub fn sets_note(&self) -> Option<String> {
         match self.sets_fixed {
             Some(SetsFixed::Weapon) => {
-                return Some("Comes with the weapon, so it's on that weapon's set only.".into());
+                return Some("Comes with the weapon in that set.".into());
             }
             Some(SetsFixed::Spirit) => {
-                return Some("Reserves Spirit in every set, so it's on in all of them.".into());
+                return Some("Reserves Spirit in every set.".into());
             }
             None => {}
         }

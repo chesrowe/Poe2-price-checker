@@ -336,7 +336,14 @@ pub fn window(ctx: &egui::Context, s: &mut Skills) -> Option<super::title_bar::H
 /// A group's row, as the game's skill menu lays a skill out: in the
 /// game's own row art when it was taken ([`art_row`]), else plainly
 /// ([`plain_row`]). Whether it was clicked.
-fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool, text_size: f32) -> bool {
+fn group_row(
+    ui: &mut Ui,
+    g: &SkillGroup,
+    selected: bool,
+    open: bool,
+    width: f32,
+    text_size: f32,
+) -> bool {
     let piece = |name: &str| super::look::skill_piece(ui.ctx(), name);
     let kind = if g.source.is_some() { "item" } else { "gem" };
     let state = if open { "expand" } else { "collapse" };
@@ -346,7 +353,7 @@ fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool, text_size:
         piece(&format!("{state}{kind}"))
     };
     let r = match row {
-        Some(row) => art_row(ui, g, &row, open, text_size),
+        Some(row) => art_row(ui, g, &row, open, width, text_size),
         None => plain_row(ui, g, selected, open),
     };
     let title = g.title();
@@ -469,9 +476,9 @@ fn art_row(
     g: &SkillGroup,
     row: &egui::TextureHandle,
     open: bool,
+    width: f32,
     text_size: f32,
 ) -> egui::Response {
-    let width = ui.available_width().min(ROW_WIDTH);
     let scale = width / ROW_ART[0];
     let high = if open { ROW_OPEN_HIGH } else { ROW_ART[1] };
     let (rect, response) =
@@ -822,7 +829,11 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                 s.shown_open.clear();
                 // One size for every row's title: the largest at which
                 // all fit their name boxes (on two lines if need be).
-                let area = name_area(ui.available_width().min(ROW_WIDTH));
+                // And one width, taken before any row is drawn: an open
+                // group's controls can widen the list, which drew the rows
+                // below it wider than those above.
+                let width = ui.available_width().min(ROW_WIDTH);
+                let area = name_area(width);
                 let text_size = info
                     .groups
                     .iter()
@@ -831,7 +842,7 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                 s.row_art = super::look::skill_piece(ui.ctx(), "collapsegem").is_some();
                 for (i, g) in info.groups.iter().enumerate() {
                     let open = s.opened.contains(&i);
-                    if group_row(ui, g, i == s.selected, open, text_size) {
+                    if group_row(ui, g, i == s.selected, open, width, text_size) {
                         // As the game's menu: a click opens a skill (and
                         // the supports beside are for it); a click on the
                         // one open and shown closes it.
@@ -1131,6 +1142,9 @@ fn gem_grid(ui: &mut Ui, g: &SkillGroup, at: u32, change: &mut impl FnMut(Change
     let editable = g.editable();
     egui::Grid::new(("pob-skills-gems", at))
         .num_columns(6)
+        // egui's columns are a button wide at least: the tick and the "x"
+        // stood far apart, and pushed the window wider.
+        .min_col_width(0.0)
         .spacing([8.0, 4.0])
         .striped(true)
         .show(ui, |ui| {
