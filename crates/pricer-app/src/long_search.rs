@@ -14,7 +14,10 @@
 //! * Workers at "below normal" priority, paused while the game is in
 //!   front: days of PoB's calculations must never cost the game frames.
 //!   A worker pauses by holding back its answer to a tick; the helper
-//!   waits on it, using no CPU.
+//!   waits on it, using no CPU. Whoever would rather have the search go
+//!   on ticks "Keep searching while I play" (Ches asked, 2026-12-23):
+//!   `long_search_while_playing` in the config, read again from its file
+//!   as it runs ([`plays_on`]), so the tick works on a search days old.
 //! * A stop is a file beside the state (`<key>.stop`), not the optimizer
 //!   window's optimize.stop: the window's Stop is for its own search.
 //! * The unique prices are fetched when it starts and every
@@ -175,8 +178,12 @@ pub struct LongRun {
     pub hours: Option<f64>,
     /// Start again from nothing, forgetting what was found.
     pub fresh: bool,
-    /// Pause while the game is in front.
+    /// Pause while the game is in front (unless the config says to go on:
+    /// `config_file`). False (`--no-pause`): never.
     pub pause: bool,
+    /// The config's file, looked at for `long_search_while_playing` (none:
+    /// it isn't looked at).
+    pub config_file: Option<PathBuf>,
     /// How often the build is looked at, and how long a change must stay
     /// (the defaults: [`LOOK_BUILD`], [`SETTLE`]; a test makes them short).
     pub look: Duration,
@@ -192,6 +199,7 @@ impl Default for LongRun {
             hours: None,
             fresh: false,
             pause: true,
+            config_file: None,
             look: LOOK_BUILD,
             settle: SETTLE,
             tick_seconds: None,
@@ -261,6 +269,19 @@ fn game_in_front(title: &str) -> bool {
 #[cfg(not(windows))]
 fn game_in_front(_title: &str) -> bool {
     false
+}
+
+/// Whether the config says long searches go on while the game is in front.
+/// Read from its file each time: the search is a program of its own, and
+/// the tick must reach one that's running without stopping it. The file is
+/// small and only read with the game in front, every few seconds. One that
+/// can't be read says no: a pause costs some search time, a search nobody
+/// asked for costs the game frames.
+fn plays_on(config_file: Option<&Path>) -> bool {
+    config_file
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|text| pricer_core::Config::from_toml(&text).ok())
+        .is_some_and(|c| c.config.long_search_while_playing)
 }
 
 /// Why the workers end.
@@ -423,7 +444,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         "long search of {} for {goal_label}: {workers} worker{}, below normal priority{}; state in {}",
         path.display(),
         if workers == 1 { "" } else { "s" },
-        if long.pause {
+        if long.pause && !plays_on(long.config_file.as_deref()) {
             ", paused while the game is in front"
         } else {
             ""
@@ -492,6 +513,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 req.cache_dir.clone(),
             );
             let (pause, look, settle) = (long.pause, long.look, long.settle);
+            let config_file = long.config_file.clone();
             let shop = shop.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("long-search-{w}"))
@@ -499,6 +521,8 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     let mut calc = Calc::start_with(&pob, &calc_dir, true)?;
                     calc.load(&path)?;
                     let mut ending = Ending::Stop;
+                    let must_pause =
+                        || pause && game_in_front(&title) && !plays_on(config_file.as_deref());
                     let mut hook = |event: LongEvent| -> bool {
                         let mut sh = shared
                             .lock()
@@ -582,7 +606,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         _ => sh.seen = None,
                                     }
                                 }
-                                if pause && game_in_front(&title) {
+                                if must_pause() {
                                     sh.paused += 1;
                                     sh.set_status();
                                     sh.save(true);
@@ -603,7 +627,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                             sh.state.heartbeat = now();
                                             sh.save(false);
                                         }
-                                        if !game_in_front(&title) {
+                                        // The game left, or the tick to
+                                        // search while playing was set.
+                                        if !must_pause() {
                                             break;
                                         }
                                     }
@@ -1155,5 +1181,23 @@ mod tests {
         assert_eq!(states(dir.path()).len(), 1);
         ask_stop(&file).unwrap();
         assert!(stop_path(&file).exists());
+    }
+
+    /// The tick to search while playing is read from the config's file as
+    /// it is now; with no file, or one that can't be read, it's off.
+    #[test]
+    fn the_tick_to_search_while_playing_is_read_as_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        assert!(!plays_on(None));
+        assert!(!plays_on(Some(&file)), "no file");
+        let mut config = pricer_core::Config::default();
+        crate::config_file::save(&file, &config).unwrap();
+        assert!(!plays_on(Some(&file)), "off by default");
+        config.long_search_while_playing = true;
+        crate::config_file::save(&file, &config).unwrap();
+        assert!(plays_on(Some(&file)));
+        std::fs::write(&file, "long_search_while_playing = [").unwrap();
+        assert!(!plays_on(Some(&file)), "a broken file");
     }
 }

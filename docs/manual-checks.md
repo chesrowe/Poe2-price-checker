@@ -1592,6 +1592,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tab out. Leave it overnight: the tab shows hours searched, finds
       above the optimizer's own answer, and the tally. Restart the PC,
       Continue: it goes on with the same stage and counts.
+- [ ] With a long search paused by the game, tick "Keep searching while I
+      play" on the Long search tab and go back to the game: the tab says
+      Running and its calculations rise while you play, and the game stays
+      smooth. Untick it: with the game in front it's paused again within
+      about half a minute.
 - [ ] On your own character: with a long search running, level up (or
       take a passive) and let the app import the character: about 10
       minutes later the tab's tally says the build changed, the

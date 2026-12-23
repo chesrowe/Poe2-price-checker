@@ -1503,7 +1503,9 @@ the trade site within the slot's budget, or crafted (the ideal rare for
 those uniques), as "Rares" on the "Optimize build" tab says. Bought
 rares are searched once per slot and worker, a slot the site's limits
 held back again a minute later. It runs as its own program in the background, below normal
-priority, pauses while the game is in front, and goes on from where it
+priority, pauses while the game is in front (tick "Keep searching while
+I play" on the tab to have it go on; a running search takes the change by
+itself, and unticking it pauses it again), and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
 ten builds found (each against the optimizer's own answer, laid out on
@@ -1899,6 +1901,7 @@ key (`alert_move_pct: invalid type …`).
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
+| `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" on the Long search tab) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

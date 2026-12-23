@@ -45,6 +45,11 @@ pub struct LongPage {
     read_for: Option<PathBuf>,
     /// A long search to start, for the app (the window's set-up).
     start: Option<OptimizeRequest>,
+    /// Long searches go on while the game is in front (the config's
+    /// `long_search_while_playing`, set by the app).
+    pub while_playing: bool,
+    /// The tick for it changed, for the app to save.
+    set_while_playing: Option<bool>,
     /// Why the last start or stop didn't happen.
     pub problem: Option<String>,
     /// Stop asked: the file says running until the workers' next tick.
@@ -59,6 +64,11 @@ impl LongPage {
     /// A long search to start (the app runs `optimize --long`).
     pub fn take_start(&mut self) -> Option<OptimizeRequest> {
         self.start.take()
+    }
+
+    /// The "Keep searching while I play" tick, when it was changed.
+    pub fn take_while_playing(&mut self) -> Option<bool> {
+        self.set_while_playing.take()
     }
 
     /// Reads the files again when it's time (or the build changed).
@@ -122,6 +132,7 @@ impl LongPage {
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "problem": self.problem,
+            "while_playing": self.while_playing,
             "put_in": self.put_in,
             // Searches asked to stop and not yet ended (their Stop greyed
             // out): the harness sees its Stop click was taken.
@@ -183,9 +194,24 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
              passive trees, then every unique alone, every two together (noting pairs worth more together), threes and \
              fours of the most promising, then it explores, leaning towards the best found. \
              Rares are bought or crafted, as \"Rares\" on the Optimize build tab says. It \
-             runs in the background at low priority, pauses while the game is in front, and \
-             picks up where it was after a stop or a restart.",
+             runs in the background at low priority, and picks up where it was after a stop or \
+             a restart.",
         );
+        // Not part of the set-up: it's how the PC is shared, for every long
+        // search, so it's a config key and a running search takes it too.
+        let mut playing = o.long.while_playing;
+        if ui
+            .checkbox(&mut playing, "Keep searching while I play")
+            .on_hover_text(
+                "Off: long searches pause while the game is in front, and go on when you switch \
+                 away. On: they keep going, using up to half your processor at a lower priority \
+                 than the game. If the game stutters, untick it: a running search pauses within \
+                 about half a minute",
+            )
+            .changed()
+        {
+            o.long.set_while_playing = Some(playing);
+        }
         // Part of the set-up, but only the long search has it, so it's
         // picked here and not beside the Passives tick. Greyed out where
         // it could do nothing, saying why.

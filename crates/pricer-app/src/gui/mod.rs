@@ -3551,6 +3551,12 @@ impl App {
         if let Some(skill) = self.optimizer.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
         }
+        // Saved at once: a long search running reads it from the file.
+        if let Some(on) = self.optimizer.long.take_while_playing() {
+            self.change_config("long searches while playing", |c| {
+                c.long_search_while_playing = on;
+            });
+        }
         // What the search said.
         if let Some(run) = &self.optimizer_run {
             let mut done = false;
