@@ -288,7 +288,8 @@ pub(super) fn contents(
                 "The build of the character you're playing. The app makes it when it \
                  imports them",
             );
-            ui.label(&s.pob_found);
+            // Small, so a long character name still fits beside the scrollbar.
+            ui.label(RichText::new(&s.pob_found).small());
             ui.end_row();
             // Not named after Path of Building: a "PoB folder" here read as
             // a program to install (Ches, 2026-12-23). Only its version is
