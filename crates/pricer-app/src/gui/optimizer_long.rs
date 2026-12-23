@@ -657,6 +657,10 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
         .moves
         .iter()
         .enumerate()
+        // A rune or an anoint on a worn item lights its slot too, but it's
+        // one of the other changes below: without the kind it was listed
+        // in both places (seen on Ches's PC, 2026-12-23).
+        .filter(|(_, m)| matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
         .filter(|(i, _)| slots.iter().any(|s| s.move_at == Some(*i)) || left_over.contains(i))
         .map(|(_, m)| m.text.as_str())
         .collect();

@@ -5811,6 +5811,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: empty,
+                slot: None,
             },
             None,
         )
@@ -6051,6 +6052,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: empty,
+                slot: None,
             },
             None,
         )
@@ -10253,6 +10255,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: "Rarity: RARE\nHarness Grip\nCultist Gauntlets\n+40 to maximum Life".into(),
+                slot: None,
             },
             None,
         )
@@ -10266,6 +10269,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: "nothing like an item".into(),
+                slot: None,
             },
             None,
         );
@@ -10320,6 +10324,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: socketed,
+                slot: None,
             },
             None,
         )
