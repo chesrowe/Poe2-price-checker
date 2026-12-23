@@ -1034,6 +1034,88 @@ function ops.compare(req)
 	return build_facts(b, { ok = true, slots = slots })
 end
 
+-- How many weapon sets the build has (PoB 0.27's third comes with a
+-- passive), for the import below and the Trader's picker.
+local function weapon_set_count(b)
+	local itemsTab = b.itemsTab
+	if itemsTab.GetWeaponSetCount then
+		local ok, n = pcall(itemsTab.GetWeaponSetCount, itemsTab, b.calcsTab.mainEnv and b.calcsTab.mainEnv.modDB)
+		if ok and tonumber(n) then return tonumber(n) end
+	end
+	return 2
+end
+
+-- The weapon sets PoB itself took from skills because the set's weapon
+-- can't use them, and giving them back.
+--
+-- GGG's character data doesn't say which weapon set a skill is used in, so
+-- PoB starts each one ticked for every set and unticks those whose weapon
+-- doesn't fit (SkillsTab:ApplySocketGroupWeaponSetValidity). It never
+-- ticks one again: "valid sets keep their state", and its import puts the
+-- old ticks back on the new groups. So one import while a set held the
+-- wrong weapon, or none, left the skill off that set for good, and
+-- everything here worked the skill out with the other set's weapon (Ches,
+-- 2026-12-23: a Duelist's Cyclone, used on set 1, on set 2 only).
+--
+-- PoB doesn't keep why a set is unticked. It is taken as PoB's doing when
+-- the set's weapon, before the import, can't use the skill; unticked with
+-- a weapon that fits is the user's choice, and is left alone. (A set the
+-- user unticked that later held a wrong weapon is given back too: the two
+-- can't be told apart, and a skill on both sets is PoB's own default.)
+--
+-- Groups are told by their skill's name, in order: the import makes new
+-- ones, and their support gems may have changed.
+local function skill_key(b, group)
+	-- A weapon's own skill is on that weapon's set, always.
+	if b.skillsTab:IsSocketGroupWeaponSetLocked(group) then return nil end
+	for _, gem in ipairs(group.gemList or {}) do
+		local effect = gem.gemData and gem.gemData.grantedEffect or gem.grantedEffect
+		if not (effect and effect.support) and gem.nameSpec and gem.nameSpec ~= "" then
+			return gem.nameSpec
+		end
+	end
+end
+
+-- By skill name, one table per group of it: the sets PoB unticked.
+local function sets_pob_unticked(b)
+	local taken = {}
+	local tab = b.skillsTab
+	-- PoB before weapon sets were checked against the skill: it unticks
+	-- nothing.
+	if not tab.IsSocketGroupWeaponSetValid or not tab.IsSocketGroupWeaponSetLocked then return taken end
+	for _, group in ipairs(tab.socketGroupList or {}) do
+		local key = skill_key(b, group)
+		if key then
+			local sets = {}
+			for set = 1, weapon_set_count(b) do
+				if group["set" .. set] == false and not tab:IsSocketGroupWeaponSetValid(group, set) then
+					sets[#sets + 1] = set
+				end
+			end
+			taken[key] = taken[key] or {}
+			table.insert(taken[key], sets)
+		end
+	end
+	return taken
+end
+
+-- After the import: each of those sets ticked again where its weapon now
+-- fits.
+local function give_sets_back(b, taken)
+	if not next(taken) then return end
+	local tab = b.skillsTab
+	for _, group in ipairs(tab.socketGroupList or {}) do
+		local key = skill_key(b, group)
+		local sets = key and taken[key] and table.remove(taken[key], 1)
+		for _, set in ipairs(sets or {}) do
+			if group["set" .. set] == false and tab:IsSocketGroupWeaponSetValid(group, set) then
+				group["set" .. set] = true
+				b.buildFlag = true
+			end
+		end
+	end
+end
+
 -- PoB's Import tab, as its two buttons do it with their default ticks:
 -- items and skills (the old ones cleared, the weapon swap kept), then the
 -- passive tree and jewels when asked.
@@ -1075,12 +1157,15 @@ function ops.import(req)
 	local config_input = config.configSets[config.activeConfigSetId].input
 	local penalty = config_input.resistancePenalty
 	local ok, err = pcall(function()
+		-- Read on the gear the ticks were made with, before it goes.
+		local taken = sets_pob_unticked(b)
 		if req.tree and type(char.passives) == "table" then
 			char.jewels = char.jewels or {}
 			tab:ImportPassiveTreeAndJewels(char)
 		end
 		char.skills = char.skills or {}
 		tab:ImportItemsAndSkills(char)
+		give_sets_back(b, taken)
 	end)
 	main.OpenMessagePopup = raw_popup
 	if not ok then error(err, 0) end
@@ -1228,6 +1313,23 @@ local function trader_info(b)
 	return build_facts(b, { ok = true, slots = slots, stats = stats, level = b.characterLevel })
 end
 
+-- The weapon set a skill group is used in when weapon set `prefer` is the
+-- one asked for: `prefer` itself if the group is in it, else the first
+-- set the group is in (PoB's SkillsTab:GetSocketGroupWeaponSet, with
+-- `prefer` in place of the item set's set in use). A group whose "I" box
+-- is off in PoB's Skills tab (a Duelist's Cyclone kept for weapon set 2)
+-- is never worked out in set 1: PoB leaves a group out of a set it isn't
+-- in (CalcSetup: usingSkillSet ~= env.weaponSet), so set 1's calculation
+-- of it is some other skill, or set 1's weapon under its name.
+local function group_weapon_set(group, prefer)
+	prefer = tonumber(prefer) or 1
+	if not group or group["set" .. prefer] ~= false then return prefer end
+	for set = 1, 3 do
+		if group["set" .. set] ~= false then return set end
+	end
+	return prefer
+end
+
 -- The Trader on one weapon set (Ches, 2026-12-21: "If I have a build that
 -- runs 2 different weapons on each weapon set, the Trade for these items
 -- screen need to let you choose your weapon set"). PoB's own Trader works
@@ -1247,11 +1349,31 @@ end
 -- can be used in the set and has a skill is made the main one instead
 -- (one used only in that set first: on a build with a skill per set,
 -- that set's own), and the answer names it (build_facts' main skill).
--- Returns what `fn` returns. `set` none, or the set in use: `fn` alone.
+-- This goes for the set in use too: until 2026-12-23 that one ran `fn`
+-- alone, so a build saved on set I whose main skill is ticked for set II
+-- only (Ches's Duelist with Cyclone) listed set I's weapons beside set
+-- II's numbers, and the window said no skill could be used in set I
+-- though the build had others that could.
+--
+-- `set` none: the set the main skill is used in (the one in use, if the
+-- skill is in it). The window opens on it, so the weapons listed are the
+-- ones the skill named above them hits with, whichever set the build
+-- happened to be saved on.
+-- Returns what `fn` returns.
 local function in_weapon_set(b, set, fn)
-	set = tonumber(set)
 	local itemSet = b.itemsTab.activeItemSet
-	if not set or not itemSet or set == weapon_set(itemSet) then return fn() end
+	if not itemSet then return fn() end
+	local groups = b.skillsTab.socketGroupList or {}
+	set = tonumber(set) or group_weapon_set(groups[b.mainSocketGroup or 0], weapon_set(itemSet))
+	local function usable(g)
+		return g and g.enabled ~= false and g["set" .. set] ~= false
+			and g.displaySkillList and #g.displaySkillList > 0
+	end
+	-- Nothing to switch: PoB as it stands works in `set` already. Only the
+	-- main group's tick is asked here, not whether it has a skill: a main
+	-- group without one is the build's own choice, left as PoB has it.
+	local main_group = groups[b.mainSocketGroup or 0]
+	if set == weapon_set(itemSet) and not (main_group and main_group["set" .. set] == false) then return fn() end
 	local was = { num = itemSet.weaponSet, flag = itemSet.useSecondWeaponSet, main = b.mainSocketGroup }
 	local function refresh()
 		b.buildFlag = true
@@ -1261,11 +1383,6 @@ local function in_weapon_set(b, set, fn)
 		-- PoB 0.25 on numbers the sets (1.0 added a third); before, a
 		-- flag for the second.
 		if was.num ~= nil then itemSet.weaponSet = set else itemSet.useSecondWeaponSet = set == 2 end
-		local groups = b.skillsTab.socketGroupList or {}
-		local function usable(g)
-			return g and g.enabled ~= false and g["set" .. set] ~= false
-				and g.displaySkillList and #g.displaySkillList > 0
-		end
 		if not usable(groups[b.mainSocketGroup or 0]) then
 			local pick
 			for i, g in ipairs(groups) do
@@ -1290,23 +1407,39 @@ local function in_weapon_set(b, set, fn)
 	return res
 end
 
--- How many weapon sets the build has (PoB 0.27's third comes with a
--- passive), for the Trader's picker.
-local function weapon_set_count(b)
-	local itemsTab = b.itemsTab
-	if itemsTab.GetWeaponSetCount then
-		local ok, n = pcall(itemsTab.GetWeaponSetCount, itemsTab, b.calcsTab.mainEnv and b.calcsTab.mainEnv.modDB)
-		if ok and tonumber(n) then return tonumber(n) end
-	end
-	return 2
-end
-
 -- The slots and what is worn in each, and the stats a search can be told
--- by; for the weapon set `weapon_set` asks (none: the one in use).
+-- by; for the weapon set `weapon_set` asks (none: the main skill's, see
+-- in_weapon_set).
 function ops.trader(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local in_use = weapon_set(b.itemsTab.activeItemSet)
+	-- The main skill, when it isn't ticked for every set the picker
+	-- offers: its name and the sets it is ticked for, read before
+	-- in_weapon_set may put another skill in its place. The window says
+	-- so, as the tick is the build's own (PoB keeps it through every
+	-- import: the game's data doesn't say which set a gem is used in)
+	-- and an old one is otherwise invisible. Only the sets the build has
+	-- count (PoB leaves the third's tick on without a third set), and not
+	-- a skill that comes with a weapon, whose set PoB doesn't let change.
+	local skill_sets
+	local tab = b.skillsTab
+	local group = (tab.socketGroupList or {})[b.mainSocketGroup or 0]
+	local locked = group and tab.IsSocketGroupWeaponSetLocked and tab:IsSocketGroupWeaponSetLocked(group)
+	if group and not locked then
+		local sets, count = {}, weapon_set_count(b)
+		for set = 1, count do
+			if group["set" .. set] ~= false then sets[#sets + 1] = set end
+		end
+		if #sets > 0 and #sets < count then
+			local skills = group.displaySkillList or {}
+			local active = skills[tonumber(group.mainActiveSkill) or 1]
+			skill_sets = {
+				skill = active and display_name(b.calcsTab.calcs, active) or main_skill_name(b),
+				sets = sets,
+			}
+		end
+	end
 	return in_weapon_set(b, req.weapon_set, function()
 		local info = trader_info(b)
 		info.weapon_sets = weapon_set_count(b)
@@ -1314,6 +1447,7 @@ function ops.trader(req)
 		-- one the build has in use.
 		info.weapon_set = tonumber(b.calcsTab.mainEnv and b.calcsTab.mainEnv.weaponSet) or weapon_set(b.itemsTab.activeItemSet)
 		info.weapon_set_in_use = in_use
+		info.skill_sets = skill_sets
 		return info
 	end)
 end
@@ -3772,23 +3906,6 @@ local passives_of
 -- ops.rotation, which make_rotation_dps comes before: a local declared
 -- after it would be a global nil inside it).
 local normal_monster_life
-
--- The weapon set a skill group is used in when weapon set `prefer` is the
--- one asked for: `prefer` itself if the group is in it, else the first
--- set the group is in (PoB's SkillsTab:GetSocketGroupWeaponSet, with
--- `prefer` in place of the item set's set in use). A group whose "I" box
--- is off in PoB's Skills tab (a Duelist's Cyclone kept for weapon set 2)
--- is never worked out in set 1: PoB leaves a group out of a set it isn't
--- in (CalcSetup: usingSkillSet ~= env.weaponSet), so set 1's calculation
--- of it is some other skill, or set 1's weapon under its name.
-local function group_weapon_set(group, prefer)
-	prefer = tonumber(prefer) or 1
-	if not group or group["set" .. prefer] ~= false then return prefer end
-	for set = 1, 3 do
-		if group["set" .. set] ~= false then return set end
-	end
-	return prefer
-end
 
 -- "Have you Crit Recently?" for a list ranked by PoB's own numbers (Next
 -- passives). PoB has no play-out of it: it's a Configuration tick, off

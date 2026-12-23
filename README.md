@@ -1590,7 +1590,12 @@ empty it for any). A build with more than one weapon set gets "Weapon
 set I / II": the rows show that set's weapons, and every search and score
 is worked out with that set in use (its own skill when the main one isn't
 used in it), as PoB's Items tab's I / II buttons would; picking another
-set clears what was found. "Must have..." adds mods every search must have, each
+set clears what was found. It opens on the set your main skill is used in.
+Which set that is comes from the ticks in PoB's Skills tab: a line says so
+when the build keeps the skill to one set. (GGG's data doesn't say which
+set a skill is used in. PoB unticks a set whose weapon can't use the skill
+and never ticks it again; the app's import does, once the weapon fits. A
+set you unticked yourself stays off.) "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
