@@ -263,8 +263,8 @@ enum Command {
     /// character and gear, and with --item, how that item compares. Only
     /// reads PoB's saved build files.
     Pob {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// An item's text: compare it with what the build wears in its slot.
@@ -293,8 +293,8 @@ enum Command {
     /// "Ring 1","item":"<item text>"}, {"kind":"unequip","slot":"Gloves"},
     /// {"kind":"level","level":90}, or "undo" / "redo".
     PobEdit {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The skill PoB's numbers are for (default: the config's
@@ -322,8 +322,8 @@ enum Command {
     /// (its "Build Planner" button, top left). The game picks it up while
     /// running. Sending the same build again replaces its file.
     Planner {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The name the game lists it by (default: the build's own).
@@ -347,8 +347,8 @@ enum Command {
     /// character and runs PoB's own import code, then saves the build (the
     /// old one is kept in the cache).
     PobImport {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The character (default: the config's pob_character, else the
@@ -370,8 +370,8 @@ enum Command {
     /// search for that slot; with --search, the listings it finds, scored
     /// by PoB against the build.
     Trader {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The slot: `Helmet`, `Ring 1`, `Weapon 1`...
@@ -410,8 +410,8 @@ enum Command {
     /// it and the passives on the way give, best per point first. Only the
     /// PoB build is read; nothing is allocated.
     Passives {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// How many points away to look.
@@ -448,8 +448,8 @@ enum Command {
     /// of Building says it would change, best first. Only the PoB build is
     /// read; nothing is changed in it.
     Gems {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// What to rank by: damage, both, defence, or one of Path of
@@ -478,8 +478,8 @@ enum Command {
     /// requirements met and resistances where they were. Prints the
     /// changes in order; nothing is changed in the build.
     Optimize {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// damage, defence, both, rotation (the skill rotation's DPS: the
@@ -661,8 +661,8 @@ enum Command {
     /// limit, Necrotic Poison, Viper's Bite turning poisons Necrotic, poisons
     /// re-inflicted). Nothing is changed in the build.
     Rotation {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// A step, in order (repeat for each): the skill's name, then `+`
@@ -757,8 +757,8 @@ enum Command {
     /// "tough":8|"off","enemy":"rare"}. Exits 1 if a variant
     /// failed (its error is in the output; the others still run).
     Compare {
-        /// The build file (default: the config's pob_build, else the
-        /// your character's or newest build).
+        /// The build file (default: the config's pob_build, else your
+        /// character's or newest build).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// The skill PoB's numbers are for (default: the config's

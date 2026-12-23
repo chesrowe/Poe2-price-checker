@@ -1095,9 +1095,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 ### Character window (PoB's sidebar)
 
 - [ ] (Harness, `sheet`) On the fixture build the window shows Level 90
-      Ranger, Total Life 1,331 and PoB's requirement warnings; a level-1
+      Ranger, Total Life 1,248 (PoB 0.27) and PoB's requirement warnings; a level-1
       plan shows at once, and Drop plan in the window takes it back;
-      hovering Total Life shows PoB's breakdown (1268 base, = 1331).
+      hovering Total Life shows PoB's breakdown (1096 from levels, then each source).
       Needs PoB.
 - [ ] Hover a few stats on your own character (DPS, a resistance, life,
       evasion): each breakdown matches what hovering the same stat in
