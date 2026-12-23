@@ -64,7 +64,7 @@ pub struct TraderInfo {
 }
 
 /// A skill the build keeps to some of its weapon sets, by the ticks of its
-/// group in PoB's Skills tab.
+/// group (`set1` to `set3` in the build file).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillSets {
     pub skill: String,
@@ -95,11 +95,11 @@ impl TraderInfo {
     /// main skill don't simply agree; `None` when there is nothing to
     /// explain.
     ///
-    /// The set comes from ticks in PoB's Skills tab that an import never
-    /// touches, so someone who has since moved the skill to the other set
-    /// in game sees the app name the "wrong" one (Ches's Cyclone,
-    /// 2026-12-23). So this names the skill, the set the build has it on
-    /// and where to change that, rather than only that numbers differ.
+    /// The set comes from ticks in the build, which GGG's data can't correct
+    /// (it doesn't say which set a skill is used in), so someone who has
+    /// since moved the skill to the other set in game sees the app name the
+    /// "wrong" one (Ches, 2026-12-23: Cyclone). So this names the skill and
+    /// the set the build has it on, rather than only that numbers differ.
     pub fn weapon_set_note(&self, picked: Option<u8>) -> Option<String> {
         let shown = self.shown_set(picked);
         let in_use = self.weapon_set_in_use.unwrap_or(1);
@@ -135,8 +135,7 @@ impl TraderInfo {
             format!(" Numbers here are for {other}.")
         };
         Some(format!(
-            "Your build has {skill} on weapon set {sets} only.{numbers} \
-             To change that, tick its weapon sets in Path of Building's Skills tab and save."
+            "Your build has {skill} on weapon set {sets} only.{numbers}"
         ))
     }
 }
@@ -943,15 +942,13 @@ mod tests {
             }),
             ..TraderInfo::default()
         };
-        // Opened on Cyclone's own set, not the build's: which, why, and
-        // where to change it.
+        // Opened on Cyclone's own set, not the build's: which and why.
         assert_eq!(info.shown_set(None), 2);
         let note = info.weapon_set_note(None).unwrap();
         assert!(
             note.starts_with("Your build has Cyclone on weapon set II only."),
             "{note}"
         );
-        assert!(note.contains("Skills tab"), "{note}");
         assert!(!note.contains("Numbers"), "{note}");
         // Set I picked: another skill's numbers, named.
         info.weapon_set = Some(1);
