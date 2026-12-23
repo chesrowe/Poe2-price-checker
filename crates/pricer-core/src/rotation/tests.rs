@@ -3622,3 +3622,158 @@ fn enemies_that_never_die_are_played_once() {
     let r = simulate_rotation(&rotation, &played, &all).unwrap();
     assert!(close(r.dps, 100.0) && r.kills.is_none());
 }
+
+/// `step`'s answer under each count of Poisons inflicted recently the
+/// rotation can tell PoB, its poison lasting 10% longer for each
+/// (Escalating Toxins).
+fn escalating(step: &Step, base: &StepNumbers) -> StepAnswer {
+    let mut answer = StepAnswer::default();
+    for poisoned in [false, true] {
+        for recent in [false, true] {
+            for count in [0, 2, 4, 6, 8, 10] {
+                let on: &[&str] = if recent { &[AILMENT_RECENTLY] } else { &[] };
+                let mut s = step.settings_with(on, poisoned);
+                s.insert(POISONS_RECENTLY.into(), count.into());
+                let mut n = base.clone();
+                for a in &mut n.ailments {
+                    a.duration *= 1.0 + 0.1 * f64::from(count);
+                }
+                answer.asked.push(s);
+                answer.variants.push(n);
+            }
+        }
+    }
+    answer
+}
+
+/// The counts of recent Poisons a step was used under, by the settings
+/// PoB hadn't worked out.
+fn counts_missing(r: &RotationResult, step: usize) -> Vec<i64> {
+    let mut got: Vec<i64> = r
+        .missing
+        .iter()
+        .filter(|(at, _)| *at == step)
+        .filter_map(|(_, s)| s.get(POISONS_RECENTLY).and_then(|v| v.as_i64()))
+        .collect();
+    got.sort_unstable();
+    got.dedup();
+    got
+}
+
+/// Escalating Toxins ("10% increased Poison Duration for each Poison you
+/// have inflicted Recently, up to a maximum of 100%") was worth nothing to
+/// a rotation: PoB was never told of any (2026-12-23). Four Necrotic
+/// Poisons a second are 16 in 4 seconds: the maximum, so each lasts twice
+/// as long, and with no limit on them that is twice the damage.
+#[test]
+fn poisons_inflicted_recently_lengthen_the_next_ones() {
+    let steps = [step("A")];
+    let mut p = poison(2.0, 10.0, 4.0, Some(1.0));
+    p.necrotic = Some(true);
+    p.limit = None;
+    let base = numbers(0.5, 0.0, vec![p]);
+    let without = sim(&steps, &[one(base.clone())], None).unwrap();
+    let with = sim(&steps, &[escalating(&steps[0], &base)], None).unwrap();
+    assert!(with.missing.is_empty(), "{:?}", with.missing);
+    assert!(
+        close(with.dps, 2.0 * without.dps),
+        "{} {}",
+        with.dps,
+        without.dps
+    );
+}
+
+/// Only the last 4 seconds count: one Poison a second never tells PoB of
+/// more than 4 (a use counts those before it, the one exactly 4 s old
+/// among them), and the count starts from none.
+#[test]
+fn only_poisons_of_the_last_four_seconds_count() {
+    let steps = [step("A")];
+    let base = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))]);
+    let mut answer = one(base);
+    // Nothing worked out: every count it is used under is asked for.
+    answer.asked = vec![Settings::new()];
+    let r = sim(&steps, &[answer], None).unwrap();
+    assert_eq!(counts_missing(&r, 0), [0, 2, 4]);
+}
+
+/// Every enemy's Poison counts, and past 10 PoB is told 10.
+#[test]
+fn a_packs_poisons_all_count_up_to_the_maximum() {
+    let mut a = step("A");
+    a.targets = 0;
+    let steps = [a];
+    let mut answer = one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))]));
+    answer.asked = vec![Settings::new()];
+    let r = simulate(&steps, &[answer], 1, None, 8).unwrap();
+    assert_eq!(counts_missing(&r, 0), [0, 8, 10]);
+}
+
+/// A Bite that turns poisons Necrotic transforms them: it inflicts none.
+/// Nor does a poison refused while another is on the enemy count.
+#[test]
+fn turned_and_refused_poisons_arent_inflicted() {
+    let mut bite = step("B");
+    bite.necrotic = true;
+    let steps = [step("A"), bite];
+    let answers = || {
+        let mut all = [
+            one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 30.0, Some(1.0))])),
+            one(numbers(1.0, 5.0, vec![])),
+        ];
+        for a in &mut all {
+            a.asked = vec![Settings::new()];
+        }
+        all
+    };
+    // One A every 2 s: 2 in 4 s for either step. (3 with one exactly 4 s
+    // old, which rounds to 4.) The turned ones would make it 6.
+    let r = sim(&steps, &answers(), None).unwrap();
+    assert!(
+        counts_missing(&r, 0).iter().all(|c| *c <= 4),
+        "{:?}",
+        counts_missing(&r, 0)
+    );
+    // Without the turn, and one regular poison at a time: one in 30 s.
+    let mut plain = answers();
+    plain[0].variants[0].one_regular_poison = true;
+    let steps = [step("A"), step("B")];
+    let r = sim(&steps, &plain, None).unwrap();
+    assert_eq!(counts_missing(&r, 0), [0, 2]);
+}
+
+/// The count typed in PoB's Configuration doesn't reach a step (the
+/// rotation counts its own); one given to the step by hand stands.
+#[test]
+fn the_configurations_count_doesnt_leak_in() {
+    let mut a = step("A");
+    for s in a.variants() {
+        assert_eq!(s.get(POISONS_RECENTLY), Some(&0.into()));
+    }
+    a.settings.insert(POISONS_RECENTLY.into(), 6.into());
+    let mut answer = one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))]));
+    answer.asked = vec![Settings::new()];
+    let r = sim(&[a], &[answer], None).unwrap();
+    assert_eq!(counts_missing(&r, 0), [6]);
+}
+
+/// Between answers alike in every condition, the nearest count is taken;
+/// a count never outweighs a condition.
+#[test]
+fn the_nearest_count_stands_in_for_one_not_worked_out() {
+    let s = step("A");
+    let under = |ambush: bool, count: i64| {
+        let on: &[&str] = if ambush { &[AMBUSHING] } else { &[] };
+        let mut s = s.settings_with(on, true);
+        s.insert(POISONS_RECENTLY.into(), count.into());
+        s
+    };
+    let answer = StepAnswer {
+        asked: vec![under(false, 10), under(true, 0), under(true, 8)],
+        variants: [1.0, 2.0, 3.0]
+            .map(|hit| numbers(1.0, hit, vec![]))
+            .to_vec(),
+    };
+    assert_eq!(answer.closest(&under(true, 10)).hit, Some(3.0));
+    assert_eq!(answer.closest(&under(true, 2)).hit, Some(2.0));
+}

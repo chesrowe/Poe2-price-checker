@@ -361,24 +361,39 @@ impl StepAnswer {
     /// rounds that steered the play-out wrong, and the optimizer, which
     /// works every try out under the settings asked once, counted an
     /// Ambushing step as a plain one whenever a try changed what it was
-    /// used under. Panics only on an answer with no numbers, which
+    /// used under.
+    ///
+    /// Two numbers for one setting (the Poisons inflicted recently, the
+    /// Darkness expended) aren't a different condition, only nearer or
+    /// further: they decide between answers alike in everything else, the
+    /// nearest first. Counted as conditions, 8 Poisons were as far from 10
+    /// as from none, and a use could take an answer with the right count
+    /// but not Ambushing. Panics only on an answer with no numbers, which
     /// [`simulate_with`] refuses first.
     pub(super) fn closest(&self, settings: &Settings) -> &StepNumbers {
         if let Some(n) = self.under(settings) {
             return n;
         }
         let differ = |asked: &Settings| {
-            let theirs = asked
-                .iter()
-                .filter(|(k, v)| settings.get(*k) != Some(*v))
-                .count();
-            let ours = settings.keys().filter(|k| !asked.contains_key(*k)).count();
-            theirs + ours
+            let (mut conditions, mut apart) = (0usize, 0.0);
+            for (k, theirs) in asked {
+                match settings.get(k) {
+                    Some(ours) if ours == theirs => {}
+                    Some(ours) => match (ours.as_f64(), theirs.as_f64()) {
+                        (Some(a), Some(b)) => apart += (a - b).abs(),
+                        _ => conditions += 1,
+                    },
+                    None => conditions += 1,
+                }
+            }
+            conditions += settings.keys().filter(|k| !asked.contains_key(*k)).count();
+            (conditions, apart)
         };
         self.asked
             .iter()
             .zip(&self.variants)
-            .min_by_key(|(asked, _)| differ(asked))
+            .map(|(asked, n)| (differ(asked), n))
+            .min_by(|((a, x), _), ((b, y), _)| a.cmp(b).then(x.total_cmp(y)))
             .map(|(_, n)| n)
             .unwrap_or(&self.variants[0])
     }
