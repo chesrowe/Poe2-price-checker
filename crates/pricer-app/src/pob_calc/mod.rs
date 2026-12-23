@@ -3606,6 +3606,49 @@ mod tests {
         }
     }
 
+    /// A set 1 skill picked in the optimizer sticks, with a main skill on
+    /// set 2 (Ches, 2026-12-23: "clicking cyclone will just keep the
+    /// selected skill to engage"). A pick is found by name in the build as
+    /// it was loaded, and that list was short of set 1's skills, while the
+    /// window's own answer had them once another ask had worked set 1 out:
+    /// they were offered, and picking one quietly fell back to the build's
+    /// main skill. The same asks as the app's, in that order.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_keeps_a_set_1_skill_picked_beside_a_set_2_main_skill() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let path = set_locked_fixture(cache.path());
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let xml = xml.replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        std::fs::write(&path, &xml).unwrap();
+        let again = cache.path().join("again.xml");
+        std::fs::write(&again, &xml).unwrap();
+        let start = |j: &Job| Calc::start(&pob, &j.calc_dir);
+        let (mut calc, mut memo) = (None, Memo::default());
+        let mut ask = |build: &Path, skill: &str, ask: TraderAsk| {
+            let mut job = job(1, cache.path(), false);
+            job.build = build.to_owned();
+            job.skill = skill.to_owned();
+            run_trader(&mut calc, &mut memo, &job, &ask, &start).unwrap()
+        };
+        // The first load has every list filled; the second is the case.
+        ask(&path, "", TraderAsk::OptimizeFacts);
+        // Another window works set 1 out.
+        let info = TraderAsk::Info {
+            weapon_set: Some(1),
+        };
+        ask(&again, "", info);
+        for name in ["Fragmentation Rounds", "High Velocity Rounds"] {
+            let TraderAnswer::Optimized(facts) = ask(&again, name, TraderAsk::OptimizeFacts) else {
+                panic!("not the optimizer's facts");
+            };
+            assert_eq!(facts.build.main_name(), Some(name));
+        }
+    }
+
     /// A skill rotation with a step locked to weapon set 2, searched over
     /// both weapon sets: each step is worked out in the set its skill is
     /// used in, as the Skill rotation window works it out. The search
