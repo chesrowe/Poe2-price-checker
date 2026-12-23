@@ -168,11 +168,7 @@ impl BuildWindow {
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
         if self.asking_planner == Some(id) {
             self.asking_planner = None;
-            self.planner = Some(match answer {
-                Ok(TraderAnswer::Planner(sent)) => Ok(sent.line()),
-                Ok(other) => Err(format!("unexpected answer {other:?}")),
-                Err(e) => Err(e),
-            });
+            self.planner = Some(planner_line(answer));
             return;
         }
         if self.asking_code == Some(id) {
@@ -471,6 +467,16 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                 });
             }
         });
+}
+
+/// What a send to the in-game planner came to, in one line. The passive
+/// tree window's button says it too, so both read the same.
+pub fn planner_line(answer: Result<TraderAnswer, String>) -> Result<String, String> {
+    match answer {
+        Ok(TraderAnswer::Planner(sent)) => Ok(sent.line()),
+        Ok(other) => Err(format!("unexpected answer {other:?}")),
+        Err(e) => Err(e),
+    }
 }
 
 /// "In-game planner": the build sent to PoE2's Build Planner (the passive
