@@ -264,6 +264,8 @@ struct App {
     /// The Settings, open already, were asked for again: brought to the
     /// front on the next frame.
     settings_to_front: bool,
+    /// Its fold alone, as the Trader's.
+    settings_window: Placed,
     icons: textures::Icons,
     /// The game's tooltip art, when `game_look` is on and it is extracted.
     look: Option<Arc<look::Art>>,
@@ -292,15 +294,23 @@ struct App {
     craft: craft::Craft,
     /// The simulator's window has the exe's icon.
     craft_iconed: bool,
+    /// Its fold alone: it opens at a place of its own each time.
+    craft_window: Placed,
     /// The campaign tracker: its window's state, and the log followed.
     campaign: campaign::Campaign,
     campaign_iconed: bool,
+    /// Its fold alone: it opens at a place of its own each time.
+    campaign_window: Placed,
     /// The Loot filter window, and the filter kept written on its schedule.
     loot_filter: loot_filter::LootFilter,
     loot_filter_iconed: bool,
+    /// Its fold alone: it opens at a place of its own each time.
+    loot_filter_window: Placed,
     /// The Trader: PoB's "Trade for these items".
     trader: trader::Trader,
     trader_iconed: bool,
+    /// Its fold alone: it opens at a place of its own each time.
+    trader_window: Placed,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     /// The support gems (the skill gem planner), the build optimizer's
@@ -575,12 +585,16 @@ impl App {
             gem_scan,
             craft: craft::Craft::new(),
             craft_iconed: false,
+            craft_window: Placed::default(),
             campaign: campaign::Campaign::new(config.campaign_hide_done),
             campaign_iconed: false,
+            campaign_window: Placed::default(),
             loot_filter,
             loot_filter_iconed: false,
+            loot_filter_window: Placed::default(),
             trader: trader::Trader::new(),
             trader_iconed: false,
+            trader_window: Placed::default(),
             trader_build: None,
             gems: gems::Gems::new(),
             gems_build: None,
@@ -635,6 +649,7 @@ impl App {
             panel_grab: None,
             settings_clicked: None,
             settings_to_front: false,
+            settings_window: Placed::default(),
             look: None,
             look_stale: false,
             zoom: 1.0,
@@ -2754,6 +2769,7 @@ impl App {
         self.trader.configure(&config);
         if !self.trader.open {
             self.trader_iconed = false;
+            self.trader_window = Placed::default();
         } else {
             let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
@@ -2837,7 +2853,8 @@ impl App {
         if !self.trader.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        trader::window(ctx, &mut self.trader);
+        trader::window(ctx, &mut self.trader, &mut self.trader_window.fold);
+        self.trader_window.follow_fold(trader::WINDOW_TITLE);
         if !self.trader_iconed
             && let Some(window) = win::find(trader::WINDOW_TITLE)
         {
@@ -2891,6 +2908,7 @@ impl App {
         }
         if !self.sheet.open {
             self.sheet_iconed = false;
+            self.sheet_window = Placed::default();
         } else {
             let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
@@ -2942,7 +2960,8 @@ impl App {
         if !self.sheet.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = sheet::window(ctx, &mut self.sheet);
+        let hold = sheet::window(ctx, &mut self.sheet, &mut self.sheet_window.fold);
+        self.sheet_window.follow_fold(sheet::WINDOW_TITLE);
         let saved = [
             config.sheet_window_x,
             config.sheet_window_y,
@@ -2959,7 +2978,7 @@ impl App {
                 (c.sheet_window_width, c.sheet_window_height) = (w, h);
             });
         }
-        if self.sheet_window.grabbed() {
+        if self.sheet_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(sheet::WINDOW_TITLE) {
@@ -2981,6 +3000,7 @@ impl App {
         }
         if !self.calcs.open {
             self.calcs_iconed = false;
+            self.calcs_window = Placed::default();
         } else {
             let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
@@ -3032,7 +3052,8 @@ impl App {
         if !self.calcs.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = calcs::window(ctx, &mut self.calcs);
+        let hold = calcs::window(ctx, &mut self.calcs, &mut self.calcs_window.fold);
+        self.calcs_window.follow_fold(calcs::WINDOW_TITLE);
         let saved = [
             config.calcs_window_x,
             config.calcs_window_y,
@@ -3049,7 +3070,7 @@ impl App {
                 (c.calcs_window_width, c.calcs_window_height) = (w, h);
             });
         }
-        if self.calcs_window.grabbed() {
+        if self.calcs_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(calcs::WINDOW_TITLE) {
@@ -3069,6 +3090,7 @@ impl App {
             .set_store(crate::rotation::store(&self.paths.cache_dir));
         if !self.rotation.open {
             self.rotation_iconed = false;
+            self.rotation_window = Placed::default();
         } else {
             let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
@@ -3121,7 +3143,8 @@ impl App {
         if !self.rotation.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = rotation::window(ctx, &mut self.rotation);
+        let hold = rotation::window(ctx, &mut self.rotation, &mut self.rotation_window.fold);
+        self.rotation_window.follow_fold(rotation::WINDOW_TITLE);
         let saved = [
             config.rotation_window_x,
             config.rotation_window_y,
@@ -3138,7 +3161,7 @@ impl App {
                 (c.rotation_window_width, c.rotation_window_height) = (w, h);
             });
         }
-        if self.rotation_window.grabbed() {
+        if self.rotation_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(rotation::WINDOW_TITLE) {
@@ -3225,6 +3248,7 @@ impl App {
         }
         if !self.pob_config.open {
             self.pob_config_iconed = false;
+            self.pob_config_window = Placed::default();
             if std::mem::take(&mut self.pob_config.keyboard)
                 && let Some(game) = self.game
             {
@@ -3285,7 +3309,8 @@ impl App {
         if !self.pob_config.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = pob_config::window(ctx, &mut self.pob_config);
+        let hold = pob_config::window(ctx, &mut self.pob_config, &mut self.pob_config_window.fold);
+        self.pob_config_window.follow_fold(pob_config::WINDOW_TITLE);
         let saved = [
             config.pob_config_window_x,
             config.pob_config_window_y,
@@ -3305,7 +3330,7 @@ impl App {
                 (c.pob_config_window_width, c.pob_config_window_height) = (w, h);
             });
         }
-        if self.pob_config_window.grabbed() {
+        if self.pob_config_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(pob_config::WINDOW_TITLE) {
@@ -3338,6 +3363,7 @@ impl App {
         }
         if !self.skills.open {
             self.skills_iconed = false;
+            self.skills_window = Placed::default();
             if std::mem::take(&mut self.skills.keyboard)
                 && let Some(game) = self.game
             {
@@ -3398,7 +3424,8 @@ impl App {
         if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = skills::window(ctx, &mut self.skills);
+        let hold = skills::window(ctx, &mut self.skills, &mut self.skills_window.fold);
+        self.skills_window.follow_fold(skills::WINDOW_TITLE);
         let saved = [
             config.skills_window_x,
             config.skills_window_y,
@@ -3415,7 +3442,7 @@ impl App {
                 (c.skills_window_width, c.skills_window_height) = (w, h);
             });
         }
-        if self.skills_window.grabbed() {
+        if self.skills_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(skills::WINDOW_TITLE) {
@@ -3453,6 +3480,7 @@ impl App {
         }
         if !self.items.open {
             self.items_iconed = false;
+            self.items_window = Placed::default();
             if std::mem::take(&mut self.items.keyboard)
                 && let Some(game) = self.game
             {
@@ -3509,7 +3537,8 @@ impl App {
         if !self.items.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = items::window(ctx, &mut self.items);
+        let hold = items::window(ctx, &mut self.items, &mut self.items_window.fold);
+        self.items_window.follow_fold(items::WINDOW_TITLE);
         let saved = [
             config.items_window_x,
             config.items_window_y,
@@ -3526,7 +3555,7 @@ impl App {
                 (c.items_window_width, c.items_window_height) = (w, h);
             });
         }
-        if self.items_window.grabbed() {
+        if self.items_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(items::WINDOW_TITLE) {
@@ -3645,6 +3674,7 @@ impl App {
         if let Some(preview) = self.optimizer.take_show_tree() {
             self.pob_tree.preview = Some(preview);
             self.pob_tree.open = true;
+            self.pob_tree_window.fold.open_out();
         }
         if self.optimizer.take_prices_ask() {
             self.worker.unique_prices();
@@ -3693,6 +3723,7 @@ impl App {
         self.optimizer.build_now = self.pob.path().map(std::path::Path::to_owned);
         if !self.optimizer.open {
             self.optimizer_iconed = false;
+            self.optimizer_window = Placed::default();
             if std::mem::take(&mut self.optimizer.keyboard)
                 && let Some(game) = self.game
             {
@@ -3749,7 +3780,13 @@ impl App {
         if !self.optimizer.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = optimizer::window(ctx, &mut self.optimizer, &mut self.gems);
+        let hold = optimizer::window(
+            ctx,
+            &mut self.optimizer,
+            &mut self.gems,
+            &mut self.optimizer_window.fold,
+        );
+        self.optimizer_window.follow_fold(optimizer::WINDOW_TITLE);
         let saved = [
             config.optimizer_window_x,
             config.optimizer_window_y,
@@ -3769,7 +3806,7 @@ impl App {
                 (c.optimizer_window_width, c.optimizer_window_height) = (w, h);
             });
         }
-        if self.optimizer_window.grabbed() {
+        if self.optimizer_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(optimizer::WINDOW_TITLE) {
@@ -3806,6 +3843,7 @@ impl App {
         }
         if !self.build_win.open {
             self.build_win_iconed = false;
+            self.build_win_window = Placed::default();
             if std::mem::take(&mut self.build_win.keyboard)
                 && let Some(game) = self.game
             {
@@ -3866,7 +3904,8 @@ impl App {
         if !self.build_win.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = build::window(ctx, &mut self.build_win);
+        let hold = build::window(ctx, &mut self.build_win, &mut self.build_win_window.fold);
+        self.build_win_window.follow_fold(build::WINDOW_TITLE);
         let saved = [
             config.build_window_x,
             config.build_window_y,
@@ -3883,7 +3922,7 @@ impl App {
                 (c.build_window_width, c.build_window_height) = (w, h);
             });
         }
-        if self.build_win_window.grabbed() {
+        if self.build_win_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(build::WINDOW_TITLE) {
@@ -3935,8 +3974,6 @@ impl App {
         }
         if !self.pob_tree.open {
             self.pob_tree_iconed = false;
-            // Closed from the menu or its hotkey, the window isn't drawn
-            // again to say so: a fold left here would be the next one's.
             self.pob_tree_window = Placed::default();
             if std::mem::take(&mut self.pob_tree.keyboard)
                 && let Some(game) = self.game
@@ -4000,11 +4037,8 @@ impl App {
         if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        // As the window is drawn now: a press of its fold button counts
-        // from the next frame, once Windows has its new least size.
-        let folded = self.pob_tree.folded_size();
-        let hold = tree::window(ctx, &mut self.pob_tree);
-        self.pob_tree_window.fold(folded, self.pob_tree.ppp);
+        let hold = tree::window(ctx, &mut self.pob_tree, &mut self.pob_tree_window.fold);
+        self.pob_tree_window.follow_fold(tree::WINDOW_TITLE);
         let saved = [
             config.pob_tree_window_x,
             config.pob_tree_window_y,
@@ -4021,7 +4055,7 @@ impl App {
                 (c.pob_tree_window_width, c.pob_tree_window_height) = (w, h);
             });
         }
-        if self.pob_tree_window.grabbed() {
+        if self.pob_tree_window.busy() {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(tree::WINDOW_TITLE) {
@@ -4044,6 +4078,7 @@ impl App {
         // its Support gems tab, for that group.
         if let Some(group) = self.skills.take_compare() {
             self.optimizer.open = true;
+            self.optimizer_window.fold.open_out();
             self.optimizer.page = optimizer::Page::Supports;
             self.gems.set_group(Some(group));
             // A preview or harness run shows one window, in the panel:
@@ -4130,9 +4165,16 @@ impl App {
         }
         if !self.loot_filter.open {
             self.loot_filter_iconed = false;
+            self.loot_filter_window = Placed::default();
             return;
         }
-        loot_filter::window(ctx, &mut self.loot_filter);
+        loot_filter::window(
+            ctx,
+            &mut self.loot_filter,
+            &mut self.loot_filter_window.fold,
+        );
+        self.loot_filter_window
+            .follow_fold(loot_filter::WINDOW_TITLE);
         if !self.loot_filter_iconed
             && let Some(window) = win::find(loot_filter::WINDOW_TITLE)
         {
@@ -4154,9 +4196,11 @@ impl App {
         self.campaign.notice_open();
         if !self.campaign.open {
             self.campaign_iconed = false;
+            self.campaign_window = Placed::default();
             return;
         }
-        campaign::window(ctx, &mut self.campaign);
+        campaign::window(ctx, &mut self.campaign, &mut self.campaign_window.fold);
+        self.campaign_window.follow_fold(campaign::WINDOW_TITLE);
         if !self.campaign_iconed
             && let Some(window) = win::find(campaign::WINDOW_TITLE)
         {
@@ -4208,9 +4252,16 @@ impl App {
         }
         if !self.craft.open {
             self.craft_iconed = false;
+            self.craft_window = Placed::default();
             return;
         }
-        craft::window(ctx, &mut self.craft, &mut self.icons);
+        craft::window(
+            ctx,
+            &mut self.craft,
+            &mut self.icons,
+            &mut self.craft_window.fold,
+        );
+        self.craft_window.follow_fold(craft::WINDOW_TITLE);
         if !self.craft_iconed
             && let Some(window) = win::find(craft::WINDOW_TITLE)
         {
@@ -4268,12 +4319,21 @@ impl App {
             config.market_window_height,
         ];
         if self.market.open
-            && let Some(used) =
-                market::window(ctx, (saved[0], saved[1]), &mut self.market, &mut self.icons)
+            && let Some(used) = market::window(
+                ctx,
+                (saved[0], saved[1]),
+                &mut self.market,
+                &mut self.icons,
+                &mut self.market_window.fold,
+            )
         {
             self.market_use(used);
         }
+        self.market_window.follow_fold(market::WINDOW_TITLE);
         self.keep_market_place(saved);
+        if self.market_window.busy() {
+            ctx.request_repaint();
+        }
         // The Market's window (on the taskbar) gets the exe's icon at the
         // taskbar's size, once each time it is opened.
         if !self.market.open {
@@ -4402,6 +4462,7 @@ impl App {
             self.start_live(id);
         }
         self.market.open = true;
+        self.market_window.fold.open_out();
         self.market.show_tab(market::LIVE);
     }
 
@@ -4750,6 +4811,7 @@ impl App {
             ));
         } else {
             self.settings_to_front = true;
+            self.settings_window.fold.open_out();
         }
         // A harness run draws the Settings in the panel.
         if self.harness.is_some()
@@ -4762,6 +4824,7 @@ impl App {
     fn show_settings(&mut self, ctx: &egui::Context) {
         let Some(mut settings) = self.settings.take() else {
             self.settings_to_front = false;
+            self.settings_window = Placed::default();
             return;
         };
         if std::mem::take(&mut self.settings_to_front) && self.harness.is_none() {
@@ -4776,12 +4839,15 @@ impl App {
                 .take()
                 .unwrap_or(settings::Outcome::Open)
         } else {
-            settings::show(
+            let outcome = settings::show(
                 ctx,
                 &mut settings,
                 &self.paths,
                 &hotkeys_status(&self.hotkey_status, &self.window_hotkey_status),
-            )
+                &mut self.settings_window.fold,
+            );
+            self.settings_window.follow_fold(settings::WINDOW_TITLE);
+            outcome
         };
         match outcome {
             settings::Outcome::ForgetSession
@@ -5862,15 +5928,34 @@ struct Placed {
     /// Folded up to its title bar: its size whole, to open out to, and
     /// the pixels a point it had then.
     whole: Option<((i32, i32), f32)>,
+    /// Whether it is folded, as its title bar has it.
+    fold: title_bar::Fold,
+    /// Just put at its saved place: that place and size, held until then.
+    settling: Option<([i32; 4], Instant)>,
 }
 
+/// How long a window just opened is held to its saved size. Opened on a
+/// monitor of another scale than the main one, it is resized a moment
+/// later, by winit, to as many points as it had where it was made: on
+/// Ches's PC (150% and 125%) one saved at 1000x900 on the side monitor
+/// came up at 833x750, which was then saved, so that it shrank at each
+/// opening.
+const SETTLE: Duration = Duration::from_millis(500);
+
 impl Placed {
-    /// Folds the window to `size` points (its title bar), or opens it out
-    /// to what it was (none), where that changes. `ppp`: the pixels a point
-    /// on the monitor it is on. Called each frame before
-    /// [`Placed::keep`], which goes on saving the size it has whole.
-    fn fold(&mut self, size: Option<[f32; 2]>, ppp: f32) {
-        let Some(window) = self.window else { return };
+    /// Folds the window (titled `title`) to its bar, or opens it out to
+    /// what it was, where its bar's arrow changed that. Called each frame
+    /// after the window is drawn, and before [`Placed::keep`], which goes
+    /// on saving the size it has whole. (A window whose place isn't kept
+    /// calls this alone, so it is found by its title here too.)
+    fn follow_fold(&mut self, title: &str) {
+        let (size, ppp) = (self.fold.size(), self.fold.ppp());
+        if size.is_some() == self.whole.is_some() {
+            return;
+        }
+        let Some(window) = self.window.or_else(|| win::find(title)) else {
+            return;
+        };
         let (Some(at), Some(now)) = (win::window_at(window), win::window_size(window)) else {
             return;
         };
@@ -5885,6 +5970,7 @@ impl Placed {
             }
             _ => return,
         };
+        self.settling = None;
         // A bar left at the screen's bottom opens out up the screen, and
         // one taken to a smaller monitor no bigger than that: it would
         // spill onto the next one, the game's perhaps.
@@ -5917,9 +6003,7 @@ impl Placed {
         min: (i32, i32),
     ) -> Option<[i32; 4]> {
         if !open {
-            self.window = None;
-            self.grab = None;
-            self.whole = None;
+            *self = Self::default();
             return None;
         }
         let Some(window) = self.window else {
@@ -5943,8 +6027,19 @@ impl Placed {
                 None => (x, y),
             };
             win::place(window, at.0, at.1, size.0, size.1);
+            self.settling = Some(([at.0, at.1, size.0, size.1], Instant::now() + SETTLE));
             return None;
         };
+        if let Some(([x, y, w, h], until)) = self.settling {
+            // A drag begun ends it: the window is the user's to size.
+            if hold.is_none() && Instant::now() < until && win::is_restored(window) {
+                if win::window_size(window) != Some((w, h)) {
+                    win::place(window, x, y, w, h);
+                }
+                return None;
+            }
+            self.settling = None;
+        }
         match hold {
             Some(title_bar::Hold::Move) => self.grab = win::Grab::start(window, title),
             Some(title_bar::Hold::Resize(edges)) => {
@@ -5971,8 +6066,9 @@ impl Placed {
         None
     }
 
-    /// A drag is being followed: the app should draw again soon.
-    fn grabbed(&self) -> bool {
-        self.grab.is_some()
+    /// A drag is being followed, or the window just opened settles: the
+    /// app should draw again soon.
+    fn busy(&self) -> bool {
+        self.grab.is_some() || self.settling.is_some()
     }
 }
