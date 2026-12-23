@@ -5,7 +5,7 @@
     "skills",
     {"wait": "ready"},
     {"expect_state": {"path": "/skills/groups/0/title", "equals": "Fragmentation Rounds"}},
-    {"click": {"role": "TextInput", "nth": 0}},
+    {"click": {"role": "TextInput", "nth": 1}},
     {"type": "Kept label"},
     {"key": "Enter"},
     {"expect_log": "the build's plan changed"},

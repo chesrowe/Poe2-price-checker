@@ -1362,6 +1362,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       row is open at first, a click on it closes it and another opens it,
       Collapse all and Expand all work. With the game's files the rows
       are the game's skill menu art (`row_art`).
+- [ ] (Harness, `skills_weapon_sets`) On the fixture build: "Set 1"
+      unticked leaves the main skill on set 2, whose box is then greyed
+      out, and its row says "Set 2"; ticked again, both. The crossbow's own
+      attack says why its boxes are greyed out. Needs PoB.
+- [ ] On your own character: untick a skill's set in the Skills window,
+      Save plan, import the character: it's still off that set, also after
+      a support gem of it was changed in the game.
 - [ ] On your own character: each row's supports sit in the sockets
       beside its skill gem, in the game's order and colours; the titles
       fit their name boxes.

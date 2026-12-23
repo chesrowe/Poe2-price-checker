@@ -1076,7 +1076,19 @@ local function skill_key(b, group)
 	end
 end
 
--- By skill name, one table per group of it: the sets PoB unticked.
+-- Why a group's weapon sets can't be chosen, as PoB's Skills tab greys its
+-- boxes out: "weapon" (the skill comes with a weapon, so it's on that
+-- weapon's set), "spirit" (it reserves Spirit in every set, so it's on in
+-- all), or nil when they can. PoB notes the second (`forcedBoth`) while it
+-- works the build out. An older PoB without these rules greys out none.
+local function sets_fixed(b, group)
+	local tab = b.skillsTab
+	if tab.IsSocketGroupWeaponSetLocked and tab:IsSocketGroupWeaponSetLocked(group) then return "weapon" end
+	if group.forcedBoth then return "spirit" end
+end
+
+-- By skill name, one table per group of it: the sets PoB unticked, and in
+-- `chosen` the ones the user did (their weapon fits).
 local function sets_pob_unticked(b)
 	local taken = {}
 	local tab = b.skillsTab
@@ -1086,10 +1098,11 @@ local function sets_pob_unticked(b)
 	for _, group in ipairs(tab.socketGroupList or {}) do
 		local key = skill_key(b, group)
 		if key then
-			local sets = {}
+			local sets = { chosen = {} }
 			for set = 1, weapon_set_count(b) do
-				if group["set" .. set] == false and not tab:IsSocketGroupWeaponSetValid(group, set) then
-					sets[#sets + 1] = set
+				if group["set" .. set] == false then
+					local list = tab:IsSocketGroupWeaponSetValid(group, set) and sets.chosen or sets
+					list[#list + 1] = set
 				end
 			end
 			taken[key] = taken[key] or {}
@@ -1100,7 +1113,12 @@ local function sets_pob_unticked(b)
 end
 
 -- After the import: each of those sets ticked again where its weapon now
--- fits.
+-- fits; and the sets the user unticked taken off again where PoB forgot
+-- them. PoB knows a group by all its gems, so one support changed in the
+-- game makes it a new group to PoB, on every set, and the choice made in
+-- the Skills window would be gone at the next import. Only a group on
+-- every set is touched (PoB carried the ticks of any other over), and one
+-- set the skill can be used in is always left.
 local function give_sets_back(b, taken)
 	if not next(taken) then return end
 	local tab = b.skillsTab
@@ -1110,6 +1128,19 @@ local function give_sets_back(b, taken)
 		for _, set in ipairs(sets or {}) do
 			if group["set" .. set] == false and tab:IsSocketGroupWeaponSetValid(group, set) then
 				group["set" .. set] = true
+				b.buildFlag = true
+			end
+		end
+		local chosen = sets and sets.chosen or {}
+		if #chosen > 0 and tab:IsSocketGroupInAllWeaponSets(group) and not group.forcedBoth then
+			local off = {}
+			for _, set in ipairs(chosen) do off[set] = true end
+			local left = false
+			for set = 1, weapon_set_count(b) do
+				left = left or not off[set] and tab:IsSocketGroupWeaponSetValid(group, set)
+			end
+			if left then
+				for set in pairs(off) do group["set" .. set] = false end
 				b.buildFlag = true
 			end
 		end
@@ -1990,13 +2021,28 @@ function changes.group(b, c)
 	-- The weapon sets it is used in (PoB keeps set1..set3, false for a set
 	-- left out); at least one, as PoB's own choice always has.
 	if type(c.weapon_sets) == "table" and #c.weapon_sets > 0 then
+		-- PoB would quietly put these two kinds back as they were (its own
+		-- boxes are greyed out): say so instead, so a plan or an agent
+		-- isn't told a change was made that wasn't.
+		local fixed = sets_fixed(b, group)
+		if fixed == "weapon" then
+			error("this skill comes with a weapon: it's used in that weapon's set only", 0)
+		elseif fixed == "spirit" then
+			error("this skill reserves Spirit in every weapon set: it has to be on in all of them", 0)
+		end
 		local on = {}
 		for _, set in ipairs(c.weapon_sets) do
 			set = tonumber(set)
 			if not set or set < 1 or set > 3 then error("weapon sets are 1 to 3", 0) end
 			on[set] = true
 		end
-		for set = 1, 3 do group["set" .. set] = on[set] or false end
+		-- A set the build doesn't have (the third, for most) keeps its
+		-- tick unless asked for, as in PoB: turned off unseen, it would
+		-- leave the skill off that set if the build ever gets it.
+		local count = weapon_set_count(b)
+		for set = 1, 3 do
+			if set <= count or on[set] then group["set" .. set] = on[set] or false end
+		end
 	end
 	b.skillsTab:ProcessSocketGroup(group)
 	b.skillsTab:AddUndoState()
@@ -3838,7 +3884,20 @@ function ops.skills(req)
 	local calcs = b.calcsTab.calcs
 	local main = main_of(b)
 	local groups = setmetatable({}, { __jsontype = "array" })
+	local set_count = weapon_set_count(b)
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		-- The weapon sets the group is on, and whether each set's weapon
+		-- can use its skill (PoB works the build out in that set to tell,
+		-- and keeps the answer until the build changes).
+		local tab = b.skillsTab
+		local sets = setmetatable({}, { __jsontype = "array" })
+		for set = 1, set_count do
+			sets[set] = {
+				set = set,
+				on = group["set" .. set] ~= false,
+				fits = not tab.IsSocketGroupWeaponSetValid or tab:IsSocketGroupWeaponSetValid(group, set) or false,
+			}
+		end
 		local gems = setmetatable({}, { __jsontype = "array" })
 		for _, gem in ipairs(group.gemList or {}) do
 			local ge = gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)
@@ -3871,6 +3930,10 @@ function ops.skills(req)
 			source = group.source and StripEscapes(tostring(group.source)) or nil,
 			gems = gems,
 			skills = actives,
+			weapon_sets = sets,
+			-- After the sets above: asking whether one fits is what has
+			-- PoB note a skill that reserves Spirit in every set.
+			sets_fixed = sets_fixed(b, group),
 		}
 	end
 	local catalogue = setmetatable({}, { __jsontype = "array" })

@@ -2,7 +2,8 @@
 //! being played. PoB (in the `pob-calc` helper) lists the build's socket
 //! groups and their gems (`pricer_core::pob_skills`); a change made here
 //! (a gem added, taken out, levelled, turned off; a group labelled, turned
-//! off, counted in Full DPS, added, removed) is made by PoB as its own tab
+//! off, put on a weapon set or off it, counted in Full DPS, added, removed)
+//! is made by PoB as its own tab
 //! makes it, and kept as the build's plan until saved or dropped, so every
 //! PoB number in the app shows what it would do first.
 //!
@@ -251,6 +252,16 @@ impl Skills {
                             "full_dps": g.full_dps,
                             "main": g.main,
                             "editable": g.editable(),
+                            // The weapon sets it's on, and those whose
+                            // box can be clicked.
+                            "sets": (g.weapon_sets.iter())
+                                .filter(|t| t.on)
+                                .map(|t| t.set)
+                                .collect::<Vec<_>>(),
+                            "sets_editable": (g.weapon_sets.iter())
+                                .map(|t| t.set)
+                                .filter(|&set| g.set_editable(set))
+                                .collect::<Vec<_>>(),
                             "open": self.shown_open.get(i).copied().unwrap_or(false),
                             "gems": g.gems.iter().map(gem_text).collect::<Vec<_>>(),
                         })
@@ -325,7 +336,14 @@ pub fn window(ctx: &egui::Context, s: &mut Skills) -> Option<super::title_bar::H
 /// A group's row, as the game's skill menu lays a skill out: in the
 /// game's own row art when it was taken ([`art_row`]), else plainly
 /// ([`plain_row`]). Whether it was clicked.
-fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool, text_size: f32) -> bool {
+fn group_row(
+    ui: &mut Ui,
+    g: &SkillGroup,
+    selected: bool,
+    open: bool,
+    width: f32,
+    text_size: f32,
+) -> bool {
     let piece = |name: &str| super::look::skill_piece(ui.ctx(), name);
     let kind = if g.source.is_some() { "item" } else { "gem" };
     let state = if open { "expand" } else { "collapse" };
@@ -335,15 +353,19 @@ fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool, text_size:
         piece(&format!("{state}{kind}"))
     };
     let r = match row {
-        Some(row) => art_row(ui, g, &row, open, text_size),
+        Some(row) => art_row(ui, g, &row, open, width, text_size),
         None => plain_row(ui, g, selected, open),
     };
     let title = g.title();
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &title));
-    let r = if g.skills.is_empty() {
+    let mut about = g.skills.clone();
+    if let Some(sets) = g.sets_label() {
+        about.push(format!("Used in weapon {} only", sets.to_lowercase()));
+    }
+    let r = if about.is_empty() {
         r
     } else {
-        r.on_hover_text(g.skills.join(", "))
+        r.on_hover_text(about.join("\n"))
     };
     r.clicked()
 }
@@ -370,6 +392,9 @@ fn plain_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool) -> egui::R
             text = text.color(MUTED);
         }
         let r = ui.selectable_label(selected, text);
+        if let Some(sets) = g.sets_label() {
+            ui.label(RichText::new(sets).small().color(MUTED));
+        }
         ui.add_space(6.0);
         ui.spacing_mut().item_spacing.x = 3.0;
         for gem in g.gems.iter().filter(|gem| gem.support) {
@@ -433,6 +458,9 @@ const ROW_OPEN_HIGH: f32 = 200.0;
 /// centres and radii: the skill gem's, then the supports' (five).
 const ROW_SQUARE: [f32; 4] = [76.0, 12.0, 137.0, 72.0];
 const ROW_NAME: [f32; 4] = [578.0, 19.0, 760.0, 58.0];
+/// The bare stone right of the name box, up to the row's worn edge: where
+/// "Set 2" goes on a skill that isn't on every weapon set.
+const ROW_SETS: [f32; 4] = [764.0, 19.0, 836.0, 58.0];
 const ROW_SKILL: [f32; 3] = [188.0, 43.5, 36.0];
 const ROW_SUPPORTS: ([f32; 5], f32, f32) = ([262.5, 330.5, 398.5, 466.5, 534.5], 43.5, 27.5);
 const OPEN_SKILL: [f32; 3] = [105.0, 139.0, 47.0];
@@ -448,9 +476,9 @@ fn art_row(
     g: &SkillGroup,
     row: &egui::TextureHandle,
     open: bool,
+    width: f32,
     text_size: f32,
 ) -> egui::Response {
-    let width = ui.available_width().min(ROW_WIDTH);
     let scale = width / ROW_ART[0];
     let high = if open { ROW_OPEN_HIGH } else { ROW_ART[1] };
     let (rect, response) =
@@ -495,6 +523,16 @@ fn art_row(
     ui.painter()
         .with_clip_rect(name_box)
         .galley(pos, galley, colour);
+    // Its weapon sets, only when it isn't on all of them: most are, and a
+    // word on every row would hide the one that matters.
+    if let Some(sets) = g.sets_label() {
+        let [x0, y0, x1, y1] = ROW_SETS;
+        let area = egui::Rect::from_min_max(at(x0, y0), at(x1, y1));
+        // On two lines when need be ("Sets 1, 3").
+        let galley = title_galley(ui, &sets, text_size.min(12.0), area.width(), colour);
+        let pos = area.center() - galley.rect.center().to_vec2();
+        ui.painter().galley(pos, galley, colour);
+    }
     // The sockets: the skill gem's, then the supports'.
     let ([sx, sy, sr], (xs, y, r)) = if open {
         (OPEN_SKILL, OPEN_SUPPORTS)
@@ -607,13 +645,17 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
         quality,
         enabled,
     };
-    ui.add_enabled_ui(editable, |ui| {
-        // PoE2's support gems have no level or quality: their cells stay
-        // empty (the grid keeps its columns).
-        if g.support {
-            ui.label("");
-            ui.label("");
-        } else {
+    // A cell for each control, so that they line up down the group (one
+    // `add_enabled_ui` around them all was one cell: a support's tick sat
+    // under the skill gem's level, part of what made this window "a little
+    // messy", Ches, 2026-12-23).
+    // PoE2's support gems have no level or quality: their cells stay
+    // empty.
+    if g.support {
+        ui.label("");
+        ui.label("");
+    } else {
+        ui.add_enabled_ui(editable, |ui| {
             ui.horizontal(|ui| {
                 if ui
                     .small_button("-")
@@ -632,6 +674,8 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
                     change = Some(gem(Some(g.level + 1), None, None));
                 }
             });
+        });
+        ui.add_enabled_ui(editable, |ui| {
             ui.horizontal(|ui| {
                 if ui.small_button("-").on_hover_text("Less quality").clicked() && g.quality > 0 {
                     change = Some(gem(None, Some(g.quality.saturating_sub(5)), None));
@@ -641,23 +685,24 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
                     change = Some(gem(None, Some((g.quality + 5).min(20)), None));
                 }
             });
-        }
-        let mut on = g.enabled;
-        let r = ui.checkbox(&mut on, "");
-        r.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("{} on", g.name))
         });
-        if r.on_hover_text("Turn the gem on or off").changed() {
-            change = Some(gem(None, None, Some(on)));
-        }
-        if ui
-            .small_button("x")
-            .on_hover_text(format!("Take {} out", g.name))
-            .clicked()
-        {
-            change = Some(Change::RemoveGem { group, gem: at });
-        }
+    }
+    let mut on = g.enabled;
+    let r = ui.add_enabled(editable, egui::Checkbox::without_text(&mut on));
+    r.widget_info(|| {
+        let name = format!("{} on", g.name);
+        egui::WidgetInfo::selected(egui::Role::CheckBox, editable, on, name)
     });
+    if r.on_hover_text("Turn the gem on or off").changed() {
+        change = Some(gem(None, None, Some(on)));
+    }
+    if ui
+        .add_enabled(editable, egui::Button::new("x").small())
+        .on_hover_text(format!("Take {} out", g.name))
+        .clicked()
+    {
+        change = Some(Change::RemoveGem { group, gem: at });
+    }
     if let Some(e) = &g.error {
         ui.colored_label(BAD, "!").on_hover_text(e);
     }
@@ -784,7 +829,11 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                 s.shown_open.clear();
                 // One size for every row's title: the largest at which
                 // all fit their name boxes (on two lines if need be).
-                let area = name_area(ui.available_width().min(ROW_WIDTH));
+                // And one width, taken before any row is drawn: an open
+                // group's controls can widen the list, which drew the rows
+                // below it wider than those above.
+                let width = ui.available_width().min(ROW_WIDTH);
+                let area = name_area(width);
                 let text_size = info
                     .groups
                     .iter()
@@ -793,7 +842,7 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                 s.row_art = super::look::skill_piece(ui.ctx(), "collapsegem").is_some();
                 for (i, g) in info.groups.iter().enumerate() {
                     let open = s.opened.contains(&i);
-                    if group_row(ui, g, i == s.selected, open, text_size) {
+                    if group_row(ui, g, i == s.selected, open, width, text_size) {
                         // As the game's menu: a click opens a skill (and
                         // the supports beside are for it); a click on the
                         // one open and shown closes it.
@@ -822,8 +871,13 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                                 );
                             } else {
                                 gem_grid(ui, g, i as u32 + 1, &mut change);
-                                if g.editable()
-                                    && ui.small_button("Label, turn off, add a gem...").clicked()
+                                if ui
+                                    .small_button("Change this skill...")
+                                    .on_hover_text(
+                                        "Turn it on or off, pick its weapon sets, add a gem, \
+                                         label or remove it",
+                                    )
+                                    .clicked()
                                 {
                                     s.selected = i;
                                     s.picked = true;
@@ -899,8 +953,9 @@ impl Skills {
     }
 }
 
-/// The group shown's details, in its opened row: its label, on/off, Full
-/// DPS and Remove, its gems (each with its controls), and a gem to add.
+/// The group shown's details, in its opened row: on/off, Full DPS and its
+/// weapon sets, its gems (each with its controls) and one to add, then its
+/// label, Compare supports and Remove.
 #[allow(clippy::too_many_arguments)]
 fn group_details(
     ui: &mut Ui,
@@ -916,7 +971,6 @@ fn group_details(
         return;
     };
     let at = selected as u32 + 1;
-    let editable = g.editable();
     // The group looked at isn't always the skill the numbers are for (the
     // starred one): say so, and offer to switch.
     if !g.main
@@ -953,100 +1007,128 @@ fn group_details(
             }
         });
     }
-    // The support gems for this group's skill, ranked by PoB: they're in
-    // the build optimizer now (its Support gems tab), so a button here
-    // takes the group there rather than leave the way to them hidden.
-    if !g.skills.is_empty()
-        && ui
-            .small_button("Compare supports")
-            .on_hover_text(
-                "Rank every support gem for this group's skill by Path of Building's \
-                 numbers, in the build optimizer's Support gems tab",
-            )
-            .clicked()
-    {
-        *compare = Some(at);
-    }
+    // Laid out as it's used: what the skill counts in, its gems, then the
+    // rarer things (its label, the supports list, taking it out) below.
     if let Some(source) = &g.source {
         ui.label(
-            RichText::new(format!(
-                "From {source}: Path of Building doesn't let it be changed."
-            ))
-            .small()
-            .color(MUTED),
+            RichText::new(format!("From {source}: its gems can't be changed here."))
+                .small()
+                .color(MUTED),
         );
     }
-    ui.add_enabled_ui(editable, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Label:");
-            let text = match label {
-                Some((i, text)) if *i == selected => text,
-                _ => &mut label.insert((selected, g.own_label.clone())).1,
-            };
-            let r = ui.add(
-                egui::TextEdit::singleline(text)
-                    .hint_text("none: its first skill's name")
-                    .desired_width(200.0),
-            );
-            if r.lost_focus() && *text != g.own_label {
-                change(Change::Group {
-                    group: at,
-                    enabled: None,
-                    full_dps: None,
-                    label: Some(text.clone()),
-                    weapon_sets: None,
-                });
-            }
+    let edit = |enabled, full_dps, label, weapon_sets| Change::Group {
+        group: at,
+        enabled,
+        full_dps,
+        label,
+        weapon_sets,
+    };
+    // An item's or a passive's skill has these too, as in PoB: only its
+    // gems, and removing it, are the item's.
+    ui.horizontal_wrapped(|ui| {
+        let mut on = g.enabled;
+        if ui
+            .checkbox(&mut on, "Enabled")
+            .on_hover_text("Turn the whole group on or off")
+            .changed()
+        {
+            change(edit(Some(on), None, None, None));
+        }
+        let mut full = g.full_dps;
+        if ui
+            .checkbox(&mut full, "Include in Full DPS")
+            .on_hover_text("Count its skills in Path of Building's Full DPS")
+            .changed()
+        {
+            change(edit(None, Some(full), None, None));
+        }
+    });
+    weapon_sets(ui, g, |sets| change(edit(None, None, None, Some(sets))));
+    ui.add_space(4.0);
+    gem_grid(ui, g, at, change);
+    ui.add_space(4.0);
+    if g.editable()
+        && let Some(name) = gem_search(ui, find, info, "Add a gem:")
+    {
+        change(Change::AddGem {
+            group: at,
+            name,
+            replace: None,
         });
-        ui.horizontal(|ui| {
-            let mut on = g.enabled;
-            if ui
-                .checkbox(&mut on, "Enabled")
-                .on_hover_text("Turn the whole group on or off")
-                .changed()
-            {
-                change(Change::Group {
-                    group: at,
-                    enabled: Some(on),
-                    full_dps: None,
-                    label: None,
-                    weapon_sets: None,
-                });
-            }
-            let mut full = g.full_dps;
-            if ui
-                .checkbox(&mut full, "Include in Full DPS")
-                .on_hover_text("Count its skills in PoB's Full DPS")
-                .changed()
-            {
-                change(Change::Group {
-                    group: at,
-                    enabled: None,
-                    full_dps: Some(full),
-                    label: None,
-                    weapon_sets: None,
-                });
-            }
-            if ui
+    }
+    ui.horizontal(|ui| {
+        ui.label("Label:");
+        let text = match label {
+            Some((i, text)) if *i == selected => text,
+            _ => &mut label.insert((selected, g.own_label.clone())).1,
+        };
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .hint_text("none: its first skill's name")
+                .desired_width(200.0),
+        );
+        if r.lost_focus() && *text != g.own_label {
+            change(edit(None, None, Some(text.clone()), None));
+        }
+    });
+    ui.horizontal(|ui| {
+        // The support gems for this group's skill, ranked by PoB: they're
+        // in the build optimizer now (its Support gems tab), so a button
+        // here takes the group there rather than leave the way to them
+        // hidden.
+        if !g.skills.is_empty()
+            && ui
+                .small_button("Compare supports")
+                .on_hover_text(
+                    "Rank every support gem for this group's skill by Path of Building's \
+                     numbers, in the build optimizer's Support gems tab",
+                )
+                .clicked()
+        {
+            *compare = Some(at);
+        }
+        if g.editable()
+            && ui
                 .small_button("Remove group")
                 .on_hover_text("Take the group and its gems out of the build")
                 .clicked()
-            {
-                change(Change::RemoveGroup { group: at });
-            }
-        });
-    });
-    gem_grid(ui, g, at, change);
-    if editable {
-        ui.add_space(6.0);
-        if let Some(name) = gem_search(ui, find, info, "Add a gem:") {
-            change(Change::AddGem {
-                group: at,
-                name,
-                replace: None,
-            });
+        {
+            change(Change::RemoveGroup { group: at });
         }
+    });
+}
+
+/// The group's weapon set boxes, as PoB's Skills tab has them, and why one
+/// can't be clicked. `picked` is given the sets it's on after a click.
+///
+/// They're always shown, not only for a build with two weapons: a skill
+/// left off a set (a friend's Cyclone, 2026-12-23) otherwise shows only as
+/// numbers for the wrong weapon somewhere else in the app.
+fn weapon_sets(ui: &mut Ui, g: &SkillGroup, mut picked: impl FnMut(Vec<u32>)) {
+    if g.weapon_sets.is_empty() {
+        return;
     }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Weapon sets:");
+        for t in &g.weapon_sets {
+            let mut on = t.on;
+            let r = ui
+                .add_enabled(
+                    g.set_editable(t.set),
+                    egui::Checkbox::new(&mut on, format!("Set {}", t.set)),
+                )
+                .on_hover_text(format!("Use this skill in weapon set {}", t.set))
+                .on_disabled_hover_text(g.sets_note().unwrap_or_else(|| {
+                    "A skill is on at least one weapon set: untick Enabled to turn it off".into()
+                }));
+            if r.changed() {
+                picked(g.sets_with(t.set, on));
+            }
+        }
+        if let Some(note) = g.sets_note() {
+            ui.label(RichText::new(note).small().color(MUTED));
+        }
+    });
 }
 
 /// A group's gems, a row each with its controls: the skill gems first,
@@ -1060,6 +1142,9 @@ fn gem_grid(ui: &mut Ui, g: &SkillGroup, at: u32, change: &mut impl FnMut(Change
     let editable = g.editable();
     egui::Grid::new(("pob-skills-gems", at))
         .num_columns(6)
+        // egui's columns are a button wide at least: the tick and the "x"
+        // stood far apart, and pushed the window wider.
+        .min_col_width(0.0)
         .spacing([8.0, 4.0])
         .striped(true)
         .show(ui, |ui| {
