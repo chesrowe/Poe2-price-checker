@@ -37,8 +37,8 @@ pub type Combo = BTreeMap<String, String>;
 pub struct Find {
     #[serde(default)]
     pub combo: Combo,
-    /// The stage that found it: `seed`, `rescore`, `jewelry`, `pairs`,
-    /// `triples` or `explore`.
+    /// The stage that found it: `seed`, `rescore`, `trees`, `jewelry`,
+    /// `pairs`, `triples` or `explore`.
     #[serde(default)]
     pub stage: String,
     /// The goal's score (as the greedy's `score_after`: the goal, plus a
@@ -57,6 +57,11 @@ pub struct Find {
     pub tree_alloc: Vec<u32>,
     #[serde(default)]
     pub tree_chosen: BTreeMap<String, String>,
+    /// Which of its passives are one weapon set's (1 or 2). Missing from
+    /// finds until 2026-12-23: put in the plan, a passive the search had
+    /// allocated to one set went in as shared, and cost a point more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_weapon_sets: Option<BTreeMap<String, u8>>,
     /// When it was found (Unix seconds; the app sets it).
     #[serde(default)]
     pub found_at: u64,
@@ -86,6 +91,7 @@ impl Find {
             moves: self.moves.clone(),
             tree_alloc: self.tree_alloc.clone(),
             tree_chosen: self.tree_chosen.clone(),
+            tree_weapon_sets: self.tree_weapon_sets.clone(),
             after: self.after.clone(),
             ..Default::default()
         }
@@ -153,10 +159,26 @@ impl WorkerState {
         self.cursor["doing"].as_str().unwrap_or("seed")
     }
 
+    /// While it searches whole passive trees: how many it has weighed by
+    /// their passives' worths, and how many of those Path of Building
+    /// worked out in full.
+    pub fn trees(&self) -> Option<(u64, u64)> {
+        if self.doing() != "trees" {
+            return None;
+        }
+        let count = |k: &str| self.cursor["trees"][k].as_f64().unwrap_or(0.0) as u64;
+        Some((count("weighed"), count("worked")))
+    }
+
     /// Combinations of its stage (of the current size) it has looked at,
     /// and how many there are for it (none while exploring: that never
     /// ends).
     pub fn progress(&self) -> Option<(u64, u64)> {
+        // The trees come before (or between) the combinations: the counts
+        // there are those the stages stopped at.
+        if self.doing() == "trees" {
+            return None;
+        }
         let total = self.cursor["total"].as_u64()?;
         Some((self.cursor["done"].as_u64().unwrap_or(0), total))
     }
@@ -340,6 +362,7 @@ impl LongState {
             if let Some(c) = w.cursor.as_object_mut() {
                 c.remove("best");
                 c.remove("best_combo");
+                c.remove("plain");
                 c.remove("seed_score");
                 if let Some(a) = c.get_mut("anneal").and_then(|a| a.as_object_mut()) {
                     a.remove("score");
@@ -509,6 +532,7 @@ mod tests {
             tried: 0,
             tree_alloc: Vec::new(),
             tree_chosen: BTreeMap::new(),
+            tree_weapon_sets: None,
             found_at: 0,
         }
     }
@@ -641,6 +665,41 @@ mod tests {
         assert_eq!(back.workers[&1].progress(), Some((7, 70)));
         assert!(back.alive(100 + HEARTBEAT_STALE));
         assert!(!back.alive(101 + HEARTBEAT_STALE));
+    }
+
+    /// While whole passive trees are searched, the worker says how many,
+    /// not the combinations' counts it will go on from.
+    #[test]
+    fn a_worker_on_passive_trees_says_how_many() {
+        let w = WorkerState {
+            cursor: serde_json::json!({
+                "doing": "trees", "stage": "pairs", "done": 7, "total": 70,
+                "trees": {"weighed": 12000, "worked": 40, "round": 2},
+            }),
+            tried: 5,
+        };
+        assert_eq!(w.trees(), Some((12000, 40)));
+        assert_eq!(w.progress(), None);
+        let w = WorkerState {
+            cursor: serde_json::json!({"doing": "pairs", "done": 7, "total": 70}),
+            tried: 5,
+        };
+        assert_eq!(w.trees(), None);
+        assert_eq!(w.progress(), Some((7, 70)));
+    }
+
+    /// A find with passives of one weapon set goes in the plan with them:
+    /// before, they went in as shared passives.
+    #[test]
+    fn a_finds_weapon_set_passives_reach_the_plan() {
+        let mut f = find("trees", 1.0, &[]);
+        f.moves = vec![item_move("Refund Hale")];
+        f.tree_alloc = vec![2, 3];
+        f.tree_weapon_sets = Some(BTreeMap::from([("3".to_owned(), 2)]));
+        let Change::SetTree { weapon_sets, .. } = &f.info().changes()[0] else {
+            panic!("the tree goes in first")
+        };
+        assert_eq!(weapon_sets.as_ref().unwrap()["3"], 2);
     }
 
     /// The helper's find, as driver.lua writes it, reads.
