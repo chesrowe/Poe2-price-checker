@@ -1290,7 +1290,9 @@ one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
 radius ring (the passives it reaches ringed in its colour), and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
-plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
+plan until saved or dropped. "Send to in-game planner" puts the build with
+that plan on the game's own Build Planner list, as the Build window's button
+does (below). Optional hotkey: `pob_tree_hotkey`.
 
 **Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's
 list or the tray shows the build's notes (Path of Building's Notes tab;
