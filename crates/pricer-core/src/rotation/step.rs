@@ -84,6 +84,28 @@ pub const RECENTLY: f64 = 4.0;
 /// [`AILMENT_RECENTLY`].
 pub const CRIT_RECENTLY: &str = "conditionCritRecently";
 
+/// How many Poisons you've inflicted in the last 4 seconds ([`RECENTLY`]):
+/// PoB's "# of Poisons applied Recently:". PoB counts none unless it's
+/// typed in, so Escalating Toxins ("10% increased Poison Duration for each
+/// Poison you have inflicted Recently, up to a maximum of 100%") was worth
+/// nothing to the passive suggestions, the tree's tooltips and the
+/// optimizer, where setting 10 by hand gave Ches's Bossing rotation about
+/// +63% (2026-12-23). The rotation counts them use by use
+/// ([`super::mechanics`]'s `recently`).
+pub const POISONS_RECENTLY: &str = "multiplierPoisonAppliedRecently";
+/// The most [`POISONS_RECENTLY`] PoB is told. Escalating Toxins is the only
+/// thing in the game that asks (every passive, item, gem and stat text of
+/// PoB 0.27 searched), and it stops at 100%, 10 Poisons. A rotation lands
+/// 17 and more, a different number on most uses, and each number is a PoB
+/// calculation of its own that would answer the same. Raise it if a patch
+/// brings a line that counts further.
+pub const POISONS_RECENTLY_MAX: f64 = 10.0;
+/// [`POISONS_RECENTLY`] is told to the nearest 2: at most 10% increased
+/// duration off on a use, for half the calculations (every passive tried
+/// is worked out under each number a step is used with). A steady rotation
+/// mostly sits at the maximum, where it is exact.
+pub const POISONS_RECENTLY_STEP: f64 = 2.0;
+
 /// The conditions a step can leave for the steps after it: PoB's setting
 /// and how the window names it.
 pub const EFFECT_CHOICES: &[(&str, &str)] = &[
@@ -471,6 +493,10 @@ impl Step {
         for m in MODELLED {
             s.entry((*m).to_owned()).or_insert(false.into());
         }
+        // The one the rotation decides that is a number, not a tick: none
+        // until the play-out counts some (and a number typed in the
+        // Configuration mustn't leak in either).
+        s.entry(POISONS_RECENTLY.to_owned()).or_insert(0.into());
         s
     }
 

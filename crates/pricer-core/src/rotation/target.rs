@@ -29,6 +29,18 @@ pub(super) struct Instance {
     pub(super) gas: bool,
 }
 
+/// What one use's ailments came to on one enemy ([`Target::inflict`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Inflicted {
+    /// The chance that at least one landed.
+    pub(super) chance: f64,
+    /// The Poisons it inflicted, on average, Necrotic ones too ("Inflicts
+    /// Necrotic Poison": they are Poisons). One past the poison limit
+    /// counts, as it is inflicted though it deals nothing; one that
+    /// "Cannot inflict non-Necrotic Poison" refuses doesn't.
+    pub(super) poisons: f64,
+}
+
 /// Impales on an enemy, by the step that inflicted them.
 #[derive(Debug, Clone)]
 pub(super) struct Impale {
@@ -370,10 +382,11 @@ impl Target {
 
     /// A use's ailments land on the target at `now`: the chance that at
     /// least one did (each ailment's average per use taken as its chance,
-    /// so 1 for a use that surely lands one).
-    pub(super) fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> f64 {
+    /// so 1 for a use that surely lands one), and how many Poisons did.
+    pub(super) fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> Inflicted {
         self.expire(now);
         let mut missed = 1.0;
+        let mut poisons = 0.0;
         for a in &numbers.ailments {
             if a.per_use <= 0.0 || a.each_dps <= 0.0 || a.duration <= 0.0 {
                 continue;
@@ -391,6 +404,9 @@ impl Target {
                 }
             }
             missed *= 1.0 - weight.clamp(0.0, 1.0);
+            if a.kind == "Poison" {
+                poisons += weight;
+            }
             let gas = necrotic && a.gas == Some(true);
             if gas && weight > 1e-9 {
                 // One from gas clouds at a time: the new one replaces it.
@@ -420,7 +436,10 @@ impl Target {
                 });
             }
         }
-        1.0 - missed
+        Inflicted {
+            chance: 1.0 - missed,
+            poisons,
+        }
     }
 
     /// A use leaves its Impales; past the limit ([`IMPALE_LIMIT`], or the
