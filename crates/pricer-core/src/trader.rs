@@ -50,6 +50,10 @@ pub struct TraderInfo {
     /// The weapon set the build has in use (PoB's Items tab's I / II).
     #[serde(default)]
     pub weapon_set_in_use: Option<u8>,
+    /// The main skill, when the build has it ticked for only some of its
+    /// weapon sets; `None` for one used in them all.
+    #[serde(default)]
+    pub skill_sets: Option<SkillSets>,
     /// The build's kept skill rotations (the app's, not PoB's): what the
     /// "Skill rotation DPS" weight can play out, the Skill rotation
     /// window's picked one first.
@@ -57,6 +61,83 @@ pub struct TraderInfo {
     pub rotations: Vec<RotationChoice>,
     #[serde(flatten)]
     pub build: CalcBuild,
+}
+
+/// A skill the build keeps to some of its weapon sets, by the ticks of its
+/// group (`set1` to `set3` in the build file).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillSets {
+    pub skill: String,
+    pub sets: Vec<u8>,
+}
+
+/// A weapon set as PoB numbers it on its buttons: I, II, III.
+pub fn roman(set: u8) -> &'static str {
+    match set {
+        2 => "II",
+        3 => "III",
+        _ => "I",
+    }
+}
+
+impl TraderInfo {
+    /// The weapon set whose slots are listed: the one `picked`, else the
+    /// one the helper opened on (the main skill's, which need not be the
+    /// one the build has in use).
+    pub fn shown_set(&self, picked: Option<u8>) -> u8 {
+        picked
+            .or(self.weapon_set)
+            .or(self.weapon_set_in_use)
+            .unwrap_or(1)
+    }
+
+    /// What to say beside the weapon set picker when the set shown and the
+    /// main skill don't simply agree; `None` when there is nothing to
+    /// explain.
+    ///
+    /// The set comes from ticks in the build, which GGG's data can't correct
+    /// (it doesn't say which set a skill is used in), so someone who has
+    /// since moved the skill to the other set in game sees the app name the
+    /// "wrong" one (Ches, 2026-12-23: Cyclone). So this names the skill and
+    /// the set the build has it on, rather than only that numbers differ.
+    pub fn weapon_set_note(&self, picked: Option<u8>) -> Option<String> {
+        let shown = self.shown_set(picked);
+        let in_use = self.weapon_set_in_use.unwrap_or(1);
+        // PoB fell back to another set: nothing in the build works in the
+        // one shown.
+        let elsewhere = self.weapon_set.filter(|w| *w != shown);
+        let Some(kept) = &self.skill_sets else {
+            return elsewhere.map(|w| {
+                format!(
+                    "No skill of the build can be used in set {}: numbers are for set {}.",
+                    roman(shown),
+                    roman(w)
+                )
+            });
+        };
+        // Shown on its own set, which is also the build's: as expected.
+        if elsewhere.is_none() && kept.sets.contains(&shown) && shown == in_use {
+            return None;
+        }
+        let skill = &kept.skill;
+        let sets = kept
+            .sets
+            .iter()
+            .map(|s| roman(*s))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let numbers = if let Some(w) = elsewhere {
+            format!(" Numbers are for set {}.", roman(w))
+        } else if kept.sets.contains(&shown) {
+            String::new()
+        } else {
+            let other = self.build.main_name().unwrap_or("another skill");
+            format!(" Numbers here are for {other}.")
+        };
+        Some(format!(
+            "Your build has {skill} on weapon set {sets} only.{numbers}"
+        ))
+    }
 }
 
 /// A slot of the build and what it wears.
@@ -845,6 +926,55 @@ pub fn score_text(score: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The line beside the weapon set picker (Ches, 2026-12-23: Cyclone
+    /// ticked for set II in the build, used on set I in game, and the
+    /// window only said "no skill of the build can be used in set I").
+    #[test]
+    fn the_weapon_set_note_names_the_skill_and_the_set_it_is_kept_to() {
+        use super::{SkillSets, TraderInfo};
+        let mut info = TraderInfo {
+            weapon_sets: Some(2),
+            weapon_set: Some(2),
+            weapon_set_in_use: Some(1),
+            skill_sets: Some(SkillSets {
+                skill: "Cyclone".into(),
+                sets: vec![2],
+            }),
+            ..TraderInfo::default()
+        };
+        // Opened on Cyclone's own set, not the build's: which and why.
+        assert_eq!(info.shown_set(None), 2);
+        let note = info.weapon_set_note(None).unwrap();
+        assert!(
+            note.starts_with("Your build has Cyclone on weapon set II only."),
+            "{note}"
+        );
+        assert!(!note.contains("Numbers"), "{note}");
+        // Set I picked: another skill's numbers, named.
+        info.weapon_set = Some(1);
+        info.build.skill = Some("Whirling Slash".into());
+        let note = info.weapon_set_note(Some(1)).unwrap();
+        assert!(
+            note.contains("Numbers here are for Whirling Slash."),
+            "{note}"
+        );
+        // Nothing at all works in set I: PoB fell back to II.
+        info.weapon_set = Some(2);
+        let note = info.weapon_set_note(Some(1)).unwrap();
+        assert!(note.contains("Numbers are for set II."), "{note}");
+        // The build is on Cyclone's set: nothing to explain.
+        info.weapon_set_in_use = Some(2);
+        assert_eq!(info.weapon_set_note(None), None);
+        // A skill used in both sets.
+        info.skill_sets = None;
+        assert_eq!(info.weapon_set_note(None), None);
+        info.weapon_set = Some(1);
+        assert_eq!(
+            info.weapon_set_note(Some(2)).as_deref(),
+            Some("No skill of the build can be used in set II: numbers are for set I.")
+        );
+    }
+
     #[test]
     fn required_mods_go_in_a_group_every_listing_must_match() {
         let query = json!({"stats": [

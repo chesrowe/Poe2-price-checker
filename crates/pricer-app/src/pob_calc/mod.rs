@@ -3368,6 +3368,74 @@ mod tests {
         );
     }
 
+    /// A skill comes back to a weapon set once that set's weapon fits it
+    /// again (Ches, 2026-12-23, a friend's Cyclone left on set 2 only: "Why
+    /// isn't the PoB import getting that right from the start"). GGG's
+    /// data doesn't say which set a skill is used in; PoB unticks a set
+    /// whose weapon can't use the skill, never ticks it again, and its
+    /// import carries the old tick over. A set the user unticked while its
+    /// weapon fitted stays unticked.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_gives_a_skill_its_weapon_set_back_on_import() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let path = cache.path().join("build.xml");
+        std::fs::copy(build, &path).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let bow = |slot: &str| {
+            json!({
+                "verified": false, "w": 2, "h": 3, "icon": "", "id": slot, "name": "",
+                "typeLine": "Elegant Crossbow", "baseType": "Elegant Crossbow",
+                "rarity": "Normal", "ilvl": 81, "identified": true, "frameType": 0,
+                "inventoryId": slot, "x": 0, "y": 0,
+            })
+        };
+        // The group's ticks for sets 1 and 2, as the saved build has them.
+        let ticks = |xml: &str| {
+            let gem = xml.find("nameSpec=\"High Velocity Rounds\"").unwrap();
+            let group = &xml[xml[..gem].rfind("<Skill ").unwrap()..gem];
+            [1, 2].map(|set| group.contains(&format!("set{set}=\"true\"")))
+        };
+        let mut import = |equipment: Vec<Value>| {
+            let character = json!({
+                "id": "0", "name": "Fixture", "realm": "poe2", "class": "Mercenary",
+                "league": "Standard", "level": 90, "experience": 1, "equipment": equipment,
+                "skills": [{
+                    "typeLine": "High Velocity Rounds", "baseType": "High Velocity Rounds",
+                    "support": false, "properties": [], "socketedItems": [],
+                }],
+                "passives": { "hashes": [] }, "jewels": [],
+            });
+            let xml = calc.import(&path, &character, false).unwrap().xml;
+            std::fs::write(&path, &xml).unwrap();
+            ticks(&xml)
+        };
+        // No crossbow in set 1: PoB unticks it.
+        assert_eq!(import(vec![bow("Weapon2")]), [false, true]);
+        // One in both again: both ticked (set 1 stayed off).
+        let both = || vec![bow("Weapon"), bow("Weapon2")];
+        assert_eq!(import(both()), [true, true]);
+        // And the other way round.
+        assert_eq!(import(vec![bow("Weapon")]), [true, false]);
+        assert_eq!(import(both()), [true, true]);
+        // Unticked by hand while the weapon fits: the user's choice, kept.
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let gem = xml.find("nameSpec=\"High Velocity Rounds\"").unwrap();
+        let group = xml[..gem].rfind("<Skill ").unwrap();
+        let edited = format!(
+            "{}{}",
+            &xml[..group],
+            xml[group..].replacen("set1=\"true\"", "set1=\"false\"", 1)
+        );
+        std::fs::write(&path, edited).unwrap();
+        assert_eq!(import(both()), [false, true]);
+        assert_eq!(import(both()), [false, true]);
+    }
+
     /// The fixture build with High Velocity Rounds locked to weapon set 2
     /// (its group's "I" box off in PoB's Skills tab, `set1="false"`), as a
     /// Duelist keeps Cyclone on set 2 only (Ches, 2026-12-21: the
@@ -7185,6 +7253,61 @@ mod tests {
         let again = calc.trader(None, None).unwrap();
         assert_eq!(slots(&again), slots(&one));
         assert_eq!(again.weapon_set, one.weapon_set);
+    }
+
+    /// The Trader with the main skill kept to weapon set II while the build
+    /// is on set I (Ches, 2026-12-23, a Duelist's Cyclone: "no skill of the
+    /// build can be used in set I: numbers are for set II"). It opens on
+    /// the skill's own set, with that set's weapons; set I picked by hand
+    /// takes a skill that can be used there; both say which set the build
+    /// keeps the skill to. Set I used to list set I's weapons with set
+    /// II's numbers. Afterwards the build is on set I again.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_trades_with_a_skill_kept_to_the_other_set() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = set_locked_fixture(cache.path());
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let hv = calc
+            .load(&build)
+            .unwrap()
+            .skill_named("High Velocity Rounds");
+        assert!(hv.is_some());
+        let weapon = |info: &TraderInfo| {
+            info.slots
+                .iter()
+                .find(|s| s.slot.starts_with("Weapon 1"))
+                .map(|s| s.slot.clone())
+        };
+        for _ in 0..2 {
+            // Twice: the first ask must leave the build as it was.
+            let opened = calc.trader(hv, None).unwrap();
+            assert_eq!(opened.weapon_set_in_use, Some(1));
+            assert_eq!(opened.weapon_set, Some(2));
+            assert_eq!(weapon(&opened).as_deref(), Some("Weapon 1 Swap"));
+            assert_eq!(opened.build.main_name(), Some("High Velocity Rounds"));
+            let kept = opened.skill_sets.as_ref().unwrap();
+            assert_eq!(
+                (kept.skill.as_str(), &kept.sets[..]),
+                ("High Velocity Rounds", &[2][..])
+            );
+            let one = calc.trader(hv, Some(1)).unwrap();
+            assert_eq!(one.weapon_set, Some(1), "worked out in the set picked");
+            assert_eq!(weapon(&one).as_deref(), Some("Weapon 1"));
+            // The skill only set I has: the crossbow's own attack.
+            assert_eq!(one.build.main_name(), Some("Crossbow Shot"));
+            assert_eq!(one.skill_sets, opened.skill_sets);
+        }
+        // A skill used in both sets has nothing to say.
+        let frag = calc
+            .build
+            .as_ref()
+            .unwrap()
+            .skill_named("Fragmentation Rounds");
+        assert_eq!(calc.trader(frag, None).unwrap().skill_sets, None);
     }
 
     /// The Trader by the skill rotation's DPS (Ches, 2026-12-21: "give you

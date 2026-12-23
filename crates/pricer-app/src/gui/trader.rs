@@ -838,6 +838,8 @@ impl Trader {
                 "stats": i.stats.len(),
                 "weapon_sets": i.weapon_sets,
                 "weapon_set": i.weapon_set,
+                "weapon_set_shown": i.shown_set(self.weapon_set),
+                "weapon_set_note": i.weapon_set_note(self.weapon_set),
             }),
             Some(Err(e)) => json!({ "error": e }),
         };
@@ -995,8 +997,9 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
 /// "Weapon set: I / II (/ III)", as PoB's Items tab's buttons: the weapon
 /// slots listed are that set's, and PoB's numbers are worked out in it
 /// (driver.lua's in_weapon_set). Shown only for a build with more than one
-/// set. When PoB's numbers came out in another set than the one picked
-/// (no skill of the build can be used in it), it says so.
+/// set. It starts on the set the main skill is used in, and a line under
+/// it explains a skill the build keeps to one set
+/// (`TraderInfo::weapon_set_note`).
 fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
     let Some(Ok(info)) = &t.info else {
         return;
@@ -1006,13 +1009,13 @@ fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
         return;
     }
     let in_use = info.weapon_set_in_use.unwrap_or(1);
-    let shown = t.weapon_set.unwrap_or(in_use);
-    let worked = info.weapon_set;
+    let shown = info.shown_set(t.weapon_set);
+    let note = info.weapon_set_note(t.weapon_set);
     let mut pick = None;
     ui.horizontal_wrapped(|ui| {
         ui.label("Weapon set");
         for set in 1..=count {
-            let label = roman(set);
+            let label = trader::roman(set);
             if ui
                 .selectable_label(shown == set, label)
                 .on_hover_text(if set == in_use {
@@ -1026,17 +1029,12 @@ fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
                 pick = Some(set);
             }
         }
-        if let Some(w) = worked.filter(|w| *w != shown) {
-            ui.label(
-                RichText::new(format!(
-                    "no skill of the build can be used in set {}: numbers are for set {}",
-                    roman(shown),
-                    roman(w)
-                ))
-                .color(BAD),
-            );
-        }
     });
+    // On a line of its own: beside the buttons it pushed them about as it
+    // came and went.
+    if let Some(note) = note {
+        ui.label(RichText::new(note).color(MUTED));
+    }
     if let Some(set) = pick {
         t.pick_weapon_set(set);
     }
@@ -1091,15 +1089,6 @@ fn rotation_picker(ui: &mut Ui, t: &mut Trader) {
             );
         }
     });
-}
-
-/// I, II, III: PoB's names for the weapon sets.
-fn roman(set: u8) -> &'static str {
-    match set {
-        1 => "I",
-        2 => "II",
-        _ => "III",
-    }
 }
 
 enum RowClick {

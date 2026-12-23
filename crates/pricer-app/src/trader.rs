@@ -107,6 +107,9 @@ pub fn run(req: Request) -> Result<()> {
                 info.weapon_set.unwrap_or(1),
                 info.weapon_set_in_use.unwrap_or(1)
             );
+            if let Some(note) = info.weapon_set_note(req.weapon_set) {
+                println!("{note}");
+            }
         }
         for s in &info.slots {
             println!(
