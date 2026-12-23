@@ -2,6 +2,8 @@
   "about": "The Trader on a build whose main skill (Fragmentation Rounds) is ticked for weapon set II only while the build is on set I (Ches's Cyclone, 2026-12-23): it opens on set II with that set's weapon slots and says the build has the skill on II only. Set I picked: set I's slots, and numbers for a skill that can be used there.",
   "needs": ["pob"],
   "steps": [
+    "sheet",
+    {"wait": "ready"},
     {"pob_plan": {"kind": "group", "group": 1, "weapon_sets": [2]}},
     {"expect_log": "the build's plan changed"},
     {"wait": "ready"},
