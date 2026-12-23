@@ -3413,6 +3413,100 @@ mod tests {
         assert_eq!(import(both()), [false, true]);
     }
 
+    /// The Skills window's weapon set boxes (Ches, 2026-12-23: "where is
+    /// the weapon set button?"): a friend's skill left on set 2 only is put
+    /// on set 1 too, saved, and still is after the character is imported
+    /// again; so is one taken off a set, also once its supports have
+    /// changed in the game (PoB forgets a group's boxes then).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_keeps_the_weapon_sets_ticked_through_an_import() {
+        use pricer_core::pob::Change;
+        use pricer_core::pob_skills::{SetsFixed, SkillGroup};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let path = set_locked_fixture(cache.path());
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&path).unwrap();
+        let hv = |calc: &mut Calc| -> (u32, SkillGroup) {
+            let groups = calc.skills(None).unwrap().groups;
+            let at = (groups.iter())
+                .position(|g| g.gems[0].name == "High Velocity Rounds")
+                .unwrap();
+            (at as u32 + 1, groups[at].clone())
+        };
+        let on = |g: &SkillGroup| g.weapon_sets.iter().map(|t| t.on).collect::<Vec<_>>();
+        let put = |calc: &mut Calc, group: u32, sets: Vec<u32>| {
+            calc.edit(
+                &Change::Group {
+                    group,
+                    enabled: None,
+                    full_dps: None,
+                    label: None,
+                    weapon_sets: Some(sets),
+                },
+                None,
+            )
+        };
+        let (at, g) = hv(&mut calc);
+        assert_eq!(on(&g), [false, true]);
+        assert!(g.weapon_sets.iter().all(|t| t.fits), "a crossbow in each");
+        assert!(g.set_editable(1) && !g.set_editable(2));
+        // The weapon's own attack is on its weapon's set, and stays there.
+        let groups = calc.skills(None).unwrap().groups;
+        let own = (groups.iter())
+            .position(|g| g.sets_fixed == Some(SetsFixed::Weapon))
+            .expect("the crossbow's own attack");
+        let refused = put(&mut calc, own as u32 + 1, vec![1, 2])
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("comes with a weapon"), "{refused}");
+
+        // Ticked in the window, and saved.
+        put(&mut calc, at, vec![1, 2]).unwrap();
+        assert_eq!(on(&hv(&mut calc).1), [true, true]);
+        calc.save(false).unwrap();
+        let import = |calc: &mut Calc, supports: &[&str]| {
+            let bow = |slot: &str| {
+                json!({
+                    "verified": false, "w": 2, "h": 3, "icon": "", "id": slot, "name": "",
+                    "typeLine": "Elegant Crossbow", "baseType": "Elegant Crossbow",
+                    "rarity": "Normal", "ilvl": 81, "identified": true, "frameType": 0,
+                    "inventoryId": slot, "x": 0, "y": 0,
+                })
+            };
+            let socketed: Vec<Value> = (supports.iter())
+                .map(|s| json!({"typeLine": s, "baseType": s, "support": true, "properties": []}))
+                .collect();
+            let character = json!({
+                "id": "0", "name": "Fixture", "realm": "poe2", "class": "Mercenary",
+                "league": "Standard", "level": 90, "experience": 1,
+                "equipment": [bow("Weapon"), bow("Weapon2")],
+                "skills": [{
+                    "typeLine": "High Velocity Rounds", "baseType": "High Velocity Rounds",
+                    "support": false, "properties": [], "socketedItems": socketed,
+                }],
+                "passives": { "hashes": [] }, "jewels": [],
+            });
+            let xml = calc.import(&path, &character, false).unwrap().xml;
+            std::fs::write(&path, &xml).unwrap();
+            calc.load(&path).unwrap();
+            hv(calc).1
+        };
+        assert_eq!(on(&import(&mut calc, &[])), [true, true]);
+        assert_eq!(on(&import(&mut calc, &[])), [true, true]);
+        // Taken off set 2, then imported, then with a support added.
+        let (at, _) = hv(&mut calc);
+        put(&mut calc, at, vec![1]).unwrap();
+        calc.save(false).unwrap();
+        assert_eq!(on(&import(&mut calc, &[])), [true, false]);
+        let g = import(&mut calc, &["Brutality I"]);
+        assert_eq!(g.gems.len(), 2, "{g:?}");
+        assert_eq!(on(&g), [true, false], "kept though its supports changed");
+    }
+
     /// The fixture build with High Velocity Rounds locked to weapon set 2
     /// (its group's "I" box off in PoB's Skills tab, `set1="false"`), as a
     /// Duelist keeps Cyclone on set 2 only (Ches, 2026-12-21: the

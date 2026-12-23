@@ -99,7 +99,8 @@ impl TraderInfo {
     /// (it doesn't say which set a skill is used in), so someone who has
     /// since moved the skill to the other set in game sees the app name the
     /// "wrong" one (Ches, 2026-12-23: Cyclone). So this names the skill and
-    /// the set the build has it on, rather than only that numbers differ.
+    /// the set the build has it on, and where in the app to change that,
+    /// rather than only that numbers differ.
     pub fn weapon_set_note(&self, picked: Option<u8>) -> Option<String> {
         let shown = self.shown_set(picked);
         let in_use = self.weapon_set_in_use.unwrap_or(1);
@@ -135,7 +136,8 @@ impl TraderInfo {
             format!(" Numbers here are for {other}.")
         };
         Some(format!(
-            "Your build has {skill} on weapon set {sets} only.{numbers}"
+            "Your build has {skill} on weapon set {sets} only.{numbers} \
+             Change it in the Skills window."
         ))
     }
 }
@@ -950,6 +952,7 @@ mod tests {
             "{note}"
         );
         assert!(!note.contains("Numbers"), "{note}");
+        assert!(note.ends_with("Change it in the Skills window."), "{note}");
         // Set I picked: another skill's numbers, named.
         info.weapon_set = Some(1);
         info.build.skill = Some("Whirling Slash".into());

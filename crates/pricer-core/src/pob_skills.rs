@@ -48,6 +48,35 @@ pub struct SkillGroup {
     /// Its active skills, by PoB's names.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The build's weapon sets (two, or three with what gives a third) and
+    /// whether the group is used in each: PoB's "Set 1" and "Set 2" boxes.
+    #[serde(default)]
+    pub weapon_sets: Vec<SetTick>,
+    /// Why those can't be chosen, when they can't.
+    #[serde(default)]
+    pub sets_fixed: Option<SetsFixed>,
+}
+
+/// One weapon set's box on a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetTick {
+    pub set: u32,
+    pub on: bool,
+    /// The set's weapon can use the group's skill. PoB keeps the box off,
+    /// and greyed out, while it can't.
+    #[serde(default = "yes")]
+    pub fits: bool,
+}
+
+/// A group whose weapon sets PoB decides itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SetsFixed {
+    /// The skill comes with a weapon (its default attack, or one it
+    /// grants): used in that weapon's set only.
+    Weapon,
+    /// It reserves Spirit in every set: on in all of them.
+    Spirit,
 }
 
 fn yes() -> bool {
@@ -95,6 +124,66 @@ impl SkillGroup {
     /// Whether the app may change it (PoB doesn't let an item's be).
     pub fn editable(&self) -> bool {
         self.source.is_none()
+    }
+
+    /// Whether the box of a weapon set can be clicked: not one PoB decides,
+    /// not one whose weapon can't use the skill, and not the only set the
+    /// group is on (PoB never leaves a group on none; "Enabled" is what
+    /// turns a skill off).
+    pub fn set_editable(&self, set: u32) -> bool {
+        self.sets_fixed.is_none()
+            && self.weapon_sets.iter().any(|t| t.set == set && t.fits)
+            && (self.weapon_sets.iter()).any(|t| (t.set == set && !t.on) || (t.set != set && t.on))
+    }
+
+    /// The sets the group is on once the box of `set` is clicked, for
+    /// `Change::Group`'s `weapon_sets`.
+    pub fn sets_with(&self, set: u32, on: bool) -> Vec<u32> {
+        (self.weapon_sets.iter())
+            .filter(|t| if t.set == set { on } else { t.on })
+            .map(|t| t.set)
+            .collect()
+    }
+
+    /// "Set 2" for a group not on every weapon set, so that a skill left
+    /// off one (a friend's Cyclone, 2026-12-23) is seen on its closed row;
+    /// `None` for one on all of them, the usual case, which needs no word.
+    pub fn sets_label(&self) -> Option<String> {
+        let on: Vec<String> = (self.weapon_sets.iter())
+            .filter(|t| t.on)
+            .map(|t| t.set.to_string())
+            .collect();
+        if on.is_empty() || on.len() == self.weapon_sets.len() {
+            return None;
+        }
+        let word = if on.len() == 1 { "Set" } else { "Sets" };
+        Some(format!("{word} {}", on.join(", ")))
+    }
+
+    /// Why a box can't be clicked, in words beside the boxes: a greyed box
+    /// alone doesn't say.
+    pub fn sets_note(&self) -> Option<String> {
+        match self.sets_fixed {
+            Some(SetsFixed::Weapon) => {
+                return Some("Comes with the weapon, so it's on that weapon's set only.".into());
+            }
+            Some(SetsFixed::Spirit) => {
+                return Some("Reserves Spirit in every set, so it's on in all of them.".into());
+            }
+            None => {}
+        }
+        let unfit: Vec<u32> = (self.weapon_sets.iter())
+            .filter(|t| !t.fits)
+            .map(|t| t.set)
+            .collect();
+        match unfit[..] {
+            [] => None,
+            [set] => Some(format!("Set {set}'s weapon can't use this skill.")),
+            _ if unfit.len() == self.weapon_sets.len() => {
+                Some("None of your weapons can use this skill.".into())
+            }
+            _ => Some("The other sets' weapons can't use this skill.".into()),
+        }
     }
 
     /// The group's title, as PoB's list shows it.
@@ -178,6 +267,58 @@ mod tests {
         assert_eq!(i.groups[1].title(), "Crossbow Shot (Weapon 1)");
         // Missing fields take PoB's defaults.
         assert!(i.groups[1].enabled && i.groups[1].gems[0].enabled);
+    }
+
+    fn with_sets(ticks: &[(bool, bool)]) -> SkillGroup {
+        SkillGroup {
+            weapon_sets: (1..)
+                .zip(ticks)
+                .map(|(set, &(on, fits))| SetTick { set, on, fits })
+                .collect(),
+            ..SkillGroup::default()
+        }
+    }
+
+    #[test]
+    fn a_groups_weapon_sets_are_ticked_as_pobs_boxes_are() {
+        // On both: either can go, and there's nothing to say.
+        let both = with_sets(&[(true, true), (true, true)]);
+        assert!(both.set_editable(1) && both.set_editable(2));
+        assert_eq!(both.sets_with(1, false), [2]);
+        assert_eq!((both.sets_label(), both.sets_note()), (None, None));
+        // The friend's Cyclone: on set 2 only, set 1's weapon fits.
+        let two = with_sets(&[(false, true), (true, true)]);
+        assert!(two.set_editable(1));
+        assert!(!two.set_editable(2), "the last set stays on");
+        assert_eq!(two.sets_with(1, true), [1, 2]);
+        assert_eq!(two.sets_label().as_deref(), Some("Set 2"));
+        // A set whose weapon can't use it.
+        let unfit = with_sets(&[(false, false), (true, true)]);
+        assert!(!unfit.set_editable(1));
+        assert_eq!(
+            unfit.sets_note().as_deref(),
+            Some("Set 1's weapon can't use this skill.")
+        );
+        // Three sets.
+        let three = with_sets(&[(true, true), (false, true), (true, true)]);
+        assert_eq!(three.sets_label().as_deref(), Some("Sets 1, 3"));
+        // An answer without them (an older PoB): no boxes, no words.
+        let none = SkillGroup::default();
+        assert!(!none.set_editable(1));
+        assert_eq!((none.sets_label(), none.sets_note()), (None, None));
+    }
+
+    #[test]
+    fn sets_pob_decides_cant_be_changed_and_say_why() {
+        for (word, why) in [("weapon", "Comes with"), ("spirit", "Reserves Spirit")] {
+            let g: SkillGroup = serde_json::from_value(serde_json::json!({
+                "sets_fixed": word,
+                "weapon_sets": [{"set": 1, "on": true}, {"set": 2, "on": true}],
+            }))
+            .unwrap();
+            assert!(!g.set_editable(1) && !g.set_editable(2));
+            assert!(g.sets_note().unwrap().starts_with(why));
+        }
     }
 
     #[test]
