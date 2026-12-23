@@ -6,7 +6,10 @@
 //! under the pointer (what taking it, and the passives on the way, would
 //! change), with that path lit. A click allocates (or takes back) a
 //! passive as PoB's tree does, kept as the build's plan until saved or
-//! dropped, so every PoB number in the app shows it first.
+//! dropped, so every PoB number in the app shows it first. "Send to
+//! in-game planner" writes the build with that plan for the game's own
+//! Build Planner, as the Build window's button does: here too because
+//! this is where the plan is made (Ches, 2026-12-23, looked for it here).
 //!
 //! Beside the tree, Next passives: PoB's gain for each passive within a
 //! few points, best per point first (`pricer_core::passives`), the same
@@ -234,6 +237,10 @@ pub struct Tree {
     pub editing: usize,
     /// The last change PoB refused.
     pub failed: Option<String>,
+    /// The in-game planner's file being written, and what came of it (the
+    /// line to show: where it went, or why it didn't).
+    asking_planner: Option<u64>,
+    planner: Option<Result<String, String>>,
     pub problem: Option<String>,
     stale: bool,
     skill: Option<String>,
@@ -304,6 +311,8 @@ impl Tree {
             edits: Vec::new(),
             editing: 0,
             failed: None,
+            asking_planner: None,
+            planner: None,
             problem: None,
             stale: false,
             skill: None,
@@ -504,6 +513,9 @@ impl Tree {
         self.power_info = None;
         self.asking_power = None;
         self.finished = false;
+        // "Sent" was the plan before this change: the game's list has that
+        // one until the player sends again.
+        self.planner = None;
         if self.active() {
             self.refresh();
         } else {
@@ -533,6 +545,17 @@ impl Tree {
             }
         }
         self.want_import = true;
+    }
+
+    /// "Send to in-game planner" pressed: the build, plan included. A
+    /// question to PoB, not one of the plan's edits: an edit's answer makes
+    /// every window ask again, and the Next passives can take PoB a minute
+    /// that sending, which changes nothing, shouldn't cost. The edits made
+    /// before the press reach PoB first (the app sends them first, down the
+    /// same queue), so the passive just clicked is in what's sent.
+    fn send_to_planner(&mut self) {
+        self.planner = None;
+        self.asking_planner = Some(self.ask(TraderAsk::Planner { name: None }));
     }
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
@@ -590,6 +613,11 @@ impl Tree {
                 Err(e) => Err(e),
             };
             self.tips.insert(node, tip);
+            return;
+        }
+        if self.asking_planner == Some(id) {
+            self.asking_planner = None;
+            self.planner = Some(super::build::planner_line(answer));
             return;
         }
         if self.asking_power == Some(id) {
@@ -663,6 +691,7 @@ impl Tree {
             && self.asking_layout.is_none()
             && self.asking_power.is_none()
             && self.asking_tip.is_none()
+            && self.asking_planner.is_none()
             && self.wanted.is_none_or(|n| self.tips.contains_key(&n))
             && self.asks.is_empty()
             && self.edits.is_empty()
@@ -696,6 +725,11 @@ impl Tree {
         });
         if let Some(p) = &self.preview {
             v["preview"] = json!(p.alloc.len());
+        }
+        match &self.planner {
+            Some(Ok(line)) => v["planner"] = json!(line),
+            Some(Err(e)) => v["planner_error"] = json!(e),
+            None => {}
         }
         // PoB's art: sheets in (of those wanted), and why one didn't load.
         if let Some(art) = &self.art {
@@ -1049,6 +1083,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     let mut edits: Vec<TraderAsk> = Vec::new();
     let planned = alloc.edits.unsaved;
     let mut reimport = false;
+    let mut send = false;
     ui.horizontal_wrapped(|ui| {
         if let Some(whose) = &t.whose {
             ui.label(RichText::new(format!("Path of Building's tree for {whose}.")).color(MUTED));
@@ -1123,7 +1158,53 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         if alloc.edits.redo > 0 && ui.small_button("Redo").clicked() {
             edits.push(TraderAsk::Redo);
         }
+        // With no plan too: the build as it is can be sent. Not while
+        // another tree is shown (the optimizer's): what would go is the
+        // build's own, not the one on screen.
+        send = ui
+            .add_enabled(
+                t.asking_planner.is_none() && t.preview.is_none(),
+                egui::Button::new("Send to in-game planner").small(),
+            )
+            .on_hover_text(if planned {
+                "Put the build with these planned passives on the game's own Build \
+                 Planner list, which highlights the passives to take. Sending again \
+                 replaces it; the Build window can clear it."
+            } else {
+                "Put the build on the game's own Build Planner list, which highlights \
+                 its passives. Sending again replaces it; the Build window can clear it."
+            })
+            .on_disabled_hover_text(if t.preview.is_some() {
+                "This sends your build's own tree: go back to it first. The build \
+                 optimizer has its own button for the tree shown."
+            } else {
+                "Being sent, once Path of Building is done with what it's working on"
+            })
+            .clicked();
+        if t.asking_planner.is_some() {
+            ui.spinner();
+        }
     });
+    match &t.planner {
+        // Where to find it in game is said here: the game's button is easy
+        // to miss, and nothing in the game says a build arrived.
+        Some(Ok(line)) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(line).color(RISING));
+                ui.label(
+                    RichText::new(
+                        "In game, open your passive tree and pick it under Build Planner \
+                         (top left).",
+                    )
+                    .color(MUTED),
+                );
+            });
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
+        }
+        None => {}
+    }
     if let Some(e) = &t.failed {
         ui.colored_label(BAD, format!("Not done: {e}"));
     }
@@ -1825,6 +1906,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             None => {}
         }
     }
+    if send {
+        t.send_to_planner();
+    }
     if reimport {
         t.press_import(planned);
     }
@@ -2476,6 +2560,40 @@ mod tests {
         assert!(t.take_edits().is_empty());
         assert!(t.take_import());
         assert_eq!(import_label(false, true), "Sign in to re-import");
+    }
+
+    /// The send is a question, not an edit (whose answer would have every
+    /// window ask PoB again); its line goes once the plan changes, since
+    /// the game's list then has the plan before.
+    #[test]
+    fn a_plan_sent_to_the_planner_is_shown_until_the_plan_changes() {
+        let mut t = Tree::new();
+        t.send_to_planner();
+        assert!(!t.settled());
+        assert!(t.take_edits().is_empty());
+        let asks = t.take_asks();
+        let [(id, TraderAsk::Planner { name: None })] = asks[..] else {
+            panic!("one send asked for: {asks:?}");
+        };
+        t.answered(
+            id,
+            Ok(TraderAnswer::Planner(crate::planner::Sent {
+                path: "BuildPlanner/A.build".into(),
+                summary: "3 passives, 1 skill, 0 gear slots".into(),
+                missing: 0,
+            })),
+        );
+        assert_eq!(
+            t.state()["planner"],
+            "Sent to the in-game planner as A.build (3 passives, 1 skill, 0 gear slots)"
+        );
+        t.build_changed();
+        assert!(t.state().get("planner").is_none());
+        // One that couldn't be written says why.
+        t.send_to_planner();
+        let (id, _) = t.take_asks().pop().expect("a send asked for");
+        t.answered(id, Err("no Documents folder".into()));
+        assert_eq!(t.state()["planner_error"], "no Documents folder");
     }
 
     /// The window open and PoB asked, as its first frames do.
