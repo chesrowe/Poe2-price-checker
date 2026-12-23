@@ -1422,6 +1422,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       recipes; Flamekeeper picked writes "Allocates Flamekeeper", Remove anoint
       takes it off; Save plans it, Drop plan takes it back. Needs PoB and
       the game.
+- [ ] On your own character, an amulet with no anoint: the optimizer with
+      only Anoints ticked and a budget on the Amulet finds an anoint within
+      it, with its price; with a budget of next to nothing it says what the
+      cheapest costs. (Harness, `optimizer_anoints`: with no amulet worn it
+      says that, not "Nothing it tried gains".)
 - [ ] On your own character: the optimizer with only Jewels ticked
       tries unique jewels in your sockets; with Jewels and Passives ticked
       and points to spend, a radius jewel (yours or a unique) can go in a

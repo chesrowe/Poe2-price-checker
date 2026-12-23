@@ -5755,15 +5755,29 @@ function ops.optimize(req)
 		if most <= 0 then return true, price end
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
-	-- An anoint's price: its three Distilled Emotions, by poe.ninja's
-	-- prices ("Distilled Paranoia"; the game's recipes name them
-	-- "Paranoia"), or nil when one isn't priced. Ches (2026-12-19) asked
-	-- that an anoint count against the amulet's budget, as runes do.
+	-- Each emotion's price by the recipes' short name ("Isolation"). The
+	-- item, as poe.ninja lists it, has its strength in front: "Diluted
+	-- Liquid Ire", "Liquid Paranoia", "Potent Liquid Contempt",
+	-- "Concentrated Liquid Isolation". The strength is matched as any
+	-- word rather than listed, so an emotion a league moves to another
+	-- keeps its price. The "Ancient ..." version of each is another item
+	-- at another price, not what a recipe takes, so it's left out.
+	-- (This looked for "Distilled Isolation" until 2026-12-23: no such
+	-- item, so no anoint had a price and none was tried under a budget.)
+	W.emotion_prices = {}
+	for item_name, price in pairs(prices) do
+		local strength, emotion = tostring(item_name):match("^(.-)Liquid (%a+)$")
+		if emotion and not strength:find("Ancient", 1, true) then
+			W.emotion_prices[emotion] = tonumber(price)
+		end
+	end
+	-- An anoint's price: its three emotions, or nil when one isn't
+	-- priced. Ches (2026-12-19) asked that an anoint count against the
+	-- amulet's budget, as runes do.
 	local function anoint_price(node)
 		local total = 0
 		for _, emotion in ipairs(node.recipe or {}) do
-			local name = emotion:find("^Distilled ") and emotion or ("Distilled " .. emotion)
-			local price = tonumber(prices[name])
+			local price = W.emotion_prices[emotion]
 			if price == nil then return nil end
 			total = total + price
 		end
@@ -6326,6 +6340,31 @@ function ops.optimize(req)
 		return list
 	end
 
+	-- Says once why a kind of change wasn't tried (the phases run every
+	-- round). A search that tried nothing otherwise read as one where
+	-- nothing was worth having: Ches, 2026-12-23, with only Anoints ticked,
+	-- a budget on the amulet and no emotion priced.
+	W.why_not = {}
+	function W.note_once(text)
+		if W.why_not[text] then return end
+		W.why_not[text] = true
+		notes[#notes + 1] = text
+	end
+	-- What a budget left out, in words: `cheapest` is the lowest price of
+	-- those that were priced (nil: none was).
+	function W.over_budget(what, slot_name, cheapest)
+		local most, had = budget_of(slot_name), spent[slot_name] or 0
+		if not cheapest then
+			return string.format("%s weren't tried on %s: it has a budget, and poe.ninja's prices for them are missing.",
+				what, slot_name)
+		end
+		-- In the prices' currency, which the budgets came converted to.
+		local currency = req.currency and req.currency ~= "" and (" " .. req.currency) or ""
+		return string.format("%s weren't tried on %s: the cheapest costs %.4g%s, over the slot's budget (%.4g%s%s).",
+			what, slot_name, cheapest, currency, most, currency,
+			had > 0 and string.format(", %.4g of it spent", had) or "")
+	end
+
 	-- Anoints: each notable the game's recipes give, on each item that
 	-- can be anointed (an amulet), the best one kept.
 	local function anoint_phase()
@@ -6338,8 +6377,17 @@ function ops.optimize(req)
 			return false
 		end
 		local improved = false
-		for _, slot in ipairs(own_slots(function(worn) return is_anointable(worn) end)) do
+		local slots = own_slots(function(worn) return is_anointable(worn) end)
+		if #slots == 0 then
+			W.note_once(searched("Amulet")
+				and "Anoints weren't tried: the build wears no amulet to anoint."
+				or "Anoints weren't tried: the Amulet slot is set to be left alone.")
+		end
+		for _, slot in ipairs(slots) do
 			if time_up() then break end
+			-- Whether any notable was open to it, whether the budget let one
+			-- be tried, and the cheapest it turned away (for the note).
+			local open, in_budget, cheapest = false, false, nil
 			local worn = itemsTab.items[slot.selItemId]
 			local now = {}
 			for _, n in ipairs(itemsTab:getAnoint(worn)) do now[n] = true end
@@ -6349,6 +6397,9 @@ function ops.optimize(req)
 				local fits, price = false, nil
 				if not spec.allocNodes[node.id] and not now[node.dn] then
 					fits, price = anoint_fits(slot.slotName, node)
+					open = true
+					in_budget = in_budget or fits
+					if not fits and price then cheapest = math.min(cheapest or price, price) end
 				end
 				if fits then
 					local item = anointed(worn, node.dn)
@@ -6360,6 +6411,11 @@ function ops.optimize(req)
 						end
 					end
 				end
+			end
+			-- Not once this search has anointed it: a later round finding
+			-- the rest of the budget too small is no news.
+			if open and not in_budget and not edit_origin[slot.selItemId] then
+				W.note_once(W.over_budget("Anoints", slot.slotName, cheapest))
 			end
 			local move = best and wear_edited(slot, best.item, "anoint",
 					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
@@ -6393,7 +6449,10 @@ function ops.optimize(req)
 		if not req.socketables then return false end
 		local improved = false
 		local valid = {}
-		for _ = 1, 24 do
+		-- For the note when a slot's budget let none be tried, as anoints'.
+		-- By slot, over the first pass only: later ones have spent some.
+		local turned_away, let_in = {}, {}
+		for pass = 1, 24 do
 			if time_up() then break end
 			local best, best_out, best_score
 			-- Limited socketables worn now (each round: the last move may
@@ -6447,6 +6506,13 @@ function ops.optimize(req)
 							local fits, price = false, nil
 							if name ~= now and within_limit(name, now) and rune_wearable(name) then
 								fits, price = socketable_fits(slot.slotName, name)
+								if fits then
+									let_in[slot.slotName] = true
+								elseif pass == 1 then
+									local t = turned_away[slot.slotName] or {}
+									turned_away[slot.slotName] = t
+									if price then t.cheapest = math.min(t.cheapest or price, price) end
+								end
 							end
 							if fits then
 								local item = socketed(worn, at, name)
@@ -6460,6 +6526,18 @@ function ops.optimize(req)
 								end
 							end
 						end
+					end
+				end
+			end
+			-- In the inventory's order, not `pairs`', so two runs read alike.
+			if pass == 1 and round <= 1 then
+				if #slots == 0 then
+					W.note_once("Socketables weren't tried: no item in a slot being searched has a socket.")
+				end
+				for _, slot in ipairs(slots) do
+					local away = turned_away[slot.slotName]
+					if away and not let_in[slot.slotName] then
+						W.note_once(W.over_budget("Socketables", slot.slotName, away.cheapest))
 					end
 				end
 			end

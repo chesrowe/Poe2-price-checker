@@ -243,7 +243,7 @@ pub struct Optimizer {
     /// This window's own plan edits answered and not yet seen come back as
     /// a build change (each answer is followed by one `build_changed`).
     own_answers: u32,
-    /// poe.ninja's unique prices (none: not asked yet).
+    /// poe.ninja's prices, the uniques' and more (none: not asked yet).
     prices: Option<Result<UniquePrices, String>>,
     prices_asked: bool,
     /// The slot whose settings show under the set-up's inventory (PoB's
@@ -542,9 +542,9 @@ impl Optimizer {
         self.keep();
     }
 
-    /// Whether poe.ninja's unique prices are to be asked for now.
+    /// Whether poe.ninja's prices are to be asked for now.
     pub fn take_prices_ask(&mut self) -> bool {
-        if self.open && self.ask.tries_uniques() && self.prices.is_none() && !self.prices_asked {
+        if self.open && self.ask.needs_prices() && self.prices.is_none() && !self.prices_asked {
             self.prices_asked = true;
             return true;
         }
@@ -698,7 +698,7 @@ impl Optimizer {
                 Some((slot.clone(), b.max(f64::MIN_POSITIVE)))
             })
             .collect();
-        if ask.tries_uniques()
+        if ask.needs_prices()
             && let Some(p) = self.priced_ok()
         {
             ask.prices = p.prices.clone();
@@ -1865,14 +1865,15 @@ fn keep_rules(ui: &mut Ui, o: &mut Optimizer) {
     }
 }
 
-/// poe.ninja's prices for the uniques: coming, how many, or why none
-/// (with a way to ask again). They hold uniques to the slots' budgets.
+/// poe.ninja's prices (uniques, socketables, the emotions of an anoint):
+/// coming, how many, or why none (with a way to ask again). They hold
+/// what's tried to the slots' budgets.
 fn prices_line(ui: &mut Ui, o: &mut Optimizer) {
     ui.horizontal_wrapped(|ui| match &o.prices {
         None => {
             ui.spinner();
             ui.label(
-                RichText::new("Unique prices from poe.ninja...")
+                RichText::new("Prices from poe.ninja...")
                     .small()
                     .color(MUTED),
             );
@@ -1880,7 +1881,7 @@ fn prices_line(ui: &mut Ui, o: &mut Optimizer) {
         Some(Ok(p)) => {
             ui.label(
                 RichText::new(format!(
-                    "{} uniques priced by poe.ninja; one it has no price for isn't \
+                    "{} items priced by poe.ninja; one it has no price for isn't \
                          tried in a slot with a budget.",
                     p.prices.len()
                 ))
@@ -1889,12 +1890,8 @@ fn prices_line(ui: &mut Ui, o: &mut Optimizer) {
             );
         }
         Some(Err(e)) => {
-            ui.label(
-                RichText::new("No unique prices from poe.ninja")
-                    .small()
-                    .color(BAD),
-            )
-            .on_hover_text(e.as_str());
+            ui.label(RichText::new("No prices from poe.ninja").small().color(BAD))
+                .on_hover_text(e.as_str());
             if stable(ui, "optimizer-prices-again", |ui| {
                 ui.small_button("Try again")
             })
@@ -1933,7 +1930,8 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
         ui.label(
             RichText::new(
                 "Click a slot to leave it alone, or to set the most anything bought for it \
-                 may cost: a unique (by poe.ninja's price) or a rare from the trade site.",
+                 may cost: a unique, runes or an anoint (by poe.ninja's prices), or a rare \
+                 from the trade site.",
             )
             .small()
             .color(MUTED),
@@ -1990,7 +1988,7 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
         }
         super::look::separator(ui);
         every_slot(ui, o);
-        if o.ask.tries_uniques() {
+        if o.ask.needs_prices() {
             prices_line(ui, o);
         }
     });
@@ -2369,10 +2367,10 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
     o.ask.seconds = o.minutes * 60;
     super::look::separator(ui);
     ui.horizontal(|ui| {
-        // A slot's budget holds uniques by poe.ninja's price: without the
-        // prices, every unique would be skipped as unpriced.
+        // A slot's budget holds uniques, runes and anoints by poe.ninja's
+        // prices: without them, every one would be skipped as unpriced.
         let waiting_prices =
-            o.ask.tries_uniques() && !o.kept.slot_budgets.is_empty() && o.priced_ok().is_none();
+            o.ask.needs_prices() && !o.kept.slot_budgets.is_empty() && o.priced_ok().is_none();
         let start = egui::Button::new(
             RichText::new("Find improvements")
                 .size(15.0)
@@ -2634,6 +2632,17 @@ fn clock(seconds: u64) -> String {
 /// a short search come back and couldn't tell whether it had been cut off.
 fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo) {
     let (fill, line, text, colour) = match best.ending() {
+        // Not green, nor "gained nothing": there was nothing to go by.
+        Ending::Finished if best.tried == 0 => (
+            WARN_FILL,
+            ON_EDGE,
+            if best.notes.is_empty() {
+                "Finished without trying anything.".to_owned()
+            } else {
+                "Finished without trying anything: see why below.".to_owned()
+            },
+            PRICE,
+        ),
         Ending::Finished => (
             DONE_FILL,
             Color32::from_rgb(63, 107, 63),
@@ -2988,6 +2997,18 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
     }
 }
 
+/// What a finished search with no change to offer says. One that tried
+/// nothing at all mustn't say that what it tried gains nothing: Ches read
+/// that as "no anoint is worth having" (2026-12-23), when none had been
+/// tried. The driver's notes, above it, say why.
+fn nothing_found(tried: u64) -> &'static str {
+    if tried == 0 {
+        "Nothing was tried, so there may still be something to gain."
+    } else {
+        "Nothing it tried gains."
+    }
+}
+
 /// The results: the inventory (the game's), the tabs, and every change
 /// with what it added.
 fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
@@ -3012,7 +3033,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
         ui.label(if running {
             "Nothing yet."
         } else {
-            "Nothing it tried gains."
+            nothing_found(best.tried)
         });
         return;
     }
@@ -3696,6 +3717,27 @@ mod tests {
         // A new search starts afresh.
         o.started(PathBuf::from("b.xml"), None);
         assert!(!o.plan_moved);
+    }
+
+    /// Ches (2026-12-23): only Anoints ticked, a budget on the amulet. The
+    /// prices the window already had weren't sent (only the uniques' kinds
+    /// got them), so the helper skipped every anoint as unpriced.
+    #[test]
+    fn anoints_alone_are_sent_with_the_prices() {
+        let mut o = Optimizer::new();
+        o.priced(Ok(UniquePrices {
+            currency: "exalted".into(),
+            prices: [("Diluted Liquid Ire".to_owned(), 2.0)].into(),
+            ..UniquePrices::default()
+        }));
+        o.ask.items = false;
+        o.ask.rares = false;
+        o.ask.jewels = false;
+        o.ask.flasks = false;
+        o.ask.socketables = false;
+        o.ask.anoints = true;
+        o.kept.slot_budgets.insert("Amulet".into(), 50.0);
+        assert_eq!(o.request().prices.get("Diluted Liquid Ire"), Some(&2.0));
     }
 
     /// Audit (2026-12-18): a unique budget ticked on and set to 0 went to

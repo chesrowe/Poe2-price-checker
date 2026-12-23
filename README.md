@@ -1425,7 +1425,9 @@ poe.ninja's price; one it has no price for isn't tried then), a rare
 bought there (by its listing), and the runes, soul cores and idols put in
 it (by poe.ninja's price, added to the item's: with 50 ex on gloves, no
 rune worth a divine goes in them), and an anoint on the amulet (its three
-Distilled Emotions, by poe.ninja's prices). A bought item gets your
+Liquid Emotions, by poe.ninja's prices). When a budget (or having nothing
+to put it on) kept every anoint or socketable from being tried, the result
+says so. A bought item gets your
 current item's runes and anoint (as PoB's Trader does); since you'd buy
 those again, their price counts with the listing's, and when the two are
 over the slot's budget the listing is tried as it comes. Uniques have no

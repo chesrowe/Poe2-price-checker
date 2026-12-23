@@ -5055,22 +5055,43 @@ mod tests {
         let after = info.after.as_ref().unwrap().dps.unwrap();
         assert!(after > before, "{after} vs {before}");
         // The anoint's emotions count against the amulet's budget (Ches,
-        // 2026-12-19), by poe.ninja's "Distilled ..." prices: three at 20
-        // is over 50, three at 10 isn't, and unpriced isn't tried.
+        // 2026-12-19), by poe.ninja's prices: three at 20 is over 50, three
+        // at 10 isn't, and unpriced isn't tried. The names are the ones
+        // poe.ninja has (checked in its Delirium answer, 2026-12-23): the
+        // test had made-up "Distilled Ire"s, and so did the driver, so no
+        // anoint was ever priced in the real app.
         let emotions = |each: f64| -> std::collections::BTreeMap<String, f64> {
-            ["Distilled Ire", "Distilled Guilt", "Distilled Greed"]
-                .iter()
-                .map(|n| ((*n).to_owned(), each))
-                .collect()
+            [
+                "Diluted Liquid Ire",
+                "Diluted Liquid Guilt",
+                "Diluted Liquid Greed",
+            ]
+            .iter()
+            // The Ancient ones are other items, no anoint's: were they
+            // counted, 0.01 each would fit any budget.
+            .flat_map(|n| [((*n).to_owned(), each), (format!("Ancient {n}"), 0.01)])
+            .collect()
         };
         let budget = || [("Amulet".to_owned(), 50.0)].into();
         let dear = OptimizeRequest {
+            currency: "exalted".into(),
             prices: emotions(20.0),
             slot_budgets: budget(),
             ..ask.clone()
         };
         let out = calc.optimize(&dear, None, &mut |_| {}).unwrap();
         assert!(out.moves.is_empty(), "{:#?}", out.moves);
+        // Nothing was tried, and it says why, once: Ches (2026-12-23) got
+        // 0 calculations and "Nothing it tried gains", as if no anoint
+        // were worth having.
+        assert_eq!(out.tried, 0);
+        assert_eq!(
+            out.notes,
+            [
+                "Anoints weren't tried on Amulet: the cheapest costs 60 exalted, over the slot's \
+              budget (50 exalted)."
+            ]
+        );
         let cheap = OptimizeRequest {
             prices: emotions(10.0),
             slot_budgets: budget(),
@@ -5085,6 +5106,17 @@ mod tests {
         };
         let out = calc.optimize(&unpriced, None, &mut |_| {}).unwrap();
         assert!(out.moves.is_empty(), "{:#?}", out.moves);
+        assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
+        assert!(out.notes[0].contains("prices for them are missing"));
+        let left_alone = OptimizeRequest {
+            skip_slots: vec!["Amulet".into()],
+            ..ask.clone()
+        };
+        let out = calc.optimize(&left_alone, None, &mut |_| {}).unwrap();
+        assert_eq!(
+            out.notes,
+            ["Anoints weren't tried: the Amulet slot is set to be left alone."]
+        );
         let planned = calc.edit(&m.change, None).unwrap().build.dps.unwrap();
         assert!(
             (planned - after).abs() < 1e-6 * after,

@@ -728,7 +728,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     new_ask.currency = ask.currency.clone();
                     new_ask.points = follow_points(ask.points, spare_points, p.spare_points);
                     new_ask.respec = follow_points(ask.respec, used_points, p.used_points);
-                    if !new_ask.tries_uniques() || p.priced.is_none() {
+                    if !new_ask.needs_prices() || p.priced.is_none() {
                         new_ask.prices = std::mem::take(&mut ask.prices);
                     }
                     ask = new_ask;
@@ -786,7 +786,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         // Fresh prices, then on from the cursors (a rebuild fetched them).
         if refresh
             && !rebuild
-            && ask.tries_uniques()
+            && ask.needs_prices()
             && let Ok(Some(p)) = crate::optimize::unique_prices(&req)
         {
             ask.prices = p.prices;
