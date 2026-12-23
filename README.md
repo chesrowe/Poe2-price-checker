@@ -1733,9 +1733,14 @@ its base type) in Fontin SmallCaps and the rarity's colour, sections are
 parted by the rarity's separator line, and all text is Fontin SmallCaps, as
 the game's labels and buttons are. The panel closes with the game's own
 round close button (brighter under the pointer, darker when pressed), and
-so do the Settings, Market at a glance and the crafting simulator, which
+so do the app's other windows, which
 have the app's own title bar instead of Windows' frame: drag it to move
 the window, double-click it to maximize, drag an edge or corner to resize.
+Every window folds up to its title bar with the arrow beside the close
+button, to be out of the way without closing it; the arrow again (or a
+double-click on the bar) opens it out to the size it had. What it is working
+out goes on, and the build optimizer's and the passive tree's bars say how far
+they are. (The price panel, which closes by itself, doesn't fold.)
 The menu button is the game's own HUD menu button (three bars in its
 ornate gold frame), and the crafting simulator's orbs, omens and essences sit in the game's square
 gold-cornered slots. Market at a glance and the Settings are

@@ -906,6 +906,21 @@ impl Optimizer {
         matches!(self.run, Some(Run::Running { .. }))
     }
 
+    /// The bar's words: folded, how the search is doing, since a window
+    /// folded out of the way while it runs is watched for just that.
+    fn bar_title(&self, folded: bool) -> String {
+        match &self.run {
+            Some(Run::Running { .. }) if folded => {
+                let seconds = self.run_started.map_or(0, |t| t.elapsed().as_secs());
+                format!("{WINDOW_TITLE}: searching, {}", clock(seconds))
+            }
+            // Why is said in the window: a bar has no room for it.
+            Some(Run::Done(Err(_))) if folded => format!("{WINDOW_TITLE}: failed"),
+            Some(Run::Done(Ok(_))) if folded => format!("{WINDOW_TITLE}: ready"),
+            _ => WINDOW_TITLE.to_owned(),
+        }
+    }
+
     /// The search started: what it's for.
     pub fn started(&mut self, build: PathBuf, whose: Option<String>) {
         self.run = Some(Run::Running {
@@ -1091,6 +1106,7 @@ pub fn window(
     ctx: &egui::Context,
     o: &mut Optimizer,
     g: &mut super::gems::Gems,
+    fold: &mut super::title_bar::Fold,
 ) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
@@ -1100,16 +1116,25 @@ pub fn window(
         // Wide enough for two change toggles side by side and the results'
         // columns (the mockup Ches approved is 600 wide).
         .with_inner_size([600.0, 820.0])
-        .with_min_inner_size(MIN_SIZE);
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("optimizer"),
             builder,
             |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
+                let bar = super::title_bar::show(ui, &o.bar_title(fold.folded()), fold);
+                if bar.closed {
                     o.open = false;
+                    return;
+                }
+                if bar.folded {
+                    // No box to type in: the game gets the keyboard back.
+                    o.typing = false;
+                    if o.running() {
+                        // The clock in the bar counts on.
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(1));
+                    }
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
@@ -3861,6 +3886,19 @@ mod tests {
         o.event(OptimizeEvent::Done(Err("no".into())));
         assert!(o.best().is_none());
         assert!(matches!(o.run, Some(Run::Done(Err(_)))));
+    }
+
+    #[test]
+    fn a_folded_window_says_how_the_search_is_doing() {
+        let mut o = Optimizer::new();
+        assert_eq!(o.bar_title(true), "Build optimizer");
+        o.started(PathBuf::from("b.xml"), None);
+        assert_eq!(o.bar_title(true), "Build optimizer: searching, 0 s");
+        assert_eq!(o.bar_title(false), "Build optimizer");
+        o.event(OptimizeEvent::Done(Ok(OptimizeInfo::default())));
+        assert_eq!(o.bar_title(true), "Build optimizer: ready");
+        o.event(OptimizeEvent::Done(Err("no".into())));
+        assert_eq!(o.bar_title(true), "Build optimizer: failed");
     }
 
     /// A budget kept as 50 exalted, and prices that come in divines (the

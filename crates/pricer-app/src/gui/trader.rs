@@ -938,20 +938,22 @@ impl Trader {
 }
 
 /// The window, while open. Closing it sets `t.open` false.
-pub fn window(ctx: &egui::Context, t: &mut Trader) {
+pub fn window(ctx: &egui::Context, t: &mut Trader, fold: &mut super::title_bar::Fold) {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         .with_inner_size([720.0, 760.0])
-        .with_min_inner_size([480.0, 320.0]);
+        .with_min_inner_size(fold.least([480.0, 320.0]));
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("trader"),
         builder,
         |ui, _class| {
-            if super::title_bar::show(ui, WINDOW_TITLE)
-                || ui.ctx().input(|i| i.viewport().close_requested())
-            {
+            let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+            if bar.closed {
                 t.open = false;
+                return;
+            }
+            if bar.folded {
                 return;
             }
             egui::CentralPanel::default().show(ui, |ui| {
