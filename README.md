@@ -1528,6 +1528,11 @@ search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
+To start fresh, "Start over" on a stopped search forgets what it found and
+searches its set-up again from nothing, "Clear" forgets the search (one
+still running is stopped first), and "Clear all", shown when there are
+several, forgets every long search of this build. Each asks first, as
+nothing brings the finds back.
 Whole passive trees: the optimizer adds or swaps a few passives at a time,
 so it doesn't give up a whole branch for a better one further away, or
 take passives worth something only together. With Passives ticked and
