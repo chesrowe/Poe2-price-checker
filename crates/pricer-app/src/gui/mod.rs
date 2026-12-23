@@ -346,7 +346,9 @@ struct App {
     /// (changes are a plan until saved).
     pob_tree: tree::Tree,
     pob_tree_iconed: bool,
-    pob_tree_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The build its numbers are for, and what the file said
+    /// ([`crate::pob::Watched::print`]).
+    pob_tree_build: Option<(std::path::PathBuf, Option<u64>)>,
     pob_tree_window: Placed,
     /// The Build window: PoB's notes, build code and share links for the
     /// character playing.
@@ -1273,6 +1275,7 @@ impl App {
             self.market.live.iter().any(market::LiveAlert::running),
             self.optimizer_run.is_some(),
             self.importer.busy(),
+            self.pob_tree.finishing(),
         )
         .is_none()
     }
@@ -3965,12 +3968,17 @@ impl App {
         }
         if !self.pob_tree.open {
             self.pob_tree_iconed = false;
+            // Closed from the menu or its hotkey, the window isn't drawn
+            // again to say so: a fold left here would be the next one's.
+            self.pob_tree_window = Placed::default();
             if std::mem::take(&mut self.pob_tree.keyboard)
                 && let Some(game) = self.game
             {
                 win::activate(game);
             }
-        } else {
+        }
+        // Closed too, while Next passives are still being worked out.
+        if self.pob_tree.watching() {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
@@ -3978,7 +3986,10 @@ impl App {
                     let (whose, mismatch) = self.whose_build(&b, &path);
                     self.pob_tree.whose = Some(whose);
                     self.pob_tree.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
+                    // By what it says, not when it was saved: the import
+                    // writes an unchanged character again every few minutes,
+                    // and the passives take PoB a minute or more.
+                    let now = Some((path, self.pob.print()));
                     if self.pob_tree_build != now {
                         let first = self.pob_tree_build.is_none();
                         self.pob_tree_build = now;
@@ -4002,6 +4013,7 @@ impl App {
                 }
             }
         }
+        self.pob_tree.note_open();
         let asks = self.pob_tree.take_asks();
         if !asks.is_empty() {
             match self.pob_tree_build.clone() {
@@ -4030,7 +4042,12 @@ impl App {
         if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
+        // As the window is drawn now: a press of its fold button counts
+        // from the next frame, once Windows has its new least size.
+        let folded = self.pob_tree.folded_size();
         let hold = tree::window(ctx, &mut self.pob_tree);
+        self.pob_tree_window
+            .fold(folded.map(|size| points_to_pixels(ctx, size)));
         let saved = [
             config.pob_tree_window_x,
             config.pob_tree_window_y,
@@ -4559,12 +4576,17 @@ impl App {
                     menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),
                 };
+                let note = match entry {
+                    menu::Entry::Tree => self.pob_tree.menu_note(),
+                    _ => None,
+                };
                 menu::Row {
                     entry,
                     open,
                     enabled,
                     news,
                     keys: keys.trim().to_owned(),
+                    note,
                 }
             })
             .collect()
@@ -5350,6 +5372,7 @@ fn restart_waits_for(
     live: bool,
     optimizing: bool,
     importing: bool,
+    passives: bool,
 ) -> Option<&'static str> {
     if panel {
         return Some("the panel");
@@ -5361,6 +5384,7 @@ fn restart_waits_for(
         (live, "a live alert"),
         (optimizing, "an optimizer search"),
         (importing, "an import"),
+        (passives, "the next passives"),
     ]
     .into_iter()
     .find_map(|(busy, what)| busy.then_some(what))
@@ -5524,23 +5548,25 @@ mod tests {
                     enabled: true,
                     news: 0,
                     keys: String::new(),
+                    note: None,
                 })
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            restart_waits_for(&rows(None), false, false, false, false),
+            restart_waits_for(&rows(None), false, false, false, false, false),
             None
         );
         for entry in menu::Entry::ALL {
             assert_eq!(
-                restart_waits_for(&rows(Some(entry)), false, false, false, false),
+                restart_waits_for(&rows(Some(entry)), false, false, false, false, false),
                 Some(entry.label())
             );
         }
-        assert!(restart_waits_for(&rows(None), true, false, false, false).is_some());
-        assert!(restart_waits_for(&rows(None), false, true, false, false).is_some());
-        assert!(restart_waits_for(&rows(None), false, false, true, false).is_some());
-        assert!(restart_waits_for(&rows(None), false, false, false, true).is_some());
+        assert!(restart_waits_for(&rows(None), true, false, false, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, true, false, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, true, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, false, true, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, false, false, true).is_some());
     }
 
     fn item(name: &str) -> ParsedItem {
@@ -5848,9 +5874,38 @@ fn points_to_pixels(ctx: &egui::Context, [w, h]: [f32; 2]) -> (i32, i32) {
 struct Placed {
     window: Option<Window>,
     grab: Option<win::Grab>,
+    /// Folded up to its title bar: its size whole, to open out to.
+    whole: Option<(i32, i32)>,
 }
 
 impl Placed {
+    /// Folds the window to `size` pixels (its title bar), or opens it out
+    /// to what it was (none), where that changes. Called each frame before
+    /// [`Placed::keep`], which goes on saving the size it has whole.
+    fn fold(&mut self, size: Option<(i32, i32)>) {
+        let Some(window) = self.window else { return };
+        let (Some(at), Some(now)) = (win::window_at(window), win::window_size(window)) else {
+            return;
+        };
+        let to = match (size, self.whole) {
+            (Some(bar), None) => {
+                self.whole = Some(now);
+                bar
+            }
+            (None, Some(whole)) => {
+                self.whole = None;
+                whole
+            }
+            _ => return,
+        };
+        // A bar left at the screen's bottom opens out up the screen.
+        let (x, y) = match win::work_area_of(window) {
+            Some(area) => win::keep_inside(at, to, area),
+            None => at,
+        };
+        win::place(window, x, y, to.0, to.1);
+    }
+
     /// Each frame, after the window is drawn: placed where it was left
     /// (kept on the screen nearest it) when it is first found, a drag the
     /// bar or an edge began (`hold`) followed, and where it is and how big,
@@ -5869,6 +5924,7 @@ impl Placed {
         if !open {
             self.window = None;
             self.grab = None;
+            self.whole = None;
             return None;
         }
         let Some(window) = self.window else {
@@ -5906,7 +5962,8 @@ impl Placed {
         {
             self.grab = None;
         }
-        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), win::window_size(window))
+        let size = self.whole.or_else(|| win::window_size(window));
+        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), size)
             && [x, y, w, h] != saved
             && win::is_restored(window)
             && !win::primary_button_down()

@@ -113,6 +113,12 @@ fn settings_named(path: &Path) -> bool {
 
 /// Reads a build file.
 pub fn load(path: &Path) -> Result<Build> {
+    Ok(load_printed(path)?.0)
+}
+
+/// [`load`], with a fingerprint of the file's text ([`Watched::print`]).
+fn load_printed(path: &Path) -> Result<(Build, u64)> {
+    use std::hash::{Hash, Hasher};
     if is_pob_settings(path) {
         anyhow::bail!(
             "{} is Path of Building's settings file, not a build (it is never read)",
@@ -121,7 +127,12 @@ pub fn load(path: &Path) -> Result<Build> {
     }
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    pob::read(&text).with_context(|| path.display().to_string())
+    let build = pob::read(&text).with_context(|| path.display().to_string())?;
+    // Only compared within this run, so std's hasher (whose sums may
+    // change between Rust versions) will do.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    Ok((build, hasher.finish()))
 }
 
 /// Where a character's own build is looked for, and a new one made: the
@@ -172,6 +183,8 @@ pub struct Watched {
     /// Each file read, by its modified time: the build, or why it isn't
     /// one (not read again until it changes).
     read: HashMap<PathBuf, (SystemTime, Result<Arc<Build>, String>)>,
+    /// Each build read's fingerprint: its text's hash.
+    prints: HashMap<PathBuf, u64>,
     chosen: Option<PathBuf>,
     /// Why there is none (shown in Settings), once looked for.
     pub problem: Option<String>,
@@ -187,8 +200,9 @@ impl Watched {
     fn read_cached(&mut self, path: &Path, modified: SystemTime) -> Result<Arc<Build>, String> {
         let fresh = self.read.get(path).is_some_and(|(t, _)| *t == modified);
         if !fresh {
-            let read = match load(path) {
-                Ok(b) => {
+            let read = match load_printed(path) {
+                Ok((b, print)) => {
+                    self.prints.insert(path.to_owned(), print);
                     tracing::info!(build = %path.display(), "read a Path of Building build");
                     Ok(Arc::new(b))
                 }
@@ -311,6 +325,17 @@ impl Watched {
     pub fn saved(&self) -> Option<SystemTime> {
         let path = self.chosen.as_ref()?;
         self.read.get(path).map(|(t, _)| *t)
+    }
+
+    /// The file in use's fingerprint: the same for as long as it says the
+    /// same. The character is imported into it every `pob_import_minutes`,
+    /// which writes the file again with nothing in it changed (PoB writes
+    /// an unchanged character the same, byte for byte); numbers that take
+    /// PoB a minute go by this, not [`Watched::saved`], or each import
+    /// would start them again.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn print(&self) -> Option<u64> {
+        self.prints.get(self.chosen.as_ref()?).copied()
     }
 }
 
@@ -664,6 +689,31 @@ mod tests {
         let mut w = Watched::default();
         assert_eq!(w.current(empty.to_str().unwrap()).unwrap().level, Some(1));
         assert!(candidates(&format!("{folder}/missing")).is_empty());
+    }
+
+    /// Ches (2026-12-23: Next passives "takes a while to calculate now"):
+    /// each import wrote the same build again, and the passives' numbers
+    /// started over, as they went by the file's time.
+    #[test]
+    fn a_build_written_again_the_same_keeps_its_print() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("build.xml");
+        std::fs::copy(FIXTURE, &path).unwrap();
+        let setting = path.to_str().unwrap();
+        let mut w = Watched::default();
+        w.current(setting).unwrap();
+        let (saved, print) = (w.saved(), w.print());
+        assert!(print.is_some());
+        touch(&path, 60);
+        w.current(setting).unwrap();
+        assert_ne!(w.saved(), saved, "written again");
+        assert_eq!(w.print(), print, "but it says the same");
+        // A level gained is a change.
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("level=\"90\"", "level=\"91\"")).unwrap();
+        touch(&path, 120);
+        assert_eq!(w.current(setting).unwrap().level, Some(91));
+        assert_ne!(w.print(), print);
     }
 
     #[test]

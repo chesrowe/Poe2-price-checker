@@ -1,0 +1,83 @@
+{
+  "about": "Next passives go on being worked out with the passive tree window closed (Ches, 2026-12-23): closed as soon as they are asked, the build then changed by a plan (which starts them again), they finish with the window closed; opened again, they are there.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "passives",
+    "close_tree",
+    {
+      "expect_state": {
+        "path": "/pob_tree/open",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/finishing",
+        "equals": true
+      }
+    },
+    {
+      "shot": "passives-closed-working.png"
+    },
+    {
+      "pob_plan": {
+        "kind": "level",
+        "level": 80
+      }
+    },
+    {
+      "expect_log": "the build's plan changed"
+    },
+    {
+      "wait_ms": 8000
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/finished",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/finishing",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/listed/0/name",
+        "exists": true
+      }
+    },
+    {
+      "shot": "passives-closed-ready.png"
+    },
+    "passives",
+    {
+      "expect_state": {
+        "path": "/pob_tree/finished",
+        "equals": false
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/listed/0/name",
+        "exists": true
+      }
+    },
+    {
+      "shot": "passives-opened-again.png"
+    },
+    {
+      "pob_plan": "drop"
+    },
+    {
+      "wait": "ready"
+    }
+  ]
+}

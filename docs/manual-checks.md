@@ -1072,6 +1072,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `passives`) Beside the passive tree, the list shows the
       fixture build's reachable passives, small ones once ticked; Plan
       makes the plan. Needs PoB.
+- [ ] (Harness, `passives_closed`) Closed while they are worked out, the
+      passives are finished all the same, and are there when it opens.
+      Needs PoB.
+- [ ] Passive tree window, ranked by a skill rotation: the arrow beside the
+      close button folds it to its title bar, which counts the seconds and
+      then says "ready"; the bar drags, has no resize edges, and the arrow
+      (or a double click) opens it out to the size it had, also from the
+      bottom of the screen. Closed instead, the menu's row says "working",
+      then "ready".
 - [ ] Passive tree window on your own build, wide enough: the list sits
       to the right of the tree; clicking a row's name centres the tree on
       that passive; Plan lights it and the way to it, and the list is
