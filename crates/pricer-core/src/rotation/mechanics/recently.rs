@@ -1,7 +1,8 @@
 //! What the rotation did lately, as PoB's conditions: an ailment
 //! inflicted in the past 8 seconds (the Shadow's Weak Points, through the
 //! app's `ailment_recently` patch), a Critical Hit in the past 4 seconds,
-//! a hit with a projectile attack in the past 8 seconds.
+//! a hit with a projectile attack in the past 8 seconds; and one count:
+//! the Poisons inflicted in the past 4 seconds (Escalating Toxins).
 
 use super::*;
 
@@ -20,6 +21,9 @@ pub(super) struct Recently {
     /// The main target's hits of the last 4 seconds that could crit: when,
     /// and each one's chance to have crit ([`Recently::crit_lately`]).
     crits_landed: Vec<(f64, f64)>,
+    /// The Poisons each use of the last 4 seconds inflicted: when, and how
+    /// many ([`Recently::poisons_lately`]).
+    poisons_landed: Vec<(f64, f64)>,
 }
 
 /// "More likely than not" over chances: the condition is on or off for a
@@ -52,6 +56,33 @@ impl Recently {
     fn crit_lately(&self, now: f64) -> bool {
         likely(self.crits_landed.iter(), now, RECENTLY)
     }
+
+    /// The Poisons you've inflicted in the last 4 seconds, as PoB is told
+    /// them ([`POISONS_RECENTLY`]): to the nearest
+    /// [`POISONS_RECENTLY_STEP`], at most [`POISONS_RECENTLY_MAX`].
+    ///
+    /// What counts, by the line's words ("each Poison you have inflicted
+    /// Recently"; read, not yet checked in the game, 2026-12-23): every
+    /// Poison a use lands, on any enemy of the pack and dead ones too (it
+    /// says inflicted, not on the target), Necrotic or not. Left out, as
+    /// no text says you inflict them anew: poisons Viper's Bite turns
+    /// ("transformed"), those a gas cloud or Herald of Plague spreads, and
+    /// Lethal Venom's ("re-inflicted ... after expiring", which could be
+    /// read either way: the cautious one).
+    ///
+    /// A use counts those before it, not its own: whether the first Poison
+    /// of a hit already lengthens the second isn't known, and it matters
+    /// only below the maximum.
+    fn poisons_lately(&self, now: f64) -> i64 {
+        let count: f64 = self
+            .poisons_landed
+            .iter()
+            .filter(|(at, _)| now - at <= RECENTLY)
+            .map(|(_, n)| n)
+            .sum();
+        let told = (count / POISONS_RECENTLY_STEP).round() * POISONS_RECENTLY_STEP;
+        told.min(POISONS_RECENTLY_MAX) as i64
+    }
 }
 
 impl Mechanic for Recently {
@@ -67,6 +98,20 @@ impl Mechanic for Recently {
         }
         if self.crit_lately(now) {
             on.push(CRIT_RECENTLY);
+        }
+    }
+
+    fn settings(
+        &mut self,
+        play: &Play<'_>,
+        step: usize,
+        now: f64,
+        _on: &[&str],
+        settings: &mut Settings,
+    ) {
+        // A number the step was given by hand stands.
+        if !play.steps[step].settings.contains_key(POISONS_RECENTLY) {
+            settings.insert(POISONS_RECENTLY.into(), self.poisons_lately(now).into());
         }
     }
 
@@ -94,5 +139,9 @@ impl Mechanic for Recently {
         // thousands otherwise).
         self.ailments_landed
             .retain(|(at, _)| u.now - at <= AILMENT_RECENTLY_SECONDS);
+        if landing.poisons > 1e-9 {
+            self.poisons_landed.push((u.now, landing.poisons));
+        }
+        self.poisons_landed.retain(|(at, _)| u.now - at <= RECENTLY);
     }
 }

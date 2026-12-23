@@ -153,6 +153,85 @@ pub struct TraderSlot {
     pub rarity: Option<String>,
     #[serde(default)]
     pub corrupted: bool,
+    /// What to call the slot, where PoB's name for it doesn't read
+    /// ("Jewel 60735": the socket's number on the tree).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// For a jewel socket (on the tree or in an item): which jewels.
+    #[serde(default)]
+    pub jewel: Option<JewelSlot>,
+}
+
+impl TraderSlot {
+    pub fn name(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.slot)
+    }
+}
+
+/// A jewel socket the Trader can search for (Ches, 2026-12-23: "search for
+/// your best jewel socket items").
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JewelSlot {
+    /// The kinds of jewel the socket takes.
+    #[serde(default)]
+    pub kinds: Vec<JewelKind>,
+    /// The kind it holds, when that is another than a regular one.
+    #[serde(default)]
+    pub worn: JewelKind,
+    /// The notable nearest it on the tree: which socket this is.
+    #[serde(default)]
+    pub near: Option<String>,
+}
+
+/// The kinds of jewel PoB's Trader searches for: its two "Jewel Type"s
+/// (the trade site can't filter by them, and their mods have nothing in
+/// common, so one search can't do both), and the four uniques whose mods
+/// differ from one to the next, so that "the best one" is a search of its
+/// own. The names sent are PoB's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JewelKind {
+    #[default]
+    #[serde(rename = "Base")]
+    Regular,
+    #[serde(rename = "Radius")]
+    TimeLost,
+    Megalomaniac,
+    #[serde(rename = "Heart of the Well")]
+    HeartOfTheWell,
+    #[serde(rename = "Against the Darkness")]
+    AgainstTheDarkness,
+    #[serde(rename = "Pale Sovereign's Demand")]
+    PaleSovereignsDemand,
+}
+
+impl JewelKind {
+    pub const ALL: [JewelKind; 6] = [
+        JewelKind::Regular,
+        JewelKind::TimeLost,
+        JewelKind::Megalomaniac,
+        JewelKind::HeartOfTheWell,
+        JewelKind::AgainstTheDarkness,
+        JewelKind::PaleSovereignsDemand,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            JewelKind::Regular => "Regular",
+            JewelKind::TimeLost => "Time-Lost",
+            JewelKind::Megalomaniac => "Megalomaniac",
+            JewelKind::HeartOfTheWell => "Heart of the Well",
+            JewelKind::AgainstTheDarkness => "Against the Darkness",
+            JewelKind::PaleSovereignsDemand => "Pale Sovereign's Demand",
+        }
+    }
+
+    /// The kind called `name`, in any case (the command line's `--jewel`).
+    pub fn named(name: &str) -> Option<JewelKind> {
+        let name = name.trim();
+        JewelKind::ALL
+            .into_iter()
+            .find(|k| k.label().eq_ignore_ascii_case(name))
+    }
 }
 
 /// One of PoB's power stats (`FullDPS`, "Full DPS").
@@ -325,6 +404,9 @@ pub struct SearchOptions {
     /// rotation window's picked one). Read by the app, not sent to PoB.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation: Option<String>,
+    /// For a jewel socket: the kind of jewel to look for (none: regular).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jewel: Option<JewelKind>,
 }
 
 impl SearchOptions {
@@ -357,6 +439,9 @@ impl SearchOptions {
         }
         if let Some(w) = self.weapon_set {
             v["weapon_set"] = json!(w);
+        }
+        if let Some(j) = self.jewel {
+            v["jewel"] = json!(j);
         }
         v
     }
@@ -1189,6 +1274,7 @@ mod tests {
             max_level: None,
             weapon_set: Some(2),
             rotation: None,
+            jewel: None,
         };
         assert!(options.wants_rotation());
         // The weapon set goes with it.
@@ -1204,6 +1290,27 @@ mod tests {
         assert_eq!(choice.label, "Skill rotation DPS");
         // The "Add a stat" search finds it by its words.
         assert!(choice.matches("rotation"));
+    }
+
+    #[test]
+    fn a_jewel_sockets_kind_goes_to_pob_by_pobs_name() {
+        let slot: TraderSlot = serde_json::from_value(json!({
+            "slot": "Jewel 60735",
+            "label": "Jewel 1",
+            "jewel": {"kinds": ["Base", "Radius", "Pale Sovereign's Demand"], "worn": "Radius"},
+        }))
+        .unwrap();
+        assert_eq!(slot.name(), "Jewel 1");
+        let jewel = slot.jewel.unwrap();
+        assert_eq!(jewel.worn, JewelKind::TimeLost);
+        assert_eq!(jewel.kinds[2], JewelKind::PaleSovereignsDemand);
+        // A gear slot is called what PoB calls it.
+        let helmet: TraderSlot = serde_json::from_value(json!({"slot": "Helmet"})).unwrap();
+        assert_eq!((helmet.name(), &helmet.jewel), ("Helmet", &None));
+        for k in JewelKind::ALL {
+            assert_eq!(JewelKind::named(&k.label().to_lowercase()), Some(k));
+        }
+        assert_eq!(JewelKind::named("ruby"), None);
     }
 
     #[test]

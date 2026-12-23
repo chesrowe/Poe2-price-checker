@@ -1254,6 +1254,11 @@ local TRADE_TYPES = { "securable", "available", "onlineleague", "online", "any" 
 local TRADER_SLOT_SET = {}
 for _, name in ipairs(TRADER_SLOTS) do TRADER_SLOT_SET[name] = true end
 
+-- The jewels a search can be for, as SearchOptions' JewelKind names them:
+-- PoB's two "Jewel Type"s, and the uniques its Trader lists under "Other
+-- trades" because what one adds differs from listing to listing.
+local JEWEL_UNIQUES = { "Megalomaniac", "Heart of the Well", "Against the Darkness", "Pale Sovereign's Demand" }
+
 -- An object of a PoB class, as new_item makes an item (0.25's
 -- new("X"):X(...), or the older new("X", ...)).
 local function new_object(class, ...)
@@ -1330,21 +1335,87 @@ local function slot_named(b, name)
 	return slot
 end
 
+-- The kinds of jewel a jewel slot takes (nil: not a slot for jewels), as
+-- PoB's IsItemValidForSlot and CalcSetup have it. Offered per socket so
+-- the app never sends a search whose every listing would be refused.
+local function jewel_kinds(b, slot)
+	local kinds = setmetatable({ "Base" }, { __jsontype = "array" })
+	-- A socket in an item (Tabula Rasa, a "Bejewelled" one): no uniques,
+	-- and no passives around it for a Time-Lost jewel to change.
+	if slot.parentSlot and slot.slotName:find(" Jewel Socket ", 1, true) then return kinds end
+	if not slot.nodeId then return nil end
+	local node = b.spec.nodes[slot.nodeId]
+	-- A charm socket on the tree takes charms only.
+	if not node or node.charmSocket then return nil end
+	-- An ascendancy's socket takes basic jewels only; a sinister one no
+	-- uniques, and PoB gives a radius jewel in it no radius.
+	if node.containJewelSocket or node.sinister then return kinds end
+	kinds[2] = "Radius"
+	for _, name in ipairs(JEWEL_UNIQUES) do kinds[#kinds + 1] = name end
+	return kinds
+end
+
+-- The name of the notable nearest a socket: every socket on the tree is
+-- just "Jewel Socket" to PoB, and a number alone doesn't say which one it
+-- is to someone looking at the tree in game.
+local function notable_near(b, node)
+	local best, best_d
+	for _, other in pairs(b.spec.nodes) do
+		if other.type == "Notable" and not other.ascendancyName and other.x and other.y and node.x and node.y then
+			local d = (other.x - node.x) ^ 2 + (other.y - node.y) ^ 2
+			if not best_d or d < best_d then best, best_d = other, d end
+		end
+	end
+	return best and StripEscapes(tostring(best.dn or "")) or nil
+end
+
 -- ops.trader's answer on the build as it stands.
 local function trader_info(b)
 	local itemsTab = b.itemsTab
 	local slots = setmetatable({}, { __jsontype = "array" })
+	local function add(slot, label, jewel)
+		local worn = itemsTab.items[slot.selItemId]
+		if jewel and worn and worn.base and worn.base.subType == "Radius" and worn.rarity ~= "UNIQUE" then
+			jewel.worn = "Radius"
+		end
+		slots[#slots + 1] = {
+			slot = slot.slotName,
+			label = label,
+			jewel = jewel,
+			item = worn and worn.name or nil,
+			rarity = worn and worn.rarity or nil,
+			corrupted = worn and worn.corrupted and true or false,
+			text = worn and worn.raw or nil,
+		}
+	end
 	for _, name in ipairs(TRADER_SLOTS) do
 		local slot = itemsTab.slots[name]
 		if slot and (not slot.shown or slot.shown()) then
-			local worn = itemsTab.items[slot.selItemId]
-			slots[#slots + 1] = {
-				slot = name,
-				item = worn and worn.name or nil,
-				rarity = worn and worn.rarity or nil,
-				corrupted = worn and worn.corrupted and true or false,
-				text = worn and worn.raw or nil,
-			}
+			add(slot)
+			-- The jewel sockets in the item worn there, under it, as PoB's
+			-- Trader lists them.
+			for i = 1, 6 do
+				local socket = itemsTab.slots[name .. " Jewel Socket " .. i]
+				if socket and socket.shown and socket.shown() then
+					add(socket, name .. " jewel " .. i, { kinds = jewel_kinds(b, socket) })
+				end
+			end
+		end
+	end
+	-- The tree's allocated jewel sockets (Ches, 2026-12-23: "search for
+	-- your best jewel socket items"). Numbered as the passive tree window
+	-- numbers them (every allocated socket, by node id), so "Jewel 2" here
+	-- is its "Socket 2".
+	local nodes = {}
+	for nodeId in pairs(itemsTab.sockets or {}) do
+		if b.spec.allocNodes[nodeId] then nodes[#nodes + 1] = nodeId end
+	end
+	table.sort(nodes)
+	for number, nodeId in ipairs(nodes) do
+		local socket = itemsTab.sockets[nodeId]
+		local kinds = jewel_kinds(b, socket)
+		if kinds then
+			add(socket, "Jewel " .. number, { kinds = kinds, near = notable_near(b, b.spec.nodes[nodeId]) })
 		end
 	end
 	local stats = setmetatable({}, { __jsontype = "array" })
@@ -1497,11 +1568,25 @@ end
 
 -- PoB's weighted search for a slot of the build as it stands, as its
 -- "Find best" makes it, with the Trader's options in `req` (status,
--- weights, corrupted, mirrored, augments, max_price...). Shared by the
--- Trader's op below and the optimizer's bought rares, so both send the
--- search PoB's own Trader would.
+-- weights, corrupted, mirrored, augments, max_price..., and for a jewel
+-- slot `jewel`, the kind to look for). Shared by the Trader's op below and
+-- the optimizer's bought rares, so both send the search PoB's own Trader
+-- would.
 local function weighted_query(b, slot, req)
 	local gen = trade_generator(b)
+	-- A jewel slot's kind: PoB asks for it in its popup ("Jewel Type"),
+	-- and errors without one.
+	local kinds, jewel, special = jewel_kinds(b, slot), nil, nil
+	if kinds then
+		jewel = type(req.jewel) == "string" and req.jewel or "Base"
+		local takes = false
+		for _, k in ipairs(kinds) do takes = takes or k == jewel end
+		if not takes then error("that jewel socket doesn't take a jewel of the kind asked (" .. jewel .. ")", 0) end
+		if jewel ~= "Base" and jewel ~= "Radius" then
+			-- One of the uniques: PoB's `special`, in place of a type.
+			jewel, special = nil, { itemName = jewel }
+		end
+	end
 	local worn = b.itemsTab.items[slot.selItemId]
 	local made
 	gen.requesterCallback = function(_, query, err) made = { query = query, err = err } end
@@ -1522,8 +1607,52 @@ local function weighted_query(b, slot, req)
 		maxLevel = tonumber(req.max_level),
 		sockets = tonumber(req.sockets),
 		statWeights = stat_weights(req.weights, req.rotating),
+		jewelType = jewel,
+		special = special,
 	}
-	gen:StartQuery(slot, options)
+	if kinds and (slot.parentSlot or (special and special.itemName == "Megalomaniac")) then
+		-- Two things PoB gets wrong for jewels, put right by handing it a
+		-- calculator that corrects what it asks (taken when it starts):
+		--
+		-- A socket in a weapon is a slot named "Weapon 1 Jewel Socket 1",
+		-- which PoB's Trader takes for the weapon itself (its category is
+		-- told by the slot's name): it is given a stand-in slot named as a
+		-- jewel's, and its calculations go to the real one.
+		--
+		-- Megalomaniac's notables are weighed by allocating each on the
+		-- build as it is, against the build with a blank jewel in the
+		-- socket: what the worn jewel gives was added to every notable, so
+		-- two worthless ones could outweigh a good one. Each is worked out
+		-- with the blank jewel in too.
+		local tab = b.calcsTab
+		local own = rawget(tab, "GetMiscCalculator")
+		local calc, base = tab:GetMiscCalculator()
+		local real = slot.slotName
+		if slot.parentSlot then slot = { slotName = "Jewel in item", selItemId = slot.selItemId } end
+		local named = slot.slotName
+		local blank = special and new_item("Rarity: RARE\nStat Tester\nDiamond") or nil
+		tab.GetMiscCalculator = function()
+			return function(override, ...)
+				local o = override
+				if o and o.repSlotName == named then
+					-- A copy: PoB may go over its fields, or keep it.
+					o = {}
+					for k, v in pairs(override) do o[k] = v end
+					o.repSlotName = real
+				elseif blank and o and o.addNodes and not o.repSlotName then
+					o = { addNodes = o.addNodes, repSlotName = real, repItem = blank }
+				end
+				return calc(o, ...)
+			end, base
+		end
+		local ok, err = pcall(gen.StartQuery, gen, slot, options)
+		-- As it was: the rotation's calculator (trade_query_in), or the
+		-- class's own.
+		tab.GetMiscCalculator = own
+		if not ok then error(err, 0) end
+	else
+		gen:StartQuery(slot, options)
+	end
 	if not gen.calcContext.co then
 		error("Path of Building can't make a weighted search for " .. tostring(slot.slotName), 0)
 	end
@@ -1532,7 +1661,15 @@ local function weighted_query(b, slot, req)
 	end
 	if __mainObject__.main.ClosePopup then pcall(__mainObject__.main.ClosePopup, __mainObject__.main) end
 	if not made then error("Path of Building made no search", 0) end
-	if made.err then error(made.err, 0) end
+	if made.err then
+		-- PoB's words for this ("Could not generate search, found no mods
+		-- to search for") read as a failure; for a jewel it's an answer: a
+		-- unique whose every mod is for other builds, say.
+		if kinds and tostring(made.err):find("found no mods", 1, true) then
+			error("nothing this kind of jewel can have helps the build, by what the search weighs", 0)
+		end
+		error(made.err, 0)
+	end
 	return made.query
 end
 
@@ -4616,44 +4753,69 @@ local function bejewelled(item)
 end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
 
--- The rotation asks for most steps twice when its enemies die: as an
--- Opening Blow and not (rotation/opening.rs). Few builds have a line that
--- cares, and working every step out twice for the rest would make a
--- passive's tooltip and each of the optimizer's tries up to twice as slow
--- for the same numbers. So PoB's own look-up of a condition is listened
--- to: a variant worked out without PoB once asking whether the hit is an
--- Opening Blow has the same numbers either way, and its twin is given
--- them. Listening, rather than searching the build for such lines, holds
--- for whatever can bring one (a passive being tried, an item, a gem).
+-- The rotation asks for most steps under several settings few builds have
+-- a line for: twice when its enemies die, as an Opening Blow and not
+-- (rotation/opening.rs), and under each count of Poisons inflicted
+-- recently it is used with (rotation/mechanics/recently.rs; Escalating
+-- Toxins alone asks). Working every step out under each for the rest would
+-- make a passive's tooltip and each of the optimizer's tries many times
+-- slower for the same numbers. So PoB's own look-ups are listened to: a
+-- variant worked out without PoB once asking for such a setting has the
+-- same numbers whatever it is, and the variants that differ only in it
+-- are given them. Listening, rather than searching the build for such
+-- lines, holds for whatever can bring one (a passive being tried, an
+-- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local opening = { asked = false }
+local heard = {
+	-- The settings listened for, by the name PoB's modifiers look up.
+	setting = {
+		OpeningBlow = "conditionOpeningBlow",
+		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+	},
+	-- Those looked up since the variant being worked out began.
+	asked = {},
+}
+heard.quiet = {}
+for _, var in pairs(heard.setting) do heard.quiet[var] = true end
 
 -- PoB's classes copy what they inherit when they are made, so ModDB and
--- ModList each have a GetCondition of their own to wrap.
-function opening.listen()
-	if opening.listening then return end
-	opening.listening = true
+-- ModList each have a GetCondition and a GetMultiplier of their own to
+-- wrap.
+function heard.listen()
+	if heard.listening then return end
+	heard.listening = true
 	for _, class in pairs(common.classes) do
-		local look_up = rawget(class, "GetCondition")
-		if look_up then
-			class.GetCondition = function(self, var, cfg, no_mod)
-				if var == "OpeningBlow" then opening.asked = true end
-				return look_up(self, var, cfg, no_mod)
+		for _, name in ipairs({ "GetCondition", "GetMultiplier" }) do
+			local look_up = rawget(class, name)
+			if look_up then
+				class[name] = function(self, var, cfg, no_mod)
+					local setting = heard.setting[var]
+					if setting then heard.asked[setting] = true end
+					return look_up(self, var, cfg, no_mod)
+				end
 			end
 		end
 	end
 end
 
--- A variant's settings but the Opening Blow, as one string: twins share it.
-function opening.key(overrides)
-	local parts = {}
-	for var, value in pairs(overrides) do
-		if var ~= "conditionOpeningBlow" then
-			parts[#parts + 1] = var .. "=" .. type(value) .. ":" .. tostring(value)
+-- The numbers of a variant already worked out (`done`: each its settings,
+-- what was looked up, its numbers) that `overrides` would only repeat:
+-- they differ in nothing but settings PoB never looked up for it.
+function heard.twin(done, overrides)
+	for _, was in ipairs(done) do
+		local same = true
+		for var in pairs(heard.quiet) do
+			if was.asked[var] and was.overrides[var] ~= overrides[var] then same = false end
 		end
+		for var, value in pairs(overrides) do
+			if not heard.quiet[var] and was.overrides[var] ~= value then same = false end
+		end
+		for var in pairs(was.overrides) do
+			if not heard.quiet[var] and overrides[var] == nil then same = false end
+		end
+		if same then return was.numbers end
 	end
-	table.sort(parts)
-	return table.concat(parts, "\n")
+	return nil
 end
 
 -- A scorer of the skill rotation for tries made in CALCULATOR mode (the
@@ -4701,15 +4863,15 @@ make_rotation_dps = function(b, rot_steps)
 				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
 				local list = step.variants
 				if type(list) ~= "table" or #list == 0 then list = { {} } end
-				local same_either_way = {}
-				opening.listen()
+				local done = {}
+				heard.listen()
 				for v, overrides in ipairs(list) do
-					local key = opening.key(overrides)
-					if same_either_way[key] then
-						variants[v] = same_either_way[key]
+					local twin = heard.twin(done, overrides)
+					if twin then
+						variants[v] = twin
 						goto next_variant
 					end
-					opening.asked = false
+					heard.asked = {}
 					local was, changed = {}, false
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
@@ -4753,7 +4915,7 @@ make_rotation_dps = function(b, rot_steps)
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
 					if changed then tab:BuildModList() end
-					if not opening.asked then same_either_way[key] = variants[v] end
+					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
 				end
 				put_back()
@@ -8940,15 +9102,15 @@ function ops.rotation(req)
 			-- (Not exactly linear: the enemy's armour takes less from a
 			-- bigger hit. At the cap it's right for the bursts that matter.)
 			local is_burst = display.activeEffect.grantedEffect.id == PLAGUE_BURST_ID
-			local same_either_way = {}
-			opening.listen()
+			local done = {}
+			heard.listen()
 			for v, overrides in ipairs(step.variants or { {} }) do
-				local key = opening.key(overrides)
-				if same_either_way[key] then
-					variants[v] = same_either_way[key]
+				local twin = heard.twin(done, overrides)
+				if twin then
+					variants[v] = twin
 					goto next_variant
 				end
-				opening.asked = false
+				heard.asked = {}
 				local was = {}
 				local stored
 				if is_burst then
@@ -9029,7 +9191,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
-				if not opening.asked then same_either_way[key] = got end
+				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
 			put_back()

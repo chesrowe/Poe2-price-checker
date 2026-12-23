@@ -965,7 +965,10 @@ poisons Necrotic. Ambushing, Stealth, Stealth broken recently, "a
 Damaging Ailment inflicted in the past 8 seconds", "crit recently" (a
 Critical Hit in the last 4 seconds is more likely than not, from each
 hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
-like Moment of Truth, counts only for a build that rarely crits) and
+like Moment of Truth, counts only for a build that rarely crits), how
+many Poisons you inflicted in the last 4 seconds (on any enemy, Necrotic
+ones too, not those a skill turns or spreads: what Escalating Toxins
+lengthens your poisons by, up to 10) and
 Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
@@ -1610,7 +1613,14 @@ A line says so when the build keeps the skill to one set; change that in
 the Skills window. (GGG's data
 doesn't say which set a skill is used in: importing takes a skill off a
 set whose weapon can't use it, and puts it back once the weapon fits. A
-set you took it off yourself stays off.) "Must have..." adds mods every search must have, each
+set you took it off yourself stays off.) Your tree's allocated
+jewel sockets are rows too ("Jewel 1", with the notable each is near;
+the passive tree window numbers them the same), and so are the jewel
+sockets in an item you wear. Pick the kind of jewel to look for beside
+one: Regular, Time-Lost, or one of the uniques whose mods differ from one
+to the next (Megalomaniac, Heart of the Well, Against the Darkness, Pale
+Sovereign's Demand). A listing picked in one row isn't the first pick of
+another, so two sockets start on two jewels. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
@@ -1636,7 +1646,7 @@ character's build and that sign-in. `poe2-pricer trader` does the same from the 
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
 the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
-rotation).
+rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel).
 
 ### Campaign tracker and the game's log
 
