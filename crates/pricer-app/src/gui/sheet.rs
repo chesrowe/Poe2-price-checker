@@ -250,23 +250,29 @@ pub const MIN_SIZE: [f32; 2] = [300.0, 300.0];
 
 /// Draws the window; a drag begun on its bar or an edge, for the app to
 /// follow (it never takes the keyboard, so Windows won't move it).
-pub fn window(ctx: &egui::Context, s: &mut Sheet) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    s: &mut Sheet,
+    fold: &mut super::title_bar::Fold,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         // The game keeps the keyboard.
         .with_active(false)
         .with_inner_size([360.0, 800.0])
-        .with_min_inner_size(MIN_SIZE);
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("sheet"),
             builder,
             |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
+                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+                if bar.closed {
                     s.open = false;
+                    return;
+                }
+                if bar.folded {
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {

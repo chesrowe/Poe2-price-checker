@@ -150,6 +150,8 @@ const STATUSES: [(ListingStatus, &str); 4] = [
 
 /// The Settings window's viewport (to bring it to the front).
 pub const VIEWPORT: &str = "settings";
+/// The window's title (found by it, to fold it).
+pub const WINDOW_TITLE: &str = "poe2-pricer settings";
 
 /// How the Settings window is made.
 ///
@@ -161,24 +163,33 @@ pub const VIEWPORT: &str = "settings";
 /// game, unseen. Only the second click, which finds the Settings open and
 /// sends them a Focus, brought them up. On top, they show over the game on
 /// the first click, like the rest.
-fn viewport_builder() -> egui::ViewportBuilder {
+fn viewport_builder(fold: &mut super::title_bar::Fold) -> egui::ViewportBuilder {
     super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title("poe2-pricer settings")
+        .with_title(WINDOW_TITLE)
         .with_always_on_top()
         .with_inner_size([560.0, 680.0])
-        .with_min_inner_size([420.0, 360.0])
+        .with_min_inner_size(fold.least([420.0, 360.0]))
 }
 
-pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
+pub fn show(
+    ctx: &egui::Context,
+    s: &mut Settings,
+    paths: &Paths,
+    hotkey_status: &str,
+    fold: &mut super::title_bar::Fold,
+) -> Outcome {
+    let builder = viewport_builder(fold);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of(VIEWPORT),
-        viewport_builder(),
+        builder,
         |ui, _class| {
             let mut outcome = Outcome::Open;
-            if super::title_bar::show(ui, "poe2-pricer settings")
-                || ui.ctx().input(|i| i.viewport().close_requested())
-            {
+            let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+            if bar.closed {
                 return Outcome::Closed;
+            }
+            if bar.folded {
+                return Outcome::Open;
             }
             egui::CentralPanel::default().show(ui, |ui| {
                 // Both ways: at a high UI scale, rows can be wider than the window.
@@ -747,7 +758,7 @@ mod tests {
     #[test]
     fn the_settings_window_stays_on_top_of_the_game() {
         assert_eq!(
-            super::viewport_builder().window_level,
+            super::viewport_builder(&mut Default::default()).window_level,
             Some(egui::WindowLevel::AlwaysOnTop)
         );
     }

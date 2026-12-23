@@ -266,13 +266,6 @@ pub struct Tree {
     finishing: bool,
     /// That was done, and the window not opened since: the menu says so.
     finished: bool,
-    /// The window is folded up to its title bar.
-    folded: bool,
-    /// Pixels a point on the monitor the window is on (0: not drawn yet).
-    /// The main window's says nothing of it: on Ches's PC the monitors
-    /// are at 150% and 125%, and a bar folded by the wrong one's scale had
-    /// a black strip under it.
-    pub ppp: f32,
     /// The passive found that "Show" centres on next.
     shown: usize,
     /// Next passives, beside the tree.
@@ -339,8 +332,6 @@ impl Tree {
             asked_power: None,
             finishing: false,
             finished: false,
-            folded: false,
-            ppp: 0.0,
             hovered: None,
             art: None,
             typing: false,
@@ -459,9 +450,6 @@ impl Tree {
         if self.open {
             self.finishing = self.wants_power() && self.power_info.is_none();
             self.finished = false;
-        } else {
-            // It opens whole, not as a bar.
-            self.folded = false;
         }
     }
 
@@ -483,8 +471,8 @@ impl Tree {
     }
 
     /// The bar's words: folded, whether Next passives are done.
-    fn bar_title(&self) -> String {
-        if !self.folded {
+    fn bar_title(&self, folded: bool) -> String {
+        if !folded {
             WINDOW_TITLE.to_owned()
         } else if let Some(since) = self.asked_power.filter(|_| self.asking_power.is_some()) {
             format!("{WINDOW_TITLE}: working, {}", took(since.elapsed()))
@@ -496,11 +484,6 @@ impl Tree {
         } else {
             WINDOW_TITLE.to_owned()
         }
-    }
-
-    /// The folded window's size, in points (none: not folded).
-    pub fn folded_size(&self) -> Option<[f32; 2]> {
-        self.folded.then_some(FOLDED_SIZE)
     }
 
     /// The build was saved, switched, or its plan changed: what it
@@ -877,9 +860,6 @@ impl Tree {
 
 pub const MIN_SIZE: [f32; 2] = [520.0, 420.0];
 
-/// The window folded up: its title bar, wide enough for its words.
-const FOLDED_SIZE: [f32; 2] = [340.0, super::title_bar::HEIGHT];
-
 /// How long PoB has been at it: "35 s", "2 min 5 s".
 fn took(time: std::time::Duration) -> String {
     match (time.as_secs() / 60, time.as_secs() % 60) {
@@ -888,34 +868,29 @@ fn took(time: std::time::Duration) -> String {
     }
 }
 
-pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    t: &mut Tree,
+    fold: &mut super::title_bar::Fold,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([900.0, 800.0])
-        // Windows holds a window to its least size, so a folded one's is
-        // its bar.
-        .with_min_inner_size(t.folded_size().unwrap_or(MIN_SIZE));
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("pob_tree"),
             builder,
             |ui, _class| {
-                t.ppp = ui.ctx().pixels_per_point();
-                let used = super::title_bar::show_folding(ui, &t.bar_title(), t.folded);
-                if used.closed || ui.ctx().input(|i| i.viewport().close_requested()) {
+                let bar = super::title_bar::show(ui, &t.bar_title(fold.folded()), fold);
+                if bar.closed {
                     t.open = false;
                     return;
                 }
-                let folded = t.folded;
-                if used.fold {
-                    t.folded = !t.folded;
-                    ui.ctx().request_repaint();
-                }
-                if folded {
-                    super::title_bar::outline(ui.ctx());
+                if bar.folded {
                     // No box to type in: the game gets the keyboard back.
                     t.typing = false;
                     if t.asking_power.is_some() {
@@ -2676,17 +2651,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_window_says_how_far_it_is_and_opens_whole() {
+    fn a_folded_window_says_how_far_it_is() {
         let mut t = opened();
-        assert_eq!(t.bar_title(), "Passive tree");
-        assert_eq!(t.folded_size(), None);
-        t.folded = true;
-        assert_eq!(t.bar_title(), "Passive tree: working, 0 s");
+        assert_eq!(t.bar_title(false), "Passive tree");
+        assert_eq!(t.bar_title(true), "Passive tree: working, 0 s");
         t.answered(t.asking_power.unwrap(), worked_out());
-        assert_eq!(t.bar_title(), "Passive tree: ready");
-        t.open = false;
-        t.note_open();
-        assert_eq!(t.folded_size(), None);
+        assert_eq!(t.bar_title(true), "Passive tree: ready");
+        assert_eq!(t.bar_title(false), "Passive tree");
         assert_eq!(took(std::time::Duration::from_secs(125)), "2 min 5 s");
     }
 

@@ -1067,6 +1067,24 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
+### Folding windows
+
+- [ ] Each window in the menu (Market, Loot filter, Campaign, Character,
+      Calcs, Skill rotation, Configuration, Skills, Items, Passive tree,
+      Build, Build optimizer, Trade for items, Crafting simulator,
+      Settings): the arrow beside the close button folds it to its title
+      bar, with no strip under it on a monitor of another scale; the bar
+      drags; the arrow or a double click opens it out to the size it had.
+      Closed while folded (its x, the menu, its hotkey), it opens whole.
+- [ ] The Market folded: its gear still opens the Settings. Settings folded:
+      the gear, or the menu's Settings, opens them out.
+- [ ] The build optimizer folded while it searches: the bar counts the time,
+      then says "ready"; "Show on the tree" opens a folded passive tree out.
+- [ ] A window left on a monitor of another scale than the main one opens at
+      the size it was left at, several times over (it shrank each time).
+- [ ] A window closed from the menu opens again where it was, not at a place
+      of Windows' choosing.
+
 ### Next passives
 
 - [ ] (Harness, `passives`) Beside the passive tree, the list shows the

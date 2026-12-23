@@ -679,23 +679,31 @@ pub(super) fn rarity_colour(rarity: Option<&str>) -> Color32 {
 
 pub const MIN_SIZE: [f32; 2] = [440.0, 320.0];
 
-pub fn window(ctx: &egui::Context, it: &mut Items) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    it: &mut Items,
+    fold: &mut super::title_bar::Fold,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([560.0, 720.0])
-        .with_min_inner_size(MIN_SIZE);
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("pob_items"),
             builder,
             |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
+                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+                if bar.closed {
                     it.open = false;
+                    return;
+                }
+                if bar.folded {
+                    // No box to type in: the game gets the keyboard back.
+                    it.typing = false;
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {

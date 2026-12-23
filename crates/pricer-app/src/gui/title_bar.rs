@@ -3,7 +3,9 @@
 //! (`with_decorations(false)`), and each window draws its name in a dark
 //! bar that moves it when dragged, with the game's round close button at
 //! the right (a plain x without the game's art). Its edges and corners
-//! resize it ([`resize_edges`]).
+//! resize it ([`resize_edges`]). An arrow left of the close button folds
+//! the window up to the bar, and opens it out again ([`Fold`]): first the
+//! passive tree's alone, then every window's (Ches, 2026-12-23).
 
 use eframe::egui::{self, Color32, CursorIcon, Rect, ResizeDirection, Sense, Ui, vec2};
 
@@ -95,35 +97,77 @@ pub fn undecorated(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
     builder.with_decorations(false)
 }
 
-/// Draws the bar at the top of the window being drawn: `title`, a drag
-/// handle that moves the window, and the close button. True when the close
-/// button was clicked (the window closes itself, as on Windows' own x).
-pub fn show(ui: &mut Ui, title: &str) -> bool {
-    show_with(ui, title, false).closed
+/// A folded window's size, in points: its bar, wide enough for the longest
+/// title with what it's working out ("Passive tree: working, 2 min 5 s").
+const FOLDED_SIZE: [f32; 2] = [340.0, HEIGHT];
+
+/// Whether a window is folded up to its bar. Kept by the app with where
+/// the window is (`Placed`), not by each window: all of them fold alike,
+/// and closing one, whichever way, starts it afresh in one place.
+#[derive(Debug, Default)]
+pub struct Fold {
+    folded: bool,
+    /// How the window was last drawn. A press of the arrow counts from the
+    /// next frame, once Windows has the window's new least size.
+    drawn: bool,
+    /// Pixels a point on the monitor the window is on (0: not drawn yet).
+    /// The main window's says nothing of it: on Ches's PC the monitors are
+    /// at 150% and 125%, and a bar folded by the wrong one's scale had a
+    /// black strip under it.
+    ppp: f32,
 }
 
-/// What was clicked in a bar drawn by [`show_with`].
+impl Fold {
+    pub fn folded(&self) -> bool {
+        self.folded
+    }
+
+    /// The least size to build the window with: `min`, or its bar while
+    /// folded, since Windows holds a window to its least size.
+    pub fn least(&mut self, min: [f32; 2]) -> [f32; 2] {
+        self.drawn = self.folded;
+        self.size().unwrap_or(min)
+    }
+
+    /// The size the window drawn is to have, in points (none: its own).
+    pub fn size(&self) -> Option<[f32; 2]> {
+        self.drawn.then_some(FOLDED_SIZE)
+    }
+
+    pub fn ppp(&self) -> f32 {
+        self.ppp
+    }
+
+    /// Opens the window out: something is to be shown in it.
+    pub fn open_out(&mut self) {
+        self.folded = false;
+    }
+}
+
+/// What was done with a bar.
 #[derive(Default)]
 pub struct BarUse {
+    /// The close button, or Windows' own ways to close a window.
     pub closed: bool,
     pub settings: bool,
-    /// Fold the window up to its bar, or open it out again.
-    pub fold: bool,
+    /// The window is only its bar: nothing more is to be drawn in it.
+    pub folded: bool,
 }
 
-/// [`show`], with the game's options gear left of the close button when
+/// Draws the bar at the top of the window being drawn: `title`, a drag
+/// handle that moves the window, the arrow that folds it (`fold`), and the
+/// close button.
+pub fn show(ui: &mut Ui, title: &str, fold: &mut Fold) -> BarUse {
+    show_with(ui, title, false, fold)
+}
+
+/// [`show`], with the game's options gear by the close button when
 /// `settings` (it opens the app's Settings).
-pub fn show_with(ui: &mut Ui, title: &str, settings: bool) -> BarUse {
-    bar(ui, title, settings, None)
-}
-
-/// [`show`], for a window that folds up to its bar (`folded`: it is now),
-/// with a button for it left of the close button.
-pub fn show_folding(ui: &mut Ui, title: &str, folded: bool) -> BarUse {
-    bar(ui, title, false, Some(folded))
-}
-
-fn bar(ui: &mut Ui, title: &str, settings: bool, folded: Option<bool>) -> BarUse {
+pub fn show_with(ui: &mut Ui, title: &str, settings: bool, fold: &mut Fold) -> BarUse {
+    fold.ppp = ui.ctx().pixels_per_point();
+    // As it is drawn now: a press below counts from the next frame.
+    let folded = fold.folded;
+    let mut pressed = false;
     let mut used = BarUse::default();
     egui::Panel::top("title bar")
         .exact_size(HEIGHT)
@@ -153,8 +197,8 @@ fn bar(ui: &mut Ui, title: &str, settings: bool, folded: Option<bool>) -> BarUse
                 let maximized = ui.ctx().input(|i| i.viewport().maximized).unwrap_or(false);
                 // Not while it fills the screen: Windows keeps a maximized
                 // window's size its own.
-                if let Some(folded) = folded.filter(|_| !maximized) {
-                    used.fold = fold_button(ui, folded).clicked();
+                if !maximized {
+                    pressed |= fold_button(ui, folded).clicked();
                 }
                 // The rest of the bar: the name, and a handle that moves it.
                 let room = ui.available_rect_before_wrap();
@@ -171,15 +215,25 @@ fn bar(ui: &mut Ui, title: &str, settings: bool, folded: Option<bool>) -> BarUse
                 if handle.drag_started() {
                     begin(ui.ctx(), Hold::Move);
                 }
-                if handle.double_clicked() && folded == Some(true) {
+                if handle.double_clicked() && folded {
                     // Folded, it opens out: there is nothing to maximize.
-                    used.fold = true;
+                    pressed = true;
                 } else if handle.double_clicked() {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
             });
         });
+    if pressed {
+        fold.folded = !folded;
+        ui.ctx().request_repaint();
+    }
+    used.closed |= ui.ctx().input(|i| i.viewport().close_requested());
+    used.folded = folded;
+    if folded {
+        // Its outline alone: a bar has no edges to drag.
+        outline(ui.ctx());
+    }
     used
 }
 
@@ -246,7 +300,7 @@ pub fn resize_edges(ui: &mut Ui) {
 
 /// The window's thin gold outline alone: a folded window's, which has no
 /// edges to drag.
-pub fn outline(ctx: &egui::Context) {
+fn outline(ctx: &egui::Context) {
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("window outline"),
@@ -307,4 +361,71 @@ fn handles(window: Rect) -> [(ResizeDirection, Rect, CursorIcon); 8] {
             CursorIcon::ResizeNwSe,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fold_counts_once_the_window_is_drawn_with_it() {
+        let mut fold = Fold::default();
+        assert_eq!(fold.least([420.0, 300.0]), [420.0, 300.0]);
+        assert_eq!(fold.size(), None);
+        // The arrow is pressed while that frame is drawn: the window keeps
+        // its size until Windows has the bar's as its least.
+        fold.folded = true;
+        assert_eq!(fold.size(), None);
+        assert_eq!(fold.least([420.0, 300.0]), FOLDED_SIZE);
+        assert_eq!(fold.size(), Some(FOLDED_SIZE));
+        fold.open_out();
+        assert_eq!(fold.least([420.0, 300.0]), [420.0, 300.0]);
+        assert_eq!(fold.size(), None);
+    }
+
+    /// The bar drawn as in a window of its own, the mouse at `at`.
+    fn frame(ctx: &egui::Context, fold: &mut Fold, at: egui::Pos2, down: Option<bool>) -> BarUse {
+        let mut events = vec![egui::Event::PointerMoved(at)];
+        events.extend(down.map(|pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(340.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let mut used = BarUse::default();
+        let mut output = ctx.run_ui(input, |ui| used = show(ui, "Skills", fold));
+        // Nothing is painted here, and egui panics (in a debug build) when
+        // pictures it was given to upload are dropped unseen.
+        output.textures_delta.clear();
+        used
+    }
+
+    #[test]
+    fn the_arrow_folds_the_window_and_opens_it_out() {
+        let ctx = egui::Context::default();
+        let mut fold = Fold::default();
+        // Left of the close button, wherever that ends: found by trying.
+        let click = |fold: &mut Fold, x: f32| {
+            let at = egui::pos2(x, HEIGHT / 2.0);
+            frame(&ctx, fold, at, None);
+            frame(&ctx, fold, at, Some(true));
+            frame(&ctx, fold, at, Some(false))
+        };
+        let arrow = (0..34)
+            .map(|i| 335.0 - 3.0 * i as f32)
+            .find(|x| {
+                click(&mut fold, *x);
+                fold.folded()
+            })
+            .expect("an arrow in the bar");
+        assert!(frame(&ctx, &mut fold, egui::Pos2::ZERO, None).folded);
+        click(&mut fold, arrow);
+        assert!(!fold.folded());
+        assert!(!frame(&ctx, &mut fold, egui::Pos2::ZERO, None).folded);
+    }
 }

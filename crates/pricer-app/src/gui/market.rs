@@ -564,6 +564,7 @@ pub fn window(
     at: (i32, i32),
     m: &mut Market,
     icons: &mut Icons,
+    fold: &mut super::title_bar::Fold,
 ) -> Option<MarketUse> {
     // The builder takes points (scaled by the UI scale): near enough on a
     // monitor of another scale, and corrected in pixels when it is found.
@@ -573,15 +574,19 @@ pub fn window(
         .with_always_on_top()
         .with_position([at.0 as f32 / ppp, at.1 as f32 / ppp])
         .with_inner_size([540.0, 620.0])
-        .with_min_inner_size([360.0, 300.0]);
+        .with_min_inner_size(fold.least([360.0, 300.0]));
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("market"),
         builder,
         |ui, _class| {
-            let bar = super::title_bar::show_with(ui, WINDOW_TITLE, true);
-            if bar.closed || ui.ctx().input(|i| i.viewport().close_requested()) {
+            let bar = super::title_bar::show_with(ui, WINDOW_TITLE, true, fold);
+            if bar.closed {
                 m.open = false;
                 return None;
+            }
+            if bar.folded {
+                // The gear is on the folded bar too.
+                return bar.settings.then_some(MarketUse::Settings);
             }
             let used = egui::CentralPanel::default()
                 .show(ui, |ui| {
