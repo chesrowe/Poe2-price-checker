@@ -922,7 +922,12 @@ met...). Hover a stat for PoB's own breakdown of it, as hovering it in
 PoB shows (its Calcs tab): the formula (base, increased, more, total) and
 a table of every modifier with where it comes from (which item, passive,
 quest, gem). The numbers are for the skill picked on the price panel (or the
-build's main skill) and include the build's plan, with **Save plan** and
+build's main skill). One line is the app's own: **Elemental DPS**, the Fire,
+Cold and Lightning part of the skill's damage per second, shown whenever it
+deals any. The small line under it says what it's made of (hits, ignite,
+burning ground, the skill's own damage over time), and hovering it splits
+the hits by element; poison, bleeding, impale and culling aren't in it.
+The numbers include the build's plan, with **Save plan** and
 **Drop plan** there too. It follows the build in use: when you switch
 characters, save in PoB, import or change the plan, it's worked out again.
 For a minion skill, the window also lists PoB's minion stats, and lets you
