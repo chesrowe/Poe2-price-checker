@@ -178,7 +178,7 @@ pub struct Config {
     /// (its window's "Uniques too").
     pub trader_uniques: bool,
     /// Long searches go on while the game is in front, rather than pause
-    /// (the optimizer window's Long search tab has the tick). Off by
+    /// (the build optimizer has the tick, under "Keep searching"). Off by
     /// default: a search uses up to half the processor, and whoever hasn't
     /// chosen that shouldn't lose frames to it.
     pub long_search_while_playing: bool,

@@ -254,7 +254,8 @@ crates/
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
-                                       optimizer_long.rs: its Long search tab;
+                                       optimizer_long.rs: its long searches (the strip, their finds'
+                                       rows, the others kept);
                                        optimizer_compare.rs: "Compare with my build");
                                        no_build.rs: what a build window shows with no build;
                                        rotation.rs: the Skill rotation window

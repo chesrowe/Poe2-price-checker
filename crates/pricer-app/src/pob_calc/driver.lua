@@ -9064,6 +9064,9 @@ function ops.optimize(req)
 			find = {
 				combo = copy_combo(combo), stage = stage, score = s, worker = worker,
 				after = numbers(current), moves = moves, tried = tried, start = L.start_score,
+				-- The build's own numbers, for the window to say what the
+				-- find does to DPS and to EHP (the app keeps one copy).
+				before = before,
 				tree_alloc = tree.alloc, tree_chosen = tree.chosen, tree_weapon_sets = tree.weapon_sets,
 			},
 		})
