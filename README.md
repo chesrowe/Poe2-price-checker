@@ -1365,7 +1365,8 @@ lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, or any
 stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
-"Skill rotation DPS": the rotation picked in the Skill rotation window,
+"Skill rotation DPS": each rotation you made in the Skill rotation window
+is in the list by its name (picking one doesn't change that window's),
 each change worked out over all its steps (slower, as each try is
 several calculations). "Where the enemies stand" beside it starts at the
 rotation's own layout and can be changed for the search (with more than
