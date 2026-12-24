@@ -82,12 +82,87 @@ pub struct Request {
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
+    /// Print the rotation as a code to send ([`Rotation::code`]), only.
+    pub copy: bool,
+    /// The rotation in this code ([`Rotation::from_code`]) instead of the
+    /// build's; with `save`, added beside the build's.
+    pub paste: Option<String>,
     /// Keep the steps given as the build's rotation (and pick `name`).
     pub save: bool,
     pub json: bool,
 }
 
+impl Request {
+    /// The settings given, put on `rotation`.
+    fn overrides(&self) -> Overrides {
+        Overrides {
+            filler: self.filler.clone(),
+            filler_unpoisoned: self.filler_unpoisoned.clone(),
+            wait: self.wait,
+            pack: self.pack,
+            layout: self.layout.clone(),
+            no_triggers: self.no_triggers,
+            serpent_targets: self.serpent_targets.clone(),
+            kills: self.kills.clone(),
+            tough: self.tough.clone(),
+            enemy: self.enemy.clone(),
+        }
+    }
+
+    /// The steps given, read.
+    fn given_steps(&self) -> Result<Vec<Step>> {
+        self.steps
+            .iter()
+            .map(|spec| Step::parse(spec).map_err(anyhow::Error::msg))
+            .collect()
+    }
+}
+
+/// `--copy`: the code of the steps given, or of the build's rotation (the
+/// one named, else the picked one). Path of Building isn't started, and
+/// steps given need no build either, so a rotation can be written for
+/// someone else's build on a machine that has neither.
+fn code(req: &Request) -> Result<String> {
+    let name = req.name.as_deref().map(str::trim).unwrap_or_default();
+    let mut rotation = if req.steps.is_empty() {
+        let path = crate::trader::build_path(req.file.as_deref())?;
+        let kept = read_kept(&store(&req.cache_dir));
+        let key = build_key(&path);
+        let names = kept.names(&key);
+        // Kept::named falls back to the picked one: sending another
+        // rotation than the one asked for would go unnoticed.
+        if !name.is_empty() && !names.iter().any(|n| n == name) {
+            anyhow::bail!(
+                "this build has no rotation named {name:?}; its rotations: {}",
+                names.join(", ")
+            );
+        }
+        kept.named(&key, Some(name))
+            .cloned()
+            .context("no rotation is kept for this build: give its steps with --step")?
+    } else {
+        Rotation {
+            name: name.to_owned(),
+            steps: req.given_steps()?,
+            ..Rotation::default()
+        }
+    };
+    req.overrides().apply(&mut rotation)?;
+    rotation
+        .code()
+        .map_err(|e| anyhow::anyhow!("this rotation can't be sent: {e}"))
+}
+
 pub fn run(req: Request) -> Result<()> {
+    if req.copy {
+        println!("{}", code(&req)?);
+        return Ok(());
+    }
+    // Read before anything slow: a bad code is said at once.
+    let pasted = match &req.paste {
+        Some(text) => Some(Rotation::from_code(text)?),
+        None => None,
+    };
     let path = crate::trader::build_path(req.file.as_deref())?;
     let store = store(&req.cache_dir);
     let mut kept = read_kept(&store);
@@ -112,13 +187,12 @@ pub fn run(req: Request) -> Result<()> {
             new_name = Some(name.to_owned());
         }
     }
-    let rotation = if req.steps.is_empty() {
+    let rotation = if let Some(r) = &pasted {
+        r.clone()
+    } else if req.steps.is_empty() {
         kept.builds.get(&key).cloned().unwrap_or_default()
     } else {
-        let mut steps: Vec<Step> = Vec::new();
-        for spec in &req.steps {
-            steps.push(Step::parse(spec).map_err(anyhow::Error::msg)?);
-        }
+        let steps = req.given_steps()?;
         // A new name's steps start afresh; else the picked one keeps its name.
         let name = match &new_name {
             Some(n) => n.clone(),
@@ -135,19 +209,7 @@ pub fn run(req: Request) -> Result<()> {
         }
     };
     let mut rotation = rotation;
-    Overrides {
-        filler: req.filler.clone(),
-        filler_unpoisoned: req.filler_unpoisoned.clone(),
-        wait: req.wait,
-        pack: req.pack,
-        layout: req.layout.clone(),
-        no_triggers: req.no_triggers,
-        serpent_targets: req.serpent_targets.clone(),
-        kills: req.kills.clone(),
-        tough: req.tough.clone(),
-        enemy: req.enemy.clone(),
-    }
-    .apply(&mut rotation)?;
+    req.overrides().apply(&mut rotation)?;
     let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
@@ -172,8 +234,11 @@ pub fn run(req: Request) -> Result<()> {
         || req.tough.is_some()
         || req.enemy.is_some()
         || req.no_triggers;
-    let changed = changed || picked_other;
-    if req.save && changed {
+    let changed = changed || picked_other || pasted.is_some();
+    if req.save && pasted.is_some() {
+        rotation.name = kept.add_pasted(&key, rotation.clone());
+        write_kept(&store, &kept)?;
+    } else if req.save && changed {
         if new_name.is_some() && kept.builds.contains_key(&key) {
             kept.add(&key);
         }

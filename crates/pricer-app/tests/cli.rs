@@ -348,3 +348,37 @@ async fn a_second_check_run_keeps_the_first_runs_penalty() {
         said[1]
     );
 }
+
+/// A rotation written on the command line for someone else: `--copy` prints
+/// its code alone (no build, no Path of Building), and `--paste` says what's
+/// wrong with a bad one before it looks for either.
+#[test]
+fn a_rotation_is_copied_as_a_code() {
+    use pricer_core::rotation::Rotation;
+
+    let out = pricer(&[
+        "rotation",
+        "--step",
+        "Engage",
+        "--step",
+        "Cyclone+x3",
+        "--enemy",
+        "boss",
+        "--name",
+        "Bossing",
+        "--copy",
+    ]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let r = Rotation::from_code(&stdout).unwrap();
+    assert_eq!(r.name, "Bossing");
+    assert_eq!(r.steps[1].skill, "Cyclone");
+    assert_eq!(r.steps[1].times, 3);
+    assert_eq!(r.enemy, Some(pricer_core::rotation::Enemy::Boss));
+
+    let out = pricer(&["rotation", "--paste", "poe2rotation1-abcd"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("missing or changed"), "{stderr}");
+}

@@ -745,6 +745,18 @@ enum Command {
         /// the build hasn't yet makes a new rotation.
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
+        /// Print the rotation (the steps given, else the build's) as the
+        /// code the Skill rotation window's "Paste rotation" reads, to send
+        /// to someone, and nothing else. --name names it. With --step it
+        /// needs no build and no Path of Building, so skill names aren't
+        /// checked: spell them as the game does.
+        #[arg(long, conflicts_with_all = ["save", "json", "paste"])]
+        copy: bool,
+        /// Work out the rotation in this code ("Copy rotation", or --copy)
+        /// on the build. With --save it's added beside the build's own and
+        /// picked, never written over one.
+        #[arg(long, value_name = "CODE", conflicts_with_all = ["step", "name"])]
+        paste: Option<String>,
         /// Keep these steps as the build's rotation (the Skill rotation
         /// window shows them); with --name, that rotation is picked.
         #[arg(long)]
@@ -1618,6 +1630,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             tough,
             enemy,
             name,
+            copy,
+            paste,
             save,
             json,
         }) => {
@@ -1638,6 +1652,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 tough,
                 enemy,
                 name,
+                copy,
+                paste,
                 save,
                 json,
             })?;
