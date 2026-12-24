@@ -321,6 +321,9 @@ pub struct Optimizer {
     /// Passives' icons for the rows (the tree's layout, asked once).
     icons: Option<super::tree::Icons>,
     asking_icons: Option<u64>,
+    /// The build changed since the layout was asked for: asked again when
+    /// a row next needs it.
+    icons_stale: bool,
     gear_stale: bool,
     /// What it wore when the last search started.
     run_gear: Option<ItemsInfo>,
@@ -449,6 +452,7 @@ impl Optimizer {
             asking_gear: None,
             icons: None,
             asking_icons: None,
+            icons_stale: false,
             gear_stale: false,
             run_gear: None,
             price_check: None,
@@ -855,6 +859,16 @@ impl Optimizer {
         self.asks.push((id, TraderAsk::OptimizeFacts));
     }
 
+    /// Asks for the tree's layout (passives' icons and what they give) if
+    /// it isn't here, or is of the build before a change: only once a row
+    /// needs it, since most of the window never does.
+    fn need_icons(&mut self) {
+        if self.asking_icons.is_none() && (self.icons.is_none() || self.icons_stale) {
+            self.icons_stale = false;
+            self.asking_icons = Some(self.ask(TraderAsk::Tree));
+        }
+    }
+
     pub fn wants_info(&self) -> bool {
         self.facts.is_none() && self.asking.is_none() && self.problem.is_none()
     }
@@ -870,6 +884,7 @@ impl Optimizer {
         }
         self.stale = self.asking.is_some();
         self.gear_stale = self.asking_gear.is_some();
+        self.icons_stale = true;
         if self.open {
             self.refresh();
         } else {
@@ -940,15 +955,18 @@ impl Optimizer {
         }
         if self.asking_icons == Some(id) {
             self.asking_icons = None;
-            match answer {
-                Ok(TraderAnswer::Tree(layout)) => {
-                    self.icons = Some(super::tree::Icons::new(&layout));
+            match (answer, &mut self.icons) {
+                (Ok(TraderAnswer::Tree(layout)), Some(icons)) => icons.update(*layout),
+                (Ok(TraderAnswer::Tree(layout)), None) => {
+                    self.icons = Some(super::tree::Icons::new(*layout));
                 }
-                // Not asked again: the rows go without icons.
-                Ok(_) => self.icons = Some(super::tree::Icons::new(&Default::default())),
-                Err(e) => {
-                    tracing::warn!(error = %e, "the passives' icons");
-                    self.icons = Some(super::tree::Icons::new(&Default::default()));
+                // Not asked again until the build changes: the rows keep
+                // the icons they had, or go without.
+                (other, icons) => {
+                    if let Err(e) = other {
+                        tracing::warn!(error = %e, "the passives' icons");
+                    }
+                    icons.get_or_insert_with(|| super::tree::Icons::new(Default::default()));
                 }
             }
             return;
@@ -3941,11 +3959,8 @@ fn quick_body(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, best: &Optim
             });
     }
     // A passive's row: the tree's layout is asked for, once, for its icon.
-    if want_icons && o.asking_icons.is_none() {
-        o.next += 1;
-        let id = crate::pob_calc::TRADER | OPTIMIZER | o.next;
-        o.asking_icons = Some(id);
-        o.asks.push((id, TraderAsk::Tree));
+    if want_icons {
+        o.need_icons();
     }
 }
 
@@ -4067,13 +4082,18 @@ fn row(
                         }
                     }
                     pricer_core::pob::Change::Alloc { node, .. }
-                    | pricer_core::pob::Change::Dealloc { node } => match o.icons.as_mut() {
-                        Some(icons) => icons.show(ui, *node, ROW_ICON),
-                        None => {
-                            *want_icons = true;
-                            ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+                    | pricer_core::pob::Change::Dealloc { node } => {
+                        *want_icons = true;
+                        match o.icons.as_mut() {
+                            Some(icons) => {
+                                let r = icons.show(ui, *node, ROW_ICON);
+                                r.on_hover_ui(|ui| icons.tip(ui, &passive_row(best, m, *node)));
+                            }
+                            None => {
+                                ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+                            }
                         }
-                    },
+                    }
                     _ => match &item {
                         // An item's picture, as the inventory shows it
                         // (Ches asked for it on the item rows).
@@ -4105,6 +4125,13 @@ fn row(
                         });
                     } else if !m.tip.is_empty() {
                         r.on_hover_ui(|ui| gem_tip(ui, m));
+                    } else if let (
+                        Some(icons),
+                        pricer_core::pob::Change::Alloc { node, .. }
+                        | pricer_core::pob::Change::Dealloc { node },
+                    ) = (o.icons.as_mut(), &m.change)
+                    {
+                        r.on_hover_ui(|ui| icons.tip(ui, &passive_row(best, m, *node)));
                     }
                     if let Some(bought) = &m.listing {
                         ui.horizontal_wrapped(|ui| {
@@ -4257,7 +4284,7 @@ fn row(
 /// 2026-12-19: "hovering over a support gem in the change list should
 /// show its item text"). The driver sends it with the move, so the
 /// tooltip needs no question to PoB while the mouse is over it.
-fn gem_tip(ui: &mut Ui, m: &Move) {
+pub(super) fn gem_tip(ui: &mut Ui, m: &Move) {
     ui.set_max_width(420.0);
     for line in &m.tip {
         if line.is_empty() {
@@ -4265,6 +4292,19 @@ fn gem_tip(ui: &mut Ui, m: &Move) {
         } else {
             ui.label(super::sheet::coloured(ui, line));
         }
+    }
+}
+
+/// A quick answer's passive row, for its tooltip (Ches, 2026-12-24, of a
+/// find's list: "let you hover over it to see what the passives do"; the
+/// same rows here had their icons and no tooltip). This search is the
+/// app's own version, so it always says the way.
+fn passive_row<'a>(best: &'a OptimizeInfo, m: &Move, node: u32) -> super::tree::Row<'a> {
+    super::tree::Row {
+        nodes: vec![node],
+        way: m.way.clone(),
+        untold: m.on_the_way().saturating_sub(m.way.len()),
+        chosen: Some(&best.tree_chosen),
     }
 }
 

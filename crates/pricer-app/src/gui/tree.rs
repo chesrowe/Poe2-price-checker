@@ -2315,49 +2315,160 @@ fn to_tree(view: View, rect: Rect, at: Pos2) -> [f32; 2] {
     [view.centre[0] + d.x, view.centre[1] + d.y]
 }
 
-/// Passives' icons outside the tree (the optimizer's rows): PoB's art
-/// for each passive by id, from the tree's layout.
+/// Passives outside the tree (the optimizer's rows): each one's icon and
+/// what it gives, from the tree's layout. Nothing here is asked of PoB
+/// while the pointer is over a row: the layout has every passive's lines.
 pub struct Icons {
-    sprites: std::collections::BTreeMap<String, Sprite>,
-    by_node: HashMap<u32, String>,
+    layout: TreeLayout,
+    by_node: HashMap<u32, usize>,
     art: Option<Art>,
 }
 
+/// The passives a change is about, for [`Icons::tip`].
+#[derive(Default)]
+pub struct Row<'a> {
+    /// Those it names.
+    pub nodes: Vec<u32>,
+    /// Those it takes on the way to them.
+    pub way: Vec<u32>,
+    /// How many more it says it takes than `way` could name.
+    pub untold: usize,
+    /// What attribute passives will give, by id.
+    pub chosen: Option<&'a BTreeMap<String, String>>,
+}
+
 impl Icons {
-    pub fn new(layout: &TreeLayout) -> Icons {
+    pub fn new(layout: TreeLayout) -> Icons {
         Icons {
-            sprites: layout.sprites.clone(),
-            by_node: layout
-                .nodes
-                .iter()
-                .filter_map(|n| Some((n.id, n.art.as_ref()?.icon.clone()?)))
-                .collect(),
-            art: Art::start(layout),
+            by_node: Icons::places(&layout),
+            art: Art::start(&layout),
+            layout,
         }
+    }
+
+    fn places(layout: &TreeLayout) -> HashMap<u32, usize> {
+        let nodes = layout.nodes.iter().enumerate();
+        nodes.map(|(at, n)| (n.id, at)).collect()
+    }
+
+    /// The layout asked for again after the build changed (another
+    /// character has another ascendancy and other passives). The sheets
+    /// already loaded stay when they're the same ones: decoding them takes
+    /// a while, and the icons would blink off at every import.
+    pub fn update(&mut self, layout: TreeLayout) {
+        if layout.art_dir != self.layout.art_dir || layout.sprites != self.layout.sprites {
+            self.art = Art::start(&layout);
+        }
+        self.by_node = Icons::places(&layout);
+        self.layout = layout;
+    }
+
+    fn node(&self, id: u32) -> Option<&TreeNode> {
+        self.layout.nodes.get(*self.by_node.get(&id)?)
+    }
+
+    /// The notable called `name` (an anoint names its passive only).
+    pub fn notable(&self, name: &str) -> Option<u32> {
+        let mut nodes = self.layout.nodes.iter();
+        Some(nodes.find(|n| n.kind == "Notable" && n.name == name)?.id)
+    }
+
+    /// The passives each of a search's moves took on the way
+    /// ([`pricer_core::pob_tree::ways`]).
+    pub fn ways(&self, tree: &[u32], moves: &[pricer_core::optimize::Move]) -> Vec<Vec<u32>> {
+        pricer_core::pob_tree::ways(&self.layout.links, &self.layout.alloc, tree, moves)
     }
 
     /// Passives with an icon.
     pub fn len(&self) -> usize {
-        self.by_node.len()
+        let nodes = self.layout.nodes.iter();
+        nodes
+            .filter(|n| n.art.as_ref().is_some_and(|a| a.icon.is_some()))
+            .count()
     }
 
     /// Passive `node`'s icon in a `size` square (left empty while its
     /// sheet loads, or for a passive without one).
-    pub fn show(&mut self, ui: &mut Ui, node: u32, size: f32) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-        let Some(art) = self.art.as_mut() else { return };
-        art.poll(ui.ctx());
-        let Some(icon) = self.by_node.get(&node) else {
+    pub fn show(&mut self, ui: &mut Ui, node: u32, size: f32) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        if let Some(art) = self.art.as_mut() {
+            art.poll(ui.ctx());
+        }
+        let icon = self
+            .node(node)
+            .and_then(|n| n.art.as_ref()?.icon.as_deref());
+        if let (Some(art), Some(icon)) = (&self.art, icon) {
+            art.draw(
+                ui.painter(),
+                &self.layout.sprites,
+                icon,
+                rect.center(),
+                size / 2.0,
+                Color32::WHITE,
+            );
+        }
+        response
+    }
+
+    /// What a row's passives do: those it names, then those on the way.
+    pub fn tip(&mut self, ui: &mut Ui, about: &Row) {
+        ui.set_max_width(380.0);
+        let none = BTreeMap::new();
+        let chosen = about.chosen.unwrap_or(&none);
+        let tell = |ids: &[u32]| pricer_core::pob_tree::told(ids, |id| self.node(id), chosen);
+        let (named, way) = (tell(&about.nodes), tell(&about.way));
+        if named.is_empty() {
+            ui.label(RichText::new("Not on your character's passive tree.").color(MUTED));
+        }
+        for (at, t) in named.iter().enumerate() {
+            if at > 0 {
+                ui.separator();
+            }
+            self.told(ui, t, 34.0);
+        }
+        if about.way.is_empty() && about.untold == 0 {
             return;
-        };
-        art.draw(
-            ui.painter(),
-            &self.sprites,
-            icon,
-            rect.center(),
-            size / 2.0,
-            Color32::WHITE,
-        );
+        }
+        ui.separator();
+        ui.label(RichText::new("Also takes, on the way:").color(MUTED));
+        for t in &way {
+            self.told(ui, t, 24.0);
+        }
+        if about.untold > 0 {
+            ui.label(
+                RichText::new(format!(
+                    "{} {}passive{} (\"Show on tree\" shows which)",
+                    about.untold,
+                    if way.is_empty() { "" } else { "more " },
+                    if about.untold == 1 { "" } else { "s" },
+                ))
+                .color(MUTED),
+            );
+        }
+    }
+
+    /// One passive (or several alike): its icon, name, kind and lines.
+    fn told(&mut self, ui: &mut Ui, t: &pricer_core::pob_tree::Told, size: f32) {
+        ui.horizontal_top(|ui| {
+            self.show(ui, t.id, size);
+            ui.vertical(|ui| {
+                let times = if t.count > 1 {
+                    format!(" ×{}", t.count)
+                } else {
+                    String::new()
+                };
+                ui.label(RichText::new(format!("{}{times}", t.name)).strong());
+                ui.label(RichText::new(t.kind).small().color(MUTED));
+                for line in &t.lines {
+                    ui.label(line);
+                }
+                // Each one's lines are what one gives: said, or "×3" could
+                // be read as already added up.
+                if t.count > 1 {
+                    ui.label(RichText::new("(each)").small().color(MUTED));
+                }
+            });
+        });
     }
 }
 

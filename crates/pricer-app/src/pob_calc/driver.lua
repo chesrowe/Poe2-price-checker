@@ -8245,6 +8245,23 @@ function ops.optimize(req)
 		if mode == 1 or mode == 2 then return " (weapon set " .. mode .. ")" end
 		return ""
 	end
+	-- The ids of the passives a row took on the way to the one it names
+	-- (`taken`: a set or a list of nodes, the named one among them), or nil
+	-- for none. The row's words only count them ("+3 on the way"); the
+	-- window's tooltip says what each gives (Ches, 2026-12-24). In order of
+	-- id, not of the walk: a set has no order, and the same find should
+	-- read the same each time. A field of W: ops.optimize is near Lua's
+	-- 200-locals limit.
+	function W.way_ids(taken, target)
+		local ids = {}
+		for k, v in pairs(taken or {}) do
+			local node = type(k) == "table" and k or v
+			local id = tonumber(node.id)
+			if id and id ~= tonumber(target) then ids[#ids + 1] = id end
+		end
+		table.sort(ids)
+		return #ids > 0 and ids or nil
+	end
 	-- What a socket's passive row says after its name ("for the jewel
 	-- below"), kept when restate_respec writes the row's text again.
 	local alloc_suffix = setmetatable({}, { __mode = "k" })
@@ -8330,6 +8347,8 @@ function ops.optimize(req)
 						m.text = string.format("Allocate %s%s%s%s", name,
 							extra > 0 and string.format(" (+%d on the way)", extra) or "", alloc_suffix[m] or "",
 							W.set_note(mode))
+						-- Without those bought back: the words' count.
+						m.way = W.way_ids(mine, c.node)
 					end
 				end
 				-- A jewel the batch put in or moved: in its socket from
@@ -8584,6 +8603,7 @@ function ops.optimize(req)
 						best.id, via), { kind = "alloc", node = tonumber(best.id) or best.id }, bare or best_out, true)
 					alloc_suffix[moves[#moves]] = ", for the jewel below"
 					passive_taken[moves[#moves]] = best_set
+					moves[#moves].way = W.way_ids(best_set, best.id)
 					place_jewel(best_spot.slot, best_spot.cand, best_out, respecing,
 						"a new jewel socket " .. best_spot.slot.nodeId)
 					spent = spent + best_cost
@@ -8596,6 +8616,7 @@ function ops.optimize(req)
 					-- respec batch works each row out again from them (see
 					-- restate_respec).
 					passive_taken[moves[#moves]] = best_set
+					moves[#moves].way = W.way_ids(best_set, best.id)
 					W.passive_mode[moves[#moves]] = best_mode
 					spent = spent + best_cost
 				end
@@ -8678,6 +8699,11 @@ function ops.optimize(req)
 						end
 						respec = respec - #refunds
 						points = points - (cost - #refunds)
+						-- Read before it's allocated: after, nothing on
+						-- the path tells what was new.
+						local taken = {}
+						for _, p in ipairs(path) do if not p.alloc then taken[p] = true end end
+						local way = W.way_ids(taken, node.id)
 						spec:AllocNode(node)
 						tree_changed = true
 						local output = calc({})
@@ -8686,6 +8712,7 @@ function ops.optimize(req)
 							record("passive", string.format("Allocate %s%s (always)", node.dn or "?", via),
 								{ kind = "alloc", node = tonumber(node.id) or node.id }, output, true)
 							moves[#moves].wanted = true
+							moves[#moves].way = way
 						else
 							notes[#notes + 1] = string.format("%s couldn't be allocated.", node.dn or "?")
 						end
@@ -10040,6 +10067,7 @@ function ops.optimize(req)
 			local taken = {}
 			for _, id in ipairs(r.ids) do taken[spec.nodes[id]] = true end
 			passive_taken[m] = taken
+			m.way = W.way_ids(taken, r.id)
 			if wanted[node] then m.wanted, alloc_suffix[m] = true, " (always)" end
 			if e.jewels[r.id] then alloc_suffix[m] = ", for the jewel below" end
 		end

@@ -1,5 +1,5 @@
 {
-  "about": "The long search over whole passive trees (Ches, 2026-12-23: \"a deeper passive search in the long search would be cool\"): \"Search whole passive trees\" shows with \"Keep searching\" picked, on by default; with only Passives ticked the search goes to whole trees first, its finds measured against the build as it is until the optimizer's own answer is in, and says how many it weighed; a find put in the plan and shown on the passive tree is sent to the in-game planner from there (Ches, 2026-12-24: that button stayed grey), the plan left alone; unticked, it's another set-up, with no long search of its own yet. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever.",
+  "about": "The long search over whole passive trees (Ches, 2026-12-23: \"a deeper passive search in the long search would be cool\"): \"Search whole passive trees\" shows with \"Keep searching\" picked, on by default; with only Passives ticked the search goes to whole trees first, its finds measured against the build as it is until the optimizer's own answer is in, and says how many it weighed; a find put in the plan and shown on the passive tree is sent to the in-game planner from there (Ches, 2026-12-24: that button stayed grey), the plan left alone; a find's passives, hovered, say what they and those on the way to them give (Ches, 2026-12-24); unticked, it's another set-up, with no long search of its own yet. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever.",
   "config": "window_title = \"poe2-pricer harness\"",
   "needs": [
     "pob"
@@ -28,6 +28,12 @@
     {"shot": "optimizer-trees.png"},
     {"click": {"label": "Stop", "role": "Button", "exact": true}},
     {"wait_for": {"label": "Continue", "role": "Button", "exact": true}},
+    {"wait_ms": 1500},
+    {"hover": {"label": "Allocate ", "role": "Label", "nth": 0}},
+    {"wait_for": "Notable passive"},
+    {"expect_text": "Also takes, on the way:"},
+    {"expect_no_text": "\"Show on tree\" shows which"},
+    {"shot": "optimizer-trees-passive-tip.png"},
     {"click": {"label": "Put in plan", "role": "Button", "nth": 0}},
     {"wait_for": "is in your plan"},
     {"wait_for": "\"Put in plan\" is off: save or drop the plan"},

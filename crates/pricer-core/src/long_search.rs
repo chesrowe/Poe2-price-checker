@@ -642,6 +642,7 @@ mod tests {
             score_after: 0.0,
             price: None,
             net: None,
+            way: Vec::new(),
             wanted: false,
             rare: None,
             trade_ref: None,
