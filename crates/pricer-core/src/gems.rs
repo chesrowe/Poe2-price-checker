@@ -21,10 +21,6 @@ pub struct GemsInfo {
     /// The main skill's socket group (from 1).
     #[serde(default)]
     pub group: Option<u32>,
-    /// The group is an item's (a unique's granted skill): PoB doesn't let
-    /// its gems be changed, so a gem can be tried there but not put in.
-    #[serde(default)]
-    pub from_item: bool,
     /// The place in the group's gem list a gem in a socket of its own
     /// was tried at (`GemTry::target`).
     #[serde(default)]
@@ -329,7 +325,7 @@ impl GemsInfo {
         let ehp = self.ehp_pct(o).unwrap_or(0.0);
         match by {
             RankBy::Both => dps + ehp,
-            // The support gems list has its rotation numbers of its own
+            // The gem planner has its rotation numbers of its own
             // (rotate_gems): ranked by the passives list's "Skill
             // rotation", it goes by damage.
             RankBy::Damage | RankBy::Rotation => dps,
@@ -431,29 +427,6 @@ impl GemsInfo {
         }
         out
     }
-
-    /// `143,455 -> 149,480`, the damage before and after.
-    pub fn dps_before_after(&self, o: &Outcome) -> Option<String> {
-        Some(format!(
-            "{} -> {}",
-            dps_number(self.build.dps?),
-            dps_number(o.dps_after?)
-        ))
-    }
-}
-
-/// PoB's comparison lines, less those whose change rounds to nothing.
-pub fn useful_lines(o: &Outcome) -> impl Iterator<Item = &CalcLine> {
-    o.lines.iter().filter(|l| {
-        let number: String = l
-            .text
-            .trim_start_matches(['+', '-'])
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
-            .filter(|c| *c != ',')
-            .collect();
-        number.parse::<f64>().is_ok_and(|v| v != 0.0) || number.is_empty()
-    })
 }
 
 /// Which gems the list shows.
@@ -510,18 +483,6 @@ pub fn weakest_first<'a>(info: &'a GemsInfo, by: &RankBy) -> Vec<(&'a CurrentSup
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The helper says when a group is an item's (the Support gems tab
-    /// then lets nothing be put in); an older answer without the word is
-    /// a group of the build's own.
-    #[test]
-    fn an_items_group_is_read_and_defaults_to_the_builds_own() {
-        let item: GemsInfo =
-            serde_json::from_value(serde_json::json!({"group": 3, "from_item": true})).unwrap();
-        assert!(item.from_item);
-        let own: GemsInfo = serde_json::from_value(serde_json::json!({"group": 3})).unwrap();
-        assert!(!own.from_item);
-    }
 
     fn outcome(dps: f64) -> Outcome {
         Outcome {
@@ -751,10 +712,6 @@ mod tests {
         );
         assert_eq!(i.place_text(2), "in place of Martial Tempo");
         assert_eq!(i.place_text(5), "in a new socket");
-        assert_eq!(
-            i.dps_before_after(&outcome(1042.0)).as_deref(),
-            Some("1,000 -> 1,042")
-        );
     }
 
     #[test]

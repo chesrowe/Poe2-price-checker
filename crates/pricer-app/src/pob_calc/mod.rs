@@ -2445,20 +2445,6 @@ fn run_trader(
             }
             answer.map(TraderAnswer::Passives)
         }
-        TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
-        TraderAsk::GemsRotation(info) => {
-            // The build's kept skill rotation (the Skill rotation window's).
-            let kept = crate::rotation::read_kept(&crate::rotation::store(job.cache_dir()));
-            let mut info = (**info).clone();
-            if let Some(rotation) = kept
-                .builds
-                .get(&crate::rotation::build_key(&job.build))
-                .filter(|r| !r.steps.is_empty())
-            {
-                c.rotate_gems(&mut info, main, &build, rotation);
-            }
-            Ok(TraderAnswer::Gems(info))
-        }
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Rotation(rotation) => c
@@ -2886,14 +2872,6 @@ pub enum TraderAsk {
         /// them, or the tree glows by it).
         small: SmallRotation,
     },
-    /// The skill gem planner's numbers (the Skills window's support
-    /// gems), for `group`'s skill (from 1), or the main skill.
-    Gems {
-        group: Option<u32>,
-    },
-    /// The skill gem planner's answer, its gems worked out again over the
-    /// build's kept skill rotation (`Calc::rotate_gems`).
-    GemsRotation(Box<GemsInfo>),
     /// PoB's sidebar (the Character window's).
     Sheet,
     /// PoB's Calcs tab (the Calcs window's).
@@ -3004,7 +2982,6 @@ impl TraderAsk {
     pub fn what(&self) -> &'static str {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
-            TraderAsk::Gems { .. } | TraderAsk::GemsRotation(_) => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Rotation(_) => "Skill rotation",
@@ -3046,7 +3023,6 @@ pub enum TraderAnswer {
     Uniques(Vec<UniquePick>),
     Scores(Vec<Score>),
     Passives(PassivesInfo),
-    Gems(GemsInfo),
     Sheet(SheetInfo),
     Breakdown(Breakdown),
     Calcs(CalcsInfo),
@@ -11390,7 +11366,7 @@ mod tests {
         let info = calc.skills(None).unwrap();
         assert_eq!(info.groups[0].gems[1].name, "Brutality I");
         assert!(info.groups[0].gems[1].support);
-        // In its place, as the support gems list's "Put in" does.
+        // In its place, as an optimizer's gem swap does.
         calc.edit(
             &Change::AddGem {
                 group: 1,
@@ -12834,7 +12810,7 @@ mod tests {
         }
     }
 
-    /// The Support gems window's "Skill rotation DPS" ranking works out
+    /// The gem planner's "Skill rotation DPS" ranking works out
     /// only the 12 gems `damage_promise` shortlists. Every gem's every
     /// place worked out over the same rotation: the best of them all must
     /// be among those the window ranks.
@@ -13055,7 +13031,7 @@ mod tests {
         );
     }
 
-    /// The Support gems window says how each gem changes the group's own
+    /// The gem planner says how each gem changes the group's own
     /// skill. Once another skill is "included in Full DPS" (PoB's Skills
     /// tab), the planner tells Viper Strike's gems by the build's Full DPS,
     /// which Viper Strike isn't part of: every gem reads +0% and its

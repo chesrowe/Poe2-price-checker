@@ -5147,9 +5147,6 @@ function ops.gems(req)
 	return build_facts(b, {
 		ok = true,
 		group = at.group,
-		-- A group an item grants (a unique's skill): PoB doesn't let its
-		-- gems be changed, so the list can be read but nothing put in.
-		from_item = group.source ~= nil,
 		new_socket = new_socket,
 		supports = supports,
 		candidates = candidates,

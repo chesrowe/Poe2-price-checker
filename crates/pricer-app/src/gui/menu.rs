@@ -40,9 +40,9 @@ pub const LIST_TITLE: &str = "poe2-pricer menu";
 ///
 /// The width is only a floor: the list is as wide as its longest row in the
 /// font it is drawn in (`measure`). It used to be a fixed 260 points, which
-/// fit the labels in egui's own font but cut off "Build optimizer and
-/// support gems (PoB)" and "Passive tree and next passives (PoB)" once
-/// the game's wider small-caps font was used (Ches, 2026-12-18).
+/// fit the labels in egui's own font but cut off the longest, such as
+/// "Passive tree and next passives (PoB)", once the game's wider
+/// small-caps font was used (Ches, 2026-12-18).
 const LIST_MIN_WIDTH: f32 = 260.0;
 /// The widest the list gets, whatever a label: a guard against a label
 /// someone makes very long, not a width any row is meant to reach.
@@ -116,7 +116,7 @@ impl Entry {
             Entry::Items => "Items (PoB)",
             Entry::Tree => "Passive tree and next passives (PoB)",
             Entry::Build => "Build (PoB)",
-            Entry::Optimizer => "Build optimizer and support gems (PoB)",
+            Entry::Optimizer => "Build optimizer (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Settings => "Settings",
@@ -144,8 +144,7 @@ impl Entry {
             }
             Entry::Optimizer => {
                 "Let Path of Building search support gems, uniques and passives for the \
-                 most damage, defence or any of its stats (it runs in the background), or \
-                 rank every support gem for one skill in its Support gems tab"
+                 most damage, defence or any of its stats (it runs in the background)"
             }
             Entry::Build => {
                 "The build's notes, its build code, and a pobb.in or \
@@ -157,8 +156,7 @@ impl Entry {
             }
             Entry::Skills => {
                 "Path of Building's Skills tab for the character you're playing: \
-                 add, level and turn off gems, as a plan (Compare supports ranks a \
-                 group's support gems in the build optimizer)"
+                 add, level and turn off gems, as a plan"
             }
             Entry::PobConfig => {
                 "Path of Building's Configuration for the character you're playing: \
@@ -613,8 +611,8 @@ mod tests {
 
     /// The labels in a font as wide as the game's small caps (16 points):
     /// each, with its hotkey beside it, fits the list. The old fixed
-    /// 260-point list failed this (Ches's picture: "Build optimizer and
-    /// support gems (PoB)" cut off).
+    /// 260-point list failed this (Ches's picture, 2026-12-18: the longest
+    /// labels cut off).
     #[test]
     fn every_label_fits_in_a_wide_font() {
         let ctx = egui::Context::default();

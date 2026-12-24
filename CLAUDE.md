@@ -245,7 +245,7 @@ crates/
                                        the Market window; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
-                                       window (gems.rs: its support gems; gem_icons.rs: gems'
+                                       window (gem_icons.rs: gems'
                                        pictures, from the game's tables, and every skill's icon
                                        and enemy debuff's symbol wherever one is named:
                                        skill_label, debuff_label, Search::skill_row); items.rs:

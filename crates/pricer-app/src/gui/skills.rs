@@ -7,10 +7,9 @@
 //! makes it, and kept as the build's plan until saved or dropped, so every
 //! PoB number in the app shows what it would do first.
 //!
-//! The support gems for a group's skill ([`super::gems`]) used to sit
-//! beside the groups; they're the build optimizer's "Support gems" tab
-//! now (Ches, 2026-12-18), so this window is the groups alone. "Compare
-//! supports" on the group shown opens that tab on its skill.
+//! This window is the groups alone: which supports to use is the build
+//! optimizer's to answer (its list of them stood here once, then in a tab
+//! of the optimizer's; Ches had it taken out, 2026-12-24).
 //!
 //! The window asks; the app does: [`Skills::take_asks`] are the helper's
 //! jobs, [`Skills::take_edits`] the plan's changes, and the answers come
@@ -71,9 +70,6 @@ pub struct Skills {
     /// while one is typed in), and whether it was given it.
     pub typing: bool,
     pub keyboard: bool,
-    /// "Compare supports" was clicked on this group (from 1): for the app,
-    /// which opens the build optimizer's Support gems tab on it.
-    compare: Option<u32>,
 }
 
 impl Skills {
@@ -104,7 +100,6 @@ impl Skills {
             label: None,
             typing: false,
             keyboard: false,
-            compare: None,
         }
     }
 
@@ -179,12 +174,6 @@ impl Skills {
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
         std::mem::take(&mut self.edits)
-    }
-
-    /// The group whose supports are to be compared (in the build
-    /// optimizer's Support gems tab), once.
-    pub fn take_compare(&mut self) -> Option<u32> {
-        self.compare.take()
     }
 
     /// A change to the plan was made (or refused).
@@ -299,8 +288,7 @@ fn gem_colour(colour: Option<&str>) -> Color32 {
     }
 }
 
-/// The groups alone (the support gems that stood beside them moved to the
-/// build optimizer): a gem row's controls fit in this.
+/// The groups alone: a gem row's controls fit in this.
 pub const MIN_SIZE: [f32; 2] = [520.0, 360.0];
 
 pub fn window(
@@ -796,7 +784,6 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
         s.picked_skill = Some(skill);
     }
     super::look::separator(ui);
-    let mut compare = None;
     let mut groups = |ui: &mut Ui| {
         egui::ScrollArea::vertical()
             .id_salt("pob-skills-groups")
@@ -851,9 +838,8 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                 for (i, g) in info.groups.iter().enumerate() {
                     let open = s.opened.contains(&i);
                     if group_row(ui, g, i == s.selected, open, width, text_size) {
-                        // As the game's menu: a click opens a skill (and
-                        // the supports beside are for it); a click on the
-                        // one open and shown closes it.
+                        // As the game's menu: a click opens a skill; a click
+                        // on the one open and shown closes it.
                         if open && i == s.selected {
                             s.opened.remove(&i);
                         } else {
@@ -872,7 +858,6 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
                                     &mut s.label,
                                     &mut s.find,
                                     &mut s.picked_skill,
-                                    &mut compare,
                                     info,
                                     i,
                                     &mut change,
@@ -914,9 +899,6 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
             });
     };
     groups(ui);
-    if compare.is_some() {
-        s.compare = compare;
-    }
     if let Some(p) = plan {
         edits.push(p);
     }
@@ -932,8 +914,7 @@ impl Skills {
     /// were shown. Until PoB's answer and the groups read again, those
     /// positions may be out of date: a second click on a gem's "x" before
     /// PoB answered removed the gem that had moved into that place (audit
-    /// 2026-12-18, finding 6). So, as the Support gems tab's `hold` does,
-    /// nothing more is sent until the window shows the build as it now is;
+    /// 2026-12-18, finding 6). So nothing more is sent until the window shows the build as it now is;
     /// the click is refused with a line saying why, rather than queued
     /// against positions that may have moved.
     fn accept(&mut self, edits: Vec<TraderAsk>, working: bool) {
@@ -963,14 +944,13 @@ impl Skills {
 
 /// The group shown's details, in its opened row: on/off, Full DPS and its
 /// weapon sets, its gems (each with its controls) and one to add, then its
-/// label, Compare supports and Remove.
+/// label and Remove.
 #[allow(clippy::too_many_arguments)]
 fn group_details(
     ui: &mut Ui,
     label: &mut Option<(usize, String)>,
     find: &mut String,
     picked_skill: &mut Option<String>,
-    compare: &mut Option<u32>,
     info: &SkillsInfo,
     selected: usize,
     change: &mut impl FnMut(Change),
@@ -1080,21 +1060,6 @@ fn group_details(
         }
     });
     ui.horizontal(|ui| {
-        // The support gems for this group's skill, ranked by PoB: they're
-        // in the build optimizer now (its Support gems tab), so a button
-        // here takes the group there rather than leave the way to them
-        // hidden.
-        if !g.skills.is_empty()
-            && ui
-                .small_button("Compare supports")
-                .on_hover_text(
-                    "Rank every support gem for this group's skill by Path of Building's \
-                     numbers, in the build optimizer's Support gems tab",
-                )
-                .clicked()
-        {
-            *compare = Some(at);
-        }
         if g.editable()
             && ui
                 .small_button("Remove group")
