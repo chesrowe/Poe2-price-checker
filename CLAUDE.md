@@ -218,6 +218,8 @@ crates/
                                        on the built-in LuaJIT (mlua, vendored), driver.lua
                                        (adapted from PoB, MIT), native.rs and lua_utf8.lua
                                        (stand-ins for PoB's zlib and lua-utf8), Service;
+                                       rankings (Next passives) on a second helper,
+                                       so no window waits minutes for them;
                                        the Trader's ops (PoB's TradeQueryGenerator);
                                        stopped.rs: why the helper ended, in plain words;
                                        tree_search.lua: the long search's whole passive
