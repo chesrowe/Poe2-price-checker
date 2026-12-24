@@ -567,11 +567,13 @@ impl Worker {
     /// The Trader's search for a slot (PoB's weighted query), beside any
     /// check: a check doesn't stop it, nor it a check.
     /// On the real site it goes with the user's GGG sign-in (PoB's, with
-    /// trade): the site takes weighted searches from no one else.
+    /// trade): the site takes weighted searches from no one else. A
+    /// `unique`'s, by name, goes anonymously, as a price check's does.
     pub fn trader_search(
         self: &Arc<Self>,
         id: u64,
         query: serde_json::Value,
+        unique: bool,
         want: usize,
         price_in: Option<String>,
         contact_email: String,
@@ -604,6 +606,13 @@ impl Worker {
                         }
                         None => query,
                     };
+                    if unique {
+                        break 'search p
+                            .unique_listings(&query, want)
+                            .await
+                            .map(Box::new)
+                            .map_err(|e| e.to_string());
+                    }
                     let bearer = if p.trades_on_the_real_site() {
                         crate::pob_import::trade_bearer(&contact_email, &worker.cache_dir)
                             .await
@@ -839,7 +848,7 @@ impl Worker {
     }
 
     /// poe.ninja's unique prices (each overview kept an hour), for the
-    /// build optimizer; they come back as [`ToUi::UniquePrices`].
+    /// build optimizer and the Trader; they come back as [`ToUi::UniquePrices`].
     pub fn unique_prices(self: &Arc<Self>) {
         let pricer = match self.pricer() {
             Ok(p) => p,
@@ -849,7 +858,7 @@ impl Worker {
         self.runtime.spawn(async move {
             let result = pricer.unique_prices().await.map_err(|e| e.to_string());
             if let Err(e) = &result {
-                tracing::warn!(error = %e, "no unique prices for the optimizer");
+                tracing::warn!(error = %e, "no unique prices");
             }
             worker.send(ToUi::UniquePrices(result));
         });

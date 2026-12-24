@@ -174,6 +174,9 @@ pub struct Config {
     pub trader_weights: String,
     /// The listings the Trader fetches for a slot (1 to 100).
     pub trader_listings: u32,
+    /// The Trader looks for uniques that help too, ranked with the rares
+    /// (its window's "Uniques too").
+    pub trader_uniques: bool,
     /// Long searches go on while the game is in front, rather than pause
     /// (the optimizer window's Long search tab has the tick). Off by
     /// default: a search uses up to half the processor, and whoever hasn't
@@ -286,6 +289,7 @@ impl Default for Config {
             campaign_hide_done: false,
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
+            trader_uniques: true,
             long_search_while_playing: false,
             trader_required: String::new(),
             auto_update: true,
@@ -567,6 +571,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "trader_listings",
         "listings the Trader fetches for a slot (1-100)",
+    ),
+    (
+        "trader_uniques",
+        "the Trader looks for uniques that help too (tick it in its window)",
     ),
     (
         "long_search_while_playing",
@@ -1018,6 +1026,7 @@ mod tests {
             campaign_hide_done: true,
             trader_weights: "Life:1".into(),
             trader_listings: 40,
+            trader_uniques: false,
             long_search_while_playing: true,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),
             auto_update: false,

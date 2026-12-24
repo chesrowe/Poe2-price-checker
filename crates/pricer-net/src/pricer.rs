@@ -1280,6 +1280,49 @@ impl Pricer {
         })
     }
 
+    /// A unique's listings for the Trader (`query`: [`trader::unique_query`]):
+    /// one search and one fetch, the cheapest `want` of them (ten at most).
+    ///
+    /// Anonymous, also on the real site: only weighted searches need the
+    /// sign-in, and rule 7 has it sent with nothing that doesn't.
+    pub async fn unique_listings(
+        &self,
+        query: &serde_json::Value,
+        want: usize,
+    ) -> Result<TraderFound, NetError> {
+        let league = self.league().await?;
+        let body = trader::unique_search_body(query);
+        let found = match self.trade.search_value(&league, &body, None).await {
+            Ok(found) => found,
+            // PoB can know a unique the site doesn't (yet, or any more):
+            // that one isn't for sale; the next may be.
+            Err(NetError::Api { message, .. }) if message.contains("Unknown item") => {
+                tracing::info!(name = %query["name"], "the trade site doesn't know this unique");
+                pricer_core::trade::SearchResult::default()
+            }
+            Err(e) => return Err(e),
+        };
+        let ids = &found.result[..found.result.len().min(want).min(FETCH_BATCH)];
+        let results = self.trade.fetch_signed_in(&found.id, ids, None).await?;
+        tracing::info!(
+            name = %query["name"],
+            listings = results.len(),
+            total = found.total,
+            "trader unique search"
+        );
+        let rates = self.rates(&league).await;
+        Ok(TraderFound {
+            url: trade::search_page_url(&league, &found.id),
+            league,
+            search_id: found.id,
+            total: found.total,
+            searches: 1,
+            results,
+            note: None,
+            rates,
+        })
+    }
+
     /// The rates for the league in play (poe.ninja's currency overview,
     /// kept as every answer is): for a caller putting prices in one
     /// currency, such as the optimizer's budget for bought rares.
