@@ -1117,6 +1117,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       plan shows at once, and Drop plan in the window takes it back;
       hovering Total Life shows PoB's breakdown (1096 from levels, then each source).
       Needs PoB.
+- [ ] (Harness, `sheet`) With Fire damage and ignite planned, Elemental DPS
+      shows under the hit and ignite lines, says "hits ... + ignite ..."
+      with ignite's symbol, and its hover splits the hits by element.
 - [ ] Hover a few stats on your own character (DPS, a resistance, life,
       evasion): each breakdown matches what hovering the same stat in
       PoB's sidebar shows.

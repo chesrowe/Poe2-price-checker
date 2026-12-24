@@ -1,7 +1,9 @@
 //! The Character window: Path of Building's sidebar for the character
 //! being played (their build, with any plan on it). PoB (in the
 //! `pob-calc` helper) lists the stats as its own sidebar does, in its
-//! colours, with its warnings (`pricer_core::sheet`). It shows the build;
+//! colours, with its warnings (`pricer_core::sheet`), and one line PoB
+//! doesn't have, "Elemental DPS" (driver.lua's `elemental_dps`), with what
+//! it counts under it. It shows the build;
 //! the plan's Save and Drop are the only changes made from here.
 //!
 //! The window asks; the app does: [`Sheet::take_asks`] are the helper's
@@ -514,7 +516,13 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
                                 ui.label("");
                                 let text = plain(&line.label);
                                 if line.centred {
-                                    ui.label(RichText::new(text).small().color(NOTE));
+                                    // With the symbol of a debuff it names
+                                    // ("hits 812.3 + ignite 101.2").
+                                    super::gem_icons::debuff_label(
+                                        ui,
+                                        RichText::new(text).small().color(NOTE),
+                                        egui::TextStyle::Small,
+                                    );
                                 } else {
                                     ui.label(RichText::new(text).strong());
                                 }
