@@ -8138,7 +8138,16 @@ function ops.optimize(req)
 			-- The build as it stands: what the finds before the seed are
 			-- shown against.
 			start_score = L.start_score,
+			-- What this helper holds, for telling a search that grows over
+			-- its days from a PC that is short: Lua's memory, and the items
+			-- in PoB's list.
+			held = { lua_mb = math.floor(collectgarbage("count") / 1024), items = long_fns.items_held() },
 		}
+	end
+	function long_fns.items_held()
+		local n = 0
+		for _ in pairs(itemsTab.items) do n = n + 1 end
+		return n
 	end
 	-- time_up's hook: every `tick_every` CPU seconds, where it stands
 	-- goes to the app, and the app's answer says whether to go on. The
@@ -8156,7 +8165,7 @@ function ops.optimize(req)
 
 	-- The search's state, to go back to the seed after each try. Slots
 	-- and items the tries change are put back at the very end by
-	-- restore(), through slots_saved and temp_items (never shrunk here).
+	-- restore(), through slots_saved and temp_items.
 	local function deep(t)
 		if type(t) ~= "table" then return t end
 		local c = {}
@@ -8173,6 +8182,8 @@ function ops.optimize(req)
 			s.slots[name] = { id = slot.selItemId, active = slot.active }
 		end
 		for k, v in pairs(spent) do s.spent[k] = v end
+		s.temp = {}
+		for id in pairs(temp_items) do s.temp[id] = true end
 		return s
 	end
 	function long_fns.load_state(s)
@@ -8183,6 +8194,15 @@ function ops.optimize(req)
 		for name, v in pairs(s.slots) do
 			local slot = itemsTab.slots[name]
 			if slot then slot.selItemId, slot.active = v.id, v.active end
+		end
+		-- The items put in since: nothing wears them now, and a try is
+		-- never gone back to, so they'd only pile up in PoB's list for as
+		-- long as the search runs. (From RAW_ID up: one per unique, worn
+		-- again by the next raw calculation.)
+		for id in pairs(temp_items) do
+			if id < long_fns.RAW_ID and not s.temp[id] then
+				itemsTab.items[id], temp_items[id], edit_origin[id] = nil, nil, nil
+			end
 		end
 		spec:RestoreUndoState(s.tree)
 		spec:BuildAllDependsAndPaths()
@@ -8240,11 +8260,13 @@ function ops.optimize(req)
 	end
 
 	-- A unique worn for a raw calculation: one id per unique, kept.
+	-- (Items put in for good are numbered from 1000000.)
+	long_fns.RAW_ID = 2000000
 	local raw_ids = {}
 	function long_fns.raw_id(u)
 		local id = raw_ids[u]
 		if id and itemsTab.items[id] == u.item then return id end
-		id = 2000000
+		id = long_fns.RAW_ID
 		while itemsTab.items[id] do id = id + 1 end
 		itemsTab.items[id] = u.item
 		temp_items[id] = true
@@ -8331,7 +8353,7 @@ function ops.optimize(req)
 			ok = true, long_find = true,
 			find = {
 				combo = copy_combo(combo), stage = stage, score = s, worker = worker,
-				after = numbers(current), moves = moves, tried = tried,
+				after = numbers(current), moves = moves, tried = tried, start = L.start_score,
 				tree_alloc = tree.alloc, tree_chosen = tree.chosen, tree_weapon_sets = tree.weapon_sets,
 			},
 		})
@@ -9535,7 +9557,6 @@ function ops.optimize(req)
 	-- trees gain over it; the trees found wait in the checkpoint's pool
 	-- for the stage after it.
 	function long_fns.trees_first()
-		L.start_score = start_score
 		-- A build whose goal is nothing yet (a skill it can't use until an
 		-- item is found) has no worths to measure: the seed first.
 		if not long_fns.deep_on() or not long_fns.finite(current_score) or current_score <= 0 then return end
@@ -9582,6 +9603,10 @@ function ops.optimize(req)
 				if not by_name[uname] or not itemsTab.slots[name] then ok_combo = false end
 			end
 			if ok_combo then try_combo(copy_combo(c), "rescore") end
+			-- Told one by one, once done with: the app keeps the ones not
+			-- told of for the next start (this run may end here).
+			if time_up() then return end
+			if type(c) == "table" then reply({ ok = true, long_tried_again = true, combo = copy_combo(c) }) end
 		end
 		if long_fns.deep_on() then
 			long_fns.trees_stage()
@@ -9655,6 +9680,10 @@ function ops.optimize(req)
 
 	local ok, err = pcall(function()
 		local changed_tree = false
+		-- The build as it stands, before anything is put in: what the app
+		-- tells every find's gain against. Here, and not only before the
+		-- trees, so a worker handed the seed tells it too.
+		if long_req then L.start_score = start_score end
 		-- A long search's worker given the seed another worker found
 		-- (long_req.seed: its edits, as "Put in plan" makes them, and its
 		-- moves): put in as it was found, instead of the greedy search run

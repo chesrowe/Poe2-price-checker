@@ -279,6 +279,9 @@ impl LongPage {
                 "seed": s.seed.as_ref().map(|f| f.score),
                 "top": s.top.len(),
                 "tally": s.tally.len(),
+                "gains": s.tally.iter().map(|t| t.gain_text()).collect::<Vec<_>>(),
+                "retry": s.retry.len(),
+                "trouble": s.trouble,
                 // The slots the best find lights on its inventory (laid
                 // out without the build's gear: the slots its items go
                 // in), for the harness to see the inventory is there.
@@ -630,12 +633,21 @@ fn status_line(
         }
         return match state.status {
             Status::Paused => ("Paused while the game is in front".into(), PRICE),
+            // The line under it says what for.
+            _ if state.trouble.is_some() => ("Held up".into(), PRICE),
             _ => ("Running".into(), RISING),
         };
     }
     match state.status {
         Status::Failed => (
-            format!("Failed: {}", state.error.as_deref().unwrap_or("an error")),
+            // (In plain words also for one kept by an older version, which
+            // kept everything Path of Building had printed.)
+            format!(
+                "Stopped by a problem: {}. Continue goes on from where it was",
+                crate::pob_calc::stopped::in_plain_words(
+                    state.error.as_deref().unwrap_or("no reason was given")
+                )
+            ),
             BAD,
         ),
         Status::Stopped => (format!("Stopped {}", ago(state.heartbeat, now)), MUTED),
@@ -769,6 +781,9 @@ fn search_card(
             }
             _ => {}
         }
+        if alive && let Some(text) = &state.trouble {
+            ui.colored_label(PRICE, text);
+        }
         ui.label(
             RichText::new(setup_line(&state.ask, this_setup))
                 .small()
@@ -823,29 +838,61 @@ fn search_card(
                 },
             );
         }
+        // Every figure of the card is told against the build as it is, the
+        // optimizer's answer too: they were told against that answer once it
+        // was in, and earlier lines turned from "+57.8%" to "-78.6%" (Ches's
+        // card, 2026-12-24).
+        if let Some(start) = state.start() {
+            ui.label(format!(
+                "Your build as it is: {}",
+                pricer_core::pob::thousands(start)
+            ));
+        }
         match &state.seed {
             Some(seed) => {
                 ui.label(format!(
-                    "The optimizer's own answer: {}",
-                    pricer_core::pob::thousands(seed.score)
-                ));
+                    "The optimizer's own answer: {}{}",
+                    pricer_core::pob::thousands(seed.score),
+                    state
+                        .gain_text(seed.score)
+                        .map(|g| format!(" ({g})"))
+                        .unwrap_or_default()
+                ))
+                .on_hover_text(
+                    "What \"Optimize build\" finds with this set-up. The long search goes on from \
+                     it, and lists only builds that beat it",
+                );
             }
             None => {
-                // Whole trees come first, so there can be finds by now:
-                // what they're measured against until the answer is in.
-                if let Some(m) = state.measure() {
-                    ui.label(format!(
-                        "Your build as it is: {}",
-                        pricer_core::pob::thousands(m.score())
-                    ));
-                }
                 ui.label(
                     RichText::new("The optimizer's own answer: not worked out yet.").color(MUTED),
                 );
             }
         }
+        if !state.retry.is_empty() {
+            ui.label(
+                RichText::new(format!(
+                    "{} from before your build changed still to be tried again{}",
+                    match state.retry.len() {
+                        1 => "1 find".to_owned(),
+                        n => format!("{n} finds"),
+                    },
+                    if alive { "." } else { " (Continue)." }
+                ))
+                .color(MUTED),
+            );
+        }
         if state.top.is_empty() {
-            ui.label(RichText::new("Nothing found yet.").color(MUTED));
+            // Not "nothing found": the optimizer's answer may be a great deal
+            // better than the build, and the finds before it are in the list.
+            ui.label(
+                RichText::new(if state.seed.is_some() {
+                    "Nothing better than the optimizer's own answer yet."
+                } else {
+                    "Nothing found yet."
+                })
+                .color(MUTED),
+            );
         } else {
             heading(ui, "Best builds found");
             // Said, not only on the greyed button's hover: Ches couldn't
@@ -893,10 +940,7 @@ fn search_card(
                                 "{} · {}{} · {}",
                                 ago(t.at, now),
                                 pricer_core::pob::thousands(t.score),
-                                state
-                                    .gain_text(t.score)
-                                    .map(|g| format!(" ({g})"))
-                                    .unwrap_or_default(),
+                                t.gain_text().map(|g| format!(" ({g})")).unwrap_or_default(),
                                 stage_label(&t.stage),
                             ),
                         };
@@ -1010,13 +1054,9 @@ fn find_row(
             .color(PRICE),
         );
         if let Some(g) = state.gain_text(find.score) {
-            ui.label(RichText::new(g).color(
-                if find.score >= state.measure().map_or(0.0, |m| m.score()) {
-                    RISING
-                } else {
-                    BAD
-                },
-            ))
+            // Red for a loss: a build whose own goal the find gives up for
+            // another part of the score.
+            ui.label(RichText::new(&g).color(if g.starts_with('-') { BAD } else { RISING }))
             .on_hover_ui(|ui| gain_tip(ui, state, find));
         }
         // With EHP weighed in, the number above is the two blended: what
@@ -1198,12 +1238,15 @@ fn find_row(
 fn gain_tip(ui: &mut Ui, state: &LongState, find: &Find) {
     use pricer_core::build_compare::{score_words, short_rows};
     ui.set_max_width(460.0);
-    if let Some(m) = state.measure() {
+    if let Some(start) = state.start() {
+        let over = state
+            .gain_over_answer(find.score)
+            .map(|g| format!(" ({g} against the optimizer's own answer)"))
+            .unwrap_or_default();
         ui.label(format!(
-            "Score {} against {}: {}.",
+            "Score {} against {}, your build as it is{over}.",
             pricer_core::pob::thousands(find.score),
-            pricer_core::pob::thousands(m.score()),
-            m.name()
+            pricer_core::pob::thousands(start),
         ));
     }
     ui.label(RichText::new(score_words(&state.goal_label, &state.ask)).color(MUTED));
@@ -1338,6 +1381,27 @@ mod tests {
         // Saved: the build is another one.
         page.saved_hash = page.hash.clone();
         assert!(page.outdated(&state));
+    }
+
+    /// The card of a search that ran out of memory says that, not what Path
+    /// of Building had printed (kept by the version before); one waiting
+    /// for memory isn't shown as running.
+    #[test]
+    fn a_search_short_of_memory_is_said_in_plain_words() {
+        let mut s = LongState::new("b".into(), "h".into(), OptimizeRequest::default(), 1);
+        s.status = Status::Failed;
+        s.error = Some(
+            "the helper stopped (exit code: 0xc0000409): Failed to test Belt mod: Has 2 Charm \
+             Slot\nmemory allocation of 49152 bytes failed"
+                .into(),
+        );
+        let (text, _) = status_line(&s, 1, false, false);
+        assert!(text.contains("ran out of free memory"), "{text}");
+        assert!(!text.contains("Belt"), "{text}");
+        s.status = Status::Running;
+        assert_eq!(status_line(&s, 1, false, false).0, "Running");
+        s.trouble = Some("Your PC is short of free memory.".into());
+        assert_eq!(status_line(&s, 1, false, false).0, "Held up");
     }
 
     #[test]

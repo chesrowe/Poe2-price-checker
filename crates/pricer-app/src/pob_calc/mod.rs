@@ -42,6 +42,7 @@ use serde_json::{Value, json};
 
 pub mod files;
 mod native;
+pub mod stopped;
 
 /// The driver run with LuaJIT.
 pub const DRIVER: &str = include_str!("driver.lua");
@@ -421,28 +422,7 @@ impl Calc {
                 bail!("no answer within {}s", timeout.as_secs());
             }
             Err(RecvTimeoutError::Disconnected) => {
-                // Its output closed: it is ending, or must be made to.
-                let deadline = std::time::Instant::now() + Duration::from_secs(2);
-                while matches!(self.child.try_wait(), Ok(None))
-                    && std::time::Instant::now() < deadline
-                {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                let _ = self.child.kill();
-                let status = self.child.wait().ok();
-                self.stopped = true;
-                // The reader may still hold the last lines for a moment.
-                std::thread::sleep(Duration::from_millis(100));
-                let printed = self
-                    .printed
-                    .lock()
-                    .map(|p| p.iter().cloned().collect::<Vec<_>>().join("\n"))
-                    .unwrap_or_default();
-                let status = status.map(|s| s.to_string()).unwrap_or_default();
-                if printed.is_empty() {
-                    bail!("the helper stopped ({status})");
-                }
-                bail!("the helper stopped ({status}): {printed}");
+                return Err(self.why_stopped());
             }
         };
         let v: Value = match serde_json::from_str(&line) {
@@ -462,17 +442,45 @@ impl Calc {
         Ok(v)
     }
 
+    /// Sends the helper one line. A line it can't be sent means its
+    /// program ended (memory ran out while it worked): said as that.
+    fn send(&mut self, mut line: String) -> Result<()> {
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .map_err(|_| self.why_stopped())
+    }
+
+    /// The helper closed its end: waits for it to be gone, and says why it
+    /// went. All it printed goes to the log, for whoever looks into it.
+    fn why_stopped(&mut self) -> anyhow::Error {
+        // It is ending, or must be made to.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while matches!(self.child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let status = self.child.wait().map(|s| s.to_string()).unwrap_or_default();
+        self.stopped = true;
+        // The reader may still hold the last lines for a moment.
+        std::thread::sleep(Duration::from_millis(100));
+        let printed: Vec<String> = self
+            .printed
+            .lock()
+            .map(|p| p.iter().cloned().collect())
+            .unwrap_or_default();
+        tracing::warn!(%status, printed = printed.join("\n"), "the PoB helper stopped");
+        stopped::HelperStopped::new(status, &printed).into()
+    }
+
     fn ask(&mut self, request: Value, timeout: Duration) -> Result<Value> {
         let op = request["op"].as_str().unwrap_or_default();
         if !KEEPS_SETTLED.contains(&op) {
             self.settled = None;
         }
-        let mut line = request.to_string();
-        line.push('\n');
-        self.stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| self.stdin.flush())
-            .context("the helper isn't listening")?;
+        let line = request.to_string();
+        self.send(line)?;
         self.answer(timeout)
     }
 
@@ -759,12 +767,8 @@ impl Calc {
         timeout: Duration,
         rotating: Option<&Rotating>,
     ) -> Result<(Value, Option<Result<f64, String>>)> {
-        let mut line = request.to_string();
-        line.push('\n');
-        self.stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| self.stdin.flush())
-            .context("the helper isn't listening")?;
+        let line = request.to_string();
+        self.send(line)?;
         let mut first: Option<Result<f64, String>> = None;
         loop {
             // Each line back is its own wait: a long search's many tries
@@ -781,12 +785,8 @@ impl Calc {
             };
             let dps = worked.clone().unwrap_or(0.0);
             first.get_or_insert(worked);
-            let mut back = json!({ "dps": dps }).to_string();
-            back.push('\n');
-            self.stdin
-                .write_all(back.as_bytes())
-                .and_then(|()| self.stdin.flush())
-                .context("the helper isn't listening")?;
+            let back = json!({ "dps": dps }).to_string();
+            self.send(back)?;
         }
     }
 
@@ -1545,12 +1545,8 @@ impl Calc {
         if let Some((ask, _)) = &long {
             request["long"] = json!(ask);
         }
-        let mut line = request.to_string();
-        line.push('\n');
-        self.stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| self.stdin.flush())
-            .context("the helper isn't listening")?;
+        let line = request.to_string();
+        self.send(line)?;
         loop {
             let v = self.answer(OPTIMIZE_STEP_TIMEOUT)?;
             // The search asking for a try's rotation DPS (see driver.lua's
@@ -1565,12 +1561,8 @@ impl Calc {
                     }
                     None => 0.0,
                 };
-                let mut back = json!({ "dps": dps }).to_string();
-                back.push('\n');
-                self.stdin
-                    .write_all(back.as_bytes())
-                    .and_then(|()| self.stdin.flush())
-                    .context("the helper isn't listening")?;
+                let back = json!({ "dps": dps }).to_string();
+                self.send(back)?;
                 continue;
             }
             // The search asking for a slot's listings (see driver.lua's
@@ -1588,12 +1580,8 @@ impl Calc {
                         "error": "the trade site can't be searched from here",
                     }),
                 };
-                let mut back = answer.to_string();
-                back.push('\n');
-                self.stdin
-                    .write_all(back.as_bytes())
-                    .and_then(|()| self.stdin.flush())
-                    .context("the helper isn't listening")?;
+                let back = answer.to_string();
+                self.send(back)?;
                 continue;
             }
             // The long search's tick: where a worker stands; it waits for
@@ -1606,17 +1594,22 @@ impl Calc {
                     }),
                     None => false,
                 };
-                let mut back = if go {
+                let back = if go {
                     json!({ "go": true })
                 } else {
                     json!({ "stop": true })
                 }
                 .to_string();
-                back.push('\n');
-                self.stdin
-                    .write_all(back.as_bytes())
-                    .and_then(|()| self.stdin.flush())
-                    .context("the helper isn't listening")?;
+                self.send(back)?;
+                continue;
+            }
+            // An old find tried again: nothing goes back.
+            if v["long_tried_again"].as_bool() == Some(true) {
+                if let Some((_, hook)) = long.as_mut()
+                    && let Ok(combo) = serde_json::from_value(v["combo"].clone())
+                {
+                    hook(LongEvent::TriedAgain(combo));
+                }
                 continue;
             }
             // A long search's find: nothing goes back.
@@ -2664,6 +2657,9 @@ pub enum LongEvent {
     Tick { cursor: Value, tried: u64 },
     /// A polished try among its best ten, or its seed.
     Find(Box<pricer_core::long_search::Find>),
+    /// One of [`pricer_core::long_search::LongAsk::rescore`] was tried
+    /// (and told as a find before this, if it's any good still).
+    TriedAgain(pricer_core::long_search::Combo),
 }
 
 /// The long search's hook: told each event; for a tick, true goes on.
@@ -4567,6 +4563,7 @@ mod tests {
                 // The seed is enough: its rare phase asks per slot. A tick
                 // after the first search ends it sooner.
                 LongEvent::Find(_) => false,
+                LongEvent::TriedAgain(_) => true,
                 LongEvent::Tick { .. } => {
                     asked.load(std::sync::atomic::Ordering::Relaxed) == 0
                         && started.elapsed() < Duration::from_secs(900)
@@ -4620,6 +4617,7 @@ mod tests {
                 finds.push(*f);
                 true
             }
+            LongEvent::TriedAgain(_) => true,
             LongEvent::Tick { cursor, tried } => {
                 println!("tick: {tried} {cursor}");
                 cursors.push(cursor);
@@ -4750,6 +4748,7 @@ mod tests {
                     finds.push(*f);
                     true
                 }
+                LongEvent::TriedAgain(_) => true,
                 LongEvent::Tick { cursor, .. } => {
                     if !after_seed(&cursor) && cursor["trees"]["over"] == true {
                         first_over = Some(cursor.clone());
@@ -4884,6 +4883,7 @@ mod tests {
                     }
                     true
                 }
+                LongEvent::TriedAgain(_) => true,
                 LongEvent::Tick { .. } => found.is_none(),
             })
             .unwrap();
@@ -4953,6 +4953,7 @@ mod tests {
         let started = std::time::Instant::now();
         calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
             LongEvent::Find(_) => true,
+            LongEvent::TriedAgain(_) => true,
             LongEvent::Tick { cursor, .. } => {
                 let stage = cursor["doing"].as_str().unwrap_or("").to_owned();
                 if stages.last() != Some(&stage) {
@@ -4987,6 +4988,59 @@ mod tests {
                 assert_ne!(e["a"], e["b"]);
             }
         }
+    }
+
+    /// The exploring goes on for days, a few items put in PoB's list by
+    /// each try: they're taken out again after it. They stayed until the
+    /// search ended, tens of thousands of them after a day, each bought
+    /// rare an item of its own.
+    #[test]
+    #[ignore]
+    fn the_long_search_holds_on_to_no_items_it_tried() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // Uniques alone, straight to the exploring: many tries a minute.
+        let ask = OptimizeRequest {
+            gems: false,
+            passives: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            resume: Some(json!({ "stage": "explore" })),
+            ..LongAsk::default()
+        };
+        let mut held: Vec<u64> = Vec::new();
+        let mut steps = 0;
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Tick { cursor, .. } => {
+                if cursor["doing"] == "explore" {
+                    held.push(cursor["held"]["items"].as_u64().unwrap());
+                    steps = cursor["anneal"]["step"].as_u64().unwrap_or(0);
+                }
+                steps < 40
+            }
+            _ => true,
+        })
+        .unwrap();
+        println!("{steps} tries, items held at each tick: {held:?}");
+        // A try under way holds its own: a slot's each, at most.
+        let (first, last) = (held[0], *held.last().unwrap());
+        assert!(last <= first + 20, "{first} items grew to {last}");
     }
 
     /// The long search aiming at the skill rotation's DPS (Ches asked to
@@ -5044,6 +5098,7 @@ mod tests {
                     finds.push(*f);
                     true
                 }
+                LongEvent::TriedAgain(_) => true,
                 LongEvent::Tick { .. } => {
                     finds.iter().filter(|f| f.stage != "seed").count() < 1
                         && started.elapsed() < Duration::from_secs(900)
@@ -6644,6 +6699,7 @@ mod tests {
                     true
                 }
                 LongEvent::Find(_) => true,
+                LongEvent::TriedAgain(_) => true,
                 LongEvent::Tick { .. } => seed.is_none(),
             })
             .unwrap();

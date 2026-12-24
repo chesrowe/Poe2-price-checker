@@ -66,6 +66,12 @@ pub struct Find {
     /// When it was found (Unix seconds; the app sets it).
     #[serde(default)]
     pub found_at: u64,
+    /// The score of the build as it stood when this was found, nothing
+    /// changed: what its gain is told against. Kept with the find because
+    /// the build changes under a search that runs for days. None: a find
+    /// from before 2026-12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
 }
 
 impl Find {
@@ -125,6 +131,20 @@ pub struct TallyEntry {
     /// tally ("The build changed: finds tried again on it").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The build's own score then ([`Find::start`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+}
+
+impl TallyEntry {
+    /// Its gain over the build as it was then. Against that build and
+    /// nothing else: measured against whatever the search had now, a find
+    /// told as "+57.8%" turned into "-78.6%" once the optimizer's own
+    /// answer came in (Ches's card, 2026-12-24). None when that build's
+    /// score wasn't kept: no figure is better than one that moves.
+    pub fn gain_text(&self) -> Option<String> {
+        percent_over(self.score, self.start?)
+    }
 }
 
 /// Where the search is, as the app last heard.
@@ -242,6 +262,16 @@ pub struct LongState {
     /// build's new count when it changes (a level up), also across a stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<[u32; 2]>,
+    /// The finds of a build that changed since, waiting to be tried again
+    /// on the new one; each goes once a worker has tried it. Kept on disk:
+    /// they were only in the program's memory, so one that ended before it
+    /// got to them (a crash, a Stop, the build changing again) lost them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retry: Vec<Find>,
+    /// What holds the search up while it still runs, in words for the
+    /// window ("waiting for free memory"). None: nothing does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
 }
 
 /// How long without a word before a running search counts as ended.
@@ -283,6 +313,7 @@ impl LongState {
     /// measured against) and goes in the tally as its first line.
     pub fn add_find(&mut self, mut find: Find, now: u64) -> bool {
         find.found_at = now;
+        find.start = find.start.or_else(|| self.start());
         if find.stage == "seed" {
             // Each run's seed is the same greedy answer (unless the build
             // or the prices changed): one tally line, the first time.
@@ -292,9 +323,11 @@ impl LongState {
             // trees_first): those it beats aren't finds after all, and it
             // is a new best itself only if it beats them all.
             let best = self.best();
-            let led = best.is_some_and(|b| find.score > b + tie(b));
+            // (No best is no tree to beat: on a build that changed, the
+            // tally said "the build changed" and then nothing.)
+            let led = best.is_none_or(|b| find.score > b + tie(b));
             self.top.retain(|f| f.score > find.score + tie(find.score));
-            if first && (self.tally.is_empty() || led) {
+            if first && led {
                 self.push_tally(&find, now);
             }
             return false;
@@ -342,6 +375,7 @@ impl LongState {
             score: find.score,
             items: find.items(),
             note: None,
+            start: find.start,
         });
     }
 
@@ -356,14 +390,21 @@ impl LongState {
     /// search back to the start. What a cursor holds of the old build's
     /// scores (the best, the annealing's score) goes: they'd be measured
     /// against a build that's gone.
+    ///
+    /// Finds still waiting from the change before stay waiting. Finds of
+    /// whole passive trees alone have no combination: their trees are in
+    /// the workers' cursors, and tried again from there.
     pub fn build_changed(&mut self, hash: String, now: u64) -> Vec<Combo> {
-        let combos: Vec<Combo> = self
-            .top
-            .iter()
-            .map(|f| f.combo.clone())
-            .filter(|c| !c.is_empty())
-            .collect();
-        self.top.clear();
+        for f in std::mem::take(&mut self.top) {
+            if !f.combo.is_empty() && self.retry.iter().all(|w| w.combo != f.combo) {
+                self.retry.push(f);
+            }
+        }
+        // As many as are ever kept: a build changing every half hour
+        // before any is tried mustn't pile them up. The newest builds'
+        // finds are the better guess, so the oldest go.
+        let over = self.retry.len().saturating_sub(TOP);
+        self.retry.drain(..over);
         self.seed = None;
         for w in self.workers.values_mut() {
             if let Some(c) = w.cursor.as_object_mut() {
@@ -384,59 +425,51 @@ impl LongState {
             stage: String::new(),
             score: 0.0,
             items: Vec::new(),
-            note: Some("The build changed: the finds are tried again on it".into()),
+            note: Some("Your build changed: what was found is tried again on it".into()),
+            start: None,
         });
-        combos
+        self.to_retry()
     }
 
-    /// What finds are measured against: the seed, or, until it's in (it
-    /// can take most of an hour with a skill rotation), the build as it
-    /// stands. None before a worker has told either.
-    pub fn measure(&self) -> Option<Measure> {
-        if let Some(seed) = &self.seed {
-            return Some(Measure::Seed(seed.score));
-        }
+    /// The combinations waiting to be tried again.
+    pub fn to_retry(&self) -> Vec<Combo> {
+        self.retry.iter().map(|f| f.combo.clone()).collect()
+    }
+
+    /// A worker tried an old find again: it waits no longer (if it's still
+    /// good, the worker reported it as a find of this build).
+    pub fn tried_again(&mut self, combo: &Combo) {
+        self.retry.retain(|f| f.combo != *combo);
+    }
+
+    /// The score of the build as it stands, nothing changed: what every
+    /// gain is told against. None before a worker has told it.
+    pub fn start(&self) -> Option<f64> {
         self.workers
             .values()
             .find_map(|w| w.cursor["start_score"].as_f64())
-            .map(Measure::Build)
+            .or_else(|| self.seed.as_ref().and_then(|f| f.start))
+            .or_else(|| self.top.iter().find_map(|f| f.start))
     }
 
-    /// Each find's gain over [`LongState::measure`], as a share
-    /// ("+12.3%"; none without one, or with one of nothing).
+    /// A score's gain over the build as it stands ("+12.3%"). One measure
+    /// for all a search shows, the optimizer's answer included: two of
+    /// them (the build until that answer was in, then the answer) made the
+    /// same find read as a gain and then as a loss.
     pub fn gain_text(&self, score: f64) -> Option<String> {
-        let against = self.measure()?.score();
-        if against.abs() < 1e-12 {
-            return None;
-        }
-        Some(format!("{:+.1}%", (score / against - 1.0) * 100.0))
+        percent_over(score, self.start()?)
+    }
+
+    /// A find's gain over the optimizer's own answer: what the days of
+    /// searching added. None until that answer is in.
+    pub fn gain_over_answer(&self, score: f64) -> Option<String> {
+        percent_over(score, self.seed.as_ref()?.score)
     }
 }
 
-/// What a long search's finds are measured against (see
-/// [`LongState::measure`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Measure {
-    /// The optimizer's own answer.
-    Seed(f64),
-    /// The build as it stands, until that answer is in.
-    Build(f64),
-}
-
-impl Measure {
-    pub fn score(self) -> f64 {
-        match self {
-            Measure::Seed(s) | Measure::Build(s) => s,
-        }
-    }
-
-    /// Its name after "over" or "against".
-    pub fn name(self) -> &'static str {
-        match self {
-            Measure::Seed(_) => "the optimizer's own answer",
-            Measure::Build(_) => "your build as it is",
-        }
-    }
+/// "+12.3%"; none over nothing.
+fn percent_over(score: f64, base: f64) -> Option<String> {
+    (base.abs() > 1e-12).then(|| format!("{:+.1}%", (score / base - 1.0) * 100.0))
 }
 
 /// What of a build's file says which build it is, for telling a changed
@@ -582,6 +615,7 @@ mod tests {
             tree_chosen: BTreeMap::new(),
             tree_weapon_sets: None,
             found_at: 0,
+            start: None,
         }
     }
 
@@ -609,40 +643,56 @@ mod tests {
         assert_eq!(scores, vec![100.0, 120.0, 130.0]);
         assert_eq!(s.tally[2].items, vec!["E in Belt".to_owned()]);
         assert_eq!(s.best(), Some(130.0));
-        assert_eq!(s.gain_text(130.0).as_deref(), Some("+30.0%"));
+        assert_eq!(s.gain_over_answer(130.0).as_deref(), Some("+30.0%"));
+        // Nobody told the build's own score: no gain over it.
+        assert_eq!(s.gain_text(130.0), None);
         // A second run's seed (the same answer) adds no line.
         s.add_find(find("seed", 100.0, &["A in Ring 1"]), 6);
         assert_eq!(s.tally.len(), 3);
     }
 
-    /// Trees found before the seed is in: measured against the build as it
-    /// stands; the seed then drops those it beats, and joins the tally only
-    /// if it beats them all.
+    /// Trees found before the seed is in: the seed drops those it beats,
+    /// and joins the tally only if it beats them all. Every gain is told
+    /// against the build as it stood, so a line already in the tally reads
+    /// the same whatever comes after it (Ches's card, 2026-12-24: "+57.8%"
+    /// became "-78.6%").
     #[test]
-    fn finds_before_the_seed_are_measured_against_the_build() {
+    fn a_gain_told_once_stays_as_told() {
         let worker = |start: f64| WorkerState {
             cursor: serde_json::json!({ "doing": "trees", "start_score": start }),
             tried: 1,
         };
         let mut s = state();
-        assert_eq!(s.measure(), None);
+        assert_eq!(s.start(), None);
         s.workers.insert(0, worker(100.0));
         assert!(s.add_find(find("trees", 150.0, &[]), 1));
-        assert_eq!(s.measure(), Some(Measure::Build(100.0)));
         assert_eq!(s.gain_text(150.0).as_deref(), Some("+50.0%"));
+        assert_eq!(s.gain_over_answer(150.0), None);
         // A seed below them: they stay, and it's no new best.
         let mut low = s.clone();
         low.add_find(find("seed", 120.0, &[]), 2);
         assert_eq!((low.top.len(), low.tally.len()), (1, 1));
-        assert_eq!(low.measure(), Some(Measure::Seed(120.0)));
-        assert_eq!(low.gain_text(150.0).as_deref(), Some("+25.0%"));
+        assert_eq!(low.gain_over_answer(150.0).as_deref(), Some("+25.0%"));
         // A seed above them: they go, and it is one.
-        s.add_find(find("seed", 200.0, &[]), 2);
+        s.add_find(find("seed", 700.0, &[]), 2);
         assert_eq!((s.top.len(), s.tally.len()), (0, 2));
-        assert_eq!(s.tally[1].stage, "seed");
-        // The build changed: its start goes with the old numbers.
+        let gains = |s: &LongState| {
+            s.tally
+                .iter()
+                .map(TallyEntry::gain_text)
+                .collect::<Vec<_>>()
+        };
+        let told = [Some("+50.0%".to_owned()), Some("+600.0%".to_owned())];
+        assert_eq!(gains(&s), told);
+        // The build changed: its start goes with the old numbers, the
+        // tally's lines keep theirs.
         s.build_changed("h2".into(), 3);
-        assert_eq!(s.measure(), None);
+        assert_eq!(s.start(), None);
+        s.workers.insert(0, worker(200.0));
+        assert_eq!(gains(&s)[..2], told);
+        // A line kept from before the build's score was: no figure.
+        s.tally[0].start = None;
+        assert_eq!(s.tally[0].gain_text(), None);
     }
 
     /// Ten at most, best first, one per set of items (the better kept).
@@ -704,6 +754,36 @@ mod tests {
         assert_eq!(s.tally.len(), 3);
         assert!(s.tally[2].note.is_some());
         assert_eq!(s.build_hash, "h2");
+    }
+
+    /// The build changing again before the old finds were tried on it (a
+    /// slow set-up, Ches's crash of 2026-12-24) loses none of them.
+    #[test]
+    fn finds_waiting_to_be_tried_again_survive_another_change() {
+        let mut s = state();
+        s.add_find(find("seed", 100.0, &[]), 1);
+        s.add_find(find("pairs", 120.0, &["C in Gloves"]), 2);
+        assert_eq!(s.build_changed("h2".into(), 3).len(), 1);
+        assert_eq!(s.build_changed("h3".into(), 4).len(), 1);
+        // The program ended there: they're in the file it left.
+        let text = serde_json::to_string(&s).unwrap();
+        let mut back: LongState = serde_json::from_str(&text).unwrap();
+        let waiting = back.to_retry();
+        assert_eq!(waiting.len(), 1);
+        // Tried again: it waits no longer.
+        back.tried_again(&waiting[0]);
+        assert!(back.to_retry().is_empty());
+    }
+
+    /// The optimizer's answer on a build that changed is a line of the
+    /// tally too: Ches's card went from "the build changed" to nothing.
+    #[test]
+    fn the_optimizers_answer_after_a_change_joins_the_tally() {
+        let mut s = state();
+        s.add_find(find("trees", 120.0, &[]), 1);
+        s.build_changed("h2".into(), 2);
+        s.add_find(find("seed", 200.0, &[]), 3);
+        assert_eq!(s.tally.last().unwrap().stage, "seed");
     }
 
     /// A save that only rewrites PoB's sidebar numbers, the import's line

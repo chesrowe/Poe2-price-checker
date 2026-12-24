@@ -1518,8 +1518,9 @@ I play" on the tab to have it go on; a running search takes the change by
 itself, and unticking it pauses it again), and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
-ten builds found (each against the optimizer's own answer, or your build
-as it is until that answer is in, laid out on
+ten builds found (every gain, the optimizer's own answer's too, is told
+against your build as it is; hover one for what it adds to that answer),
+each laid out on
 the game's inventory as the "Optimize build" results are: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, repeats counted once; with
@@ -1536,13 +1537,17 @@ when opened, which takes some seconds. The search follows the
 character as it's played: when the build changes (a level, passives,
 sockets or gear, from the app's import or a save) and stays so for 10
 minutes, the search moves to it by itself, runs the optimizer's own
-answer again, tries its best finds again on it, and goes on from where it
+answer again, tries its best finds again on it (kept until each has been
+tried, whatever stops the search meanwhile), and goes on from where it
 was (its unique combinations start again only when a level lets new
 uniques into a slot). Passive points asked as "all of them" follow the
 new count. A save or import that changes nothing of the character doesn't
 count. It runs from its own copy of the program (in
 `<cache>/pob-calc/long/bin/`), so the overlay updating itself, closing or
-restarting never stops it. The optimizer's own answer is worked out
+restarting never stops it. Each worker takes about 1 GB of memory. When
+the PC runs out, or is about to, a worker gives its memory back and starts
+again by itself once 2 GB are free, from where it was; the card says so
+meanwhile, and the other workers go on. The optimizer's own answer is worked out
 once, by the first worker, and the others start from it (as does a
 search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each

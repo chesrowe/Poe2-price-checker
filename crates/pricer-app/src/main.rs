@@ -9,6 +9,7 @@ mod compare;
 mod config_file;
 mod craft_data;
 mod exceptional_scan;
+mod free_memory;
 mod game_data;
 mod game_log;
 mod game_ui;
