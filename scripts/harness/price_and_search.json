@@ -1,8 +1,5 @@
 {
   "about": "A rare: its search plan, filters changed by click and by typing, then the search and its listings.",
-  "needs": [
-    "lists"
-  ],
   "steps": [
     {
       "price": "../../fixtures/items/ee2_rare_item.txt"

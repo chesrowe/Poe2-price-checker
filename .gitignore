@@ -1,3 +1,4 @@
 /target
 *.toml.tmp
 /dist
+__pycache__/

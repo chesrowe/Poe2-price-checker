@@ -9,7 +9,7 @@ Ticks and notes dated 2026-12-15 are automated checks that passed that day
 on the user's PC, in "Conquerors of Wraeclast". To run them again:
 
 - the harness suite (Windows): `python scripts/harness_suite.py --out-dir
-  <scratchpad> --lists <dir>` (see CLAUDE.md for `--lists`, `--exe`,
+  <scratchpad>` (see CLAUDE.md for `--exe`,
   `--no-pob` and `--no-game`);
 - the live tests: `POE2_PRICER_CONTACT=you@example.com
   POE2_PRICER_LEAGUE="Conquerors of Wraeclast" cargo test -p pricer-net

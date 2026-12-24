@@ -1,8 +1,5 @@
 {
   "about": "What moves the price: a mod of the item's own that only the dearer listings have (its filter off) offers \"Search with it\", which turns that filter on and searches again.",
-  "needs": [
-    "lists"
-  ],
   "steps": [
     {
       "mock": {
