@@ -922,7 +922,12 @@ met...). Hover a stat for PoB's own breakdown of it, as hovering it in
 PoB shows (its Calcs tab): the formula (base, increased, more, total) and
 a table of every modifier with where it comes from (which item, passive,
 quest, gem). The numbers are for the skill picked on the price panel (or the
-build's main skill) and include the build's plan, with **Save plan** and
+build's main skill). One line is the app's own: **Elemental DPS**, the Fire,
+Cold and Lightning part of the skill's damage per second, shown whenever it
+deals any. The small line under it says what it's made of (hits, ignite,
+burning ground, the skill's own damage over time), and hovering it splits
+the hits by element; poison, bleeding, impale and culling aren't in it.
+The numbers include the build's plan, with **Save plan** and
 **Drop plan** there too. It follows the build in use: when you switch
 characters, save in PoB, import or change the plan, it's worked out again.
 For a minion skill, the window also lists PoB's minion stats, and lets you
@@ -965,7 +970,12 @@ hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
 like Moment of Truth, counts only for a build that rarely crits), how
 many Poisons you inflicted in the last 4 seconds (on any enemy, Necrotic
 ones too, not those a skill turns or spreads: what Escalating Toxins
-lengthens your poisons by, up to 10) and
+lengthens your poisons by, up to 10), how many Poisons are on the enemy
+hit (what Arakaali's Lust deals more damage by, and what "targets that
+are not Poisoned" asks), the Combo a melee skill has built (one from each
+other melee attack you use, up to 10, all expended when it's used, lost
+after 6 seconds without gaining any or on a weapon swap: what Culmination
+deals more damage by) and
 Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
@@ -1004,9 +1014,11 @@ knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage
 (times its Impale magnitude), at most 20 on an enemy; each later attack
 hit that can't Impale Extracts the strongest for that damage (counted to
-the Impaling skill). Spectral Impales (Ethereal Knives from Stealth, its
+the Impaling skill), which is part of that hit, so its Poison grows with
+it. Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
-from a Poisoned enemy erupts for 20% on the pack. Weapon sets: a step
+from a Poisoned enemy erupts for 20% on the pack and leaves each a
+Festering Wound (2% more from Poison, 8 s, up to 20). Weapon sets: a step
 whose skill is only in your other weapon set (a trap in weapon set 2:
 its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
 first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap
@@ -1187,7 +1199,9 @@ your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
 Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
 1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
 Corrupted Blood on an Ambushing hit, counted as that much more of the
-hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
+hit's damage while Ambushing (it doesn't feed the poison). And Pure
+Brutality's 30% more Physical Damage, which PoB 0.27.0 leaves out (a later
+PoB that reads it uses its own). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1396,7 +1410,9 @@ much?" (your gear on the game's inventory: click a slot, then untick
 anything bought for it may cost; the main hand and off-hand also say what
 kinds of item they may take: the kind worn (as before), any kind the
 other hand allows, or only those ticked, e.g. daggers only in the main
-hand and any off-hand, kept for each build; "Every slot" sets one budget on all of
+hand and any off-hand, kept for each build (rares bought on the trade
+site are one search a kind, so "Any kind" asks for the five likeliest and
+says which it left out); "Every slot" sets one budget on all of
 them, or takes them off; the jewel sockets have a button of their own
 below), and the Rules folded to one line (unfold them for the passives,
 what must not drop and the time). Press "Find improvements": the search runs on a Path of
@@ -1601,8 +1617,8 @@ support gem would change one skill, by Path of Building's own calculation
 on your PoB build. "Supports for" picks the skill (any group's; it
 doesn't change the skill the rest of the app's numbers are for), the main
 skill at first. Where a search ranks the whole build over minutes, this
-ranks one skill's supports in seconds. It lists your skill's supports with what
-each adds now (the least one marked: the first to swap out), then every
+ranks one skill's supports in seconds. It lists your skill's supports now
+(the one that adds the least marked: the first to swap out), then every
 support gem that can support the skill, best first, each tried in place
 of each of your supports and in a socket of its own: put "where each does
 best" or pick a support to replace (or a new socket). A gem of the same
@@ -1661,7 +1677,14 @@ the passive tree window numbers them the same), and so are the jewel
 sockets in an item you wear. Pick the kind of jewel to look for beside
 one: Regular, Time-Lost, or one of the uniques whose mods differ from one
 to the next (Megalomaniac, Heart of the Well, Against the Darkness, Pale
-Sovereign's Demand). A listing picked in one row isn't the first pick of
+Sovereign's Demand). An off-hand has a kind to pick too, from what fits
+beside your weapon: Shield, Buckler, Focus, Sceptre or a second weapon
+(the trade site keeps each in a category of its own). It starts on the
+kind you wear; "Every kind" searches shields, bucklers, focuses and
+sceptres one after the other (up to three searches each, about the same
+number of listings altogether) and ranks what they find together. If the
+site holds one back, the row says which kinds weren't searched.
+A listing picked in one row isn't the first pick of
 another, so two sockets start on two jewels. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
@@ -1688,7 +1711,8 @@ character's build and that sign-in. `poe2-pricer trader` does the same from the 
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
 the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
-rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel).
+rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel, `--slot "Weapon 2" --kind Focus`
+for a focus).
 
 ### Campaign tracker and the game's log
 

@@ -160,6 +160,31 @@ pub struct TraderSlot {
     /// For a jewel socket (on the tree or in an item): which jewels.
     #[serde(default)]
     pub jewel: Option<JewelSlot>,
+    /// For an off-hand: which kinds of item can go there.
+    #[serde(default)]
+    pub hand: Option<HandSlot>,
+}
+
+/// An off-hand the Trader can search for more than one kind of item (Ches,
+/// 2026-12-24, whose shield nothing beat: "I wonder if I should expand to
+/// focus' and other offhands?"). PoB's own Trader looks only for the kind
+/// worn.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HandSlot {
+    /// The kinds the hand can hold beside the main hand's weapon: PoB's
+    /// base types, with bucklers apart from shields as the trade site has
+    /// them.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    /// The kind it holds (empty: the first it can).
+    #[serde(default)]
+    pub worn: String,
+    /// The kinds that are held rather than attacked with (shield, buckler,
+    /// focus...): what "Every kind" searches for, one after the other. The
+    /// weapons aren't in it: they are another way to play the build, and
+    /// too many for the trade site's limits in one go.
+    #[serde(default)]
+    pub every: Vec<String>,
 }
 
 impl TraderSlot {
@@ -407,6 +432,10 @@ pub struct SearchOptions {
     /// For a jewel socket: the kind of jewel to look for (none: regular).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jewel: Option<JewelKind>,
+    /// For a weapon slot: the kind of item to look for, one of
+    /// [`HandSlot::kinds`] (none: the kind worn).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl SearchOptions {
@@ -442,6 +471,9 @@ impl SearchOptions {
         }
         if let Some(j) = self.jewel {
             v["jewel"] = json!(j);
+        }
+        if let Some(k) = &self.kind {
+            v["kind"] = json!(k);
         }
         v
     }
@@ -1275,6 +1307,7 @@ mod tests {
             weapon_set: Some(2),
             rotation: None,
             jewel: None,
+            kind: None,
         };
         assert!(options.wants_rotation());
         // The weapon set goes with it.

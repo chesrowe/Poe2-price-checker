@@ -85,6 +85,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         include_str!("patches/corrupted_blood.lua"),
     ),
     ("plague", include_str!("patches/plague.lua")),
+    ("pure_brutality", include_str!("patches/pure_brutality.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -7826,6 +7827,121 @@ mod tests {
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
     }
 
+    /// The Character window's "Elemental DPS", checked against PoB itself:
+    /// PoB's Hit DPS once the build can "Deal no Non-Elemental Damage" is
+    /// the elemental part of the hits, whatever way we split them. With one
+    /// weapon, with two (each hand its own damage), with crits. Ignite is
+    /// counted while it's Fire, and not once it deals Chaos.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_tells_elemental_dps() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::sheet::plain;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        // The elemental line, the note under it, PoB's ignite and raw hit
+        // DPS, with these custom modifiers.
+        let look = |calc: &mut Calc, text: &str, main: Option<SkillAt>| {
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Test".into(),
+                        enabled: true,
+                        text: text.into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let sheet = calc.sheet(main).unwrap();
+            let number = |label: &str| -> Option<f64> {
+                let l = sheet.lines.iter().find(|l| plain(&l.label) == label)?;
+                plain(l.value.as_deref()?).replace(',', "").parse().ok()
+            };
+            let at = (sheet.lines.iter()).position(|l| plain(&l.label) == "Elemental DPS:");
+            let note = at.map(|i| plain(&sheet.lines[i + 1].label));
+            println!("{text:?}: {:?} {note:?}", number("Elemental DPS:"));
+            (
+                number("Elemental DPS:"),
+                note.unwrap_or_default(),
+                number("Ignite DPS:").unwrap_or(0.0),
+                number("Hit DPS:"),
+            )
+        };
+        let close = |a: f64, b: f64| (a - b).abs() < 0.11 + b.abs() * 1e-4;
+        let mods = "Adds 100 to 200 Cold Damage to Attacks\n\
+                    Adds 10 to 300 Lightning Damage to Attacks\n\
+                    +30% to Critical Hit Chance";
+        let (elemental, note, _, all) = look(&mut calc, mods, None);
+        let (_, _, _, only) = look(
+            &mut calc,
+            &format!("{mods}\nDeal no Non-Elemental Damage"),
+            None,
+        );
+        let (elemental, all, only) = (elemental.unwrap(), all.unwrap(), only.unwrap());
+        assert!(close(elemental, only), "{elemental} {only}");
+        assert!(elemental < all, "the crossbow's Physical isn't in it");
+        assert_eq!(note, "hits only");
+        // Its hover: each element, the total, and what isn't counted.
+        look(&mut calc, mods, None);
+        let lines = calc
+            .breakdown("Pricer.ElementalDPS", Some("player"), None)
+            .unwrap()
+            .plain_lines();
+        println!("{lines:#?}");
+        assert!(lines.iter().any(|l| l.contains("Cold hits")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Not poison")), "{lines:?}");
+        // Ignite: in it while it's Fire damage.
+        let fire = "Adds 500 to 900 Fire Damage to Attacks\n100% chance to Ignite";
+        let (with, note, ignite, _) = look(&mut calc, fire, None);
+        assert!(ignite > 0.0 && note.contains("ignite"), "{ignite} {note}");
+        let chaos = format!("{fire}\nIgnite you inflict deals Chaos Damage instead of Fire Damage");
+        let (without, note, _, _) = look(&mut calc, &chaos, None);
+        assert_eq!(note, "hits only");
+        assert!(close(with.unwrap() - ignite, without.unwrap()));
+        // None: no line.
+        assert_eq!(look(&mut calc, "Deal no Elemental Damage", None).0, None);
+        // Two daggers of unlike damage, for a skill told by its average hit:
+        // PoB lists no Hit DPS then, so its raw number is asked for.
+        for (slot, added) in [("Weapon 1", ""), ("Weapon 2", "Adds 50 to 90 Cold Damage")] {
+            let item = format!(
+                "Rarity: RARE\nTest Fang\nGlass Shank\n--------\nItem Level: 80\n--------\n\
+                 Adds 20 to 30 Physical Damage\n{added}\n"
+            );
+            let slot = slot.into();
+            calc.edit(&Change::Equip { slot, item }, None).unwrap();
+        }
+        let e = calc
+            .edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+        let at = e.build.skill_named("Viper Strike").expect("Viper Strike");
+        let at = Some(SkillAt {
+            group: at.group,
+            active: at.active,
+        });
+        let (elemental, ..) = look(&mut calc, mods, at);
+        look(
+            &mut calc,
+            &format!("{mods}\nDeal no Non-Elemental Damage"),
+            at,
+        );
+        let (_, only) = calc.output(&["TotalDPS".to_owned()], false, at).unwrap();
+        let only = only["TotalDPS"].as_f64().unwrap();
+        assert!(close(elemental.unwrap(), only), "{elemental:?} {only}");
+    }
+
     /// Viper Strike's "+1 Poisons from this Skill at the same time while
     /// you are Dual Wielding" (the viper_dual patch; PoB-PoE2 0.26 maps
     /// only the gem's 30% less while dual wielding). Two daggers: its
@@ -8092,6 +8208,7 @@ mod tests {
             weapon_set: Some(2),
             rotation: None,
             jewel: None,
+            kind: None,
         };
         let query = calc
             .trade_query("Weapon 1 Swap", &options, None, None)
@@ -8101,6 +8218,212 @@ mod tests {
         let again = calc.trader(None, None).unwrap();
         assert_eq!(slots(&again), slots(&one));
         assert_eq!(again.weapon_set, one.weapon_set);
+    }
+
+    /// The fixture with a claw in its main hand and `off_hand` (an item's
+    /// text; none: empty) beside it: a build that can hold a shield, a
+    /// buckler, a focus or a sceptre, which the fixture's crossbow can't.
+    fn one_handed(off_hand: Option<&str>) -> (Calc, tempfile::TempDir) {
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        let knife =
+            "Rarity: RARE\nGale Bite\nGlass Shank\nImplicits: 0\n40% increased Attack Speed";
+        // In both weapon sets: the fixture's skills need its crossbow, and
+        // the search follows them to whichever set still holds one.
+        for (slot, item) in [
+            ("Weapon 1", Some(knife)),
+            ("Weapon 2", off_hand),
+            ("Weapon 1 Swap", Some(knife)),
+            ("Weapon 2 Swap", off_hand),
+        ] {
+            let Some(item) = item else { continue };
+            calc.edit(
+                &Change::AddItem {
+                    item: NewItem::Text { item: item.into() },
+                    wear: true,
+                    slot: Some(slot.into()),
+                    active: false,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        (calc, cache)
+    }
+
+    const A_SHIELD: &str = "Rarity: RARE\nDoom Ward\nSplintered Tower Shield\nImplicits: 0\n+60 to maximum Life\n+20% to Fire Resistance";
+    const A_BUCKLER: &str =
+        "Rarity: RARE\nGale Guard\nLeather Buckler\nImplicits: 0\n+60 to maximum Life";
+
+    /// The trade site's category a weighted search looks in.
+    fn category(query: &Value) -> &str {
+        query
+            .pointer("/filters/type_filters/filters/category/option")
+            .and_then(Value::as_str)
+            .unwrap_or("none")
+    }
+
+    /// Bucklers are Shields to PoB (its bases' type), but a category of
+    /// their own on the trade site: a worn buckler was searched for among
+    /// the shields, where the site lists none (2026-12-24, from Ches's "I
+    /// wonder if I should expand to focus' and other offhands?").
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_worn_buckler_is_searched_among_the_bucklers() {
+        let options = crate::trader::options(&pricer_core::Config::default(), None);
+        for (worn, wanted) in [(A_SHIELD, "armour.shield"), (A_BUCKLER, "armour.buckler")] {
+            let (mut calc, _cache) = one_handed(Some(worn));
+            let query = calc.trade_query("Weapon 2", &options, None, None).unwrap();
+            assert_eq!(category(&query), wanted);
+        }
+    }
+
+    /// The off-hand's other kinds: which it can hold, a search for each in
+    /// its own category with mods that kind has, and a listing scored there.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn an_off_hand_is_searched_for_other_kinds() {
+        let options = |kind: Option<&str>| pricer_core::trader::SearchOptions {
+            kind: kind.map(str::to_owned),
+            max_level: Some(90),
+            ..crate::trader::options(&pricer_core::Config::default(), None)
+        };
+        let (mut calc, _cache) = one_handed(Some(A_SHIELD));
+        let info = calc.trader(None, None).unwrap();
+        let hand = |info: &TraderInfo, slot: &str| {
+            info.slots
+                .iter()
+                .find(|s| s.slot == slot)
+                .and_then(|s| s.hand.clone())
+        };
+        let held = hand(&info, "Weapon 2").expect("an off-hand");
+        assert_eq!(held.worn, "Shield");
+        assert_eq!(held.every, ["Shield", "Buckler", "Focus", "Sceptre"]);
+        assert!(held.kinds.iter().any(|k| k == "Dagger"), "{held:?}");
+        assert!(!held.kinds.iter().any(|k| k == "Quiver"), "{held:?}");
+        // The main hand keeps to the kind the build's skills use.
+        assert_eq!(hand(&info, "Weapon 1"), None);
+        let before = calc.build_code().unwrap();
+        let mut mods = |kind| -> (String, f64, Vec<String>) {
+            let q = calc
+                .trade_query("Weapon 2", &options(kind), None, None)
+                .unwrap();
+            let ids = q["stats"][0]["filters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect();
+            (
+                category(&q).to_owned(),
+                pricer_core::trader::min_weight(&q),
+                ids,
+            )
+        };
+        let (worn, _, _) = mods(None);
+        assert_eq!(worn, "armour.shield");
+        assert_eq!(mods(Some("Buckler")).0, "armour.buckler");
+        let (focus, min, ids) = mods(Some("Focus"));
+        assert_eq!(focus, "armour.focus");
+        assert!(ids.len() > 3, "{ids:?}");
+        // Something has to be beaten: the worn shield's 60 life and block.
+        assert!(min > 0.0, "{min}");
+        assert_eq!(mods(Some("Sceptre")).0, "weapon.sceptre");
+        // The stand-in item isn't left in the build.
+        assert_eq!(calc.build_code().unwrap(), before);
+        let err = calc
+            .trade_query("Weapon 2", &options(Some("Quiver")), None, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("Quiver"), "{err}");
+        let focus = "Rarity: RARE\nMind Song\nTwig Focus\nImplicits: 0\n+90 to maximum Life";
+        let scores = calc
+            .trade_score("Weapon 2", &[focus.into()], &options(None), None, None)
+            .unwrap();
+        assert!(
+            scores[0].error.is_none() && scores[0].score.is_some(),
+            "{scores:?}"
+        );
+        // Nothing worn: the first kind it can hold, not a wand's mods.
+        let (mut calc, _cache) = one_handed(None);
+        let info = calc.trader(None, None).unwrap();
+        assert_eq!(hand(&info, "Weapon 2").unwrap().worn, "Shield");
+        let q = calc
+            .trade_query("Weapon 2", &options(None), None, None)
+            .unwrap();
+        assert_eq!(category(&q), "armour.shield");
+    }
+
+    /// The optimizer told the off-hand may be any kind buys from more than
+    /// the kind worn: its search was of the worn kind alone, so "Any kind"
+    /// found no focus and no buckler, and a slot locked to a focus with a
+    /// shield worn threw every listing away.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn the_optimizer_buys_the_kinds_a_weapon_slot_may_take() {
+        use pricer_core::optimize::{ANY_KIND, OptimizeRequest, RareSource};
+        let skip = [
+            "Helmet",
+            "Body Armour",
+            "Gloves",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Ring 3",
+            "Belt",
+            "Weapon 1",
+            "Jewels",
+        ];
+        let asked_for = |kinds: &[&str]| -> Vec<String> {
+            let (mut calc, _cache) = one_handed(Some(A_SHIELD));
+            let ask = OptimizeRequest {
+                goal: "TotalEHP".into(),
+                gems: false,
+                items: false,
+                passives: false,
+                anoints: false,
+                jewels: false,
+                socketables: false,
+                flasks: false,
+                rares: true,
+                rares_from: RareSource::Trade,
+                skip_slots: skip.iter().map(|s| (*s).to_owned()).collect(),
+                slot_kinds: [(
+                    "Weapon 2".to_owned(),
+                    kinds.iter().map(|k| (*k).to_owned()).collect(),
+                )]
+                .into(),
+                ..OptimizeRequest::default()
+            };
+            let mut seen = Vec::new();
+            let mut search = |q: &Value, _: Option<f64>| {
+                seen.push(category(q).to_owned());
+                Ok(RareListings::default())
+            };
+            let info = calc
+                .optimize_with(&ask, None, &mut |_| {}, Some(&mut search))
+                .unwrap();
+            eprintln!("{kinds:?}: {seen:?} {:?}", info.notes);
+            seen
+        };
+        // The kind worn: one search, as ever.
+        assert_eq!(asked_for(&[]), ["armour.shield"]);
+        assert_eq!(asked_for(&["Focus"]), ["armour.focus"]);
+        // PoB's Shield is two of the site's categories.
+        assert_eq!(asked_for(&["Shield"]), ["armour.shield", "armour.buckler"]);
+        let any = asked_for(&[ANY_KIND]);
+        assert_eq!(any[0], "armour.shield", "the kind worn first");
+        for wanted in ["armour.buckler", "armour.focus"] {
+            assert!(any.iter().any(|c| c == wanted), "{any:?}");
+        }
+        // The trade site's limits: never every kind there is.
+        assert!(any.len() <= 5, "{any:?}");
     }
 
     /// The Trader's jewel sockets (Ches, 2026-12-23), on PoB's own source:
@@ -8158,6 +8481,7 @@ mod tests {
             weapon_set: None,
             rotation: None,
             jewel: Some(kind),
+            kind: None,
         };
         let mods = |q: &Value| -> Vec<String> {
             q["stats"][0]["filters"]
@@ -8394,6 +8718,7 @@ mod tests {
             weapon_set: None,
             rotation: None,
             jewel: None,
+            kind: None,
         };
         // No rotation: refused, saying where to make one.
         let e = calc
@@ -8750,6 +9075,18 @@ mod tests {
         assert!(plain_s.attack_hit && s.attack_hit);
         assert_eq!(plain_s.extracts, None);
         assert_eq!(s.extracts, Some(1.5));
+        // What an Extracted Impale's damage is worth to the strike's Poison:
+        // one application over the damage PoB worked it out from. Poison is
+        // 20% of the hit a second, times the build's Poison magnitude
+        // (Viper Strike's own more is why it is past 0.2).
+        let worth = plain_s
+            .ailments
+            .iter()
+            .find(|a| a.kind == "Poison")
+            .and_then(|a| a.per_damage)
+            .expect("the Poison's worth per point of damage");
+        println!("poison a second per point of damage: {worth}");
+        assert!(worth > 0.2 && worth < 2.0, "{worth}");
         // Festering Wounds' line: more poison with Impales on the enemy.
         let poison = |n: &StepNumbers| -> f64 {
             n.ailments
@@ -8887,6 +9224,90 @@ mod tests {
         set_patches_off(&[]);
         println!("Withering Presence: {plain} -> infinite {infinite}");
         assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
+    }
+
+    /// Pure Brutality's "30% more Physical Damage" counts (the
+    /// pure_brutality patch). Ches's friend, an all-physical Cyclone with
+    /// extra damage gained as Physical on the weapon, was told Pure
+    /// Brutality adds +0.0% and Brutality II is worth +25% in its place
+    /// (2026-12-24): PoB 0.27.0 lost the gem's reading of its one damage
+    /// stat. This sets up the same thing (no elemental damage, 20% gained
+    /// as extra Physical, Pure Brutality in the group) and asks the same
+    /// list. 1.2 x 1.3 = 1.56 beats Brutality II's 1.2 + 0.3 = 1.5.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_counts_pure_brutality() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // DPS with Pure Brutality in; without it; with Brutality II in its
+        // place.
+        let numbers = |off: &[&str]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "All physical".into(),
+                        enabled: true,
+                        text: "Deal no Elemental Damage\n\
+                               Gain 20% of Damage as Extra Physical Damage"
+                            .into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let config = calc.config(None).unwrap();
+            let unread: Vec<&str> = config.custom_mods[0].unread().collect();
+            assert!(unread.is_empty(), "{unread:?}");
+            let group = calc.gems(None, None).unwrap().group.unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group,
+                    name: "Pure Brutality".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let gems = calc.gems(None, None).unwrap();
+            let worn = gems
+                .supports
+                .iter()
+                .find(|s| s.name == "Pure Brutality")
+                .unwrap();
+            let two = gems
+                .candidates
+                .iter()
+                .find(|c| c.name == "Brutality II")
+                .unwrap();
+            // One of the family per skill: only ever in Pure's place.
+            assert_eq!(two.tries.len(), 1);
+            assert_eq!(two.tries[0].target, worn.index);
+            (
+                gems.build.dps.unwrap(),
+                worn.without.as_ref().unwrap().dps_after.unwrap(),
+                two.tries[0].outcome.dps_after.unwrap(),
+            )
+        };
+        let (pure, none, two) = numbers(&[]);
+        // PoB's own reading, whatever it is: shows when the patch has
+        // nothing left to do.
+        let (bare, _, _) = numbers(&["pure_brutality"]);
+        set_patches_off(&[]);
+        println!("Pure {pure} (unpatched {bare}), none {none}, Brutality II {two}");
+        // At least 30%: a bigger hit also loses less to armour.
+        assert!(pure >= none * 1.299, "{none} -> {pure}");
+        assert!(pure > two, "Pure {pure} should beat Brutality II {two}");
+        // Never counted twice, whichever of PoB and the patch reads it. A
+        // hit works out to between its gain (1.3) and, where armour stops
+        // nearly all of it, that gain squared; twice over it starts at 1.69.
+        assert!(pure < none * 1.69, "{none} -> {pure}");
     }
 
     /// Lucky damage feeds the poison (the lucky_ailments patch; Ches asked
@@ -10025,6 +10446,167 @@ mod tests {
         assert_eq!(info.rotation_problem, None);
         let got = info.rotation_base.unwrap();
         assert!((got - after).abs() <= 1e-6 * after, "{got} vs {after}");
+    }
+
+    /// Arakaali's Lust was worth nothing to a rotation: PoB's "# of Poisons
+    /// on enemy" stayed at none (Ches, 2026-12-24, told to drop it). Now
+    /// PoB is told the rotation's own count, and the gem suggestions work
+    /// the support out over the rotation though PoB's own numbers show no
+    /// gain from it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_counts_poisons_on_the_enemy() {
+        use pricer_core::gems::{GemPlace, ROTATION_SHORTLIST};
+        use pricer_core::rotation::{POISONS_ON_ENEMY, Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            ..Rotation::default()
+        };
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "Poison".into(),
+                    enabled: true,
+                    text: "300% chance to Poison on Hit\nTargets can be affected by +9 of your Poisons at the same time\n200% increased Poison Duration".into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let main = b.skill_named("High Velocity Rounds");
+        let mut info = calc.gems(main, None).unwrap();
+        let lust = info
+            .candidates
+            .iter()
+            .position(|c| c.name == "Arakaali's Lust")
+            .expect("Arakaali's Lust supports any skill that hits");
+        let place = GemPlace {
+            group: info.group.unwrap(),
+            target: info.new_socket.unwrap(),
+            gem: "Arakaali's Lust".into(),
+        };
+        let mut hit_under = |with: Option<&GemPlace>| {
+            let w = calc.work_rotation_with(&b, &rotation, main, with).unwrap();
+            let a = &w.numbers[0];
+            let hits: std::collections::BTreeMap<i64, f64> = a
+                .asked
+                .iter()
+                .zip(&a.variants)
+                .map(|(s, n)| (s[POISONS_ON_ENEMY].as_i64().unwrap(), n.hit.unwrap()))
+                .collect();
+            // What a use lands is its own, whatever is on the enemy: PoB
+            // takes the same option for the Poisons the skill keeps up.
+            let landed: Vec<f64> = a
+                .variants
+                .iter()
+                .flat_map(|n| &n.ailments)
+                .filter(|a| a.kind == "Poison")
+                .map(|a| a.per_use)
+                .collect();
+            assert_eq!(landed.len(), a.variants.len());
+            assert!(landed.iter().all(|p| *p == landed[0]), "{landed:?}");
+            (w.result.unwrap().dps, hits)
+        };
+        let (before, plain) = hit_under(None);
+        assert!(
+            plain.len() > 1 && plain.values().all(|h| *h == plain[&0]),
+            "{plain:?}"
+        );
+        let (after, more) = hit_under(Some(&place));
+        println!("{before} -> {after}: {more:?}");
+        for (count, hit) in &more {
+            let want = more[&0] * (1.0 + 0.08 * (*count).min(5) as f64);
+            // A little over: the enemy's armour takes less from a bigger hit.
+            assert!(
+                *hit >= 0.995 * want && *hit <= 1.08 * want,
+                "{count}: {hit} vs {want}"
+            );
+        }
+        assert!(after > 1.3 * before, "{after} vs {before}");
+        // The passives' and the optimizer's quicker path counts them too.
+        let passives = calc
+            .passives_with(1, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        let got = passives.rotation_base.unwrap();
+        assert!((got - before).abs() <= 1e-6 * before, "{got} vs {before}");
+        assert!(
+            info.rotation_shortlist(ROTATION_SHORTLIST)
+                .iter()
+                .any(|(c, _)| *c == lust)
+        );
+        calc.rotate_gems(&mut info, main, &b, &rotation);
+        let best = info.candidates[lust]
+            .tries
+            .iter()
+            .filter_map(|t| t.outcome.stats_after.get(pricer_core::gems::ROTATION_DPS))
+            .fold(0.0, |a: f64, b| a.max(*b));
+        assert!(best > 1.3 * before, "{best} vs {before}");
+    }
+
+    /// Culmination II over a rotation of Viper Strike and Viper's Bite, on
+    /// a copy of a real build: worth nothing until the rotation counted
+    /// Combo, 4% more damage for each Viper Strike before the Bite now.
+    #[test]
+    #[ignore]
+    fn audit_culmination_counts_the_combo_the_rotation_builds() {
+        use pricer_core::gems::GemPlace;
+        use pricer_core::rotation::COMBO;
+        let (mut calc, b, _keep) = audit_calc();
+        let bite = b.skill_named("Viper's Bite").unwrap();
+        let info = calc.gems(Some(bite), Some(bite.group)).unwrap();
+        let rotation = audit_rotation(&["Viper Strike+x4", "Viper's Bite"]);
+        let mut hits = |gem: &str| {
+            let place = GemPlace {
+                group: bite.group,
+                target: info.new_socket.unwrap(),
+                gem: gem.into(),
+            };
+            let w = calc
+                .work_rotation_with(&b, &rotation, Some(bite), Some(&place))
+                .unwrap();
+            let a = &w.numbers[1];
+            println!("{gem}: {:?}", w.result.map(|r| r.dps));
+            a.asked
+                .iter()
+                .zip(&a.variants)
+                .map(|(s, n)| {
+                    let mut rest = s.clone();
+                    let combo = rest.remove(COMBO).unwrap().as_i64().unwrap();
+                    (combo, rest, n.hit.unwrap())
+                })
+                .collect::<Vec<_>>()
+        };
+        let got = hits("Culmination II");
+        // The same enemy with and without the Combo (one not Poisoned takes
+        // another hit altogether).
+        let mut asked_both_ways = 0;
+        for (combo, rest, hit) in got.iter().filter(|(c, ..)| *c > 0) {
+            assert_eq!(*combo, 4);
+            for (_, _, none) in got.iter().filter(|(c, r, _)| *c == 0 && r == rest) {
+                asked_both_ways += 1;
+                // Not 1.16 exactly: armour takes less from a bigger hit.
+                assert!((hit / none - 1.16).abs() < 0.02, "{hit} vs {none}");
+            }
+        }
+        // The first round asks with none, the play-out then with 4; the
+        // Poisons on the enemy may differ between the two.
+        let most = |some: bool| {
+            got.iter()
+                .filter(|(c, ..)| (*c > 0) == some)
+                .map(|(.., h)| *h)
+                .fold(0.0, f64::max)
+        };
+        assert!(
+            asked_both_ways > 0 || (most(true) / most(false) - 1.16).abs() < 0.02,
+            "{got:?}"
+        );
     }
 
     /// (Ches, 2026-12-21) Next passives said "the rotation deals no

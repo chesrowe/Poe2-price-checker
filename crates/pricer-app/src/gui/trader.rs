@@ -16,7 +16,7 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::price::{Money, Rates};
 use pricer_core::trade::FetchResult;
 use pricer_core::trader::{
-    self, Augments, Found, JewelKind, JewelSlot, Required, Score, SearchOptions, SortBy,
+    self, Augments, Found, HandSlot, JewelKind, JewelSlot, Required, Score, SearchOptions, SortBy,
     StatWeight, TraderInfo, score_text, sorted,
 };
 use pricer_net::pricer::TraderFound;
@@ -135,6 +135,24 @@ enum Step {
     Failed(String),
 }
 
+/// What an off-hand's drop-down calls looking for all the held kinds.
+const EVERY_KIND: &str = "Every kind";
+
+/// A "Find best" that looks for several kinds of item in turn (an
+/// off-hand's "Every kind"): a search each, as the trade site takes one
+/// category a search. One after the other, not at once, so the site's
+/// limits see them spaced by PoB's weighing.
+struct Run {
+    /// The options it was started with: every kind is searched alike, also
+    /// when one is changed meanwhile.
+    options: SearchOptions,
+    kinds: Vec<String>,
+    /// The kind being searched for, by its place in `kinds`.
+    at: usize,
+    /// What didn't work out, said under the results.
+    notes: Vec<String>,
+}
+
 /// A slot's row.
 struct Row {
     slot: String,
@@ -144,8 +162,17 @@ struct Row {
     /// For a jewel socket: what it takes, and the kind to look for.
     jewel: Option<JewelSlot>,
     kind: JewelKind,
+    /// For an off-hand: what it can hold, and the kind to look for (one of
+    /// its kinds, or [`EVERY_KIND`]).
+    hand: Option<HandSlot>,
+    hand_kind: String,
+    /// The search through every kind that is under way.
+    run: Option<Run>,
     step: Step,
     found: Vec<Found>,
+    /// With every kind searched: the page of each `found` listing's own
+    /// search (empty otherwise: `url` is the one).
+    pages: Vec<String>,
     rates: Option<Rates>,
     url: Option<String>,
     total: u64,
@@ -168,8 +195,12 @@ impl Row {
             worn,
             jewel: None,
             kind: JewelKind::default(),
+            hand: None,
+            hand_kind: String::new(),
+            run: None,
             step: Step::Idle,
             found: Vec::new(),
+            pages: Vec::new(),
             rates: None,
             url: None,
             total: 0,
@@ -208,6 +239,16 @@ impl Row {
         self.worn = old.worn;
         self.jewel = old.jewel;
         self.kind = old.kind;
+        self.hand = old.hand;
+        self.hand_kind = old.hand_kind;
+    }
+
+    /// The trade site's page for "Open search": of the search the picked
+    /// listing came from, when there were several.
+    fn page(&self) -> Option<&String> {
+        self.picked
+            .and_then(|i| self.pages.get(i))
+            .or(self.url.as_ref())
     }
 
     fn busy(&self) -> bool {
@@ -466,6 +507,8 @@ impl Trader {
             rotation: self.rotation.clone(),
             // Each jewel socket's own, put in by `find_best`.
             jewel: None,
+            // As is an off-hand's kind.
+            kind: None,
         }
     }
 
@@ -503,9 +546,30 @@ impl Trader {
             return;
         }
         options.jewel = row.jewel.is_some().then_some(row.kind);
-        row.step = Step::Weighing;
+        row.run = None;
+        if let Some(hand) = &row.hand {
+            if row.hand_kind == EVERY_KIND && !hand.every.is_empty() {
+                let kinds = hand.every.clone();
+                options.kind = Some(kinds[0].clone());
+                row.run = Some(Run {
+                    options: options.clone(),
+                    kinds,
+                    at: 0,
+                    notes: Vec::new(),
+                });
+            } else {
+                options.kind = Some(row.hand_kind.clone());
+            }
+        }
         row.note = None;
         row.equipped = None;
+        self.ask_query(slot, options);
+    }
+
+    fn ask_query(&mut self, slot: &str, options: SearchOptions) {
+        if let Some(row) = self.row(slot) {
+            row.step = Step::Weighing;
+        }
         let id = self.id(Pending::Query(slot.to_owned()));
         self.asks.push((
             id,
@@ -514,6 +578,32 @@ impl Trader {
                 options,
             },
         ));
+    }
+
+    /// A search through every kind goes on to its next kind; with none
+    /// left, what was found is scored (nothing found and something said:
+    /// the row failed).
+    fn next_kind(&mut self, slot: &str) {
+        let Some(row) = self.row(slot) else { return };
+        let Some(run) = row.run.as_mut() else { return };
+        run.at += 1;
+        if let Some(kind) = run.kinds.get(run.at) {
+            let mut options = run.options.clone();
+            options.kind = Some(kind.clone());
+            self.ask_query(slot, options);
+            return;
+        }
+        let notes = std::mem::take(&mut run.notes).join("\n");
+        row.run = None;
+        if !row.found.is_empty() {
+            row.note = (!notes.is_empty()).then_some(notes);
+            self.score(slot);
+        } else if notes.is_empty() {
+            row.step = Step::Done;
+            row.note = Some("Nothing found".into());
+        } else {
+            row.step = Step::Failed(notes);
+        }
     }
 
     /// PoB's scores asked again for what each row found (the weights or
@@ -598,12 +688,25 @@ impl Trader {
                 }
             }
             (Pending::Query(slot), answer) => {
-                let want = self.listings as usize;
+                let listings = self.listings as usize;
                 match answer {
                     Ok(TraderAnswer::Query(query)) => {
                         // The mods every search must have go with PoB's.
                         let query = trader::with_required(&query, &self.required);
                         let id = self.id(Pending::Search(slot.clone()));
+                        // Every kind together fetches about what one search
+                        // does (ten a kind at least: the site hands them
+                        // out by the ten): the site blocks an address that
+                        // fetches much in a few minutes.
+                        let runs = self
+                            .row(&slot)
+                            .and_then(|r| r.run.as_ref())
+                            .map_or(1, |r| r.kinds.len().max(1));
+                        let want = if runs > 1 {
+                            (listings / runs).max(10).min(listings)
+                        } else {
+                            listings
+                        };
                         self.searches.push(Search {
                             id,
                             query,
@@ -615,7 +718,21 @@ impl Trader {
                         }
                     }
                     Ok(_) => self.fail(&slot, "unexpected answer".into()),
-                    Err(e) => self.fail(&slot, e),
+                    // One kind PoB can't weigh (no mod of it helps the
+                    // build): the others are still worth a look.
+                    Err(e) => match self.row(&slot).and_then(|r| r.run.as_mut()) {
+                        Some(run) => {
+                            let kind = &run.kinds[run.at];
+                            run.notes.push(format!("{kind} not searched: {e}"));
+                            // What an earlier press found goes as a first
+                            // kind's answer would have it go.
+                            if run.at == 0 {
+                                self.drop_found(&slot);
+                            }
+                            self.next_kind(&slot);
+                        }
+                        None => self.fail(&slot, e),
+                    },
                 }
             }
             (Pending::Score(slot), answer) => {
@@ -679,6 +796,43 @@ impl Trader {
             return;
         };
         let Some(row) = self.row(&slot) else { return };
+        if let Some(run) = row.run.as_mut() {
+            match result {
+                Ok(found) => {
+                    let kind = run.kinds[run.at].clone();
+                    if let Some(note) = found.note {
+                        run.notes.push(format!("{kind}: {note}"));
+                    }
+                    if run.at == 0 {
+                        self.drop_found(&slot);
+                    }
+                    if let Some(row) = self.row(&slot) {
+                        row.total += found.total;
+                        row.pages
+                            .extend(std::iter::repeat_n(found.url.clone(), found.results.len()));
+                        row.url.get_or_insert(found.url);
+                        row.rates = found.rates.or(row.rates.take());
+                        row.found.extend(found.results.into_iter().map(Found::new));
+                    }
+                    self.next_kind(&slot);
+                }
+                // The site (or its limits) refused: it would refuse the
+                // next kind too, so the rest aren't asked for. What the
+                // kinds before it found is kept.
+                Err(e) => {
+                    let left = run.kinds[run.at..].join(", ");
+                    run.notes.push(format!("{left} not searched: {e}"));
+                    let first = run.at == 0;
+                    run.at = run.kinds.len();
+                    if first {
+                        self.drop_found(&slot);
+                    }
+                    self.next_kind(&slot);
+                }
+            }
+            return;
+        }
+        row.pages.clear();
         match result {
             Ok(found) => {
                 row.total = found.total;
@@ -695,6 +849,18 @@ impl Trader {
                 }
             }
             Err(e) => self.fail(&slot, e),
+        }
+    }
+
+    /// What a slot's search before this one found, gone; the row and its
+    /// search under way stay.
+    fn drop_found(&mut self, slot: &str) {
+        if let Some(row) = self.row(slot) {
+            let run = row.run.take();
+            let step = row.step.clone();
+            row.clear();
+            row.run = run;
+            row.step = step;
         }
     }
 
@@ -734,6 +900,7 @@ impl Trader {
 
     fn fail(&mut self, slot: &str, e: String) {
         if let Some(row) = self.row(slot) {
+            row.run = None;
             row.step = Step::Failed(e);
         }
     }
@@ -756,6 +923,17 @@ impl Trader {
             }
             row.label = s.name().to_owned();
             row.jewel = s.jewel.clone();
+            // An off-hand looks for the kind it holds until another is
+            // picked; a pick stays while the main hand still allows it.
+            if let Some(hand) = &s.hand {
+                let untouched = row.hand.as_ref().is_none_or(|h| h.worn == row.hand_kind);
+                let allowed = hand.kinds.contains(&row.hand_kind)
+                    || row.hand_kind == EVERY_KIND && hand.every.len() > 1;
+                if untouched || !allowed {
+                    row.hand_kind = hand.worn.clone();
+                }
+            }
+            row.hand = s.hand.clone();
             row.worn = s.item.clone();
             rows.push(row);
         }
@@ -872,7 +1050,7 @@ impl Trader {
                         v
                     })
                     .collect();
-                json!({
+                let mut row = json!({
                     "slot": r.slot,
                     "label": r.label,
                     "jewel": r.jewel.as_ref().map(|_| r.kind.label()),
@@ -896,7 +1074,13 @@ impl Trader {
                         Ok(_) => "ok".to_owned(),
                         Err(e) => format!("failed: {e}"),
                     }),
-                })
+                });
+                // Only for an off-hand: a check `exists: false` holds for
+                // the rest.
+                if r.hand.is_some() {
+                    row["hand_kind"] = json!(r.hand_kind);
+                }
+                row
             })
             .collect();
         let info = match &self.info {
@@ -1550,6 +1734,40 @@ fn jewel_picker(ui: &mut Ui, r: &mut Row) {
     }
 }
 
+/// The kind of item an off-hand's search looks for: the kind worn, as PoB's
+/// Trader would, until another is picked. "Every kind" looks for each held
+/// kind and ranks what they all found together, so nobody has to compare
+/// four searches by hand. Another pick clears what was found, as a jewel
+/// socket's does.
+fn hand_picker(ui: &mut Ui, r: &mut Row) {
+    let Some(hand) = r.hand.as_ref().filter(|h| h.kinds.len() > 1) else {
+        return;
+    };
+    let mut kind = r.hand_kind.clone();
+    let every = hand.every.join(", ");
+    egui::ComboBox::from_id_salt(("trader-hand", &r.slot))
+        .selected_text(&kind)
+        // All of them without scrolling: ten one-handed kinds and "Every
+        // kind" are a little more than a list's usual height.
+        .height(320.0)
+        .show_ui(ui, |ui| {
+            if hand.every.len() > 1 {
+                ui.selectable_value(&mut kind, EVERY_KIND.to_owned(), EVERY_KIND)
+                    .on_hover_text(format!("{every}: a search for each, ranked together"));
+                ui.separator();
+            }
+            for k in &hand.kinds {
+                ui.selectable_value(&mut kind, k.clone(), k);
+            }
+        })
+        .response
+        .on_hover_text("The kind of off-hand to look for: whatever fits beside your weapon.");
+    if kind != r.hand_kind {
+        r.clear();
+        r.hand_kind = kind;
+    }
+}
+
 /// What's worn in the slot; for a socket on the tree, which one it is too.
 fn worn_text(r: &Row) -> Option<String> {
     let worn = r.worn.as_deref();
@@ -1571,7 +1789,8 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     // A jewel socket's text says which socket it is. The buttons that come
     // with results squeezed it to "Empty (ne…" (seen on Ches's PC,
     // 2026-12-23), so then it goes on a line of its own.
-    let below = r.jewel.is_some() && !r.found.is_empty();
+    // (An off-hand's list of kinds takes the same room.)
+    let below = (r.jewel.is_some() || r.hand.is_some()) && !r.found.is_empty();
     ui.horizontal(|ui| {
         ui.add_sized(
             [92.0, 18.0],
@@ -1579,16 +1798,24 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         );
         if r.busy() {
             ui.spinner();
-            ui.label(
-                RichText::new(match r.step {
-                    Step::Weighing => "PoB is weighing the mods...",
-                    Step::Searching => "Searching...",
-                    _ => "PoB is scoring them...",
-                })
-                .color(MUTED),
-            );
+            let doing = match r.step {
+                Step::Weighing => "PoB is weighing the mods...",
+                Step::Searching => "Searching...",
+                _ => "PoB is scoring them...",
+            };
+            let text = match &r.run {
+                Some(run) => format!(
+                    "{} ({} of {}): {doing}",
+                    run.kinds[run.at],
+                    run.at + 1,
+                    run.kinds.len()
+                ),
+                None => doing.to_owned(),
+            };
+            ui.label(RichText::new(text).color(MUTED));
         } else {
             jewel_picker(ui, r);
+            hand_picker(ui, r);
             let label = if r.found.is_empty() {
                 "Find best"
             } else {
@@ -1605,7 +1832,7 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
             {
                 click = Some(RowClick::FindBest);
             }
-            if let Some(url) = &r.url
+            if let Some(url) = r.page()
                 && ui
                     .button("Open search")
                     .on_hover_text("The whole search on the trade site")
@@ -2014,6 +2241,138 @@ mod tests {
         assert!(t.rows[1].jewel.is_some());
     }
 
+    fn off_hand() -> TraderInfo {
+        serde_json::from_value(json!({"slots": [
+            {"slot": "Helmet", "item": "Old"},
+            {"slot": "Weapon 2", "item": "Doom Ward", "hand": {
+                "kinds": ["Shield", "Buckler", "Focus", "Dagger"], "worn": "Shield",
+                "every": ["Shield", "Buckler", "Focus"]}},
+        ]}))
+        .unwrap()
+    }
+
+    /// The kind and the job's id of the one query waiting.
+    fn kind_asked(t: &mut Trader) -> (u64, Option<String>) {
+        let mut asks = t.take_asks();
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        match asks.remove(0) {
+            (id, TraderAsk::Query { options, .. }) => (id, options.kind),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// An off-hand is searched for the kind it holds until another is
+    /// picked, and no other slot's search has a kind.
+    #[test]
+    fn an_off_hand_is_searched_for_the_kind_picked() {
+        let mut t = Trader::new();
+        t.use_info(off_hand());
+        t.find_best("Helmet");
+        assert_eq!(kind_asked(&mut t).1, None);
+        t.find_best("Weapon 2");
+        assert_eq!(kind_asked(&mut t).1.as_deref(), Some("Shield"));
+        t.rows[1].clear();
+        t.rows[1].hand_kind = "Focus".into();
+        // The pick stays through a refresh.
+        t.use_info(off_hand());
+        t.find_best("Weapon 2");
+        assert_eq!(kind_asked(&mut t).1.as_deref(), Some("Focus"));
+        // Unless the main hand no longer allows it.
+        let mut bow = off_hand();
+        bow.slots[1].hand = Some(HandSlot {
+            kinds: vec!["Quiver".into()],
+            worn: "Quiver".into(),
+            every: vec!["Quiver".into()],
+        });
+        t.use_info(bow);
+        assert_eq!(t.rows[1].hand_kind, "Quiver");
+    }
+
+    /// "Every kind": one search after the other, all their listings scored
+    /// together, each keeping its own search's page.
+    #[test]
+    fn every_kind_is_searched_in_turn_and_scored_together() {
+        let mut t = Trader::new();
+        t.listings = 20;
+        t.use_info(off_hand());
+        t.rows[1].hand_kind = EVERY_KIND.into();
+        t.find_best("Weapon 2");
+        for (kind, listing) in [("Shield", "s"), ("Buckler", "b"), ("Focus", "f")] {
+            let (id, asked) = kind_asked(&mut t);
+            assert_eq!(asked.as_deref(), Some(kind));
+            t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+            let searches = t.take_searches();
+            assert_eq!(searches.len(), 1);
+            // Three kinds of ten, not three of twenty.
+            assert_eq!(searches[0].want, 10);
+            let mut found = found(&[listing]);
+            found.url = format!("https://example.com/{listing}");
+            t.found(searches[0].id, Ok(found));
+        }
+        let asks = t.take_asks();
+        let [(id, TraderAsk::Score { items, .. })] = asks.as_slice() else {
+            panic!("{asks:?}");
+        };
+        assert_eq!(items.len(), 3);
+        let gains = [1.0, 2.0, 9.0].map(|g| score_of(g).remove(0));
+        t.answered(*id, Ok(TraderAnswer::Scores(gains.into())));
+        let row = &t.rows[1];
+        assert_eq!(row.step, Step::Done);
+        assert_eq!(row.total, 3);
+        assert_eq!(row.picked, Some(2), "the focus gains most");
+        assert_eq!(row.page().unwrap(), "https://example.com/f");
+        assert!(row.run.is_none());
+        // Searched again, the old listings go with the first new answer.
+        t.find_best("Weapon 2");
+        let (id, _) = kind_asked(&mut t);
+        t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+        let id = t.take_searches()[0].id;
+        t.found(id, Ok(found(&["new"])));
+        assert_eq!(t.rows[1].found.len(), 1);
+    }
+
+    /// A kind PoB can't weigh is passed over; a search the site refuses
+    /// ends the run (the next would be refused too), what the others found
+    /// is kept, and the row says which kinds weren't looked for.
+    #[test]
+    fn a_refused_kind_ends_the_run_and_keeps_what_was_found() {
+        let mut t = Trader::new();
+        t.use_info(off_hand());
+        t.rows[1].hand_kind = EVERY_KIND.into();
+        t.find_best("Weapon 2");
+        let (id, _) = kind_asked(&mut t);
+        t.answered(id, Err("found no mods".into()));
+        let (id, kind) = kind_asked(&mut t);
+        assert_eq!(kind.as_deref(), Some("Buckler"));
+        t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+        let id = t.take_searches()[0].id;
+        t.found(id, Ok(found(&["b"])));
+        let (id, _) = kind_asked(&mut t);
+        t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+        let id = t.take_searches()[0].id;
+        t.found(id, Err("Rate limited, try again in 40s".into()));
+        assert_eq!(t.rows[1].step, Step::Scoring);
+        assert_eq!(t.rows[1].found.len(), 1);
+        let note = t.rows[1].note.clone().unwrap();
+        assert!(
+            note.contains("Shield not searched: found no mods"),
+            "{note}"
+        );
+        assert!(note.contains("Focus not searched: Rate limited"), "{note}");
+        // Refused from the start: no more is asked, and the row says why.
+        let mut t = Trader::new();
+        t.use_info(off_hand());
+        t.rows[1].hand_kind = EVERY_KIND.into();
+        t.find_best("Weapon 2");
+        let (id, _) = kind_asked(&mut t);
+        t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+        let id = t.take_searches()[0].id;
+        t.found(id, Err("Not signed in".into()));
+        assert!(t.take_asks().is_empty());
+        assert!(matches!(&t.rows[1].step, Step::Failed(e) if e.contains("Not signed in")));
+        assert!(!t.rows[1].busy());
+    }
+
     /// The build changed again while its facts were on their way: the late
     /// answer (of the build before) isn't shown, the next one is.
     #[test]
@@ -2053,10 +2412,12 @@ mod tests {
     fn score_of(gain: f64) -> Vec<Score> {
         vec![
             Score {
+                weight: Some(1.0 + gain / 100.0),
                 score: Some(gain),
                 ..Score::default()
             },
             Score {
+                weight: Some(1.0 + gain / 200.0),
                 score: Some(gain / 2.0),
                 ..Score::default()
             },

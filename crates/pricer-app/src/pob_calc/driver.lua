@@ -1355,6 +1355,98 @@ local function jewel_kinds(b, slot)
 	return kinds
 end
 
+-- The kinds of item a hand can hold, by the trade site's categories: one
+-- search looks in one category, so each kind is a search of its own.
+-- PoB's base types, except where the site splits one in two: a buckler is
+-- a Shield to PoB, a quarterstaff a Staff. PoB's Trader searches only the
+-- kind worn, and by its type, so a worn buckler was looked for among the
+-- shields, and nobody with a shield was ever shown a focus (Ches,
+-- 2026-12-24: "I wonder if I should expand to focus' and other
+-- offhands?"). `held` ones are held, not attacked with. In the order the
+-- window lists them.
+-- (One table rather than locals: this file is near LuaJIT's limit of 200.)
+local hands = {
+	order = { "Shield", "Buckler", "Focus", "Sceptre", "Quiver", "Dagger", "Claw", "One Hand Sword", "One Hand Axe",
+		"One Hand Mace", "Spear", "Flail", "Wand", "Bow", "Crossbow", "Staff", "Quarterstaff", "Two Hand Sword",
+		"Two Hand Axe", "Two Hand Mace", "Talisman", "Trap" },
+	held = { Shield = true, Buckler = true, Focus = true, Sceptre = true, Quiver = true },
+}
+function hands.kind(base)
+	if not base then return nil end
+	if base.type == "Shield" and base.tags and base.tags.buckler then return "Buckler" end
+	if base.type == "Staff" and base.subType == "Warstaff" then return "Quarterstaff" end
+	return base.type
+end
+-- PoB's base type for a kind.
+function hands.type(kind)
+	return kind == "Buckler" and "Shield" or kind == "Quarterstaff" and "Staff" or kind
+end
+-- Blank items of `kind`: of each sort of it (armour, evasion...), the best
+-- base wearable at `level` (none wearable: the least demanding).
+function hands.blanks(kind, level)
+	local best = {}
+	for _, list in pairs(data.itemBaseLists) do
+		for _, entry in ipairs(list) do
+			local base = entry.base
+			local tags = base.tags or {}
+			if hands.kind(base) == kind and not tags.not_for_sale and not tags.demigods then
+				local sort = base.subType or ""
+				local req = base.req and tonumber(base.req.level) or 0
+				local had = best[sort]
+				local better = not had
+				if had then
+					local fits, had_fits = req <= level, had.req <= level
+					if fits ~= had_fits then
+						better = fits
+					elseif req ~= had.req then
+						better = fits == (req > had.req)
+					else
+						-- The same pick every time, whatever order `pairs` has.
+						better = entry.name < had.name
+					end
+				end
+				if better then best[sort] = { name = entry.name, req = req } end
+			end
+		end
+	end
+	local out = {}
+	for _, sort in pairs(best) do
+		local item = new_item("Rarity: RARE\nStat Tester\n" .. sort.name)
+		if item and item.base then out[#out + 1] = item end
+	end
+	table.sort(out, function(x, y) return x.baseName < y.baseName end)
+	return out
+end
+-- The kinds a hand's slot can hold beside what's in the other hand, as
+-- PoB has it (nothing beside a crossbow, a quiver beside a bow).
+function hands.kinds(b, slot)
+	local out = setmetatable({}, { __jsontype = "array" })
+	if not slot.slotName:match("^Weapon %d") or slot.parentSlot then return out end
+	for _, kind in ipairs(hands.order) do
+		local blank = hands.blanks(kind, 100)[1]
+		if blank and b.itemsTab:IsItemValidForSlot(blank, slot.slotName) then out[#out + 1] = kind end
+	end
+	return out
+end
+-- What the Trader offers for an off-hand: the kinds it can hold, the one
+-- it does (empty: the first), and those "every kind" looks through. Only
+-- the held kinds are in that: a second weapon is another way to play, and
+-- all ten or so would spend the trade site's searches in one press. Not
+-- for the main hand: its kind is what the build's skills are used with.
+function hands.info(b, slot)
+	if not slot.slotName:match("^Weapon 2") then return nil end
+	local kinds = hands.kinds(b, slot)
+	if #kinds == 0 then return nil end
+	local worn = b.itemsTab.items[slot.selItemId]
+	local own = worn and hands.kind(worn.base)
+	local every, known = setmetatable({}, { __jsontype = "array" }), false
+	for _, kind in ipairs(kinds) do
+		if hands.held[kind] then every[#every + 1] = kind end
+		known = known or kind == own
+	end
+	return { kinds = kinds, worn = known and own or kinds[1], every = every }
+end
+
 -- The name of the notable nearest a socket: every socket on the tree is
 -- just "Jewel Socket" to PoB, and a number alone doesn't say which one it
 -- is to someone looking at the tree in game.
@@ -1386,6 +1478,7 @@ local function trader_info(b)
 			rarity = worn and worn.rarity or nil,
 			corrupted = worn and worn.corrupted and true or false,
 			text = worn and worn.raw or nil,
+			hand = hands.info(b, slot),
 		}
 	end
 	for _, name in ipairs(TRADER_SLOTS) do
@@ -1571,8 +1664,9 @@ end
 -- weights, corrupted, mirrored, augments, max_price..., and for a jewel
 -- slot `jewel`, the kind to look for). Shared by the Trader's op below and
 -- the optimizer's bought rares, so both send the search PoB's own Trader
--- would.
-local function weighted_query(b, slot, req)
+-- would. This one is for the kind of item worn; weighted_query, below, for
+-- a hand's other kinds too.
+local function worn_kind_query(b, slot, req)
 	local gen = trade_generator(b)
 	-- A jewel slot's kind: PoB asks for it in its popup ("Jewel Type"),
 	-- and errors without one.
@@ -1671,6 +1765,63 @@ local function weighted_query(b, slot, req)
 		error(made.err, 0)
 	end
 	return made.query
+end
+
+-- The same for any kind a hand can hold (`req.kind`, one of hands.order;
+-- none: the kind worn, or for an empty off-hand the first it can hold,
+-- where PoB would weigh a wand's mods on a jewel).
+local function weighted_query(b, slot, req)
+	if not slot.slotName:match("^Weapon %d") or slot.parentSlot then return worn_kind_query(b, slot, req) end
+	local items = b.itemsTab.items
+	local worn = items[slot.selItemId]
+	local own = worn and hands.kind(worn.base)
+	local kind = req.kind or own
+	if not kind and slot.slotName:match("^Weapon 2") then
+		kind = hands.kinds(b, slot)[1]
+		if not kind then error("nothing can be held there beside the main hand's weapon", 0) end
+	end
+	local query
+	if not kind or kind == own then
+		query = worn_kind_query(b, slot, req)
+	else
+		-- PoB takes the category, the mods to weigh and the base to weigh
+		-- them on from the item in the slot. So it is given a stand-in slot
+		-- holding a blank item of the kind; its calculations go by the
+		-- slot's name, so they are made in the real one. The base matters
+		-- ("80% increased Energy Shield" is worth nothing on one without
+		-- any): of the kind's sorts, the one that does most for the build.
+		local calc, base = b.calcsTab:GetMiscCalculator()
+		local weigh = trade_generator(b).WeightedRatioOutputs
+		local weights = stat_weights(req.weights, req.rotating)
+		local blank, most
+		for _, item in ipairs(hands.blanks(kind, tonumber(req.max_level) or 100)) do
+			if b.itemsTab:IsItemValidForSlot(item, slot.slotName) then
+				local w = weigh(base, calc({ repSlotName = slot.slotName, repItem = item }), weights)
+				if not most or w > most then blank, most = item, w end
+			end
+		end
+		if not blank then error("a " .. tostring(kind) .. " can't be held there", 0) end
+		local id = 2000000
+		while items[id] do id = id + 1 end
+		items[id] = blank
+		local ok, made = pcall(worn_kind_query, b, { slotName = slot.slotName, selItemId = id }, req)
+		items[id] = nil
+		if not ok then error(made, 0) end
+		query = made
+		-- The least weight a listing must have: half of what the worn item
+		-- is worth over a blank of this kind, PoB's rule (its "small
+		-- upgrades" start) with the worn item in place of the blank the
+		-- slot stood in with, which is worth nothing and would let every
+		-- listing through.
+		local group = query.stats and query.stats[1]
+		if group and group.value then
+			group.value.min = math.max(0, (weigh(base, base, weights) - most) * 1000 * 0.5)
+		end
+	end
+	-- PoB has bucklers as shields; the site keeps them apart.
+	local filters = query.filters and query.filters.type_filters and query.filters.type_filters.filters
+	if kind == "Buckler" and filters and filters.category then filters.category.option = "armour.buckler" end
+	return query
 end
 
 -- The rotation's DPS put in an output PoB's Trader reads: a table of its
@@ -2789,6 +2940,112 @@ local function has_breakdown(breakdown, key)
 		or data.modList and #data.modList > 0) and true or false
 end
 
+-- The Character window's own stat, "Elemental DPS": the part of the
+-- skill's damage per second that is Fire, Cold or Lightning. PoB's sidebar
+-- has no such line (Ches asked for one, for a friend, 2026-12-24); the key
+-- can't be one of PoB's, whose stats have no dot after "Pricer".
+local ELEMENTAL_KEY = "Pricer.ElementalDPS"
+local ELEMENTS = { "Fire", "Cold", "Lightning" }
+
+-- An actor's elemental damage per second from PoB's output, by where it
+-- comes from; nil when it deals none. `actor`: "player" or "minion". What it counts, and why:
+--   * hits: PoB's "Hit DPS" split by damage type. PoB keeps each type's
+--     average only for a non-critical and a critical hit apart, so both are
+--     weighed by the crit chance, as its own AverageHit is. Enemy
+--     resistances are in these averages already. The *share* of the hit is
+--     taken and applied to TotalDPS, rather than multiplying up again, so
+--     that hit chance, speed and quantity stay PoB's.
+--   * ignite and burning ground: Fire damage over time, as PoB counts them
+--     in its Total DoT DPS. An ailment turned to another type goes by
+--     that type: "Ignite you inflict deals Chaos Damage" isn't counted.
+--   * the skill's own damage over time, its elemental part.
+-- Poison, bleeding, impale and culling aren't elemental, so aren't in it.
+-- Always per second, also for a skill PoB shows by its average hit.
+local function elemental_dps(b, actor)
+	local env = b.calcsTab.mainEnv and b.calcsTab.mainEnv[actor]
+	local out = env and env.output
+	if type(out) ~= "table" then return nil end
+	local skill = env.mainSkill
+	local function has(flag)
+		return skill and skill.skillModList and skill.skillModList:Flag(skill.skillCfg, flag)
+	end
+	local function num(v) return type(v) == "number" and v == v and v or 0 end
+	-- Attacks are worked out per hand (dual wielding: both), each with its
+	-- own damage and crit chance; anything else on the output itself.
+	local hands = {}
+	for _, hand in ipairs({ "MainHand", "OffHand" }) do
+		local h = out[hand]
+		if type(h) == "table" and num(h.TotalDPS) > 0 then hands[#hands + 1] = h end
+	end
+	if #hands == 0 then hands[1] = out end
+	local dealt, by_type = 0, { Fire = 0, Cold = 0, Lightning = 0 }
+	for _, h in ipairs(hands) do
+		local crit = num(h.CritChance) / 100
+		local dps, average = num(h.TotalDPS), num(h.AverageHit)
+		if dps > 0 and average > 0 then
+			dealt = dealt + dps
+			for _, t in ipairs(ELEMENTS) do
+				local hit = num(h[t .. "HitAverage"]) * (1 - crit) + num(h[t .. "CritAverage"]) * crit
+				by_type[t] = by_type[t] + dps * hit / average
+			end
+		end
+	end
+	-- Both hands' numbers are added up or averaged by PoB, depending on the
+	-- skill: scaled to its total, either comes out right. Corrupted Blood
+	-- (the app's patch) is put on that total but has no element.
+	local total = num(out.TotalDPS) - num(out.CorruptedBloodFromHits)
+	local scale = dealt > 0 and total / dealt or 0
+	local parts, hits = {}, 0
+	for _, t in ipairs(ELEMENTS) do
+		by_type[t] = by_type[t] * scale
+		hits = hits + by_type[t]
+	end
+	if hits > 0 then parts[#parts + 1] = { name = "hits", value = hits } end
+	local dots = 0
+	local function dot(name, value)
+		-- Less than the sidebar can show (a hit with next to no Fire
+		-- ignites now and then): "+ ignite 0.0" would only be noise.
+		if value >= 0.05 then
+			parts[#parts + 1] = { name = name, value = value }
+			dots = dots + value
+		end
+	end
+	-- (The order PoB asks these flags in: to Chaos wins.)
+	if not has("IgniteToChaos") then dot("ignite", num(out.TotalIgniteDPS or out.IgniteDPS)) end
+	-- "Bleeding you inflict deals Fire Damage instead of Physical Damage".
+	if has("BleedToFire") and not has("BleedToChaos") then
+		dot("bleeding as fire", num(out.TotalBleedDPS or out.BleedDPS))
+	end
+	dot("burning ground", num(out.BurningGroundDPS))
+	-- TotalDot is 0 for a skill whose own damage over time is burning
+	-- ground, so that isn't counted twice.
+	local elemental, every = 0, 0
+	for _, t in ipairs({ "Physical", "Lightning", "Cold", "Fire", "Chaos" }) do
+		local v = num(out[t .. "Dot"])
+		every = every + v
+		if by_type[t] then elemental = elemental + v end
+	end
+	if every > 0 then dot("damage over time", num(out.TotalDot) * elemental / every) end
+	local sum = hits + dots
+	if sum <= 0 then return nil end
+	return { total = sum, all_hits = num(out.TotalDPS), by_type = by_type, parts = parts }
+end
+
+-- A damage number as the sidebar writes its own.
+local function dps_text(v)
+	-- In brackets: formatNumSep also returns gsub's count.
+	return (formatNumSep(string.format("%.1f", v)))
+end
+
+-- The stats the elemental line goes under: the last of these PoB lists, so
+-- that it follows the numbers it's made of (Hit DPS, Ignite DPS...), or for
+-- a skill shown by its average hit, that hit's.
+local ELEMENTAL_AFTER = {
+	AverageHit = true, AverageDamage = true, CritMultiplier = true, HitChance = true,
+	TotalDPS = true, TotalDot = true, IgniteDPS = true, IgniteDamage = true,
+	BurningGroundDPS = true,
+}
+
 -- The sidebar's rows, each with the breakdown behind it: the sidebar's
 -- own, or for a stat the sidebar names none for (the offence lines of
 -- many skills), the Calcs tab's for it, by the stat's name or the main
@@ -2807,8 +3064,9 @@ local function sidebar_rows(b)
 	for _, row in ipairs(b.controls.statBox.list or {}) do
 		local key = type(row.breakdown) == "string" and row.breakdown or nil
 		local actor = row.actorName or "player"
-		if not key and row[2] and row.actorName then
-			local stat = stats[actor .. "|" .. StripEscapes(tostring(row[1]))]
+		local stat = row[2] and row.actorName
+			and stats[actor .. "|" .. StripEscapes(tostring(row[1]))] or nil
+		if not key and stat then
 			local env = b.calcsTab.calcsEnv and b.calcsTab.calcsEnv[actor]
 			local breakdown = env and env.breakdown
 			if stat and has_breakdown(breakdown, stat) then
@@ -2817,7 +3075,7 @@ local function sidebar_rows(b)
 				key = "MainHand." .. stat
 			end
 		end
-		rows[#rows + 1] = { row = row, key = key, actor = actor }
+		rows[#rows + 1] = { row = row, key = key, actor = actor, stat = stat }
 	end
 	return rows
 end
@@ -2830,7 +3088,13 @@ function ops.stats(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local lines = setmetatable({}, { __jsontype = "array" })
-	for _, r in ipairs(sidebar_rows(b)) do
+	local rows = sidebar_rows(b)
+	-- Where each actor's elemental line goes: after which row.
+	local elemental_at = {}
+	for i, r in ipairs(rows) do
+		if r.stat and ELEMENTAL_AFTER[r.stat] then elemental_at[r.actor] = i end
+	end
+	for i, r in ipairs(rows) do
 		local row = r.row
 		if row[1] then
 			lines[#lines + 1] = {
@@ -2842,6 +3106,27 @@ function ops.stats(req)
 			}
 		elseif #lines > 0 and not lines[#lines].gap then
 			lines[#lines + 1] = { gap = true }
+		end
+		if elemental_at[r.actor] == i then
+			local e = elemental_dps(b, r.actor)
+			if e then
+				lines[#lines + 1] = {
+					label = "^7Elemental DPS:",
+					value = "^7" .. dps_text(e.total),
+					breakdown = ELEMENTAL_KEY,
+					actor = r.actor,
+				}
+				-- What the number counts, under it.
+				local counted = {}
+				for _, p in ipairs(e.parts) do
+					counted[#counted + 1] = #e.parts > 1 and p.name .. " " .. dps_text(p.value) or p.name
+				end
+				lines[#lines + 1] = {
+					label = #counted > 1 and table.concat(counted, " + ") or counted[1] .. " only",
+					centred = true,
+					actor = r.actor,
+				}
+			end
 		end
 	end
 	local warnings = setmetatable({}, { __jsontype = "array" })
@@ -3009,6 +3294,43 @@ local function breakdown_sections(control)
 	return sections
 end
 
+-- The elemental line's breakdown, in the shape of PoB's: each element's
+-- part of the hits, the damage over time, and what is and isn't counted.
+local function elemental_breakdown(b, actor)
+	local e = elemental_dps(b, actor)
+	if not e then error("the skill deals no elemental damage", 0) end
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, t in ipairs(ELEMENTS) do
+		local v = e.by_type[t]
+		if v > 0 then
+			lines[#lines + 1] = string.format("%s%s ^8(%s hits, %.0f%% of Hit DPS)",
+				colorCodes[t:upper()], dps_text(v), t, v / e.all_hits * 100)
+		end
+	end
+	for _, p in ipairs(e.parts) do
+		if p.name ~= "hits" then
+			lines[#lines + 1] = string.format("%s ^8(%s)", dps_text(p.value), p.name)
+		end
+	end
+	lines[#lines + 1] = "= " .. dps_text(e.total)
+	local about = setmetatable({
+		"^8Fire, Cold and Lightning damage per second, after the enemy's resistances.",
+		"^8Counts hits, ignite, burning ground and the skill's own damage over time.",
+		"^8Not poison, impale, culling or (unless made Fire) bleeding.",
+	}, { __jsontype = "array" })
+	return {
+		ok = true,
+		key = ELEMENTAL_KEY,
+		actor = actor,
+		label = "^7Elemental DPS:",
+		value = "^7" .. dps_text(e.total),
+		sections = setmetatable({
+			{ kind = "text", lines = lines },
+			{ kind = "text", lines = about },
+		}, { __jsontype = "array" }),
+	}
+end
+
 -- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
 -- from its Calcs tab): text lines (formulas) and tables (the modifiers
 -- and their sources, gear slots, damage types), as PoB's
@@ -3017,6 +3339,8 @@ function ops.breakdown(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local actor = req.actor or "player"
+	-- The app's own line: PoB has no breakdown of it.
+	if req.key == ELEMENTAL_KEY then return elemental_breakdown(b, actor) end
 	local line
 	for _, r in ipairs(sidebar_rows(b)) do
 		if r.key == req.key and r.actor == actor then
@@ -4518,6 +4842,10 @@ local function outcome(b, calcBase, output, base_stat, minion, power, base_stats
 	}
 end
 
+-- The rotation's settings PoB is listened to for (set with the skill
+-- rotation's scorer, below; ops.gems asks it about a gem).
+local heard
+
 -- The skill gem planner: the main skill's socket group, what each of its
 -- supports adds (the build worked out with it turned off), and each
 -- support gem that can support the skill, tried in each support's place
@@ -4666,6 +4994,7 @@ function ops.gems(req)
 					-- Tier 0 and not Lineage: retired in 1.0 (Bleed, Poison
 					-- I to III...), no longer engraved from Uncut Support Gems.
 					retired = (tonumber(gemData.Tier) == 0 and not ge.isLineage) and true or false,
+					by_rotation = heard.gem_asks(ge),
 					description = ge.description,
 					tries = tries,
 				}
@@ -4820,8 +5149,9 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- The rotation asks for most steps under several settings few builds have
 -- a line for: twice when its enemies die, as an Opening Blow and not
 -- (rotation/opening.rs), and under each count of Poisons inflicted
--- recently it is used with (rotation/mechanics/recently.rs; Escalating
--- Toxins alone asks). Working every step out under each for the rest would
+-- recently, of Poisons on the enemy and of Combo it is used with
+-- (rotation/mechanics/recently.rs, play.rs, mechanics/combo.rs; Escalating
+-- Toxins, Arakaali's Lust and Culmination ask). Working every step out under each for the rest would
 -- make a passive's tooltip and each of the optimizer's tries many times
 -- slower for the same numbers. So PoB's own look-ups are listened to: a
 -- variant worked out without PoB once asking for such a setting has the
@@ -4830,11 +5160,13 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- lines, holds for whatever can bring one (a passive being tried, an
 -- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local heard = {
+heard = {
 	-- The settings listened for, by the name PoB's modifiers look up.
 	setting = {
 		OpeningBlow = "conditionOpeningBlow",
 		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+		PoisonStacks = "multiplierPoisonOnEnemy",
+		ComboStacks = "multiplierCombo",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -4855,11 +5187,56 @@ function heard.listen()
 				class[name] = function(self, var, cfg, no_mod)
 					local setting = heard.setting[var]
 					if setting then heard.asked[setting] = true end
-					return look_up(self, var, cfg, no_mod)
+					local got = look_up(self, var, cfg, no_mod)
+					-- The Poisons on the enemy (heard.tell), once: a store
+					-- adds its parent's look-up, asked with no_mod.
+					if var == "PoisonStacks" and heard.poisons and not no_mod and name == "GetMultiplier" then
+						local a = self.actor
+						if a and a.enemy and a.enemy == a.player then return got + heard.poisons end
+					end
+					return got
 				end
 			end
 		end
 	end
+end
+
+-- What goes in the Configuration for a rotation's setting `var`: its
+-- `value`, but for the Poisons on the enemy. PoB reads that option twice:
+-- as the count its modifiers ask for (Arakaali's Lust), which is what the
+-- rotation means, and as "ailment stacks config override", how many Poisons
+-- the skill itself keeps up (CalcOffence's configStacks). The rotation
+-- takes each use's own Poisons back out of that, so telling PoB of 5 on the
+-- enemy through the option would make a use that lands one land however
+-- many hold 5 up (found 2026-12-24, the day it was first told). So the
+-- option is kept empty (the build's own number too) and the count is
+-- answered where modifiers look it up, on the enemy only: "for each Poison
+-- on you" asks the player's store by the same name.
+function heard.tell(var, value)
+	if var ~= "multiplierPoisonOnEnemy" then return value end
+	heard.poisons = tonumber(value)
+	return 0
+end
+
+-- Whether a gem's own stats ask for one of those settings (Arakaali's
+-- Lust the Poisons on the enemy, Culmination the Combo): PoB's own numbers,
+-- worked out with none, then show no gain from it, and only the rotation
+-- can judge it. Read from the gem's stats as PoB maps them, not heard while
+-- it is tried: a passive that asks for the same would be heard too.
+function heard.gem_asks(granted)
+	for _, set in ipairs(granted.statSets or {}) do
+		local names = {}
+		for _, stat in ipairs(set.constantStats or {}) do names[#names + 1] = stat[1] end
+		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
+		for _, name in ipairs(names) do
+			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				for _, tag in ipairs(type(m) == "table" and m or {}) do
+					if type(tag) == "table" and heard.setting[tag.var] then return true end
+				end
+			end
+		end
+	end
+	return false
 end
 
 -- The numbers of a variant already worked out (`done`: each its settings,
@@ -4940,7 +5317,7 @@ make_rotation_dps = function(b, rot_steps)
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
 							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
+							rot_input[var] = heard.tell(var, value)
 							changed = true
 						end
 					end
@@ -4978,6 +5355,7 @@ make_rotation_dps = function(b, rot_steps)
 							ailments = setmetatable({}, { __jsontype = "array" }) }
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
+					heard.poisons = nil
 					if changed then tab:BuildModList() end
 					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
@@ -4988,6 +5366,7 @@ make_rotation_dps = function(b, rot_steps)
 		end)
 		quiet_hooks.extra_ailments = nil
 		quiet_hooks.glory_speed = nil
+		heard.poisons = nil
 		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
 		if not ok then error(err, 0) end
 		reply({ ok = true, rotation_numbers = true, steps = answers })
@@ -7222,18 +7601,108 @@ function ops.optimize(req)
 		-- damage and the rotation: PoB's own default (Full DPS, EHP at half).
 		return {}
 	end
+	-- The kinds to search the trade site for in a slot: one search each, as
+	-- the site has a category for each. `false`: the kind worn, whatever
+	-- the slot. A weapon slot whose kinds are set (slot_kinds) looks for
+	-- those: until 2026-12-24 the worn kind was searched for whatever was
+	-- set, so "Any kind" found no focus for a shield's place, and an
+	-- off-hand locked to focuses threw out every shield it had asked for.
+	-- "Any" is held to TRADE_KINDS_MOST searches a slot (the site allows
+	-- few a minute): the kind worn, then the likeliest, by what a blank
+	-- one of each scores in the build.
+	long_fns.trade_kinds_most = 5
+	function long_fns.trade_kinds(slot)
+		local name = slot.slotName
+		local asked = kinds_for(name)
+		if not asked then
+			-- An empty off-hand nothing can go in (beside a crossbow).
+			if name:match("^Weapon 2") and slot.selItemId == 0 and #hands.kinds(b, slot) == 0 then return {} end
+			return { false }
+		end
+		local worn = itemsTab.items[slot.selItemId]
+		local own = worn and hands.kind(worn.base)
+		local list = {}
+		for _, kind in ipairs(hands.kinds(b, slot)) do
+			if asked == "any" or asked[hands.type(kind)] then list[#list + 1] = kind end
+		end
+		if asked ~= "any" or #list <= long_fns.trade_kinds_most then
+			-- The kind worn first, if it's among them.
+			for i, kind in ipairs(list) do
+				if kind == own then table.insert(list, 1, table.remove(list, i)) break end
+			end
+			return list
+		end
+		local worth = {}
+		for _, kind in ipairs(list) do
+			worth[kind] = -math.huge
+			for _, blank in ipairs(hands.blanks(kind, not allow_higher and character or 100)) do
+				local out = kind ~= own and calc({ repSlotName = name, repItem = blank })
+				if out then worth[kind] = math.max(worth[kind], score(out)) end
+			end
+			if kind == own then worth[kind] = math.huge end
+		end
+		table.sort(list, function(x, y)
+			if worth[x] ~= worth[y] then return worth[x] > worth[y] end
+			return x < y
+		end)
+		local left = {}
+		while #list > long_fns.trade_kinds_most do table.insert(left, 1, table.remove(list)) end
+		notes[#notes + 1] = string.format("%s: the trade site was searched for %s only, the likeliest kinds. Not for: %s.",
+			name, table.concat(list, ", "), table.concat(left, ", "))
+		return list
+	end
+	-- slot name -> the kinds held back, to ask again (long search).
+	long_fns.trade_held = {}
+	-- The listings to try in a slot, of every kind it may take.
 	function long_fns.listings_for(slot)
 		local name = slot.slotName
 		local had = trade_listings[name]
-		-- A slot held back in a long search (`retry_at` below) is asked
-		-- again once its wait is over; anything else stands for the run.
-		if had == false and long_fns.trade_retry[name] and os.clock() >= long_fns.trade_retry[name] then
-			had, long_fns.trade_retry[name] = nil, nil
+		local kinds
+		-- Kinds held back in a long search (`trade_retry`) are asked again
+		-- once their wait is over; anything else stands for the run.
+		if had ~= nil and long_fns.trade_retry[name] and os.clock() >= long_fns.trade_retry[name] then
+			kinds = long_fns.trade_held[name]
+			long_fns.trade_retry[name], long_fns.trade_held[name] = nil, nil
+		elseif had ~= nil then
+			return had or nil
 		end
-		if had ~= nil then return had or nil end
-		if trade_off then return nil end
+		if trade_off then return had or nil end
 		-- Searched once, whatever comes of it (a failure isn't retried).
-		trade_listings[name] = false
+		trade_listings[name] = had or false
+		kinds = kinds or long_fns.trade_kinds(slot)
+		local list, answered = had or {}, had and true or false
+		for i, kind in ipairs(kinds) do
+			local more, held = long_fns.listings_of(slot, kind)
+			if more then
+				answered = true
+				for _, l in ipairs(more) do list[#list + 1] = l end
+			elseif held then
+				-- A long search has all the time there is: the other kinds
+				-- wait too rather than ask a limiter that has just refused,
+				-- and are asked for together a minute later. One that ends
+				-- by itself has only this go, and weighing the next kind
+				-- may take long enough for the site to allow it.
+				if long_req then
+					local wait = {}
+					for j = i, #kinds do wait[#wait + 1] = kinds[j] end
+					long_fns.trade_held[name] = wait
+					break
+				end
+			end
+			if trade_off then break end
+		end
+		if not answered then return nil end
+		trade_listings[name] = list
+		if #list == 0 then
+			notes[#notes + 1] = string.format("%s: the trade site had no listing to try.", name)
+		end
+		return list
+	end
+	-- One search: a slot's listings of one kind (`false`: the kind worn).
+	-- nil when none came, and then whether it was only held back.
+	function long_fns.listings_of(slot, kind)
+		local name = slot.slotName
+		local what = kind and name .. " (" .. kind .. ")" or name
 		local status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status
 			or "securable"
 		-- Only what the character can wear now (PoB's Trader's "Max Level"),
@@ -7244,10 +7713,10 @@ function ops.optimize(req)
 		local level_cap = not allow_higher and character or nil
 		local ok, query = pcall(weighted_query, b, slot, {
 			status = status, weights = long_fns.trade_weights(), corrupted = true, augments = "Copy Current",
-			max_level = level_cap,
+			max_level = level_cap, kind = kind or nil,
 		})
 		if not ok then
-			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", name, tostring(query))
+			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", what, tostring(query))
 			return nil
 		end
 		-- The app searches and fetches; this waits on stdin for its answer
@@ -7262,7 +7731,7 @@ function ops.optimize(req)
 			if type(got) == "table" and got.again then
 				-- Only this search was held back (the app pacing itself
 				-- under the site's limits): the next slot may still go.
-				notes[#notes + 1] = string.format("%s: no rare bought (%s).", name, why)
+				notes[#notes + 1] = string.format("%s: no rare bought (%s).", what, why)
 				-- A long search runs for days: a slot held back once would
 				-- otherwise never get its rares. It is asked again after a
 				-- minute of this helper's CPU time (the long search's own
@@ -7270,6 +7739,7 @@ function ops.optimize(req)
 				-- limiter, which refuses rather than waits, sees at most one
 				-- search a minute per slot and worker from this.
 				if long_req then long_fns.trade_retry[name] = os.clock() + 60 end
+				return nil, true
 			else
 				-- Anything else (not signed in, a challenge page, the site
 				-- down) would refuse every slot alike: ask no more.
@@ -7284,9 +7754,6 @@ function ops.optimize(req)
 			local made, item = pcall(new_item, b, { source = "text", item = l.text })
 			local listed = tonumber(l.price)
 			local price = listed
-			-- The search is of the worn item's kind (PoB's Trader's); a
-			-- slot locked to other kinds (slot_kinds) leaves those out.
-			-- (No kinds set: kind_ok holds, the search being of the kind worn.)
 			-- The site's level filter reads the listing as it is; the
 			-- listing as PoB reads it is checked too (a requirement the
 			-- site's filter misses, say a socketed rune's own).
@@ -7330,10 +7797,6 @@ function ops.optimize(req)
 					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = price, title = l.title,
 				}
 			end
-		end
-		trade_listings[name] = list
-		if #list == 0 then
-			notes[#notes + 1] = string.format("%s: the trade site had no listing to try.", name)
 		end
 		return list
 	end
@@ -9915,6 +10378,14 @@ rotation_numbers_of = function(env, out)
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- Combo: Culmination's (it brings its own maximum) is built and
+	-- expended by the rotation; a skill that needs a set Combo to be used
+	-- (Tempest Bell, a Combo Finisher) isn't played out, and keeps the
+	-- Configuration's (rotation.rs StepNumbers::own_combo).
+	if skill.skillTypes and SkillType.ComboStacking and skill.skillTypes[SkillType.ComboStacking]
+		and (num(skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ComboStacksMax")) or 0) == 0 then
+		facts.own_combo = true
+	end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
 	-- Recently" (Pursuit) on the steps after it.
 	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
@@ -9983,8 +10454,27 @@ rotation_numbers_of = function(env, out)
 				if unmitigated and unmitigated > 0 then
 					single = unmitigated / dur * (num(out[kind .. "EffMult"]) or 1)
 				end
+				-- What each point of the hit's damage is worth to one
+				-- Poison: the Impales the rotation has the hit Extract add
+				-- to its pre-mitigation damage, and so to its Poison
+				-- (rotation/target.rs inflict). The one application over
+				-- the damage PoB worked it out from: the hit's average
+				-- Physical and Chaos (crits counted, before mitigation:
+				-- PoB's StoredCombinedAvg), and any other type a line lets
+				-- Poison.
+				local per_damage
+				if kind == "Poison" and single then
+					local from = 0
+					for _, t in ipairs({ "Physical", "Chaos", "Lightning", "Cold", "Fire" }) do
+						if t == "Physical" or t == "Chaos" or mods:Flag(cfg, t .. "CanPoison") or mods:Flag(cfg, "CanPoison") then
+							from = from + (num(out[t .. "StoredCombinedAvg"]) or 0)
+						end
+					end
+					if from > 0 then per_damage = single / from end
+				end
 				facts.ailments[#facts.ailments + 1] = {
 					kind = kind,
+					per_damage = per_damage,
 					per_use = per_use,
 					each_dps = dps / math.min(stacks, max),
 					single_dps = single,
@@ -10099,7 +10589,12 @@ rotation_numbers_of = function(env, out)
 				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
-			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit]
+			-- Blade Vortex's blades and the like: attack hits whose own
+			-- stats say they "cannot Extract Impale". (Viper's Bite's
+			-- serpent has no such stat, so its two hits do Extract: read
+			-- from the game's data, not yet checked in play.)
+			and not mods:Flag(cfg, "CannotExtractImpale") then
 			facts.attack_hit = true
 			-- "N% Surpassing chance to extract an additional Impale": each
 			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
@@ -10291,7 +10786,7 @@ function ops.rotation(req)
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
 						was[var] = { value = input[var] }
-						input[var] = value
+						input[var] = heard.tell(var, value)
 					elseif value ~= false then
 						-- Only a setting that would turn something on is worth
 						-- telling the user about: the rotation sends every
@@ -10357,6 +10852,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
+				heard.poisons = nil
 				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
@@ -10367,6 +10863,7 @@ function ops.rotation(req)
 	end)
 	quiet_hooks.extra_ailments = nil
 	quiet_hooks.glory_speed = nil
+	heard.poisons = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
