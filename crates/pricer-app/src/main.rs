@@ -621,8 +621,8 @@ enum Command {
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
-        /// The long search: the optimizer's answer first, then every
-        /// unique alone, every two uniques (noting pairs worth more
+        /// The long search: whole passive trees first, then the
+        /// optimizer's answer, then every unique alone, every two uniques (noting pairs worth more
         /// together), threes and fours of the most promising only, then
         /// exploring guided by those, for as long as it's let run. Rares
         /// as the set-up says: bought from trade within the slot's budget,

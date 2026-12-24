@@ -1067,6 +1067,24 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
+### Folding windows
+
+- [ ] Each window in the menu (Market, Loot filter, Campaign, Character,
+      Calcs, Skill rotation, Configuration, Skills, Items, Passive tree,
+      Build, Build optimizer, Trade for items, Crafting simulator,
+      Settings): the arrow beside the close button folds it to its title
+      bar, with no strip under it on a monitor of another scale; the bar
+      drags; the arrow or a double click opens it out to the size it had.
+      Closed while folded (its x, the menu, its hotkey), it opens whole.
+- [ ] The Market folded: its gear still opens the Settings. Settings folded:
+      the gear, or the menu's Settings, opens them out.
+- [ ] The build optimizer folded while it searches: the bar counts the time,
+      then says "ready"; "Show on the tree" opens a folded passive tree out.
+- [ ] A window left on a monitor of another scale than the main one opens at
+      the size it was left at, several times over (it shrank each time).
+- [ ] A window closed from the menu opens again where it was, not at a place
+      of Windows' choosing.
+
 ### Next passives
 
 - [ ] (Harness, `passives`) Beside the passive tree, the list shows the
@@ -1563,6 +1581,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
       the optimizer's own answer; unticked, it's another set-up. Needs PoB.
+- [ ] On your own character, a long search with Passives ticked, refunds
+      allowed and your skill rotation as the goal: the first finds come
+      from "whole passive trees" within some minutes, measured against
+      "Your build as it is"; once the optimizer's own answer is in, the
+      gains are against that, and finds it beats are gone.
 - [ ] On your own character: a long search with only Passives ticked and 20
       refunds allowed: a find from "whole passive trees", put in the plan,
       shows in the Character or Skill rotation window the number the tab

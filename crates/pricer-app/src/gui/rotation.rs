@@ -399,7 +399,11 @@ impl RotationWindow {
     }
 }
 
-pub fn window(ctx: &egui::Context, r: &mut RotationWindow) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    r: &mut RotationWindow,
+    fold: &mut super::title_bar::Fold,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
@@ -407,16 +411,20 @@ pub fn window(ctx: &egui::Context, r: &mut RotationWindow) -> Option<super::titl
         // (`typing`, acted on by the app's `keyboard_while_typing`).
         .with_active(false)
         .with_inner_size([640.0, 620.0])
-        .with_min_inner_size(MIN_SIZE);
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("rotation"),
             builder,
             |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
+                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+                if bar.closed {
                     r.open = false;
+                    return;
+                }
+                if bar.folded {
+                    // No box to type in: the game gets the keyboard back.
+                    r.typing = false;
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
