@@ -627,7 +627,8 @@ enum Command {
         /// exploring guided by those, for as long as it's let run. Rares
         /// as the set-up says: bought from trade within the slot's budget,
         /// or crafted with --craft-rares. Below normal priority, paused
-        /// while the game is in front; kept on disk and resumed where it
+        /// while the game is in front (unless the config's
+        /// long_search_while_playing is on); kept on disk and resumed where it
         /// was when started again with the same set-up.
         #[arg(long)]
         long: bool,
@@ -641,7 +642,8 @@ enum Command {
         /// With --long: start again, forgetting what was found.
         #[arg(long, requires = "long")]
         fresh: bool,
-        /// With --long: don't pause while the game is in front.
+        /// With --long: don't pause while the game is in front, whatever
+        /// long_search_while_playing in the config says.
         #[arg(long, requires = "long")]
         no_pause: bool,
         /// With --long: print where every long search is, and stop.
@@ -1578,6 +1580,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         hours,
                         fresh,
                         pause: !no_pause,
+                        config_file: Some(paths.config_file.clone()),
                         ..long_search::LongRun::default()
                     },
                 )?;

@@ -1577,6 +1577,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. Needs PoB.
+- [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
+      again from nothing; Clear on the running search asks, stops it and
+      it's gone from the tab; Cancel leaves it; with two set-ups' searches
+      running, Clear all stops and forgets both. Needs PoB.
 - [ ] (Harness, `optimizer_trees`) "Search whole passive trees" on the Long
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
@@ -1615,6 +1619,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tab out. Leave it overnight: the tab shows hours searched, finds
       above the optimizer's own answer, and the tally. Restart the PC,
       Continue: it goes on with the same stage and counts.
+- [ ] With a long search paused by the game, tick "Keep searching while I
+      play" on the Long search tab and go back to the game: the tab says
+      Running and its calculations rise while you play, and the game stays
+      smooth. Untick it: with the game in front it's paused again within
+      about half a minute.
 - [ ] On your own character: with a long search running, level up (or
       take a passive) and let the app import the character: about 10
       minutes later the tab's tally says the build changed, the

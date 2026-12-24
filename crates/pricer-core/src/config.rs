@@ -174,6 +174,11 @@ pub struct Config {
     pub trader_weights: String,
     /// The listings the Trader fetches for a slot (1 to 100).
     pub trader_listings: u32,
+    /// Long searches go on while the game is in front, rather than pause
+    /// (the optimizer window's Long search tab has the tick). Off by
+    /// default: a search uses up to half the processor, and whoever hasn't
+    /// chosen that shouldn't lose frames to it.
+    pub long_search_while_playing: bool,
     /// Mods every Trader search must have, with their least values: a
     /// JSON list of `{"id", "text", "min"}` (the trade site's stat ids).
     pub trader_required: String,
@@ -281,6 +286,7 @@ impl Default for Config {
             campaign_hide_done: false,
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
+            long_search_while_playing: false,
             trader_required: String::new(),
             auto_update: true,
         }
@@ -561,6 +567,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "trader_listings",
         "listings the Trader fetches for a slot (1-100)",
+    ),
+    (
+        "long_search_while_playing",
+        "long searches go on while the game is in front, not pause",
     ),
     (
         "trader_required",
@@ -1008,6 +1018,7 @@ mod tests {
             campaign_hide_done: true,
             trader_weights: "Life:1".into(),
             trader_listings: 40,
+            long_search_while_playing: true,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),
             auto_update: false,
         };
