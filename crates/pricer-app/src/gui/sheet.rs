@@ -10,13 +10,12 @@
 //! jobs, and their answers come back through [`Sheet::answered`].
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use std::collections::HashMap;
-
 use pricer_core::pob::Change;
 use pricer_core::sheet::{Breakdown, Section, SheetInfo, plain, spans};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
+use crate::build_asks::{About, Came, Hovers, Queue, answer_of};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Character";
@@ -31,17 +30,12 @@ const NOTE: Color32 = Color32::from_rgb(0x8D, 0xB3, 0xE2);
 pub struct Sheet {
     pub open: bool,
     /// PoB's answer; why not, if it couldn't.
-    info: Option<Result<SheetInfo, String>>,
-    /// The job being worked out.
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
+    about: About<SheetInfo>,
+    queue: Queue,
     /// The plan's Save or Drop, for the app to ask.
     plan: Option<TraderAsk>,
     /// Why the build can't be used (no PoB build...), from the app.
     pub problem: Option<String>,
-    /// The build or skill changed while PoB worked: its answer is stale.
-    stale: bool,
     /// The skill PoB's numbers are for, as configured (`pob_skill`).
     skill: Option<String>,
     /// A skill picked in the window, for the app to keep (`pob_skill`).
@@ -52,31 +46,22 @@ pub struct Sheet {
     pub mismatch: Option<String>,
     /// PoB's breakdowns of the stats hovered, by (actor, key); dropped
     /// when the build changes.
-    breakdowns: HashMap<(String, String), Result<Breakdown, String>>,
-    /// The breakdown being worked out: its job, and which.
-    asking_breakdown: Option<(u64, (String, String))>,
-    /// The stat hovered last, whose breakdown is wanted.
-    wanted: Option<(String, String)>,
+    breakdowns: Hovers<(String, String), Breakdown>,
 }
 
 impl Sheet {
     pub fn new() -> Sheet {
         Sheet {
             open: false,
-            info: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
+            about: About::new(),
+            queue: Queue::new(SHEET),
             plan: None,
             problem: None,
-            stale: false,
             skill: None,
             picked_skill: None,
             whose: None,
             mismatch: None,
-            breakdowns: HashMap::new(),
-            asking_breakdown: None,
-            wanted: None,
+            breakdowns: Hovers::new(),
         }
     }
 
@@ -91,35 +76,25 @@ impl Sheet {
 
     /// PoB is asked again: once at a time.
     pub fn refresh(&mut self) {
-        if self.asking.is_some() {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | SHEET | self.next;
-        self.asking = Some(id);
-        self.asks.push((id, TraderAsk::Sheet));
+        self.about.ask(&mut self.queue, TraderAsk::Sheet);
     }
 
     /// Whether PoB's answer is wanted and not yet asked for.
     pub fn wants_info(&self) -> bool {
-        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed. The old
     /// numbers stay shown until the new ones come.
     pub fn build_changed(&mut self) {
-        self.breakdowns.clear();
-        self.asking_breakdown = None;
-        self.stale = self.asking.is_some();
-        if self.open {
+        self.breakdowns.forget();
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.info = None;
         }
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     /// The plan's Save or Drop, when one was clicked.
@@ -130,65 +105,41 @@ impl Sheet {
     /// The breakdown of the stat hovered is asked for, if it isn't known
     /// or being worked out (one at a time: the last hovered goes next).
     fn ask_breakdown(&mut self) {
-        if self.asking_breakdown.is_some() || self.asking.is_some() {
-            return;
+        if !self.about.asking() {
+            self.breakdowns
+                .ask(&mut self.queue, |(actor, key)| TraderAsk::Breakdown {
+                    key: key.clone(),
+                    actor: Some(actor.clone()),
+                });
         }
-        let Some(which) = self.wanted.take() else {
-            return;
-        };
-        if self.breakdowns.contains_key(&which) {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | SHEET | self.next;
-        self.asks.push((
-            id,
-            TraderAsk::Breakdown {
-                key: which.1.clone(),
-                actor: Some(which.0.clone()),
-            },
-        ));
-        self.asking_breakdown = Some((id, which));
     }
 
     /// PoB answered (or didn't).
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if let Some((asked, which)) = self.asking_breakdown.take() {
-            if asked == id {
-                let b = match answer {
-                    Ok(TraderAnswer::Breakdown(b)) => Ok(b),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                };
-                self.breakdowns.insert(which, b);
-                self.ask_breakdown();
+        if self.breakdowns.waits_for(id) {
+            self.breakdowns.came(answer_of!(answer, Breakdown));
+            self.ask_breakdown();
+            return;
+        }
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
                 return;
             }
-            self.asking_breakdown = Some((asked, which));
+            Came::Now => {}
         }
-        if self.asking != Some(id) {
-            return;
-        }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.open {
-                self.refresh();
-            }
-            return;
-        }
-        self.info = Some(match answer {
-            Ok(TraderAnswer::Sheet(info)) => Ok(info),
-            Ok(other) => Err(format!("unexpected answer {other:?}")),
-            Err(e) => Err(e),
-        });
+        self.about.info = Some(answer_of!(answer, Sheet));
     }
 
     /// Whether nothing is being worked out (a harness's "ready").
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
-            && self.asking_breakdown.is_none()
-            && self.asks.is_empty()
-            && !(self.open && self.info.is_none() && self.problem.is_none())
+        !self.about.asking()
+            && self.breakdowns.idle()
+            && self.queue.is_empty()
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness: the lines as shown, without
@@ -196,12 +147,12 @@ impl Sheet {
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "problem": self.problem,
             "whose": self.whose,
             "mismatch": self.mismatch,
         });
-        match &self.info {
+        match &self.about.info {
             Some(Ok(info)) => {
                 // By label; a label PoB lists twice (Unreserved Spirit, as
                 // a number and a percentage) is "<label> (2)" the second time.
@@ -229,6 +180,7 @@ impl Sheet {
                 // The breakdowns worked out, by stat key: their plain lines.
                 let breakdowns: serde_json::Map<String, Value> = self
                     .breakdowns
+                    .known()
                     .iter()
                     .map(|((_, key), b)| {
                         let v = match b {
@@ -386,8 +338,8 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let working = s.asking.is_some();
-    let info = match &s.info {
+    let working = s.about.asking();
+    let info = match &s.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -398,7 +350,7 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                s.info = None;
+                s.about.info = None;
                 s.refresh();
             }
             return;
@@ -457,7 +409,7 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
     );
     let mut ask_again = false;
     let mut wanted = None;
-    let breakdowns = &s.breakdowns;
+    let breakdowns = s.breakdowns.known();
     egui::ScrollArea::vertical()
         .max_height(height)
         .auto_shrink([false, true])
@@ -554,8 +506,8 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
     if ask_again {
         s.refresh();
     }
-    if wanted.is_some() {
-        s.wanted = wanted;
+    if let Some(which) = wanted {
+        s.breakdowns.hovered(which);
         s.ask_breakdown();
     }
     if plan.is_some() {
