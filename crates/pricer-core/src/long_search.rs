@@ -3,7 +3,8 @@
 //! secret combination out there that is perfect for us").
 //!
 //! The search itself runs in PoB's helper (driver.lua's `long_search`):
-//! the greedy optimizer's answer first (the "seed"), then every
+//! whole passive trees for the build as it stands, the greedy
+//! optimizer's answer (the "seed"), then every
 //! combination of unique jewellery, every two and three uniques in
 //! different slots, then simulated annealing for as long as it's let run.
 //! Each helper ("worker") reports finds and, every few seconds, where it
@@ -287,7 +288,13 @@ impl LongState {
             // or the prices changed): one tally line, the first time.
             let first = self.seed.is_none();
             self.seed = Some(find.clone());
-            if first && self.tally.is_empty() {
+            // Trees are found before the seed is in (driver.lua's
+            // trees_first): those it beats aren't finds after all, and it
+            // is a new best itself only if it beats them all.
+            let best = self.best();
+            let led = best.is_some_and(|b| find.score > b + tie(b));
+            self.top.retain(|f| f.score > find.score + tie(find.score));
+            if first && (self.tally.is_empty() || led) {
                 self.push_tally(&find, now);
             }
             return false;
@@ -364,6 +371,7 @@ impl LongState {
                 c.remove("best_combo");
                 c.remove("plain");
                 c.remove("seed_score");
+                c.remove("start_score");
                 if let Some(a) = c.get_mut("anneal").and_then(|a| a.as_object_mut()) {
                     a.remove("score");
                 }
@@ -381,14 +389,53 @@ impl LongState {
         combos
     }
 
-    /// Each find's gain over the seed, as a share ("+12.3%"; none
-    /// without a seed or with a seed of nothing).
+    /// What finds are measured against: the seed, or, until it's in (it
+    /// can take most of an hour with a skill rotation), the build as it
+    /// stands. None before a worker has told either.
+    pub fn measure(&self) -> Option<Measure> {
+        if let Some(seed) = &self.seed {
+            return Some(Measure::Seed(seed.score));
+        }
+        self.workers
+            .values()
+            .find_map(|w| w.cursor["start_score"].as_f64())
+            .map(Measure::Build)
+    }
+
+    /// Each find's gain over [`LongState::measure`], as a share
+    /// ("+12.3%"; none without one, or with one of nothing).
     pub fn gain_text(&self, score: f64) -> Option<String> {
-        let seed = self.seed.as_ref()?.score;
-        if seed.abs() < 1e-12 {
+        let against = self.measure()?.score();
+        if against.abs() < 1e-12 {
             return None;
         }
-        Some(format!("{:+.1}%", (score / seed - 1.0) * 100.0))
+        Some(format!("{:+.1}%", (score / against - 1.0) * 100.0))
+    }
+}
+
+/// What a long search's finds are measured against (see
+/// [`LongState::measure`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Measure {
+    /// The optimizer's own answer.
+    Seed(f64),
+    /// The build as it stands, until that answer is in.
+    Build(f64),
+}
+
+impl Measure {
+    pub fn score(self) -> f64 {
+        match self {
+            Measure::Seed(s) | Measure::Build(s) => s,
+        }
+    }
+
+    /// Its name after "over" or "against".
+    pub fn name(self) -> &'static str {
+        match self {
+            Measure::Seed(_) => "the optimizer's own answer",
+            Measure::Build(_) => "your build as it is",
+        }
     }
 }
 
@@ -565,6 +612,36 @@ mod tests {
         // A second run's seed (the same answer) adds no line.
         s.add_find(find("seed", 100.0, &["A in Ring 1"]), 6);
         assert_eq!(s.tally.len(), 3);
+    }
+
+    /// Trees found before the seed is in: measured against the build as it
+    /// stands; the seed then drops those it beats, and joins the tally only
+    /// if it beats them all.
+    #[test]
+    fn finds_before_the_seed_are_measured_against_the_build() {
+        let worker = |start: f64| WorkerState {
+            cursor: serde_json::json!({ "doing": "trees", "start_score": start }),
+            tried: 1,
+        };
+        let mut s = state();
+        assert_eq!(s.measure(), None);
+        s.workers.insert(0, worker(100.0));
+        assert!(s.add_find(find("trees", 150.0, &[]), 1));
+        assert_eq!(s.measure(), Some(Measure::Build(100.0)));
+        assert_eq!(s.gain_text(150.0).as_deref(), Some("+50.0%"));
+        // A seed below them: they stay, and it's no new best.
+        let mut low = s.clone();
+        low.add_find(find("seed", 120.0, &[]), 2);
+        assert_eq!((low.top.len(), low.tally.len()), (1, 1));
+        assert_eq!(low.measure(), Some(Measure::Seed(120.0)));
+        assert_eq!(low.gain_text(150.0).as_deref(), Some("+25.0%"));
+        // A seed above them: they go, and it is one.
+        s.add_find(find("seed", 200.0, &[]), 2);
+        assert_eq!((s.top.len(), s.tally.len()), (0, 2));
+        assert_eq!(s.tally[1].stage, "seed");
+        // The build changed: its start goes with the old numbers.
+        s.build_changed("h2".into(), 3);
+        assert_eq!(s.measure(), None);
     }
 
     /// Ten at most, best first, one per set of items (the better kept).

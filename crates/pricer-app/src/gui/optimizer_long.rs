@@ -229,8 +229,8 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "Long search");
         ui.label(
-            "Runs for as long as you leave it: the optimizer's own answer first, then whole \
-             passive trees, then every unique alone, every two together (noting pairs worth more together), threes and \
+            "Runs for as long as you leave it: whole passive trees first, then the optimizer's \
+             own answer, then every unique alone, every two together (noting pairs worth more together), threes and \
              fours of the most promising, then it explores, leaning towards the best found. \
              Rares are bought or crafted, as \"Rares\" on the Optimize build tab says. It \
              runs in the background at low priority, pauses while the game is in front, and \
@@ -582,8 +582,16 @@ fn search_card(
                 ));
             }
             None => {
+                // Whole trees come first, so there can be finds by now:
+                // what they're measured against until the answer is in.
+                if let Some(m) = state.measure() {
+                    ui.label(format!(
+                        "Your build as it is: {}",
+                        pricer_core::pob::thousands(m.score())
+                    ));
+                }
                 ui.label(
-                    RichText::new("The optimizer's own answer: working it out...").color(MUTED),
+                    RichText::new("The optimizer's own answer: not worked out yet.").color(MUTED),
                 );
             }
         }
@@ -703,13 +711,16 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
         );
         if let Some(g) = state.gain_text(find.score) {
             ui.label(RichText::new(g).color(
-                if find.score >= state.seed.as_ref().map_or(0.0, |s| s.score) {
+                if find.score >= state.measure().map_or(0.0, |m| m.score()) {
                     RISING
                 } else {
                     BAD
                 },
             ))
-            .on_hover_text("Against the optimizer's own answer");
+            .on_hover_text(format!(
+                "Against {}",
+                state.measure().map_or("", |m| m.name())
+            ));
         }
         ui.label(RichText::new(stage_label(&find.stage)).small().color(MUTED));
         let info = find.info();
@@ -830,6 +841,10 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
         .moves
         .iter()
         .enumerate()
+        // A rune or an anoint on a worn item lights its slot too, but it's
+        // one of the other changes below: without the kind it was listed
+        // in both places (seen on Ches's PC, 2026-12-23).
+        .filter(|(_, m)| matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
         .filter(|(i, _)| slots.iter().any(|s| s.move_at == Some(*i)) || left_over.contains(i))
         .map(|(_, m)| m.text.as_str())
         .collect();

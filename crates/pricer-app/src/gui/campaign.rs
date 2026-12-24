@@ -369,20 +369,22 @@ fn follow(
 }
 
 /// The window, while open. Closing it sets `c.open` false.
-pub fn window(ctx: &egui::Context, c: &mut Campaign) {
+pub fn window(ctx: &egui::Context, c: &mut Campaign, fold: &mut super::title_bar::Fold) {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         .with_inner_size([520.0, 700.0])
-        .with_min_inner_size([360.0, 300.0]);
+        .with_min_inner_size(fold.least([360.0, 300.0]));
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("campaign"),
         builder,
         |ui, _class| {
-            if super::title_bar::show(ui, WINDOW_TITLE)
-                || ui.ctx().input(|i| i.viewport().close_requested())
-            {
+            let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+            if bar.closed {
                 c.open = false;
+                return;
+            }
+            if bar.folded {
                 return;
             }
             egui::CentralPanel::default().show(ui, |ui| {
