@@ -1187,7 +1187,9 @@ your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
 Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
 1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
 Corrupted Blood on an Ambushing hit, counted as that much more of the
-hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
+hit's damage while Ambushing (it doesn't feed the poison). And Pure
+Brutality's 30% more Physical Damage, which PoB 0.27.0 leaves out (a later
+PoB that reads it uses its own). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1578,8 +1580,8 @@ support gem would change one skill, by Path of Building's own calculation
 on your PoB build. "Supports for" picks the skill (any group's; it
 doesn't change the skill the rest of the app's numbers are for), the main
 skill at first. Where a search ranks the whole build over minutes, this
-ranks one skill's supports in seconds. It lists your skill's supports with what
-each adds now (the least one marked: the first to swap out), then every
+ranks one skill's supports in seconds. It lists your skill's supports now
+(the one that adds the least marked: the first to swap out), then every
 support gem that can support the skill, best first, each tried in place
 of each of your supports and in a socket of its own: put "where each does
 best" or pick a support to replace (or a new socket). A gem of the same

@@ -85,6 +85,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         include_str!("patches/corrupted_blood.lua"),
     ),
     ("plague", include_str!("patches/plague.lua")),
+    ("pure_brutality", include_str!("patches/pure_brutality.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -8618,6 +8619,90 @@ mod tests {
         set_patches_off(&[]);
         println!("Withering Presence: {plain} -> infinite {infinite}");
         assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
+    }
+
+    /// Pure Brutality's "30% more Physical Damage" counts (the
+    /// pure_brutality patch). Ches's friend, an all-physical Cyclone with
+    /// extra damage gained as Physical on the weapon, was told Pure
+    /// Brutality adds +0.0% and Brutality II is worth +25% in its place
+    /// (2026-12-24): PoB 0.27.0 lost the gem's reading of its one damage
+    /// stat. This sets up the same thing (no elemental damage, 20% gained
+    /// as extra Physical, Pure Brutality in the group) and asks the same
+    /// list. 1.2 x 1.3 = 1.56 beats Brutality II's 1.2 + 0.3 = 1.5.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_counts_pure_brutality() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // DPS with Pure Brutality in; without it; with Brutality II in its
+        // place.
+        let numbers = |off: &[&str]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "All physical".into(),
+                        enabled: true,
+                        text: "Deal no Elemental Damage\n\
+                               Gain 20% of Damage as Extra Physical Damage"
+                            .into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let config = calc.config(None).unwrap();
+            let unread: Vec<&str> = config.custom_mods[0].unread().collect();
+            assert!(unread.is_empty(), "{unread:?}");
+            let group = calc.gems(None, None).unwrap().group.unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group,
+                    name: "Pure Brutality".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let gems = calc.gems(None, None).unwrap();
+            let worn = gems
+                .supports
+                .iter()
+                .find(|s| s.name == "Pure Brutality")
+                .unwrap();
+            let two = gems
+                .candidates
+                .iter()
+                .find(|c| c.name == "Brutality II")
+                .unwrap();
+            // One of the family per skill: only ever in Pure's place.
+            assert_eq!(two.tries.len(), 1);
+            assert_eq!(two.tries[0].target, worn.index);
+            (
+                gems.build.dps.unwrap(),
+                worn.without.as_ref().unwrap().dps_after.unwrap(),
+                two.tries[0].outcome.dps_after.unwrap(),
+            )
+        };
+        let (pure, none, two) = numbers(&[]);
+        // PoB's own reading, whatever it is: shows when the patch has
+        // nothing left to do.
+        let (bare, _, _) = numbers(&["pure_brutality"]);
+        set_patches_off(&[]);
+        println!("Pure {pure} (unpatched {bare}), none {none}, Brutality II {two}");
+        // At least 30%: a bigger hit also loses less to armour.
+        assert!(pure >= none * 1.299, "{none} -> {pure}");
+        assert!(pure > two, "Pure {pure} should beat Brutality II {two}");
+        // Never counted twice, whichever of PoB and the patch reads it. A
+        // hit works out to between its gain (1.3) and, where armour stops
+        // nearly all of it, that gain squared; twice over it starts at 1.69.
+        assert!(pure < none * 1.69, "{none} -> {pure}");
     }
 
     /// Lucky damage feeds the poison (the lucky_ailments patch; Ches asked
