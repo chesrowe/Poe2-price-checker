@@ -523,6 +523,19 @@ impl<'a> Play<'a> {
         let mut on = self.active();
         on.extend(lately.iter().copied());
         let mut settings = step.settings_with(&on, poisoned);
+        // The Poisons on the main target before this use lands its own (a
+        // hit can't count the poison it is about to inflict), unless the
+        // step was given a number by hand. By the settings' own "enemy
+        // Poisoned", which the step may have fixed whatever was played out.
+        // Another enemy of the pack may have fewer: every enemy a use
+        // reaches takes the main target's, as it does "enemy Poisoned".
+        if !step.settings.contains_key(POISONS_ON_ENEMY) {
+            let told = settings.get(ENEMY_POISONED) == Some(&serde_json::Value::Bool(true));
+            settings.insert(
+                POISONS_ON_ENEMY.into(),
+                poisons_told(self.enemies[0].poisons(), told).into(),
+            );
+        }
         self.each(|m, play| m.settings(play, i, now, &lately, &mut settings));
         // An Opening Blow by the main target's life, unless the step or
         // an earlier one says it is one ("then Opening Blow": set by hand

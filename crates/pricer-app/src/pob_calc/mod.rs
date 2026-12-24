@@ -9758,6 +9758,167 @@ mod tests {
         assert!((got - after).abs() <= 1e-6 * after, "{got} vs {after}");
     }
 
+    /// Arakaali's Lust was worth nothing to a rotation: PoB's "# of Poisons
+    /// on enemy" stayed at none (Ches, 2026-12-24, told to drop it). Now
+    /// PoB is told the rotation's own count, and the gem suggestions work
+    /// the support out over the rotation though PoB's own numbers show no
+    /// gain from it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_counts_poisons_on_the_enemy() {
+        use pricer_core::gems::{GemPlace, ROTATION_SHORTLIST};
+        use pricer_core::rotation::{POISONS_ON_ENEMY, Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            ..Rotation::default()
+        };
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "Poison".into(),
+                    enabled: true,
+                    text: "300% chance to Poison on Hit\nTargets can be affected by +9 of your Poisons at the same time\n200% increased Poison Duration".into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let main = b.skill_named("High Velocity Rounds");
+        let mut info = calc.gems(main, None).unwrap();
+        let lust = info
+            .candidates
+            .iter()
+            .position(|c| c.name == "Arakaali's Lust")
+            .expect("Arakaali's Lust supports any skill that hits");
+        let place = GemPlace {
+            group: info.group.unwrap(),
+            target: info.new_socket.unwrap(),
+            gem: "Arakaali's Lust".into(),
+        };
+        let mut hit_under = |with: Option<&GemPlace>| {
+            let w = calc.work_rotation_with(&b, &rotation, main, with).unwrap();
+            let a = &w.numbers[0];
+            let hits: std::collections::BTreeMap<i64, f64> = a
+                .asked
+                .iter()
+                .zip(&a.variants)
+                .map(|(s, n)| (s[POISONS_ON_ENEMY].as_i64().unwrap(), n.hit.unwrap()))
+                .collect();
+            // What a use lands is its own, whatever is on the enemy: PoB
+            // takes the same option for the Poisons the skill keeps up.
+            let landed: Vec<f64> = a
+                .variants
+                .iter()
+                .flat_map(|n| &n.ailments)
+                .filter(|a| a.kind == "Poison")
+                .map(|a| a.per_use)
+                .collect();
+            assert_eq!(landed.len(), a.variants.len());
+            assert!(landed.iter().all(|p| *p == landed[0]), "{landed:?}");
+            (w.result.unwrap().dps, hits)
+        };
+        let (before, plain) = hit_under(None);
+        assert!(
+            plain.len() > 1 && plain.values().all(|h| *h == plain[&0]),
+            "{plain:?}"
+        );
+        let (after, more) = hit_under(Some(&place));
+        println!("{before} -> {after}: {more:?}");
+        for (count, hit) in &more {
+            let want = more[&0] * (1.0 + 0.08 * (*count).min(5) as f64);
+            // A little over: the enemy's armour takes less from a bigger hit.
+            assert!(
+                *hit >= 0.995 * want && *hit <= 1.08 * want,
+                "{count}: {hit} vs {want}"
+            );
+        }
+        assert!(after > 1.3 * before, "{after} vs {before}");
+        // The passives' and the optimizer's quicker path counts them too.
+        let passives = calc
+            .passives_with(1, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        let got = passives.rotation_base.unwrap();
+        assert!((got - before).abs() <= 1e-6 * before, "{got} vs {before}");
+        assert!(
+            info.rotation_shortlist(ROTATION_SHORTLIST)
+                .iter()
+                .any(|(c, _)| *c == lust)
+        );
+        calc.rotate_gems(&mut info, main, &b, &rotation);
+        let best = info.candidates[lust]
+            .tries
+            .iter()
+            .filter_map(|t| t.outcome.stats_after.get(pricer_core::gems::ROTATION_DPS))
+            .fold(0.0, |a: f64, b| a.max(*b));
+        assert!(best > 1.3 * before, "{best} vs {before}");
+    }
+
+    /// Culmination II over a rotation of Viper Strike and Viper's Bite, on
+    /// a copy of a real build: worth nothing until the rotation counted
+    /// Combo, 4% more damage for each Viper Strike before the Bite now.
+    #[test]
+    #[ignore]
+    fn audit_culmination_counts_the_combo_the_rotation_builds() {
+        use pricer_core::gems::GemPlace;
+        use pricer_core::rotation::COMBO;
+        let (mut calc, b, _keep) = audit_calc();
+        let bite = b.skill_named("Viper's Bite").unwrap();
+        let info = calc.gems(Some(bite), Some(bite.group)).unwrap();
+        let rotation = audit_rotation(&["Viper Strike+x4", "Viper's Bite"]);
+        let mut hits = |gem: &str| {
+            let place = GemPlace {
+                group: bite.group,
+                target: info.new_socket.unwrap(),
+                gem: gem.into(),
+            };
+            let w = calc
+                .work_rotation_with(&b, &rotation, Some(bite), Some(&place))
+                .unwrap();
+            let a = &w.numbers[1];
+            println!("{gem}: {:?}", w.result.map(|r| r.dps));
+            a.asked
+                .iter()
+                .zip(&a.variants)
+                .map(|(s, n)| {
+                    let mut rest = s.clone();
+                    let combo = rest.remove(COMBO).unwrap().as_i64().unwrap();
+                    (combo, rest, n.hit.unwrap())
+                })
+                .collect::<Vec<_>>()
+        };
+        let got = hits("Culmination II");
+        // The same enemy with and without the Combo (one not Poisoned takes
+        // another hit altogether).
+        let mut asked_both_ways = 0;
+        for (combo, rest, hit) in got.iter().filter(|(c, ..)| *c > 0) {
+            assert_eq!(*combo, 4);
+            for (_, _, none) in got.iter().filter(|(c, r, _)| *c == 0 && r == rest) {
+                asked_both_ways += 1;
+                // Not 1.16 exactly: armour takes less from a bigger hit.
+                assert!((hit / none - 1.16).abs() < 0.02, "{hit} vs {none}");
+            }
+        }
+        // The first round asks with none, the play-out then with 4; the
+        // Poisons on the enemy may differ between the two.
+        let most = |some: bool| {
+            got.iter()
+                .filter(|(c, ..)| (*c > 0) == some)
+                .map(|(.., h)| *h)
+                .fold(0.0, f64::max)
+        };
+        assert!(
+            asked_both_ways > 0 || (most(true) / most(false) - 1.16).abs() < 0.02,
+            "{got:?}"
+        );
+    }
+
     /// (Ches, 2026-12-21) Next passives said "the rotation deals no
     /// damage" for his "Mapping" rotation, which the Skill rotation window
     /// works out fine: its enemies die, at PoB's normal monster's life (no
