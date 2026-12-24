@@ -570,10 +570,9 @@ impl Pricer {
     }
 
     /// poe.ninja's price of every unique that can be worn (weapons,
-    /// armour, jewellery), and of every rune, soul core, idol and Distilled
-    /// Emotion, in the
-    /// display currency, for the build optimizer: eight overviews at most
-    /// (each kept an hour).
+    /// armour, jewellery, flasks, charms, jewels), and of every rune, soul
+    /// core, idol and Distilled Emotion, in the display currency, for the
+    /// build optimizer: eleven overviews at most (each kept an hour).
     pub async fn unique_prices(&self) -> Result<pricer_core::optimize::UniquePrices, NetError> {
         let league = self.league().await?;
         let Some(ninja_league) = self.ninja_league(&league).await? else {
@@ -583,6 +582,16 @@ impl Pricer {
         let mut overviews = Vec::new();
         for kind in ["UniqueWeapons", "UniqueArmours", "UniqueAccessories"] {
             overviews.push(self.ninja.uniques(&ninja_league, kind).await?.value);
+        }
+        // The flasks', charms' and jewels' too, which the optimizer also
+        // holds to a budget: until 2026-12-24 they weren't asked for, so
+        // with a budget on those slots none was ever tried. As the
+        // categories below, one that fails is only missing.
+        for kind in ["UniqueFlasks", "UniqueCharms", "UniqueJewels"] {
+            match self.ninja.uniques(&ninja_league, kind).await {
+                Ok(o) => overviews.push(o.value),
+                Err(e) => tracing::warn!(error = %e, kind, "no unique prices"),
+            }
         }
         let mut prices = pricer_core::optimize::UniquePrices::from_overviews(
             &overviews,

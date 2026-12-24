@@ -1787,7 +1787,10 @@ fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let was = o.ask.weapon_sets.clone();
     let mut on = was.is_some();
     let tick = ui.checkbox(&mut on, "Weapon set 2 too").on_hover_text(
-        "Search both weapon sets together: the goal above is weapon set 1's, and set 2 gets          its own. Set 2's weapons are judged on set 2, armour and jewellery must serve both,          and a passive can go to one set when that's worth more (a set 1 passive and a set 2          one share a point, up to 24 each).",
+        "Search both weapon sets together: the goal above is weapon set 1's, and set 2 gets \
+         its own. Set 2's weapons are judged on set 2, armour and jewellery must serve both, \
+         and a passive can go to one set when that's worth more (a set 1 passive and a set 2 \
+         one share a point, up to 24 each).",
     );
     if tick.changed() {
         o.ask.weapon_sets = on.then(|| pricer_core::optimize::WeaponSets {
@@ -1876,7 +1879,8 @@ fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
             if ui
                 .add(egui::Slider::new(&mut pct, 0..=100).suffix("%"))
                 .on_hover_text(
-                    "How much each set's gain counts. Each set is measured against where it                      starts, so a 20% gain counts the same in either.",
+                    "How much each set's gain counts. Each set is measured against where it \
+                     starts, so a 20% gain counts the same in either.",
                 )
                 .changed()
             {

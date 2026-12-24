@@ -103,6 +103,14 @@ impl OwnScan {
         }
     }
 
+    /// Whether `target` was priced at or after `since` (Unix seconds).
+    fn has_since(&self, target: &Target, since: u64) -> bool {
+        self.prices
+            .get(&target.key())
+            .and_then(Price::scanned)
+            .is_some_and(|at| secs(at) >= since)
+    }
+
     /// Whether a sweep is half done (started after the last one finished).
     pub fn in_progress(&self) -> bool {
         match (self.sweep_started, self.sweep_done) {
@@ -231,56 +239,29 @@ pub fn sweep(
             own.sweep_started = Some(secs(SystemTime::now()));
         }
         let started = own.sweep_started.unwrap_or(0);
-        let fresh = |own: &OwnScan, t: &Target| {
-            own.prices
-                .get(&t.key())
-                .and_then(Price::scanned)
-                .is_some_and(|at| secs(at) >= started)
-        };
         let mut p = Progress {
             total: targets.len(),
-            done: targets.iter().filter(|t| fresh(&own, t)).count(),
+            done: targets.iter().filter(|t| own.has_since(t, started)).count(),
             ..Progress::default()
         };
         progress(&p);
         let trade = pricer.trade_client();
-        let mut failures = 0;
-        for target in &targets {
-            if stop.load(Ordering::Relaxed) {
+        let ended = price_all(
+            &targets,
+            started,
+            &mut own,
+            &mut p,
+            stop,
+            async |target| price_one(trade, &league, target, &to_ex, stop).await,
+            |own, p| {
                 own.save(cache_dir)?;
-                return Ok(p);
-            }
-            if fresh(&own, target) {
-                continue;
-            }
-            match price_one(trade, &league, target, &to_ex, stop).await {
-                Ok(price) => {
-                    failures = 0;
-                    own.prices.insert(target.key(), price);
-                    p.done += 1;
-                    p.error = None;
-                }
-                Err(e) => {
-                    tracing::info!(error = %e, base = %target.base, "exceptional scan");
-                    p.error = Some(e.to_string());
-                    // The server's own wait, sat out before the next base
-                    // (rule 4: nothing is sent meanwhile).
-                    if let NetError::RateLimited { retry_in }
-                    | NetError::Penalized { retry_in, .. } = e
-                    {
-                        pause(retry_in, stop).await;
-                    } else {
-                        failures += 1;
-                        if failures >= MAX_FAILURES {
-                            own.save(cache_dir)?;
-                            progress(&p);
-                            return Ok(p);
-                        }
-                    }
-                }
-            }
-            own.save(cache_dir)?;
-            progress(&p);
+                progress(p);
+                Ok(())
+            },
+        )
+        .await?;
+        if !ended {
+            return Ok(p);
         }
         own.sweep_done = Some(secs(SystemTime::now()));
         own.save(cache_dir)?;
@@ -288,6 +269,62 @@ pub fn sweep(
         progress(&p);
         Ok(p)
     })
+}
+
+/// Prices each target not priced since `started`, `kept` told after each.
+/// `false`: it was stopped, or the network failed [`MAX_FAILURES`] times
+/// in a row, and the sweep carries on another time.
+///
+/// Gone through twice: the site refuses the base it was asked about when a
+/// limit is met, and that one was passed over once the wait was sat out.
+/// The sweep then counted as done, so the base had no price for a week
+/// ([`SWEEP_EVERY`]; found in the audit of 2026-12-24). Only once more,
+/// at the same pace: a base refused both times waits for the next sweep,
+/// rather than asking about it without end (rule 4).
+async fn price_all(
+    targets: &[Target],
+    started: u64,
+    own: &mut OwnScan,
+    p: &mut Progress,
+    stop: &AtomicBool,
+    price: impl AsyncFn(&Target) -> Result<Price, NetError>,
+    mut kept: impl FnMut(&OwnScan, &Progress) -> Result<()>,
+) -> Result<bool> {
+    let mut failures = 0;
+    for target in targets.iter().chain(targets) {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        if own.has_since(target, started) {
+            continue;
+        }
+        match price(target).await {
+            Ok(price) => {
+                failures = 0;
+                own.prices.insert(target.key(), price);
+                p.done += 1;
+                p.error = None;
+            }
+            Err(e) => {
+                tracing::info!(error = %e, base = %target.base, "exceptional scan");
+                p.error = Some(e.to_string());
+                // The server's own wait, sat out before the next base
+                // (rule 4: nothing is sent meanwhile).
+                if let NetError::RateLimited { retry_in } | NetError::Penalized { retry_in, .. } = e
+                {
+                    pause(retry_in, stop).await;
+                } else {
+                    failures += 1;
+                    if failures >= MAX_FAILURES {
+                        kept(own, p)?;
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        kept(own, p)?;
+    }
+    Ok(true)
 }
 
 /// One base: its search, then a fetch of the cheapest listings, each
@@ -417,5 +454,47 @@ mod tests {
             "L",
             UNIX_EPOCH + Duration::from_secs(200)
         ));
+    }
+
+    /// The base a limit was met on is asked about once more at the end of
+    /// the sweep, and only once.
+    #[tokio::test]
+    async fn a_base_the_site_refused_is_priced_before_the_sweep_ends() {
+        let target = |base: &str| Target {
+            base: base.into(),
+            kind: Kind::Quality,
+            min: 21,
+        };
+        let targets = [target("Vile Robe"), target("Sekhema Sandals")];
+        let sweep = async |refusals: usize| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let (mut own, mut p) = (OwnScan::default(), Progress::default());
+            let ended = price_all(
+                &targets,
+                0,
+                &mut own,
+                &mut p,
+                &AtomicBool::new(false),
+                async |t| {
+                    let mut asked = asked.borrow_mut();
+                    asked.push(t.base.clone());
+                    let times = asked.iter().filter(|b| **b == t.base).count();
+                    if t.base == "Vile Robe" && times <= refusals {
+                        let retry_in = Duration::ZERO;
+                        return Err(NetError::RateLimited { retry_in });
+                    }
+                    Ok(price(&t.base, "2026-12-19T10:00:00Z"))
+                },
+                |_, _| Ok(()),
+            )
+            .await
+            .unwrap();
+            assert!(ended);
+            (asked.into_inner(), own.prices.len())
+        };
+        let robe_again = ["Vile Robe", "Sekhema Sandals", "Vile Robe"].map(String::from);
+        assert_eq!(sweep(0).await, (robe_again[..2].to_vec(), 2));
+        assert_eq!(sweep(1).await, (robe_again.to_vec(), 2));
+        assert_eq!(sweep(9).await, (robe_again.to_vec(), 1));
     }
 }

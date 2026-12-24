@@ -38,9 +38,24 @@ pub struct Request {
     pub json: bool,
 }
 
+/// How bought rares are priced and searched for: in the unique prices'
+/// currency (else the display one), with the listing status of the
+/// settings, as the price checks. In one place for the optimizer and the
+/// long search.
+pub(crate) fn trade_as_set(
+    ask: &mut OptimizeRequest,
+    priced: Option<&UniquePrices>,
+    config: &Config,
+) {
+    ask.currency = priced.map_or_else(|| config.display_currency.clone(), |p| p.currency.clone());
+    ask.trade_status = crate::trader::status_of(config.listing_status).to_owned();
+}
+
 /// The unique prices: from the file given, else poe.ninja (none, with a
-/// warning, if it can't be asked; an error if a budget needs them).
-pub(crate) fn unique_prices(req: &Request) -> Result<Option<UniquePrices>> {
+/// warning, if it can't be asked; an error if a budget needs them). `ask`
+/// is the set-up searched, which has the budgets: the request's own is only
+/// the command line's, without those of a set-up sent by the window.
+pub(crate) fn unique_prices(req: &Request, ask: &OptimizeRequest) -> Result<Option<UniquePrices>> {
     if let Some(path) = &req.prices {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("can't read {}", path.display()))?;
@@ -61,9 +76,7 @@ pub(crate) fn unique_prices(req: &Request) -> Result<Option<UniquePrices>> {
     };
     match asked() {
         Ok(p) => Ok(Some(p)),
-        Err(e) if req.ask.has_budget() => {
-            Err(e.context("a budget needs poe.ninja's unique prices"))
-        }
+        Err(e) if ask.has_budget() => Err(e.context("a budget needs poe.ninja's unique prices")),
         Err(e) => {
             eprintln!("uniques not priced: {e:#}");
             Ok(None)
@@ -135,6 +148,18 @@ fn passive_line(p: &PassiveChoice) -> String {
 /// found, the prices fetched. None when only passives were listed
 /// (`--find-passive`).
 pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
+    prepare_with(req, None)
+}
+
+/// [`prepare`] for a search under way whose build changed: `kept`, the
+/// prices it has, do when poe.ninja can't be asked just then (`priced` is
+/// none: the caller goes on with them). Without this an outage in that
+/// moment read as a build that can't be searched, and the search stayed on
+/// the old one.
+pub(crate) fn prepare_with(
+    req: &Request,
+    kept: Option<&std::collections::BTreeMap<String, f64>>,
+) -> Result<Option<Prepared>> {
     let path = crate::trader::build_path(req.file.as_deref())?;
     let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
@@ -254,7 +279,13 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
     }
     let mut priced = None;
     if ask.needs_prices() {
-        priced = unique_prices(req)?;
+        priced = match unique_prices(req, &ask) {
+            Err(e) if kept.is_some_and(|k| !k.is_empty()) => {
+                eprintln!("prices not refreshed ({e:#}); going on with those it had");
+                None
+            }
+            got => got?,
+        };
         if let Some(p) = &priced {
             ask.prices = p.prices.clone();
             if let Some(path) = &req.save_prices {
@@ -482,11 +513,7 @@ pub fn run(req: Request) -> Result<()> {
     let _ = std::fs::remove_file(crate::pob_calc::skip_file(&req.cache_dir.join("pob-calc")));
     // Bought rares: priced in the unique prices' currency (else the
     // display one), and under the same budget as a unique.
-    ask.currency = priced
-        .as_ref()
-        .map(|p| p.currency.clone())
-        .unwrap_or_else(|| req.config.display_currency.clone());
-    ask.trade_status = crate::trader::status_of(req.config.listing_status).to_owned();
+    trade_as_set(&mut ask, priced.as_ref(), &req.config);
     let buying = ask.rares && ask.rares_from == pricer_core::optimize::RareSource::Trade;
     // Its own runtime, multi-threaded: the search's thread blocks on it
     // while a slot's listings come (see RareShop::handle).
@@ -603,5 +630,55 @@ fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
         if let Some(text) = pricer_core::optimize::tidy_line(&line.text) {
             println!("  {text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window's set-up (its file) has the budgets, not the command
+    /// line: with one and no prices, nothing a budget covers could be
+    /// tried, and a long search went on for days all the same (until
+    /// 2026-12-24). Said at once instead.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn a_budget_in_the_windows_set_up_needs_prices() {
+        std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::write(&build, include_str!("../../../fixtures/pob/build.xml")).unwrap();
+        let set_up = cache.path().join("ask.json");
+        let ask_with = |budget: f64| {
+            let ask = OptimizeRequest {
+                budget,
+                ..OptimizeRequest::default()
+            };
+            std::fs::write(&set_up, serde_json::to_string(&ask).unwrap()).unwrap();
+            Request {
+                // No contact: nothing can be asked of poe.ninja.
+                config: Config::default(),
+                cache_dir: cache.path().to_owned(),
+                file: Some(build.clone()),
+                ask: OptimizeRequest::default(),
+                prices: None,
+                save_prices: None,
+                always: Vec::new(),
+                find_passive: None,
+                rotation: None,
+                pack: None,
+                layout: None,
+                ask_file: Some(set_up.clone()),
+                json: false,
+            }
+        };
+        let said = prepare(&ask_with(50.0)).map(|_| ()).unwrap_err();
+        assert!(format!("{said:#}").contains("a budget needs"), "{said:#}");
+        // Its build changed while poe.ninja is out: the prices it has do.
+        let had = [("Andvarius".to_owned(), 1.0)].into();
+        let on = prepare_with(&ask_with(50.0), Some(&had)).unwrap().unwrap();
+        assert!(on.priced.is_none());
+        assert!(prepare(&ask_with(0.0)).unwrap().unwrap().priced.is_none());
     }
 }

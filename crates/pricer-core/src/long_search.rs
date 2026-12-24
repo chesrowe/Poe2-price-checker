@@ -397,10 +397,12 @@ impl LongState {
     /// character): the finds are kept aside to be tried again on it (their
     /// combinations, returned), the best starts again, and the tally says
     /// so (its history stays: what beat what, then). The workers' places
-    /// in the stages are kept: the helper starts a stage again only if its
-    /// list of uniques changed (a level that unlocks one, a slot worn
-    /// with another), so a week of level-ups doesn't keep sending the
-    /// search back to the start. What a cursor holds of the old build's
+    /// in the stages are kept, for the helper to go on from if its list of
+    /// uniques is the same. After a change it seldom is: since 2026-12-20
+    /// the list goes best first, by gains measured on the build, so the
+    /// singles, pairs, threes and fours start again (an hour or two), on
+    /// purpose: what was scored on the old build says little of this one.
+    /// The exploring goes on where it was. What a cursor holds of the old build's
     /// scores (the best, the annealing's score) goes: they'd be measured
     /// against a build that's gone.
     ///
@@ -589,14 +591,15 @@ pub struct LongSeed {
 }
 
 impl LongSeed {
-    /// The seed found (none: it changed nothing, so there's nothing to
-    /// put in; the greedy search is quick then).
-    pub fn of(seed: &Find) -> Option<LongSeed> {
-        let changes = seed.info().changes();
-        (!changes.is_empty()).then(|| LongSeed {
-            changes,
+    /// The seed found. One that changes nothing is a seed like any other:
+    /// it says the greedy search found nothing better, so no worker need
+    /// run it again. (None was made of it until 2026-12-24, and the
+    /// workers waiting for the first one's seed never started.)
+    pub fn of(seed: &Find) -> LongSeed {
+        LongSeed {
+            changes: seed.info().changes(),
             moves: seed.moves.clone(),
-        })
+        }
     }
 }
 

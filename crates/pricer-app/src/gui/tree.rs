@@ -496,6 +496,9 @@ impl Tree {
     pub fn build_changed(&mut self) {
         self.stale = self.asking.is_some();
         self.tips.clear();
+        // One still being worked out is of the build before: dropped too,
+        // or it would be kept as the new build's.
+        self.asking_tip = None;
         // Node power is the old build's; an ask under way is dropped.
         self.power_info = None;
         self.asking_power = None;
@@ -2556,6 +2559,21 @@ mod tests {
         assert!(t.take_edits().is_empty());
         assert!(t.take_import());
         assert_eq!(import_label(false, true), "Sign in to re-import");
+    }
+
+    /// A tooltip still being worked out when the build changes is of the
+    /// build before: it isn't kept as the new one's.
+    #[test]
+    fn a_tooltip_asked_before_a_change_is_not_shown_after_it() {
+        let mut t = Tree::new();
+        t.wanted = Some(7);
+        let (id, _) = t.take_asks().pop().expect("the tooltip asked for");
+        t.build_changed();
+        t.answered(id, Ok(TraderAnswer::NodeTooltip(NodeTip::default())));
+        assert!(t.tips.is_empty());
+        // Hovered still, it is asked for again.
+        t.wanted = Some(7);
+        assert_eq!(t.take_asks().len(), 1);
     }
 
     /// The send is a question, not an edit (whose answer would have every

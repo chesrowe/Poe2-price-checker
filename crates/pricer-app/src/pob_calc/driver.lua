@@ -1960,6 +1960,10 @@ end
 -- coroutine) would end that coroutine quietly, and the search would go
 -- out weighted by whatever was done; so a try whose rotation fails counts
 -- 0 there and the error is kept, to be raised once PoB is done.
+--
+-- Raised once: the Trader's scores ask after each listing, and an error
+-- kept past that put every listing after a bad one down as bad too. The
+-- build's own rotation failing stays, as nothing can be measured by it.
 local function rotation_calculator(b, req)
 	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
 	if type(req.rotation_steps) ~= "table" or #req.rotation_steps == 0 then
@@ -1978,8 +1982,11 @@ local function rotation_calculator(b, req)
 		return with_rotation_dps(calcFunc(override, ...), dps(override))
 	end
 	local base = with_rotation_dps(baseOutput, dps(nil))
+	local base_err = first_err
 	return wrapped, base, function()
-		if first_err then error("the skill rotation: " .. first_err, 0) end
+		local err = first_err
+		first_err = base_err
+		if err then error("the skill rotation: " .. err, 0) end
 	end
 end
 
@@ -5453,6 +5460,13 @@ end
 -- worked out with none, then show no gain from it, and only the rotation
 -- can judge it. Read from the gem's stats as PoB maps them, not heard while
 -- it is tried: a passive that asks for the same would be heard too.
+--
+-- The same goes for a gem whose stats become mods only the rotation plays
+-- out (the app's patches map them, PoB's numbers never use them): Impale's
+-- and Bursting Plague's. The Impale support was third best for the test
+-- build's rotation (+26%), but as PoB has no Impale it showed only its cost
+-- there, came 75th by promise and was never worked out (2026-12-24).
+heard.rotation_mods = { ImpaleTimesOnHit = true, ImpaleExtraExtractChance = true, SpectralImpale = true, BurstingPlagueStore = true }
 function heard.gem_asks(granted)
 	for _, set in ipairs(granted.statSets or {}) do
 		local names = {}
@@ -5460,6 +5474,7 @@ function heard.gem_asks(granted)
 		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
 		for _, name in ipairs(names) do
 			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				if type(m) == "table" and heard.rotation_mods[m.name] then return true end
 				for _, tag in ipairs(type(m) == "table" and m or {}) do
 					if type(tag) == "table" and heard.setting[tag.var] then return true end
 				end
@@ -7222,6 +7237,9 @@ function ops.optimize(req)
 			if not put_in and not twin then return false end
 		end
 		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+		-- (A bought item with a rune put in is still that listing.)
+		local was = itemsTab.items[slot.selItemId or 0]
+		item.poe2_listing = was and was.poe2_listing
 		local id = 1000000 + #moves + 1
 		while itemsTab.items[id] do id = id + 1 end
 		item.id = id
@@ -7816,8 +7834,18 @@ function ops.optimize(req)
 	-- slot name -> CPU time it may be searched again (long search); a table
 	-- field, not a local: ops.optimize is near LuaJIT's 200-locals limit.
 	long_fns.trade_retry = {}
-	local trade_worn = {}      -- listing (the site's id) -> the slot wearing it
-	local slot_listing = {}    -- slot name -> the listing it wears
+	-- The slot wearing a listing (the site's id), or nil. Read from the
+	-- items worn now, each bought one marked with its listing: a list kept
+	-- beside them went wrong whenever something else took the slot or the
+	-- long search went back to its seed (2026-12-24: one ring bought for
+	-- both slots, and one kept from a slot by a try long over).
+	function long_fns.wears_listing(id)
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local item = itemsTab.items[slot.selItemId or 0]
+			if item and item.poe2_listing == id then return slot.slotName end
+		end
+		return nil
+	end
 	-- What the search is weighted by: the goal, as PoB's Trader weighs.
 	function long_fns.trade_weights()
 		-- The slider's shares are the weights: PoB adds up each stat's
@@ -8055,12 +8083,15 @@ function ops.optimize(req)
 				-- are used in (W.in_play: set 2's for a skill locked to it).
 				if W.in_play(slot) and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
 					and not slot.nodeId and not OPT_SKIP_SLOTS[kind]
-					and searched(name) then
+					-- Nor a slot holding a unique the long search is trying:
+					-- a better rare took it, and the find still said it held
+					-- the unique (2026-12-24).
+					and searched(name) and not locked[name] then
 					local tried, refused = 0, nil
 					for _, l in ipairs(long_fns.listings_for(slot) or {}) do
 						if time_up() then break end
 						-- One listing is one item: not in two slots at once.
-						local where = trade_worn[l.id]
+						local where = long_fns.wears_listing(l.id)
 						if not where or where == name then
 							local out = calc({ repSlotName = name, repItem = l.item })
 							tried = tried + 1
@@ -8103,8 +8134,7 @@ function ops.optimize(req)
 			itemsTab.items[id] = item
 			temp_items[id] = true
 			slot.selItemId = id
-			if slot_listing[name] then trade_worn[slot_listing[name]] = nil end
-			slot_listing[name], trade_worn[l.id] = l.id, name
+			item.poe2_listing = l.id
 			record("rare", string.format("Buy %s for %s", l.title or item.name or "a rare", name),
 				{ kind = "add_item", source = "text", item = item:BuildRaw(), wear = true, slot = name }, best.out)
 			moves[#moves].trade_ref = l.ref
@@ -8881,10 +8911,14 @@ function ops.optimize(req)
 	end
 	function long_fns.save_state()
 		local s = {
-			gems = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
+			gems = {}, gems2 = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
 			current = current, score = current_score, spent = {}, points = points, respec = respec,
 		}
 		if gemList then for i, g in ipairs(gemList) do s.gems[i] = g end end
+		-- Weapon set 2's skill's supports too: a try's stayed on for every
+		-- try after it, whose scores then stood on supports their moves
+		-- didn't name (2026-12-24).
+		if W.gemList2 then for i, g in ipairs(W.gemList2) do s.gems2[i] = g end end
 		for name, slot in pairs(itemsTab.slots) do
 			s.slots[name] = { id = slot.selItemId, active = slot.active }
 		end
@@ -8897,6 +8931,10 @@ function ops.optimize(req)
 		if gemList then
 			for i = #gemList, 1, -1 do gemList[i] = nil end
 			for i, g in ipairs(s.gems) do gemList[i] = g end
+		end
+		if W.gemList2 then
+			for i = #W.gemList2, 1, -1 do W.gemList2[i] = nil end
+			for i, g in ipairs(s.gems2) do W.gemList2[i] = g end
 		end
 		for name, v in pairs(s.slots) do
 			local slot = itemsTab.slots[name]
@@ -9103,44 +9141,9 @@ function ops.optimize(req)
 	end
 
 	-- The combinations of `k` options from `pool` (options: a slot and one
-	-- of its uniques), in order of their index tuples i1 < i2 < ... < ik,
-	-- each slot at most once. Rings are alike: both rings in a combination
-	-- go in name order (A in Ring 1 with B in Ring 2 is B with A), and a
-	-- unique worn in a slot outside the combination isn't put in another.
-	local function next_index(idx, n)
-		local k = #idx
-		for i = k, 1, -1 do
-			if idx[i] < n - (k - i) then
-				idx[i] = idx[i] + 1
-				for j = i + 1, k do idx[j] = idx[j - 1] + 1 end
-				return true
-			end
-		end
-		return false
-	end
+	-- of its uniques), in order of their index tuples i1 < i2 < ... < ik:
+	-- combos.lua, tested without PoB.
 	local worn_names
-	local function valid(pool, idx, only_mixed)
-		local seen_slot, ring_last = {}, nil
-		local all_jewelry = true
-		for _, i in ipairs(idx) do
-			local o = pool[i]
-			if seen_slot[o.slot.name] then return false end
-			seen_slot[o.slot.name] = o.u.name
-			if not o.slot.jewelry then all_jewelry = false end
-			if o.slot.name:match("^Ring") then
-				if ring_last and o.u.name <= ring_last then return false end
-				ring_last = o.u.name
-			end
-		end
-		if only_mixed and all_jewelry then return false end
-		for _, i in ipairs(idx) do
-			local o = pool[i]
-			for slot_name, worn in pairs(worn_names) do
-				if worn == o.u.name and not seen_slot[slot_name] then return false end
-			end
-		end
-		return true
-	end
 	function long_fns.combo_of(pool, idx)
 		local c = new_combo()
 		for _, i in ipairs(idx) do c[pool[i].slot.name] = pool[i].u.name end
@@ -9148,11 +9151,7 @@ function ops.optimize(req)
 	end
 	-- How many combinations of k this worker gets (shown as progress).
 	local function count(pool, k, only_mixed)
-		local n, idx, total = #pool, {}, 0
-		for i = 1, k do idx[i] = i end
-		repeat
-			if valid(pool, idx, only_mixed) then total = total + 1 end
-		until not next_index(idx, n)
+		local total = POE2_PRICER_COMBOS.count(pool, k, worn_names, only_mixed)
 		return math.floor((total + workers - 1 - worker) / workers)
 	end
 	-- Raw calculations in a batch before its best few are polished: about
@@ -9183,7 +9182,7 @@ function ops.optimize(req)
 			if time_up() then return false end
 			local mine = false
 			local combo, parts
-			if valid(pool, idx, only_mixed) then
+			if POE2_PRICER_COMBOS.valid(pool, idx, worn_names, only_mixed) then
 				mine = L.counter % workers == worker
 				L.counter = L.counter + 1
 				-- `all_raw` (the pairs): every worker works out every
@@ -9200,7 +9199,7 @@ function ops.optimize(req)
 			end
 			-- Moved on before the work: what the checkpoint holds is always
 			-- the next combination to look at (the counter counting this).
-			more = next_index(idx, n)
+			more = POE2_PRICER_COMBOS.next_index(idx, n)
 			if combo and not mine then
 				local s = long_fns.raw_score(combo)
 				long_fns.note_synergy(parts, s)
@@ -10370,7 +10369,10 @@ function ops.optimize(req)
 			local text = e.slot.name .. "=" .. e.u.name .. ";"
 			for i = 1, #text do sig = (sig * 33 + text:byte(i)) % 2147483647 end
 		end
-		sig = tostring(sig)
+		-- "2:": the rules of which combinations are tried (combos.lua), as of
+		-- 2026-12-24. A search kept from before skipped half the pairs of
+		-- rings, so its stages start again.
+		sig = "2:" .. sig
 		-- (A cursor from the old jewelry stage starts again too.)
 		if (L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 4) or L.stage == "jewelry" then
 			-- Another list since the cursor was kept: the exhaustive stages
@@ -10429,7 +10431,8 @@ function ops.optimize(req)
 		-- again. The seed is the slowest part on a big set-up (an hour on
 		-- Ches's build), and every worker ran it, and again at each start.
 		local seed = long_req and type(long_req.seed) == "table" and long_req.seed or nil
-		if seed and type(seed.changes) == "table" and #seed.changes > 0 then
+		-- (One with no changes too: the greedy found nothing better.)
+		if seed and type(seed.changes) == "table" then
 			local spec = b.spec
 			local had = {}
 			for id in pairs(spec.allocNodes or {}) do had[id] = true end
@@ -10456,6 +10459,14 @@ function ops.optimize(req)
 				local c = m.change or {}
 				if c.kind == "add_item" and c.slot and tonumber(m.price) then
 					spent[c.slot] = (spent[c.slot] or 0) + tonumber(m.price)
+				end
+				-- Which listing a bought item is, so it isn't bought again
+				-- for another slot. (The slot's last item is what it wears.)
+				local at_slot = c.kind == "add_item" and c.slot and b.itemsTab.slots[c.slot]
+				local worn = at_slot and b.itemsTab.items[at_slot.selItemId or 0]
+				if worn then
+					local result = type(m.listing) == "table" and m.listing.result
+					worn.poe2_listing = type(result) == "table" and result.id or nil
 				end
 			end
 			local out = calc({})
