@@ -1724,3 +1724,133 @@ fn a_copy_of_pobs_source_reads_ailments_inflicted_lately_with_the_patch() {
     set_patches_off(&[]);
     assert!(off.is_nan());
 }
+
+/// Defiance of Destiny's "Recover X% of Missing Life before being Hit by
+/// an Enemy" (Ches, 2026-12-24): PoB can't read it, so it counted
+/// nothing. It adds to the Hits survived, and so to Effective Hit Pool;
+/// the biggest single Hit from full Life stays; more of it (or more Life)
+/// is never worth less; and Hits too small to ever get through it still
+/// give a number, since the optimizer can't rank an endless one.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_counts_missing_life_recovered_before_hits() {
+    use pricer_core::pob::CustomModGroup;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let keys: Vec<String> = [
+        "NumberOfDamagingHits",
+        "TotalEHP",
+        "PhysicalMaximumHitTaken",
+        "Life",
+        "totalTakenHit",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    // The unread lines, and `keys`, with these lines. The enemy's Hit is
+    // plain physical damage of a set size, and nothing but Life takes it,
+    // so what each Hit leaves can be worked out by hand below.
+    let run = |off: &[&str], hit: u32, text: &str| {
+        set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Lines".into(),
+                    enabled: true,
+                    text: format!("+3000 to maximum Life\n{text}"),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        for (var, value) in [
+            ("enemyPhysicalDamage", hit),
+            ("enemyLightningDamage", 0),
+            ("enemyColdDamage", 0),
+            ("enemyFireDamage", 0),
+            ("enemyChaosDamage", 0),
+        ] {
+            calc.edit(
+                &Change::Config {
+                    var: var.into(),
+                    value: Some(json!(value)),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let info = calc.config(None).unwrap();
+        let unread: Vec<String> = info.custom_mods[0].unread().map(String::from).collect();
+        let (_, values) = calc.output(&keys, false, None).unwrap();
+        let v: Vec<f64> = keys
+            .iter()
+            .map(|k| {
+                values
+                    .get(k)
+                    .and_then(Value::as_f64)
+                    .unwrap_or_else(|| panic!("no {k}: endless?"))
+            })
+            .collect();
+        (unread, v)
+    };
+    let line = |x: &str| format!("Recover {x}% of Missing Life before being Hit by an Enemy");
+
+    let (_, plain) = run(&[], 1500, "");
+    let (unread, with) = run(&[], 1500, &line("25"));
+    let (unread_off, off) = run(&["missing_life"], 1500, &line("25"));
+    let (_, more) = run(&[], 1500, &line("30"));
+    let (_, small_plain) = run(&[], 300, "");
+    let (_, small) = run(&[], 300, &line("25"));
+    let (_, tiny_plain) = run(&[], 20, "");
+    let (_, tiny) = run(&[], 20, &line("25"));
+    set_patches_off(&[]);
+    println!(
+        "{plain:?} -> {with:?} (30%: {more:?}); small {small_plain:?} -> {small:?}; \
+         tiny {tiny_plain:?} -> {tiny:?}"
+    );
+    assert!(unread.is_empty(), "{unread:?}");
+    // Off, the line is unread and counts nothing, as in PoB.
+    assert_eq!(unread_off, [line("25")]);
+    assert_eq!(off, plain);
+
+    // Played by hand: a pool the fixture's Hits empty in `plain` Hits,
+    // each taking `taken`; a quarter of what's missing back before each
+    // Hit but the first, ten times at most.
+    let by_hand = |plain: &[f64], share: f64| {
+        let (taken, pool) = (plain[4], plain[0] * plain[4]);
+        let (mut life, mut hits) = (pool, 0.0);
+        while life > 0.0 {
+            if (1.0..=10.0).contains(&hits) {
+                life += (pool - life) * share;
+            }
+            life -= taken;
+            hits += 1.0;
+        }
+        hits + life / taken
+    };
+    for (what, plain, with, share) in [
+        ("25%", &plain, &with, 0.25),
+        ("30%", &plain, &more, 0.30),
+        ("small Hits", &small_plain, &small, 0.25),
+        ("tiny Hits", &tiny_plain, &tiny, 0.25),
+    ] {
+        let hand = by_hand(plain, share);
+        assert!(
+            (with[0] - hand).abs() < 0.05,
+            "{what}: {with:?}, not {hand}"
+        );
+        assert!(with[1] > plain[1], "{what}: {plain:?} -> {with:?}");
+        // One Hit from full Life: nothing was missing.
+        assert_eq!(with[2], plain[2], "{what}");
+    }
+    assert!(more[0] > with[0]);
+    // The small Hits take under 25% of Life: PoB's even Hits would never
+    // get through, and the count is still a number.
+    assert!(small[4] < small[3] * 0.25);
+    assert!(small[0] < small_plain[0] + 10.0);
+}
