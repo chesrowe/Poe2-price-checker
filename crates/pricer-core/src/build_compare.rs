@@ -108,12 +108,14 @@ fn number(v: f64, decimals: u8) -> String {
 
 /// The change between two numbers, `+1,234 (+5.6%)`; no share for a stat
 /// that is itself in percent (two kinds of percent in one cell mislead) or
-/// that starts at nothing.
+/// that starts at nothing, or as good as nothing: an ignite of 0.0003 DPS
+/// going to 2.4 read "+829525.4%" (seen on Ches's PC, 2026-12-24). Past
+/// ten times over, the two numbers beside it say it better.
 fn change(before: f64, after: f64, decimals: u8, suffix: &str) -> String {
     let diff = after - before;
     let sign = if diff > 0.0 { "+" } else { "" };
     let mut out = format!("{sign}{}{suffix}", number(diff, decimals));
-    if !suffix.contains('%') && before > 0.0 && after > 0.0 {
+    if !suffix.contains('%') && before > 0.0 && after > 0.0 && after / before <= 11.0 {
         out.push_str(&format!(" ({:+.1}%)", (after / before - 1.0) * 100.0));
     }
     out
@@ -293,6 +295,12 @@ mod tests {
             shown: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_change_from_almost_nothing_has_no_share() {
+        assert_eq!(change(0.0003, 2.4, 1, ""), "+2.4");
+        assert_eq!(change(100.0, 1100.0, 0, ""), "+1,000 (+1000.0%)");
     }
 
     #[test]
