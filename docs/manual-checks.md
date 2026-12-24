@@ -1183,6 +1183,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       damage, not the strongest of many (Viper Strike's poison DPS on the
       Character window fell by about half). A dummy's damage over a minute
       of Viper Strike alone should be near the rotation's "used alone".
+- [ ] The Duelist's Cyclone (2026-12-24): a rotation of Engage (leaves
+      "enemy Parried"), Gladiator's Prowess and Cyclone has rows for
+      Cyclone's blood waves and sand disks and for the explosions. Not
+      checked against the game: how often one sand disk hits an enemy
+      beside you (3 is a guess), that both stances last through a weapon
+      swap, and that one Engage with Greentusk Parries and gives Frenzy
+      Charges by itself.
 - [ ] Viper's Bite's serpent (2026-12-19): on your own character, a
       rotation with Viper Strike then Viper's Bite has a row "Viper's Bite
       (its serpent, ...: 2 hits)"; with a pack, "Viper's Bite's serpent

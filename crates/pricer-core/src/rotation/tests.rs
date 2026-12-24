@@ -4101,3 +4101,197 @@ fn combo_the_rotation_doesnt_play_out_is_left_alone() {
     .unwrap();
     assert_eq!(told(&r, 1, COMBO), [7]);
 }
+
+/// The build of Ches's friend (2026-12-24): Engage Parries, Gladiator's
+/// Prowess gives the stances, Cyclone is channelled from them. Every part
+/// of the three skills beyond its first counted for nothing, so Cyclone
+/// alone looked better than the rotation the friend plays.
+fn duelist() -> (Rotation, CalcBuild) {
+    let build = calc_build(&[
+        ("Engage", 4, 1),
+        ("Cyclone", 6, 1),
+        ("Gladiator's Prowess", 9, 1),
+        ("Ready Stance", 9, 2),
+        ("Intimidate", 10, 1),
+        ("Shockwave", 10, 2),
+    ]);
+    let rot = Rotation {
+        steps: vec![
+            Step::new("Intimidate"),
+            Step::new("Engage"),
+            Step::new("Gladiator's Prowess"),
+            Step {
+                times: 10,
+                ..Step::new("Cyclone")
+            },
+        ],
+        wait: true,
+        ..Rotation::default()
+    };
+    (rot, build)
+}
+
+#[test]
+fn the_other_parts_of_the_duelists_skills_are_played() {
+    let (rot, build) = duelist();
+    let p = rot.played_with(&build);
+    let parts: Vec<(&str, Option<u32>)> = p
+        .triggered
+        .iter()
+        .map(|t| (p.steps[t.step].skill.as_str(), p.steps[t.step].part))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("Shockwave", None),
+            ("Engage", Some(2)),
+            ("Gladiator's Prowess", Some(2)),
+            ("Gladiator's Prowess", Some(3)),
+            ("Cyclone", Some(2)),
+            ("Cyclone", Some(3)),
+        ]
+    );
+    assert_eq!(p.triggered[0].by, ["Intimidate"]);
+    // The skills themselves are their first part, whatever part the build
+    // has picked.
+    let asks = rot.asks(&build).unwrap();
+    assert_eq!(asks[1].part, Some(1));
+    assert_eq!(asks[3].part, Some(1));
+    // Both spin around you.
+    assert_eq!((p.steps[2].targets, p.steps[3].targets), (0, 0));
+    // A part made a step by hand isn't added again.
+    let mut own = rot.clone();
+    own.steps.push(Step {
+        part: Some(3),
+        free: true,
+        ..Step::new("Cyclone")
+    });
+    assert_eq!(own.played_with(&build).triggered.len(), 5);
+    // Another skill's Shockwave isn't Intimidate's.
+    let slam = calc_build(&[("Engage", 1, 1), ("Shockwave", 1, 2)]);
+    let r = Rotation {
+        steps: vec![Step::new("Engage")],
+        ..Rotation::default()
+    };
+    assert_eq!(r.played_with(&slam).triggered.len(), 1);
+}
+
+/// Ten 1 s spins after one Gladiator's Prowess: waves every 2 s and disks
+/// every 0.333 s for the first 6 s only, then nothing until the next one.
+/// Cyclone used without the stances sends out none.
+#[test]
+fn a_cyclone_from_the_stances_is_enhanced_for_its_first_six_seconds() {
+    let (rot, build) = duelist();
+    let rot = Rotation {
+        steps: rot.steps[2..].to_vec(),
+        ..rot
+    };
+    let run = |rot: &Rotation| {
+        let p = rot.played_with(&build);
+        let answers: Vec<StepAnswer> = p
+            .steps
+            .iter()
+            .map(|s| {
+                one(match (s.skill.as_str(), s.part) {
+                    ("Cyclone", Some(3)) => numbers(2.0, 100.0, vec![]),
+                    ("Cyclone", Some(2)) => numbers(0.05, 1.0, vec![]),
+                    ("Cyclone", _) => numbers(1.0, 10.0, vec![]),
+                    _ => numbers(1.0, 5.0, vec![]),
+                })
+            })
+            .collect();
+        simulate_with(&p.steps, &answers, rot.steps.len(), None, 1, &p.triggered).unwrap()
+    };
+    let r = run(&rot);
+    let uses = |r: &RotationResult, name: &str| {
+        r.steps
+            .iter()
+            .find(|s| s.label.contains(name))
+            .map_or(0.0, |s| s.uses_per_cycle)
+    };
+    assert!(close(uses(&r, "blood waves"), 3.0), "{:?}", r.steps);
+    // 0, 0.333 ... 5.994: 19 disks, each hitting SAND_DISK_HITS times.
+    assert!(
+        close(
+            uses(&r, "Cyclone (its sand disks"),
+            19.0 * f64::from(SAND_DISK_HITS)
+        ),
+        "{:?}",
+        r.steps
+    );
+    assert!(close(uses(&r, "blood explosion"), 1.0));
+    let alone = Rotation {
+        steps: rot.steps[1..].to_vec(),
+        ..rot
+    };
+    assert!(close(uses(&run(&alone), "blood waves"), 0.0));
+}
+
+/// Two enemies, Engage touching one: Parried makes the Cyclone after it
+/// hit that one twice as hard, and the other as before.
+#[test]
+fn parried_counts_only_on_the_enemies_it_was_put_on() {
+    let engage = Step {
+        effects: vec![Effect {
+            setting: PARRIED.into(),
+            lasts: Lasts::Seconds(100.0),
+        }],
+        ..step("E")
+    };
+    let spin = Step {
+        targets: 0,
+        ..step("C")
+    };
+    let answers = [
+        by_conditions(0.0, &[], &engage, &[&[], &[PARRIED]]),
+        by_conditions(10.0, &[(PARRIED, 10.0)], &spin, &[&[], &[PARRIED]]),
+    ];
+    let r = simulate(&[engage, spin], &answers, 2, None, 2).unwrap();
+    assert!(r.missing.is_empty(), "{:?}", r.missing);
+    // A cycle of two 1 s uses: 20 to the Parried one, 10 to the other.
+    assert!(close(r.dps, 20.0 / 2.0), "{}", r.dps);
+    assert!(close(r.pack_dps, 30.0 / 2.0), "{}", r.pack_dps);
+}
+
+/// Intimidate leaves the enemy Intimidated for 8 s, and its next two melee
+/// attacks each set off a Shockwave.
+#[test]
+fn intimidate_empowers_the_next_attacks_with_shockwaves() {
+    assert_eq!(
+        default_effects(INTIMIDATE),
+        [Effect {
+            setting: INTIMIDATED.into(),
+            lasts: Lasts::Seconds(8.0),
+        }]
+    );
+    let steps = [step("Intimidate"), step("A"), triggered(SHOCKWAVE)];
+    let steps = [
+        steps[0].clone(),
+        Step {
+            times: 1,
+            ..steps[1].clone()
+        },
+        steps[1].clone(),
+        steps[1].clone(),
+        steps[2].clone(),
+    ];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![])),
+        one(melee(1.0, 1.0, vec![])),
+        one(melee(1.0, 1.0, vec![])),
+        one(melee(1.0, 1.0, vec![])),
+        one(numbers(1.0, 50.0, vec![])),
+    ];
+    let trig = [Triggered {
+        step: 4,
+        by: vec!["Intimidate".into()],
+        kind: TriggerKind::AfterWarcry { attacks: 2 },
+    }];
+    let r = simulate_with(&steps, &answers, 4, None, 1, &trig).unwrap();
+    let wave = r
+        .steps
+        .iter()
+        .find(|s| s.label.contains(SHOCKWAVE))
+        .unwrap();
+    assert!(close(wave.uses_per_cycle, 2.0), "{}", wave.uses_per_cycle);
+}
