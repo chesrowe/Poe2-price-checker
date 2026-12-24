@@ -3616,6 +3616,9 @@ fn list(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, shown: &Shown, uns
         .long
         .as_ref()
         .and_then(|(_, state)| long::list_notes(ui, o, state, unsaved, shown.quick));
+    if let Some((file, _)) = &shown.long {
+        long::sent_find_gone(ui, o, file, &rows);
+    }
     // A quick search with nothing to list says why there, with its notes.
     if let Some(best) = quick.as_ref().filter(|b| b.moves.is_empty()) {
         other_numbers(ui, best);
