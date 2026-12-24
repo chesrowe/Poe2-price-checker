@@ -25,6 +25,7 @@ pub fn options(config: &Config, status: Option<&str>) -> SearchOptions {
         weapon_set: None,
         rotation: None,
         jewel: None,
+        kind: None,
     }
 }
 
@@ -56,6 +57,8 @@ pub struct Request {
     pub rotation: Option<String>,
     /// `--jewel`: the kind of jewel to look for in a jewel socket.
     pub jewel: Option<trader::JewelKind>,
+    /// `--kind`: the kind of item to look for in an off-hand.
+    pub kind: Option<String>,
     pub json: bool,
 }
 
@@ -116,11 +119,15 @@ pub fn run(req: Request) -> Result<()> {
         }
         for s in &info.slots {
             println!(
-                "  {:<14} {}{}",
+                "  {:<14} {}{}{}",
                 s.slot,
                 s.item.as_deref().unwrap_or("(empty)"),
                 match s.jewel.as_ref().and_then(|j| j.near.as_ref()) {
                     Some(near) => format!("  ({}, near {near})", s.name()),
+                    None => String::new(),
+                },
+                match &s.hand {
+                    Some(h) => format!("  (--kind: {})", h.kinds.join(", ")),
                     None => String::new(),
                 }
             );
@@ -150,6 +157,7 @@ pub fn run(req: Request) -> Result<()> {
     options.weapon_set = req.weapon_set;
     options.rotation = req.rotation.clone();
     options.jewel = req.jewel;
+    options.kind = req.kind.clone();
     let started = std::time::Instant::now();
     let query = calc
         .trade_query(&slot, &options, main, rotation.as_ref())
@@ -245,6 +253,7 @@ pub fn run(req: Request) -> Result<()> {
         req.weapon_set,
         req.rotation,
         req.jewel,
+        req.kind,
         req.json,
     );
     anyhow::bail!(

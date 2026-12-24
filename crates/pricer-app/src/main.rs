@@ -401,6 +401,11 @@ enum Command {
         /// listed): the kind of jewel to look for; default: Regular.
         #[arg(long, requires = "slot", value_parser = jewel_kind)]
         jewel: Option<pricer_core::trader::JewelKind>,
+        /// For a weapon slot: the kind of item to look for (Shield,
+        /// Buckler, Focus, Sceptre, Dagger...: those the slots list);
+        /// default: the kind worn.
+        #[arg(long, requires = "slot")]
+        kind: Option<String>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1382,6 +1387,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             weapon_set,
             rotation,
             jewel,
+            kind,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1397,6 +1403,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 weapon_set,
                 rotation,
                 jewel,
+                kind,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

@@ -1879,6 +1879,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Jewel 1", "Jewel 2" with the notable each is near; "Find best"
       finds jewels, scored in the socket; the kind picked beside a socket
       clears its row; with none allocated the window says so.
+- [ ] (Harness, `trader_off_hand`) With a one-handed weapon worn, the
+      off-hand's row has a drop-down of what fits beside it (Shield,
+      Buckler, Focus, Sceptre, a second weapon), on the kind worn; "Every
+      kind" searches the first four in turn and ranks them together.
+- [ ] On the live site, signed in: "Every kind" on the off-hand finds
+      shields, bucklers, focuses and sceptres, and if the site holds one
+      back the row says which kinds weren't searched and keeps the rest.
+- [ ] In the optimizer, "Any kind" on Weapon 2 with Rares bought from the
+      trade site: it looks at more than the kind worn (its notes name the
+      kinds searched when there are more than five).
 - [ ] On the live site: "Find best" on a jewel socket finds jewels for
       Regular and, picked beside it, only Time-Lost jewels for Time-Lost;
       Megalomaniac finds Megalomaniacs whose notables suit the build.
