@@ -1572,8 +1572,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
-- [ ] (Harness, `optimizer_long`) The Long search tab starts a long search
-      with the set-up, shows it running, the optimizer's own answer and
+- [ ] (Harness, `optimizer_long`) The Long search tab opens on the
+      set-up (goal, DPS to EHP slider, what may change, slots, rules), the
+      same one as "Optimize build"; it starts a long search with it, folds
+      the set-up to one line with Edit, shows it running, the optimizer's own answer and
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. "Send to in-game planner" on a find, and in the passive
@@ -1590,6 +1592,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
       the optimizer's own answer; unticked, it's another set-up. Needs PoB.
+- [ ] On your own character, on the Long search tab: the long searches you
+      had are still listed and Continue goes on with them; Edit, move the
+      slider, and the button says Start (a new search beside the old ones);
+      move it back and it says Continue.
+- [ ] On your own character, goal Damage: a long search started for one
+      skill, then another skill picked in the set-up: the button says
+      Start, not Continue, and each search's card names its own skill.
 - [ ] On your own character, a long search with Passives ticked, refunds
       allowed and your skill rotation as the goal: the first finds come
       from "whole passive trees" within some minutes, measured against
@@ -1610,11 +1619,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       sceptres and other one-handed weapons in the off-hand, never
       anything but a dagger in the main hand; the setting is still there
       after a restart, and not on another build.
-- [ ] On your own character: "Survival counts" at 0 and then at 2 (goal
-      Poison DPS): at 2 the optimizer ends with more EHP and a little less
-      Poison DPS; the results still show Poison DPS itself; the slider is
-      kept for this build only; a long search started at 2 names its goal
-      "…, survival ×2.0" and is its own search beside the one at 0.
+- [ ] (Harness, `optimizer_balance`) The slider from "Full EHP" to "Full
+      DPS" starts at 75% DPS, moves, says the trade in words, and the
+      results show DPS and EHP, on top and on each change.
+- [ ] On your own character (goal: your skill rotation): the slider all
+      the way right, in the middle and all the way left: each step left
+      ends with more EHP and less DPS; the slider's place is kept for this
+      build only; a long search started with it at 50 names its goal "…
+      50%, EHP 50%" and is its own search beside one started elsewhere.
 - [ ] With a long search started from the window running, let the overlay
       update itself (or quit and start it again): the search keeps
       running (the tab says Running, `optimize --long --status` agrees).
