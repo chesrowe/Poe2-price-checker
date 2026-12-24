@@ -51,6 +51,9 @@ pub const DRIVER: &str = include_str!("driver.lua");
 /// so it's tested on small made-up trees without PoB, and adds nothing to
 /// `ops.optimize`, which is near Lua's limit of 200 locals.
 pub const TREE_SEARCH: &str = include_str!("tree_search.lua");
+/// The long search's combinations of uniques (the driver's global
+/// `POE2_PRICER_COMBOS`), a module of its own for the same reasons.
+pub const COMBOS: &str = include_str!("combos.lua");
 
 /// The app's patches to PoB (`patches/*.lua`): mod lines and options PoB
 /// doesn't have yet, each used only where PoB's own reading fails. Name,
@@ -183,20 +186,24 @@ pub fn host(dir: &Path) -> Result<()> {
     native::install(&lua).map_err(|e| anyhow!("the native helpers: {e}"))?;
     install_patches(&lua).map_err(|e| anyhow!("the patches: {e}"))?;
     install_anoints(&lua).map_err(|e| anyhow!("the anoints: {e}"))?;
-    install_tree_search(&lua).map_err(|e| anyhow!("the tree search: {e}"))?;
+    install_search_parts(&lua).map_err(|e| anyhow!("the search's parts: {e}"))?;
     lua.load(DRIVER)
         .set_name("=poe2-pricer-driver")
         .exec()
         .map_err(|e| anyhow!("the driver stopped: {e}"))
 }
 
-/// [`TREE_SEARCH`]'s functions, as the driver's global.
-fn install_tree_search(lua: &mlua::Lua) -> mlua::Result<()> {
-    let module: mlua::Table = lua
-        .load(TREE_SEARCH)
-        .set_name("=poe2-pricer-trees")
-        .eval()?;
-    lua.globals().set("POE2_PRICER_TREES", module)
+/// The parts of the search that need no PoB ([`TREE_SEARCH`],
+/// [`COMBOS`]), as the driver's globals.
+fn install_search_parts(lua: &mlua::Lua) -> mlua::Result<()> {
+    for (global, name, source) in [
+        ("POE2_PRICER_TREES", "=poe2-pricer-trees", TREE_SEARCH),
+        ("POE2_PRICER_COMBOS", "=poe2-pricer-combos", COMBOS),
+    ] {
+        let module: mlua::Table = lua.load(source).set_name(name).eval()?;
+        lua.globals().set(global, module)?;
+    }
+    Ok(())
 }
 
 /// The patches, and the names of those turned off (from the environment
@@ -1572,6 +1579,12 @@ impl Calc {
             rotating = Some((rotation.clone(), played, steps));
         }
         if let Some((ask, _)) = &long {
+            let mut ask = (*ask).clone();
+            // A ref in the seed is another helper's (kept before finds
+            // named their listings): here it would name some other one.
+            for m in ask.seed.iter_mut().flat_map(|s| &mut s.moves) {
+                m.trade_ref = None;
+            }
             request["long"] = json!(ask);
         }
         let line = request.to_string();
@@ -1644,8 +1657,15 @@ impl Calc {
             // A long search's find: nothing goes back.
             if v["long_find"].as_bool() == Some(true) {
                 if let Some((_, hook)) = long.as_mut() {
-                    match serde_json::from_value(v["find"].clone()) {
-                        Ok(find) => {
+                    match serde_json::from_value::<pricer_core::long_search::Find>(
+                        v["find"].clone(),
+                    ) {
+                        Ok(mut find) => {
+                            // Now, while this helper's refs mean
+                            // something: finds were kept without their
+                            // listings (no seller, price or link to buy
+                            // from) until 2026-12-24.
+                            name_listings(&mut find.moves, &listings);
                             hook(LongEvent::Find(Box::new(find)));
                         }
                         // The find's JSON goes in the log (cut short):
@@ -1662,11 +1682,7 @@ impl Calc {
             }
             let mut info: pricer_core::optimize::OptimizeInfo =
                 serde_json::from_value(v.clone()).context("PoB's optimizer answer")?;
-            for m in &mut info.moves {
-                if let Some(at) = m.trade_ref {
-                    m.listing = listings.get(at).cloned().map(Box::new);
-                }
-            }
+            name_listings(&mut info.moves, &listings);
             if v["progress"].as_bool() == Some(true) {
                 progress(info);
             } else {
@@ -2655,6 +2671,20 @@ pub struct RareSearchError {
 pub type RareSearch<'a> =
     dyn FnMut(&Value, Option<f64>) -> Result<RareListings, RareSearchError> + Send + 'a;
 
+/// Puts each bought rare's listing on its move, by the ref the helper
+/// knew it by (its place in `listings`). The ref goes then: it means
+/// nothing to another helper, which the move may be handed to in a seed.
+fn name_listings(
+    moves: &mut [pricer_core::optimize::Move],
+    listings: &[pricer_core::optimize::Bought],
+) {
+    for m in moves {
+        if let Some(found) = m.trade_ref.take().and_then(|at| listings.get(at)) {
+            m.listing = Some(Box::new(found.clone()));
+        }
+    }
+}
+
 /// The helper's answer to a slot's search: the listings' PoB texts, each
 /// by its ref in `kept` (where the listing itself is kept, with its
 /// search's page), or why there are none.
@@ -3346,6 +3376,78 @@ mod tests {
         lua.load(check)
             .exec()
             .unwrap_or_else(|e| panic!("{check}\n{e}"));
+    }
+
+    /// Every pair of different uniques in the two ring slots is tried, once,
+    /// whichever way round (rings are alike), whatever order the options
+    /// come in. They come best first since 2026-12-20, and until 2026-12-24
+    /// a pair whose better ring was later in the alphabet was refused both
+    /// ways round: about half of all pairs never tried. One way round alone
+    /// in the list (each slot has its own budget, and what a slot wears
+    /// already isn't an option there) is tried as it is.
+    #[test]
+    fn the_long_search_tries_every_pair_of_rings_once() {
+        let lua = mlua::Lua::new();
+        let module: mlua::Table = lua.load(COMBOS).eval().unwrap();
+        let check = r#"
+            local M = ...
+            local function pool_of(list)
+                local pool = {}
+                for i, o in ipairs(list) do
+                    pool[i] = { slot = { name = o[1], jewelry = true }, u = { name = o[2] } }
+                end
+                return pool
+            end
+            local function tried(list, k, worn)
+                local pool, idx, seen = pool_of(list), {}, {}
+                for i = 1, k do idx[i] = i end
+                repeat
+                    if M.valid(pool, idx, worn or {}, false) then
+                        local names = {}
+                        for _, i in ipairs(idx) do names[#names + 1] = pool[i].u.name end
+                        table.sort(names)
+                        local key = table.concat(names, "+")
+                        assert(not seen[key], "twice: " .. key)
+                        seen[key] = true
+                    end
+                until not M.next_index(idx, #pool)
+                local keys = {}
+                for key in pairs(seen) do keys[#keys + 1] = key end
+                table.sort(keys)
+                assert(M.count(pool, k, worn or {}, false) == #keys)
+                return table.concat(keys, " ")
+            end
+            local function is(got, want) assert(got == want, "tried '" .. got .. "', not '" .. want .. "'") end
+            -- Best first: C, then A, then B.
+            local best_first = {
+                { "Ring 1", "C" }, { "Ring 2", "C" }, { "Ring 1", "A" },
+                { "Ring 2", "A" }, { "Ring 1", "B" }, { "Ring 2", "B" },
+            }
+            is(tried(best_first, 2), "A+B A+C B+C")
+            is(tried({
+                { "Ring 1", "A" }, { "Ring 2", "A" }, { "Ring 1", "B" },
+                { "Ring 2", "B" }, { "Ring 1", "C" }, { "Ring 2", "C" },
+            }, 2), "A+B A+C B+C")
+            -- With another slot's unique in it as well.
+            local with_belt = { { "Belt", "X" } }
+            for _, o in ipairs(best_first) do with_belt[#with_belt + 1] = o end
+            is(tried(with_belt, 3), "A+B+X A+C+X B+C+X")
+            -- B only fits Ring 1, A only Ring 2: that way round, then.
+            is(tried({ { "Ring 1", "B" }, { "Ring 2", "A" } }, 2), "A+B")
+            is(tried({ { "Ring 2", "A" }, { "Ring 1", "B" } }, 2), "A+B")
+            -- Never the same unique in both, nor one worn elsewhere.
+            is(tried({ { "Ring 1", "A" }, { "Ring 2", "A" } }, 2), "")
+            is(tried({ { "Ring 1", "A" }, { "Belt", "X" } }, 2, { ["Ring 2"] = "A" }), "")
+            -- A third ring slot: every three once.
+            local three = {}
+            for _, name in ipairs({ "C", "A", "B" }) do
+                for n = 1, 3 do three[#three + 1] = { "Ring " .. n, name } end
+            end
+            is(tried(three, 3), "A+B+C")
+        "#;
+        lua.load(check)
+            .call::<()>(module)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// What the optimizer's own passive search can't do: give up what the
@@ -4736,7 +4838,7 @@ mod tests {
         calc.load(&build).unwrap();
         let resumed = LongAsk {
             resume: Some(last.clone()),
-            seed: pricer_core::long_search::LongSeed::of(&finds[0]),
+            seed: Some(pricer_core::long_search::LongSeed::of(&finds[0])),
             ..long
         };
         let mut first = None;
@@ -4928,7 +5030,7 @@ mod tests {
         calc.load(&build).unwrap();
         let again = LongAsk {
             resume: Some(last.clone()),
-            seed: LongSeed::of(seed),
+            seed: Some(LongSeed::of(seed)),
             ..long.clone()
         };
         // The seed is what it would be with no trees searched before it:
@@ -5189,6 +5291,295 @@ mod tests {
         // A try under way holds its own: a slot's each, at most.
         let (first, last) = (held[0], *held.last().unwrap());
         assert!(last <= first + 20, "{first} items grew to {last}");
+    }
+
+    /// A combination's try keeps its uniques when rares are bought around
+    /// it, and one listing is one item: never in two slots. The listing in
+    /// hand here came with the seed, as for every worker but the first and
+    /// for each start again. Until 2026-12-24 a listing better than the
+    /// unique being tried took its slot (the find said it held a unique it
+    /// didn't), and the seed's listings, unknown to the worker given them,
+    /// were bought a second time.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn a_long_search_buys_rares_around_the_uniques_it_tries() {
+        use pricer_core::long_search::{LongAsk, LongSeed};
+        use pricer_core::optimize::{Move, OptimizeRequest, RareSource};
+        use pricer_core::pob::{Change, NewItem};
+        use pricer_core::trade::FetchResult;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // Two uniques that do nothing for damage, the only ones priced (a
+        // budget leaves the rest out): few combinations, quickly tried.
+        let ask = OptimizeRequest {
+            gems: false,
+            passives: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Trade,
+            budget: 10.0,
+            keep: 0.0,
+            keep_resists: false,
+            keep_speed: false,
+            keep_mana: false,
+            prices: [
+                ("Doedre's Damning".to_owned(), 1.0),
+                ("Candlemaker".to_owned(), 1.0),
+            ]
+            .into(),
+            ..OptimizeRequest::default()
+        };
+        // A little better than what's worn, so a try stays within the 2% of
+        // the best that has rares bought around it.
+        let listing = |id: &str, base: &str| -> FetchResult {
+            serde_json::from_value(json!({
+                "id": id,
+                "listing": {
+                    "account": { "name": format!("seller-{id}") },
+                    "price": { "amount": 5.0, "currency": "exalted", "type": "~price" },
+                },
+                "item": {
+                    "name": format!("Listing {id}"), "typeLine": base, "baseType": base,
+                    "rarity": "Rare", "ilvl": 80, "identified": true,
+                    "explicitMods": ["Adds 2 to 3 Physical Damage to Attacks"],
+                },
+            }))
+            .unwrap()
+        };
+        let (ring, gloves) = (
+            listing("ring", "Breach Ring"),
+            listing("gloves", "Cultist Gauntlets"),
+        );
+        let on_sale = [ring.clone(), gloves];
+        let mut search = |_: &Value, _: Option<f64>| {
+            Ok(RareListings {
+                listings: on_sale.iter().map(|f| (f.clone(), Some(5.0))).collect(),
+                url: "https://example.invalid/search".into(),
+            })
+        };
+        let bought = Move {
+            listing: Some(Box::new(pricer_core::optimize::Bought {
+                result: ring,
+                url: "https://example.invalid/search".into(),
+            })),
+            ..serde_json::from_value(json!({
+                "kind": "rare", "text": "Buy Listing ring for Ring 1", "gain": "", "score_after": 0.0,
+                "price": 5.0,
+                "change": { "kind": "add_item", "source": "text", "wear": true, "slot": "Ring 1",
+                    "item": "Rarity: RARE\nListing ring\nBreach Ring\nItem Level: 80\nImplicits: 0\n\
+                             Adds 2 to 3 Physical Damage to Attacks" },
+            }))
+            .unwrap()
+        };
+        // The attributes the worn rings gave, so no try is refused for them.
+        let belt: Move = serde_json::from_value(json!({
+            "kind": "item", "text": "A belt", "gain": "", "score_after": 0.0,
+            "change": { "kind": "add_item", "source": "text", "wear": true, "slot": "Belt",
+                "item": "Rarity: RARE\nA belt\nLinen Belt\nItem Level: 80\nImplicits: 0\n+100 to all Attributes" },
+        }))
+        .unwrap();
+        let long = LongAsk {
+            workers: 1,
+            tick_seconds: Some(1.0),
+            seed: Some(LongSeed {
+                changes: vec![belt.change.clone(), bought.change.clone()],
+                moves: vec![belt, bought],
+            }),
+            ..LongAsk::default()
+        };
+        let mut finds = Vec::new();
+        let started = std::time::Instant::now();
+        calc.optimize_long(
+            &ask,
+            None,
+            &long,
+            &mut |_| {},
+            &mut |e| match e {
+                LongEvent::Find(f) => {
+                    finds.push(*f);
+                    true
+                }
+                LongEvent::TriedAgain(_) => true,
+                LongEvent::Tick { cursor, .. } => {
+                    cursor["doing"] != "explore" && started.elapsed() < Duration::from_secs(100)
+                }
+            },
+            Some(&mut search),
+        )
+        .unwrap();
+        assert!(
+            finds.iter().any(|f| f.stage == "pairs"),
+            "{} finds",
+            finds.len()
+        );
+        let mut around = 0;
+        for f in &finds {
+            // What each slot ends up with: its last move.
+            let mut held: std::collections::BTreeMap<&str, &Move> = Default::default();
+            for m in &f.moves {
+                if let Change::AddItem { slot: Some(s), .. } = &m.change {
+                    held.insert(s, m);
+                }
+            }
+            println!(
+                "{} {} {:?} {:?}",
+                f.stage,
+                f.score,
+                f.combo,
+                held.iter().map(|(s, m)| (s, &m.text)).collect::<Vec<_>>()
+            );
+            for (slot, unique) in &f.combo {
+                assert!(
+                    matches!(&held[slot.as_str()].change,
+                        Change::AddItem { item: NewItem::Unique { name }, .. } if name == unique),
+                    "{slot} was to hold {unique}: {:#?}",
+                    held[slot.as_str()]
+                );
+            }
+            // A bought rare says whose it is, to go and buy it.
+            assert!(
+                held.values()
+                    .all(|m| m.kind != "rare" || m.listing.is_some()),
+                "{held:#?}"
+            );
+            let mut ids: Vec<&str> = held
+                .values()
+                .filter_map(|m| m.listing.as_ref())
+                .map(|l| l.result.id.as_str())
+                .collect();
+            let all = ids.len();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), all, "one listing worn twice: {held:#?}");
+            // The seed's ring, moved over where a unique took its slot.
+            if f.combo.contains_key("Ring 1") {
+                around += usize::from(ids.contains(&"ring"));
+            }
+        }
+        assert!(around > 0, "no listing bought around a unique");
+    }
+
+    /// Weapon set 2's supports go back to the seed's after each try, as
+    /// set 1's do: a try's stayed on until 2026-12-24, so every find after
+    /// it was scored with supports its plan didn't have. Each find's plan,
+    /// put in as edits, gives the damage it said for both sets.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn a_long_searchs_finds_hold_for_both_weapon_sets() {
+        use pricer_core::long_search::{LongAsk, LongSeed};
+        use pricer_core::optimize::{Move, OptimizeRequest, WeaponSets};
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let loaded = calc.load(&build).unwrap().clone();
+        let set1 = loaded.skill_named("Fragmentation Rounds");
+        let set2 = loaded.skill_named("High Velocity Rounds").unwrap();
+        // A support for set 2's skill, for the search to change.
+        let support: Change = serde_json::from_value(json!({
+            "kind": "add_gem", "group": 2, "name": "Knockback",
+        }))
+        .unwrap();
+        calc.edit(&support, set1).unwrap();
+        let ask = OptimizeRequest {
+            passives: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            budget: 10.0,
+            keep: 0.0,
+            keep_resists: false,
+            keep_speed: false,
+            keep_mana: false,
+            prices: [
+                ("Andvarius".to_owned(), 1.0),
+                ("Painter's Servant".to_owned(), 1.0),
+            ]
+            .into(),
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "damage".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        // A seed handed over whose supports aren't the best: the first try's
+        // polish finds better ones for set 2.
+        let seed: Move = serde_json::from_value(json!({
+            "kind": "item", "text": "A sash", "gain": "", "score_after": 0.0,
+            "change": { "kind": "add_item", "source": "text", "wear": true, "slot": "Belt",
+                "item": "Rarity: RARE\nA belt\nLinen Belt\nItem Level: 80\nImplicits: 0\n+100 to all Attributes" },
+        }))
+        .unwrap();
+        let long = LongAsk {
+            workers: 1,
+            tick_seconds: Some(1.0),
+            seed: Some(LongSeed {
+                changes: vec![seed.change.clone()],
+                moves: vec![seed],
+            }),
+            ..LongAsk::default()
+        };
+        let mut finds = Vec::new();
+        let started = std::time::Instant::now();
+        calc.optimize_long_test(&ask, set1, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Find(f) => {
+                finds.push(*f);
+                finds.len() < 4
+            }
+            LongEvent::TriedAgain(_) => true,
+            LongEvent::Tick { .. } => {
+                finds.len() < 4 && started.elapsed() < Duration::from_secs(100)
+            }
+        })
+        .unwrap();
+        assert!(finds.len() >= 3, "{} finds", finds.len());
+        for f in &finds[1..] {
+            println!(
+                "{} {} {:?}",
+                f.score,
+                f.stage,
+                f.moves.iter().map(|m| &m.text).collect::<Vec<_>>()
+            );
+            for (skill, said) in [
+                (set1, f.after.as_ref().unwrap().dps),
+                (
+                    Some(set2),
+                    f.after.as_ref().unwrap().set2.as_ref().unwrap().dps,
+                ),
+            ] {
+                calc.load(&build).unwrap();
+                let mut last = None;
+                for c in f.info().changes() {
+                    last = Some(calc.edit(&c, skill).unwrap());
+                }
+                let planned = last.unwrap().build.dps.unwrap();
+                let said = said.unwrap();
+                println!("{skill:?}: {planned} planned, {said} said");
+                assert!(
+                    (planned - said).abs() < 1e-6 * said,
+                    "{planned} vs {said}: {:#?}",
+                    f.moves
+                );
+                for _ in f.info().changes() {
+                    calc.undo(None).unwrap();
+                }
+            }
+        }
     }
 
     /// The long search aiming at the skill rotation's DPS (Ches asked to
@@ -6860,7 +7251,7 @@ mod tests {
             ..LongAsk::default()
         };
         let searched = seed_of(quick.clone());
-        let given = LongSeed::of(&searched).expect("the seed changes something");
+        let given = LongSeed::of(&searched);
         let put_in = seed_of(LongAsk {
             seed: Some(given),
             ..quick
