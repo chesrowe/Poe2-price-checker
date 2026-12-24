@@ -976,6 +976,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the game": nothing is typed.
 - [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
       next loading screen.
+- [ ] Set Unidentified rares to "Tier 5 and up": after the next loading
+      screen, unidentified rares of a lower tier are hidden (Alt shows
+      them), tier 5 ones show in gold, and a rare you identify and drop
+      still shows. The game takes the filter without an error.
 - [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
       drops) gets the purple look; add a hide group with a base you don't
       want: it is hidden.

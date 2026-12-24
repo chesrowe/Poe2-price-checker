@@ -651,3 +651,153 @@ fn an_unknown_class_or_no_weapons_hide_nothing_of_that_kind() {
     assert!(!mine.contains("BaseArmour"));
     assert!(st.warnings.iter().any(|w| w.contains("No weapons known")));
 }
+
+/// Whether the game would show an item under `filter`, read as the game
+/// reads it: the first block whose every condition holds decides, except
+/// `Continue` blocks (NeverSink's decorators), which only restyle.
+///
+/// `item` is condition -> value; one left out is `False`, 0 or no such
+/// name. Reading the whole file this way, NeverSink's rules included, is
+/// what catches an item "falling through" ours: checking our own lines
+/// missed that rares below the chosen tier did (Ches, 2026-12-24).
+fn shows(filter: &str, item: &[(&str, &str)]) -> bool {
+    let has = |key: &str| item.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    let holds = |line: &str| {
+        let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        if rest.contains('"') {
+            // `==` asks for the whole name, no sign for a part of it.
+            let whole = rest.starts_with("==");
+            return has(key).is_some_and(|v| {
+                rest.split('"')
+                    .skip(1)
+                    .step_by(2)
+                    .any(|n| if whole { n == v } else { v.contains(n) })
+            });
+        }
+        if key == "Rarity" {
+            return rest.split(' ').any(|r| Some(r) == has(key));
+        }
+        if rest == "True" || rest == "False" {
+            return rest == has(key).unwrap_or("False");
+        }
+        let (op, n) = rest.split_once(' ').unwrap_or(("==", rest));
+        let n: i64 = n.parse().unwrap_or_else(|_| panic!("condition {line:?}"));
+        let v: i64 = has(key).map_or(0, |v| v.parse().unwrap());
+        match op {
+            ">=" => v >= n,
+            "<=" => v <= n,
+            ">" => v > n,
+            "<" => v < n,
+            "==" => v == n,
+            _ => panic!("condition {line:?}"),
+        }
+    };
+    let is_look =
+        |l: &str| l.starts_with("Set") || l.starts_with("Play") || l.starts_with("Minimap");
+    // (shown, every condition so far holds, only restyles)
+    let mut block: Option<(bool, bool, bool)> = None;
+    for line in filter.lines().map(str::trim).chain(["Show"]) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with("Show") || line.starts_with("Hide") {
+            if let Some((shown, true, false)) = block {
+                return shown;
+            }
+            block = Some((line.starts_with("Show"), true, false));
+        } else if let Some(b) = &mut block {
+            if line == "Continue" {
+                b.2 = true;
+            } else if !is_look(line) && !line.starts_with("DisableDropSound") {
+                b.1 = b.1 && holds(line);
+            }
+        }
+    }
+    true
+}
+
+/// The recorded NeverSink Strict filter with our rules for `s` in it.
+fn whole_filter(s: &Settings) -> String {
+    let base = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/neversink/NeverSink's filter 2 - 3-STRICT.filter"
+    ))
+    .unwrap();
+    crate::loot_filter::build(s, &prices(), &base, "2026-12-24 12:00").0
+}
+
+/// An unidentified rare Gold Ring from a level 82 area, with `more` (which
+/// comes first, so it can change any of it).
+fn rare_ring<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut item = more.to_vec();
+    item.extend([
+        ("Rarity", "Rare"),
+        ("Class", "Rings"),
+        ("BaseType", "Gold Ring"),
+        ("ItemLevel", "82"),
+        ("AreaLevel", "82"),
+        ("UnidentifiedItemTier", "3"),
+    ]);
+    item
+}
+
+#[test]
+fn rares_below_the_chosen_tier_are_hidden() {
+    // Ches's settings on 2026-12-24: tier 5 and up, "hide other gear" off.
+    let mut s = Settings {
+        rare_tier: Slider::From(5),
+        ..Settings::default()
+    };
+    let text = whole_filter(&s);
+    assert!(shows(&text, &rare_ring(&[("UnidentifiedItemTier", "5")])));
+    for tier in ["1", "2", "3", "4"] {
+        let ring = rare_ring(&[("UnidentifiedItemTier", tier)]);
+        assert!(!shows(&text, &ring), "a tier {tier} rare shows");
+    }
+    // In the campaign too.
+    assert!(!shows(&text, &rare_ring(&[("AreaLevel", "30")])));
+    // An identified rare has no tier to go by: NeverSink still decides.
+    assert!(shows(&text, &rare_ring(&[("Identified", "True")])));
+
+    // Tier 1 is every rare: nothing is hidden (Ches's campaign setting),
+    // whatever the game says the tier of a rare without one is.
+    s.rare_tier = Slider::From(1);
+    let text = whole_filter(&s);
+    for tier in ["0", "1", "4"] {
+        assert!(shows(&text, &rare_ring(&[("UnidentifiedItemTier", tier)])));
+    }
+}
+
+#[test]
+fn a_low_tier_rare_worth_having_for_another_reason_still_shows() {
+    let mut s = Settings {
+        rare_tier: Slider::From(5),
+        quality: 15,
+        always_show: vec!["Heavy Belt".into()],
+        ..Settings::default()
+    };
+    let text = whole_filter(&s);
+    let boots = ("Class", "Boots");
+    let base = ("BaseType", "Drakeskin Boots");
+    // A plain pair is hidden, so what shows the others is what they have.
+    assert!(!shows(&text, &rare_ring(&[boots, base])));
+    // NeverSink's own reasons: extra sockets, quality over the usual 20%,
+    // corrupted twice, and what the game itself marks "always show".
+    for why in [
+        ("Sockets", "2"),
+        ("TwiceCorrupted", "True"),
+        ("AlwaysShow", "True"),
+    ] {
+        assert!(shows(&text, &rare_ring(&[why, boots, base])), "{why:?}");
+    }
+    // The player's: the quality slider, and "always show".
+    assert!(shows(&text, &rare_ring(&[("Quality", "15"), boots, base])));
+    let belt = [("Class", "Belts"), ("BaseType", "Heavy Belt")];
+    assert!(shows(&text, &rare_ring(&belt)));
+    // Without the quality slider, 21% still counts as exceptional.
+    s.quality = 0;
+    let text = whole_filter(&s);
+    assert!(!shows(&text, &rare_ring(&[("Quality", "15"), boots, base])));
+    assert!(shows(&text, &rare_ring(&[("Quality", "21"), boots, base])));
+}
