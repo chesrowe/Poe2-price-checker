@@ -5539,7 +5539,11 @@ mod tests {
                 &[
                     "Adds 80 to 140 Physical Damage",
                     "300% increased Physical Damage",
-                    "+7 to Level of all Attack Skills",
+                    // As the worn one has: a level more costs mana, and
+                    // since PoB 0.28 (1.0.1 made the fixture's skill
+                    // cheaper) the worn one only just keeps up, so the
+                    // mana guard would refuse this one.
+                    "+6 to Level of all Attack Skills",
                 ],
             ),
             listing(
@@ -6248,6 +6252,10 @@ mod tests {
             flasks: false,
             // Rares (PR 118, on by default) left out: this test is of the rest.
             rares: false,
+            // The fixture's worn gear only just keeps up its mana since PoB
+            // 0.28 (1.0.1 made its skill cheaper), so with this on, every
+            // jewel with attack speed would be refused.
+            keep_mana: false,
             ..OptimizeRequest::default()
         };
         // No socket allocated: no jewel tried.
@@ -6460,6 +6468,8 @@ mod tests {
             passives: true,
             points: 60,
             respec: 0,
+            // (Mana: see the_optimizer_tries_jewels_and_socketables.)
+            keep_mana: false,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
