@@ -4605,6 +4605,10 @@ local function outcome(b, calcBase, output, base_stat, minion, power, base_stats
 	}
 end
 
+-- The rotation's settings PoB is listened to for (set with the skill
+-- rotation's scorer, below; ops.gems asks it about a gem).
+local heard
+
 -- The skill gem planner: the main skill's socket group, what each of its
 -- supports adds (the build worked out with it turned off), and each
 -- support gem that can support the skill, tried in each support's place
@@ -4753,6 +4757,7 @@ function ops.gems(req)
 					-- Tier 0 and not Lineage: retired in 1.0 (Bleed, Poison
 					-- I to III...), no longer engraved from Uncut Support Gems.
 					retired = (tonumber(gemData.Tier) == 0 and not ge.isLineage) and true or false,
+					by_rotation = heard.gem_asks(ge),
 					description = ge.description,
 					tries = tries,
 				}
@@ -5005,8 +5010,9 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- The rotation asks for most steps under several settings few builds have
 -- a line for: twice when its enemies die, as an Opening Blow and not
 -- (rotation/opening.rs), and under each count of Poisons inflicted
--- recently it is used with (rotation/mechanics/recently.rs; Escalating
--- Toxins alone asks). Working every step out under each for the rest would
+-- recently, of Poisons on the enemy and of Combo it is used with
+-- (rotation/mechanics/recently.rs, play.rs, mechanics/combo.rs; Escalating
+-- Toxins, Arakaali's Lust and Culmination ask). Working every step out under each for the rest would
 -- make a passive's tooltip and each of the optimizer's tries many times
 -- slower for the same numbers. So PoB's own look-ups are listened to: a
 -- variant worked out without PoB once asking for such a setting has the
@@ -5015,11 +5021,13 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- lines, holds for whatever can bring one (a passive being tried, an
 -- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local heard = {
+heard = {
 	-- The settings listened for, by the name PoB's modifiers look up.
 	setting = {
 		OpeningBlow = "conditionOpeningBlow",
 		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+		PoisonStacks = "multiplierPoisonOnEnemy",
+		ComboStacks = "multiplierCombo",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -5040,11 +5048,56 @@ function heard.listen()
 				class[name] = function(self, var, cfg, no_mod)
 					local setting = heard.setting[var]
 					if setting then heard.asked[setting] = true end
-					return look_up(self, var, cfg, no_mod)
+					local got = look_up(self, var, cfg, no_mod)
+					-- The Poisons on the enemy (heard.tell), once: a store
+					-- adds its parent's look-up, asked with no_mod.
+					if var == "PoisonStacks" and heard.poisons and not no_mod and name == "GetMultiplier" then
+						local a = self.actor
+						if a and a.enemy and a.enemy == a.player then return got + heard.poisons end
+					end
+					return got
 				end
 			end
 		end
 	end
+end
+
+-- What goes in the Configuration for a rotation's setting `var`: its
+-- `value`, but for the Poisons on the enemy. PoB reads that option twice:
+-- as the count its modifiers ask for (Arakaali's Lust), which is what the
+-- rotation means, and as "ailment stacks config override", how many Poisons
+-- the skill itself keeps up (CalcOffence's configStacks). The rotation
+-- takes each use's own Poisons back out of that, so telling PoB of 5 on the
+-- enemy through the option would make a use that lands one land however
+-- many hold 5 up (found 2026-12-24, the day it was first told). So the
+-- option is kept empty (the build's own number too) and the count is
+-- answered where modifiers look it up, on the enemy only: "for each Poison
+-- on you" asks the player's store by the same name.
+function heard.tell(var, value)
+	if var ~= "multiplierPoisonOnEnemy" then return value end
+	heard.poisons = tonumber(value)
+	return 0
+end
+
+-- Whether a gem's own stats ask for one of those settings (Arakaali's
+-- Lust the Poisons on the enemy, Culmination the Combo): PoB's own numbers,
+-- worked out with none, then show no gain from it, and only the rotation
+-- can judge it. Read from the gem's stats as PoB maps them, not heard while
+-- it is tried: a passive that asks for the same would be heard too.
+function heard.gem_asks(granted)
+	for _, set in ipairs(granted.statSets or {}) do
+		local names = {}
+		for _, stat in ipairs(set.constantStats or {}) do names[#names + 1] = stat[1] end
+		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
+		for _, name in ipairs(names) do
+			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				for _, tag in ipairs(type(m) == "table" and m or {}) do
+					if type(tag) == "table" and heard.setting[tag.var] then return true end
+				end
+			end
+		end
+	end
+	return false
 end
 
 -- The numbers of a variant already worked out (`done`: each its settings,
@@ -5125,7 +5178,7 @@ make_rotation_dps = function(b, rot_steps)
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
 							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
+							rot_input[var] = heard.tell(var, value)
 							changed = true
 						end
 					end
@@ -5163,6 +5216,7 @@ make_rotation_dps = function(b, rot_steps)
 							ailments = setmetatable({}, { __jsontype = "array" }) }
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
+					heard.poisons = nil
 					if changed then tab:BuildModList() end
 					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
@@ -5173,6 +5227,7 @@ make_rotation_dps = function(b, rot_steps)
 		end)
 		quiet_hooks.extra_ailments = nil
 		quiet_hooks.glory_speed = nil
+		heard.poisons = nil
 		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
 		if not ok then error(err, 0) end
 		reply({ ok = true, rotation_numbers = true, steps = answers })
@@ -5824,27 +5879,81 @@ function ops.optimize(req)
 		-- number in set 1, not as raw DPS that would drown set 1.
 		W.norm2 = (v2 > 0 and v2) or (W.dps2_0 > 0 and W.dps2_0) or W.norm1
 	end
-	-- The survival weight (req.survival, Ches 2026-12-19: damage first
-	-- now, tankier toward level 100): the score times (EHP / EHP now) to
-	-- that power, so 1 makes 1% more EHP worth 1% more of the goal. A
-	-- product, not a sum: it needs no common unit, and a gain in either is
-	-- measured against where the build is. Not for the goals that hold
-	-- EHP already. (A field of W: ops.optimize is near LuaJIT's 200
-	-- locals.)
-	W.survival = math.max(0, math.min(5, tonumber(req.survival) or 0))
-	if goal == "defence" or goal == "both" or ehp0 <= 0 then W.survival = 0 end
-	function W.survive(s, output)
-		if W.survival == 0 or s <= 0 or s == -math.huge then return s end
-		local e = ehp_of(output)
-		if not e or e <= 0 then return -math.huge end
-		return s * (e / ehp0) ^ W.survival
-	end
-	local function score(output)
+	-- The goal's side of a try, before EHP is weighed in: the goal's value,
+	-- or with both weapon sets the two sets' gains added.
+	function W.goal_side(output)
 		local s1 = W.score_one(output)
-		if not W.dual then return W.survive(s1, output) end
+		if not W.dual then return s1 end
 		local o2 = W.pair_of[output]
 		if not o2 then return -math.huge end
-		return W.survive(W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2, output)
+		return W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2
+	end
+	-- EHP against the build's at the start (1: the same). With both weapon
+	-- sets, each set's own, by the sets' weights: you're hit in either (a
+	-- shield in set 2 protects only there). Capped: PoB says math.huge for
+	-- an EHP nothing gets through, and an infinite score would end the
+	-- search at the first such change.
+	function W.ehp_side(output)
+		local function ratio(out, base)
+			local e0 = ehp_of(base)
+			return e0 > 0 and math.min(ehp_of(out) / e0, 1e6) or 1
+		end
+		local e = ratio(output, calcBase)
+		local o2 = W.dual and W.pair_of[output]
+		if o2 then e = W.w1 * e + (1 - W.w1) * ratio(o2, W.base2) end
+		return e
+	end
+	-- The DPS to EHP slider (req.balance, Ches 2026-12-24: "all the way
+	-- right for full DPS and all the way left for full EHP"): the goal's
+	-- share, 1 to 0. The score is goal^share * EHP^(1 - share), each
+	-- against where the build started: at 0.75, 1% more DPS counts as much
+	-- as 3% more EHP. A product, not a sum: it needs no common unit, and
+	-- a sum would let one side run away (triple the damage would pay for
+	-- losing nearly all the EHP). Not for the "defence" and "both" goals,
+	-- which only searches kept from before the slider still ask for.
+	-- `survival` is what came before it (goal * EHP^k), also only in kept
+	-- searches: the same order of tries as a share of 1 / (1 + k).
+	-- (Fields of W: ops.optimize is near LuaJIT's 200 locals.)
+	W.share = tonumber(req.balance) or 1 / (1 + math.max(0, tonumber(req.survival) or 0))
+	-- At full EHP the goal still counts by a hair (0.002: ten times the
+	-- damage is worth half a percent of EHP), so of two changes with the
+	-- same EHP the one that hurts damage less is taken. Measured on a copy
+	-- of Ches's build: full EHP ended at 1,973 EHP and +7% Poison DPS with
+	-- it, 1,792 and -10% without. Full DPS has no such hair: it gained no
+	-- damage there, and on the test build it filled slots early with items
+	-- worth nothing to damage, which ended at 279 DPS instead of 482.
+	if req.balance then W.share = math.max(0.002, W.share) end
+	W.share = math.max(0, math.min(1, W.share))
+	if goal == "defence" or goal == "both" or ehp0 <= 0 then W.share = 1 end
+	-- Whether moves say what they did to EHP beside the goal: always with
+	-- the slider (at full DPS too: what the damage cost is the thing to
+	-- know there), not for a kept search of the goal alone.
+	W.two_sides = req.balance ~= nil and goal ~= "defence" and goal ~= "both" and ehp0 > 0 or W.share < 1
+	W.goal_start = W.goal_side(calcBase)
+	-- What the goal is measured against: its start, or 1 when it starts at
+	-- nothing (a stat the build has none of; only its tie-break's hair).
+	W.goal_norm = W.goal_start > 1e-3 and W.goal_start < math.huge and W.goal_start or 1
+	local function score(output)
+		local s = W.goal_side(output)
+		-- -huge: a try the guards refused (no rotation worked out) or one
+		-- PoB couldn't tell, whatever its EHP.
+		if W.share >= 1 or s == -math.huge then return s end
+		local e = W.ehp_side(output)
+		if e <= 0 then return -math.huge end
+		-- Times goal_norm, so a score still reads in the goal's units. The
+		-- goal's ratio has a floor just over nothing: a build whose goal is
+		-- 0 would score 0 whatever its EHP, and full EHP find nothing.
+		return W.goal_norm * math.max(s / W.goal_norm, 1e-9) ^ W.share * e ^ (1 - W.share)
+	end
+	-- Where the build stands on both sides of the slider after a move, for
+	-- its row in the window ("DPS -3%, EHP +12%"): the goal and EHP, each
+	-- against the start. Nil where the goal starts at nothing
+	-- (no share of that to give) or W.two_sides is off.
+	function W.sides(output)
+		if not W.two_sides or W.goal_start <= 1e-3 then return nil end
+		local s = W.goal_side(output)
+		if s == -math.huge then return nil end
+		return { goal = s / W.goal_start, ehp = W.ehp_side(output) }
 	end
 	current = calcBase
 	local current_score = score(calcBase)
@@ -5882,7 +5991,7 @@ function ops.optimize(req)
 				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
 					return pct_text(db, da) .. " damage"
 				end
-				return "±0"
+				return "0%"
 			end
 			return pct_text(b, a)
 		end
@@ -5897,21 +6006,27 @@ function ops.optimize(req)
 				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
 					return pct_text(db, da) .. " damage"
 				end
-				return "±0"
+				return "0%"
 			end
 			return pct_text(b, a)
 		end
 		return pct_text(W.dps2_of(before_out), W.dps2_of(after_out))
 	end
 	-- What a move gained: with both weapon sets, each set's own ("set 1
-	-- +4.2%, set 2 ±0"), so a change that serves one set at the other's
+	-- +4.2%, set 2 0%"), so a change that serves one set at the other's
 	-- cost reads as that.
 	local function gain_text(before_out, after_out)
 		local one = W.gain_one(before_out, after_out)
-		if not W.dual then return one end
+		-- A change may be taken for its EHP alone, so that is said too.
+		local ehp = ""
+		if W.two_sides then
+			local b, a = W.ehp_side(before_out), W.ehp_side(after_out)
+			ehp = ", EHP " .. (math.abs(a - b) < 0.0005 * b and "0%" or pct_text(b, a))
+		end
+		if not W.dual then return one .. ehp end
 		local b2, a2 = W.pair_of[before_out], W.pair_of[after_out]
 		local two = (b2 and a2) and W.gain_two(b2, a2) or "?"
-		return "set 1 " .. one .. ", set 2 " .. two
+		return "set 1 " .. one .. ", set 2 " .. two .. ehp
 	end
 	function W.numbers_of(output, raw_fn, score_fn, dps_fn, stat)
 		local o = {
@@ -5947,6 +6062,7 @@ function ops.optimize(req)
 		if quiet_progress then return end
 		reply({
 			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
+			two_sides = W.two_sides, goal_start = W.goal_start,
 			moves = moves, tried = tried, seconds = os.clock() - started,
 			phase = phase, round = round, skipped = skipped_list,
 		})
@@ -5999,7 +6115,7 @@ function ops.optimize(req)
 		moves[#moves + 1] = {
 			kind = kind, text = text, change = change,
 			gain = gain_text(current, output),
-			score_after = s,
+			score_after = s, sides = W.sides(output),
 			lines = W.item_lines(change, current, output),
 		}
 		move_from[moves[#moves]] = current
@@ -6742,7 +6858,7 @@ function ops.optimize(req)
 			c.source, c.name, c.item = "text", nil, item:BuildRaw()
 			put_in.text = put_in.text .. added
 			put_in.gain = gain_text(move_from[put_in] or current, output)
-			put_in.score_after = score(output)
+			put_in.score_after, put_in.sides = score(output), W.sides(output)
 			put_in.lines = W.item_lines(c, move_from[put_in] or current, output)
 			current, current_score = output, score(output)
 			committed()
@@ -7328,6 +7444,16 @@ function ops.optimize(req)
 	local slot_listing = {}    -- slot name -> the listing it wears
 	-- What the search is weighted by: the goal, as PoB's Trader weighs.
 	function long_fns.trade_weights()
+		-- The slider's shares are the weights: PoB adds up each stat's
+		-- ratio to the build's times its weight. (A kept search from
+		-- before the slider goes on searching as it did.)
+		if req.balance and goal ~= "defence" and goal ~= "both" then
+			local list = {}
+			local share = math.max(0, math.min(1, tonumber(req.balance) or 1))
+			if share > 0 then list[1] = { stat = entry and goal or "FullDPS", weight = share } end
+			if share < 1 then list[#list + 1] = { stat = "TotalEHP", weight = 1 - share } end
+			return list
+		end
 		if goal == "defence" then return { { stat = "TotalEHP", weight = 1 } } end
 		if goal == "both" then
 			return { { stat = "FullDPS", weight = 1 }, { stat = "TotalEHP", weight = 1 } }
@@ -7781,7 +7907,7 @@ function ops.optimize(req)
 				local output = calc({ addNodes = add, removeNodes = remove })
 				if not output then error("no output", 0) end
 				m.gain = gain_text(prev, output)
-				m.score_after = score(output)
+				m.score_after, m.sides = score(output), W.sides(output)
 				prev = output
 			end
 			-- Each row's worth in the plan: the batch as kept, with the row
@@ -8114,6 +8240,7 @@ function ops.optimize(req)
 								kind = "respec", text = "Refund " .. (r.node.dn or "?") .. " (to make room)",
 								change = { kind = "dealloc", node = tonumber(r.node.id) or r.node.id },
 								gain = gain_text(current, r.output), score_after = score(r.output),
+								sides = W.sides(r.output),
 							}
 							current, current_score = r.output, score(r.output)
 						end
@@ -8172,6 +8299,7 @@ function ops.optimize(req)
 					kind = "respec", text = "Refund " .. (node.dn or "?") .. W.set_note(mode),
 					change = { kind = "dealloc", node = tonumber(node.id) or node.id },
 					gain = gain_text(current, output), score_after = score(output),
+					sides = W.sides(output),
 				}
 				W.refund_mode[moves[#moves]] = mode
 				current, current_score = output, score(output)
@@ -9940,6 +10068,8 @@ function ops.optimize(req)
 		notes[#notes + 1] = "The time ran out; this is the best found so far."
 	end
 	facts.goal = goal
+	facts.two_sides = W.two_sides
+	facts.goal_start = W.goal_start
 	facts.before = before
 	facts.after = numbers(final)
 	facts.moves = moves
@@ -10109,6 +10239,14 @@ rotation_numbers_of = function(env, out)
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- Combo: Culmination's (it brings its own maximum) is built and
+	-- expended by the rotation; a skill that needs a set Combo to be used
+	-- (Tempest Bell, a Combo Finisher) isn't played out, and keeps the
+	-- Configuration's (rotation.rs StepNumbers::own_combo).
+	if skill.skillTypes and SkillType.ComboStacking and skill.skillTypes[SkillType.ComboStacking]
+		and (num(skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ComboStacksMax")) or 0) == 0 then
+		facts.own_combo = true
+	end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
 	-- Recently" (Pursuit) on the steps after it.
 	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
@@ -10177,8 +10315,27 @@ rotation_numbers_of = function(env, out)
 				if unmitigated and unmitigated > 0 then
 					single = unmitigated / dur * (num(out[kind .. "EffMult"]) or 1)
 				end
+				-- What each point of the hit's damage is worth to one
+				-- Poison: the Impales the rotation has the hit Extract add
+				-- to its pre-mitigation damage, and so to its Poison
+				-- (rotation/target.rs inflict). The one application over
+				-- the damage PoB worked it out from: the hit's average
+				-- Physical and Chaos (crits counted, before mitigation:
+				-- PoB's StoredCombinedAvg), and any other type a line lets
+				-- Poison.
+				local per_damage
+				if kind == "Poison" and single then
+					local from = 0
+					for _, t in ipairs({ "Physical", "Chaos", "Lightning", "Cold", "Fire" }) do
+						if t == "Physical" or t == "Chaos" or mods:Flag(cfg, t .. "CanPoison") or mods:Flag(cfg, "CanPoison") then
+							from = from + (num(out[t .. "StoredCombinedAvg"]) or 0)
+						end
+					end
+					if from > 0 then per_damage = single / from end
+				end
 				facts.ailments[#facts.ailments + 1] = {
 					kind = kind,
+					per_damage = per_damage,
 					per_use = per_use,
 					each_dps = dps / math.min(stacks, max),
 					single_dps = single,
@@ -10293,7 +10450,12 @@ rotation_numbers_of = function(env, out)
 				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
-			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit]
+			-- Blade Vortex's blades and the like: attack hits whose own
+			-- stats say they "cannot Extract Impale". (Viper's Bite's
+			-- serpent has no such stat, so its two hits do Extract: read
+			-- from the game's data, not yet checked in play.)
+			and not mods:Flag(cfg, "CannotExtractImpale") then
 			facts.attack_hit = true
 			-- "N% Surpassing chance to extract an additional Impale": each
 			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
@@ -10485,7 +10647,7 @@ function ops.rotation(req)
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
 						was[var] = { value = input[var] }
-						input[var] = value
+						input[var] = heard.tell(var, value)
 					elseif value ~= false then
 						-- Only a setting that would turn something on is worth
 						-- telling the user about: the rotation sends every
@@ -10551,6 +10713,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
+				heard.poisons = nil
 				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
@@ -10561,6 +10724,7 @@ function ops.rotation(req)
 	end)
 	quiet_hooks.extra_ailments = nil
 	quiet_hooks.glory_speed = nil
+	heard.poisons = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do

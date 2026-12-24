@@ -545,10 +545,11 @@ enum Command {
         /// for ones further off), only add and refund a passive at a time.
         #[arg(long)]
         no_deep_passives: bool,
-        /// The share (percent) of the other side to keep: EHP for a
-        /// damage goal, damage for a defence goal; 0: no matter.
-        #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(0..=100))]
-        keep: u32,
+        /// A floor (percent) under the other side: EHP for a damage goal,
+        /// damage for a defence goal; 0: none. None by default, but 90
+        /// for the defence goal, which --balance doesn't weigh.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(0..=100))]
+        keep: Option<u32>,
         /// Let resistances drop.
         #[arg(long)]
         any_resists: bool,
@@ -585,11 +586,12 @@ enum Command {
         /// weapon slot not named keeps the kind worn. Repeat for more.
         #[arg(long, value_name = "SLOT=KINDS", value_parser = slot_kind)]
         slot_kind: Vec<(String, Vec<String>)>,
-        /// How much survival counts beside the goal, 0 to 5: the score is
-        /// the goal times (EHP / EHP now) to this power (1: 1% more EHP is
-        /// worth 1% more of the goal). 0, the default: the goal alone.
-        #[arg(long, default_value_t = 0.0, value_parser = survival)]
-        survival: f64,
+        /// The window's DPS to EHP slider, in percent of DPS: 100 the goal
+        /// alone, 0 EHP alone; between, the score is goal^share *
+        /// EHP^(1 - share) (75: 1% more of the goal counts as much as 3%
+        /// more EHP). Not for the defence and both goals.
+        #[arg(long, default_value_t = pricer_core::optimize::BALANCE_START, value_parser = clap::value_parser!(u32).range(0..=100))]
+        balance: u32,
         /// poe.ninja's unique prices from a file (as `--save-prices`
         /// writes), instead of asking poe.ninja.
         #[arg(long, value_name = "PATH")]
@@ -1493,7 +1495,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             budget,
             slot_budget,
             slot_kind,
-            survival,
+            balance,
             skip_slot,
             prices,
             save_prices,
@@ -1531,6 +1533,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 weight: f64::from(set1_weight) / 100.0,
             });
             let kind = |k: &str| only.is_empty() || only.iter().any(|o| o == k);
+            let weighed = !matches!(goal.as_str(), "defence" | "both");
             let ask = pricer_core::optimize::OptimizeRequest {
                 goal,
                 gems: !no_gems && kind("gems"),
@@ -1550,7 +1553,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 points: points.unwrap_or(u32::MAX),
                 respec,
                 deep_passives: !no_deep_passives,
-                keep: f64::from(keep) / 100.0,
+                // As the window: with the balance weighing EHP in, no
+                // floor unless asked for.
+                keep: f64::from(keep.unwrap_or(if weighed { 0 } else { 90 })) / 100.0,
                 keep_resists: !any_resists,
                 keep_speed: !any_speed,
                 keep_mana: !any_mana,
@@ -1559,7 +1564,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 budget: budget.unwrap_or(0.0),
                 slot_budgets: slot_budget.into_iter().collect(),
                 slot_kinds: slot_kind.into_iter().collect(),
-                survival,
+                balance: weighed.then(|| f64::from(balance) / 100.0),
                 skip_slots: skip_slot,
                 weapon_sets,
                 ..Default::default()
@@ -1854,19 +1859,6 @@ fn slot_budget(s: &str) -> Result<(String, f64), String> {
         return Err(format!("a slot's budget must be above 0, got {amount}"));
     }
     Ok((slot.to_owned(), amount))
-}
-
-/// `--survival K`: 0 to [`pricer_core::optimize::SURVIVAL_MAX`].
-fn survival(s: &str) -> Result<f64, String> {
-    let v: f64 = s
-        .trim()
-        .parse()
-        .map_err(|_| format!("{s:?} isn't a number"))?;
-    let max = pricer_core::optimize::SURVIVAL_MAX;
-    if !(0.0..=max).contains(&v) {
-        return Err(format!("survival goes from 0 to {max}, got {v}"));
-    }
-    Ok(v)
 }
 
 /// `--slot-kind SLOT=KIND,KIND`: a weapon slot locked to kinds of item

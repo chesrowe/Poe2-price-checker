@@ -43,8 +43,8 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::optimize::{
-    ANY_KIND, Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource,
-    UniquePrices, WEAPON_KINDS,
+    ANY_KIND, BALANCE_START, Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL,
+    RareSource, UniquePrices, WEAPON_KINDS,
 };
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::rotation::Rotation;
@@ -93,9 +93,14 @@ pub struct Kept {
     /// budgets: "main hand daggers only" is one build's (Ches: on another
     /// build he'd lock the shield instead).
     pub slot_kinds: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    /// How much survival counts beside the goal (see
-    /// [`OptimizeRequest::survival`]), by the build file's path: Ches
-    /// turns it up as a character nears level 100, build by build.
+    /// The DPS to EHP slider's place, in percent of DPS (100: full DPS,
+    /// 0: full EHP), by the build file's path: a levelling character and
+    /// one near level 100 want different places.
+    pub balance: BTreeMap<String, u32>,
+    /// The weight the slider replaced, from files written before it: read
+    /// once, turned into the slider's place that scores the same way, and
+    /// never written again.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub survival: BTreeMap<String, f64>,
     /// The trade site's id of the currency the budgets are in: the one
     /// picked beside them (Ches, 2026-12-19: "not just exalted orbs").
@@ -204,8 +209,6 @@ pub struct Optimizer {
     pub ask: OptimizeRequest,
     /// The points were set from PoB's count (not by hand) for this build.
     points_from: Option<PathBuf>,
-    /// The share of the other side kept, in percent.
-    keep_pct: u32,
     /// The time limit, in minutes (0: until done or stopped).
     minutes: u32,
     /// A search to start, for the app.
@@ -348,7 +351,6 @@ impl Optimizer {
             mismatch: None,
             ask: OptimizeRequest::default(),
             points_from: None,
-            keep_pct: 90,
             minutes: 0,
             start: None,
             stop: false,
@@ -433,6 +435,16 @@ impl Optimizer {
             }
             self.kept.write(&path);
         }
+        // The old survival weight k (the goal times EHP^k) ordered tries
+        // as a DPS share of 1 / (1 + k) does, so a build that had one
+        // keeps the trade it was set to.
+        if !self.kept.survival.is_empty() {
+            for (build, k) in std::mem::take(&mut self.kept.survival) {
+                let dps = (100.0 / (1.0 + k.max(0.0))).round() as u32;
+                self.kept.balance.entry(build).or_insert(dps);
+            }
+            self.kept.write(&path);
+        }
         if let Some(from) = self.kept.rares_from {
             self.ask.rares_from = from;
         }
@@ -449,22 +461,20 @@ impl Optimizer {
         self.build_now.as_ref().map(|p| p.display().to_string())
     }
 
-    /// The survival weight set for the build in use (0: the goal alone).
-    fn survival(&self) -> f64 {
+    /// The DPS to EHP slider's place for the build in use, in percent of
+    /// DPS.
+    fn balance(&self) -> u32 {
         self.build_key()
-            .and_then(|k| self.kept.survival.get(&k).copied())
-            .unwrap_or(0.0)
+            .and_then(|k| self.kept.balance.get(&k).copied())
+            .unwrap_or(BALANCE_START)
+            .min(100)
     }
 
-    fn set_survival(&mut self, v: f64) {
+    fn set_balance(&mut self, dps: u32) {
         let Some(key) = self.build_key() else {
             return;
         };
-        if v > 0.0 {
-            self.kept.survival.insert(key, v);
-        } else {
-            self.kept.survival.remove(&key);
-        }
+        self.kept.balance.insert(key, dps.min(100));
         self.keep();
     }
 
@@ -666,7 +676,10 @@ impl Optimizer {
         // budget: the slots' are the only ones (Ches, 2026-12-19).
         ask.skip_slots = self.kept.skip_slots.iter().cloned().collect();
         ask.slot_kinds = self.slot_kinds();
-        ask.survival = self.survival();
+        // The slider alone weighs damage against EHP: no floor under
+        // either beside it, or "full DPS" wouldn't be (Ches, 2026-12-24).
+        ask.balance = Some(f64::from(self.balance()) / 100.0);
+        ask.keep = 0.0;
         ask.budget = 0.0;
         // The helper reads a budget of 0 as "any price" (as the CLI's
         // default has it), so a budget set to 0 would try everything,
@@ -1024,7 +1037,7 @@ impl Optimizer {
             "always": self.always(),
             "typing": self.typing,
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
-            "survival": self.survival(),
+            "balance": self.balance(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
@@ -1192,17 +1205,13 @@ fn heading(ui: &mut Ui, text: &str) {
     );
 }
 
-/// The goals offered: the three main ones, then PoB's stats. The labels
-/// are what the harness scripts (the rotation thread's too) click by.
+/// The goals offered: the skill's damage, the rotation's, then PoB's
+/// stats. Defence isn't one: it's the left end of the DPS to EHP slider,
+/// whichever goal is at its right end. The labels are what the harness
+/// scripts (the rotation thread's too) click by.
 fn goal_choices(facts: &OptimizeInfo, rotation: Option<&Rotation>) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = [
-        ("damage", "Damage (the skill's DPS)"),
-        ("defence", "Defence (EHP)"),
-        ("both", "Damage and defence"),
-    ]
-    .iter()
-    .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
-    .collect();
+    let mut out: Vec<(String, String)> =
+        vec![("damage".to_owned(), "Damage (the skill's DPS)".to_owned())];
     if let Some(r) = rotation {
         out.push((
             ROTATION_GOAL.to_owned(),
@@ -1499,9 +1508,7 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                     });
             });
         }
-        if !matches!(o.ask.goal.as_str(), "defence" | "both") {
-            survival_row(ui, o);
-        }
+        balance_row(ui, o, facts);
         weapon_sets_line(ui, o, facts);
         if let Some(now) = now_line(facts) {
             ui.label(RichText::new(now).color(MUTED));
@@ -1509,42 +1516,53 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     });
 }
 
-/// The survival weight: how much more EHP counts beside the goal (Ches,
-/// 2026-12-19: damage first while levelling, tankier near level 100).
-/// Kept per build.
-fn survival_row(ui: &mut Ui, o: &mut Optimizer) {
-    if o.build_key().is_none() {
-        return;
-    }
-    let was = o.survival();
-    let mut v = was;
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Survival counts");
-        ui.add(
-            egui::Slider::new(&mut v, 0.0..=pricer_core::optimize::SURVIVAL_MAX)
-                .step_by(0.25)
-                .fixed_decimals(2),
-        )
-        .on_hover_text(
-            "0: the goal alone. 1: 1% more EHP is worth 1% more of the goal; 2: worth 2%. \
-             The search scores the goal times EHP's growth to this power. Kept for this build",
-        );
-        let words = if v <= 0.0 {
-            "not at all: the goal alone".to_owned()
-        } else {
-            format!("1% more EHP is worth {}% more of the goal", trim_number(v))
-        };
-        ui.label(RichText::new(words).color(MUTED));
-    });
-    if v != was {
-        o.set_survival(v);
+/// The goal's name beside EHP, short: "DPS", "rotation DPS", "Poison DPS".
+fn goal_short(o: &Optimizer, facts: &OptimizeInfo) -> String {
+    match o.ask.goal.as_str() {
+        "damage" => "DPS".to_owned(),
+        ROTATION_GOAL => "rotation DPS".to_owned(),
+        _ => goal_shown(o, facts),
     }
 }
 
-/// 1.0 -> "1", 1.25 -> "1.25".
-fn trim_number(v: f64) -> String {
-    let s = format!("{v:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+/// The DPS to EHP slider (Ches, 2026-12-24: "slide it all the way right
+/// for full DPS and all the way left for full EHP"), kept per build. The
+/// one control that weighs the two: it replaced the survival weight, the
+/// Defence and "Damage and defence" goals and the "keep at least 90% of
+/// your EHP" rule, which each did part of it in a different place. Its
+/// right end is whatever goal is picked above, the skill rotation too.
+fn balance_row(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    if o.build_key().is_none() {
+        return;
+    }
+    let was = o.balance();
+    let mut dps = was;
+    let label = goal_short(o, facts);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Full EHP").strong());
+        ui.spacing_mut().slider_width = 220.0;
+        // Steps of 5: finer places can't be told apart in the results.
+        // No number box: the words under it say what the place means.
+        let slider = ui.add(
+            egui::Slider::new(&mut dps, 0..=100)
+                .step_by(5.0)
+                .show_value(false),
+        );
+        ui.label(RichText::new(format!("Full {label}")).strong());
+        slider
+            // Named in words, not by the label beside it (labelled_by): that
+            // leaves the slider no text of its own, and with no number box
+            // the harness then can't see it at all (Ches's PC, 2026-12-24).
+            .accessible_name("DPS to EHP")
+            .on_hover_text(
+                "Drag right for more damage, left to survive more. Kept for this build.",
+            );
+        ui.label(RichText::new(format!("{dps}% {label} · {}% EHP", 100 - dps)).color(MUTED));
+    });
+    ui.label(RichText::new(pricer_core::optimize::balance_words(dps, &label)).color(MUTED));
+    if dps != was {
+        o.set_balance(dps);
+    }
 }
 
 /// Both weapon sets searched together (Ches, 2026-12-19: "set one for
@@ -1571,13 +1589,9 @@ fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         });
     }
     if let Some(ws) = o.ask.weapon_sets.as_mut() {
-        // Set 2's goals: damage or one of PoB's stats. Not defence or
-        // "both" (each set is one goal; the guards keep EHP), nor the
-        // rotation (kept for the main skill).
-        let choices: Vec<(String, String)> = goal_choices(facts, None)
-            .into_iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "defence" | "both"))
-            .collect();
+        // Set 2's goals: damage or one of PoB's stats, not the rotation
+        // (kept for the main skill). The slider above is both sets'.
+        let choices: Vec<(String, String)> = goal_choices(facts, None);
         let shown = choices
             .iter()
             .find(|(k, _)| *k == ws.goal)
@@ -1779,7 +1793,7 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     });
 }
 
-/// The Rules folded: "keeps resists, speed, mana and 90% EHP · uniques
+/// The Rules folded: "keeps resists, speed and mana · uniques
 /// up to 50 ex · 2 passives kept · stops when nothing gains".
 fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     let mut keeps = Vec::new();
@@ -1791,12 +1805,6 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     }
     if o.ask.keep_mana {
         keeps.push("mana".to_owned());
-    }
-    if let Some(what) = o.ask.keep_guards()
-        && o.keep_pct > 0
-    {
-        let what = if what.contains("EHP") { "EHP" } else { what };
-        keeps.push(format!("{}% {what}", o.keep_pct));
     }
     let mut parts = Vec::new();
     if !keeps.is_empty() {
@@ -1818,9 +1826,6 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     }
     if o.ask.higher_level {
         parts.push("above your level too".into());
-    }
-    if o.survival() > 0.0 && !matches!(o.ask.goal.as_str(), "defence" | "both") {
-        parts.push(format!("survival ×{}", trim_number(o.survival())));
     }
     for (slot, kinds) in o.slot_kinds() {
         if o.slot_searched(&slot) {
@@ -1889,12 +1894,6 @@ fn keep_rules(ui: &mut Ui, o: &mut Optimizer) {
         &mut o.ask.higher_level,
         "Try gems and uniques above the character's level",
     );
-    if let Some(what) = o.ask.keep_guards() {
-        ui.horizontal(|ui| {
-            ui.label(format!("Keep at least this much {what}"));
-            ui.add(egui::Slider::new(&mut o.keep_pct, 0..=100).suffix("%"));
-        });
-    }
 }
 
 /// poe.ninja's prices (uniques, socketables, the emotions of an anoint):
@@ -2395,7 +2394,6 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
             }
             rules_card(ui, o, facts);
         });
-    o.ask.keep = f64::from(o.keep_pct) / 100.0;
     o.ask.seconds = o.minutes * 60;
     super::look::separator(ui);
     ui.horizontal(|ui| {
@@ -2450,7 +2448,13 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         .filter(|t| *kind_flag(&mut o.ask.clone(), t))
         .collect();
     let skill = facts.build.main_name().unwrap_or("the main skill");
-    let goal = goal_shown(o, facts);
+    // The slider's place with the goal: it decides the results as much.
+    let dps = o.balance();
+    let goal = format!(
+        "{} {dps}%, EHP {}%",
+        goal_short(o, facts),
+        100 - dps.min(100)
+    );
     card(ui, CARD_FILL, edge(ui), |ui| {
         // The words in a block of fixed width, Edit after it at the right:
         // they wrap before Edit rather than run under it. Bounded both
@@ -2745,6 +2749,15 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
         _ => best.goal_label(goal),
     };
     let summary = best.summary();
+    // With the slider, EHP is half the answer: as big as the goal, not
+    // in the small print under it.
+    let ehp = best
+        .two_sides
+        .then(|| {
+            let of = |n: &Option<pricer_core::optimize::Numbers>| n.as_ref().and_then(|n| n.ehp);
+            Some((of(&best.before)?, of(&best.after)?))
+        })
+        .flatten();
     match best.headline() {
         Some((before, after)) => {
             ui.horizontal_wrapped(|ui| {
@@ -2771,6 +2784,30 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
                     .color(MUTED),
                 );
             });
+            if let Some((before, after)) = ehp {
+                ui.horizontal_wrapped(|ui| {
+                    let colour = if after >= before { RISING } else { BAD };
+                    ui.label(
+                        RichText::new(pricer_core::pob::thousands(after))
+                            .size(30.0)
+                            .strong()
+                            .color(colour),
+                    );
+                    ui.label(RichText::new("EHP").size(16.0));
+                    let gain = if before > 0.0 {
+                        format!(" · {:+.1}%", (after / before - 1.0) * 100.0)
+                    } else {
+                        String::new()
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "from {}{gain}",
+                            pricer_core::pob::thousands(before)
+                        ))
+                        .color(MUTED),
+                    );
+                });
+            }
             // The first summary line is the goal's own: shown above.
             let skip = usize::from(!matches!(goal, "damage" | "defence"));
             let rest: Vec<&String> = summary.iter().skip(skip).collect();
@@ -2782,7 +2819,7 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
                 .filter(|l| {
                     let l = l.strip_prefix("Set 1: ").unwrap_or(l);
                     !((goal == "damage" && l.starts_with("Damage "))
-                        || (goal == "defence" && l.starts_with("EHP ")))
+                        || ((goal == "defence" || ehp.is_some()) && l.starts_with("EHP ")))
                 })
                 .map(String::as_str)
                 .collect();
@@ -3078,6 +3115,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
     tabs(ui, o, &best, &shown);
     let mut want_icons = false;
     let steps = best.step_gains();
+    let sides = best.step_sides();
     egui::ScrollArea::vertical()
         .id_salt("optimizer-moves")
         .max_height(height)
@@ -3140,6 +3178,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                     at,
                     m,
                     steps[at],
+                    sides[at],
                     priced.as_ref(),
                     slot,
                     &mut want_icons,
@@ -3206,8 +3245,11 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
 }
 
 /// The unit the steps' numbers are in: `Poison DPS`, `EHP`; for `both`,
-/// a percent only.
+/// a percent only. With the slider the rows name their two numbers.
 fn goal_units(best: &OptimizeInfo) -> String {
+    if best.two_sides {
+        return "Adds".to_owned();
+    }
     match best.goal.as_deref().unwrap_or("damage") {
         "damage" => best.build.dps_label().to_owned(),
         "defence" => "EHP".to_owned(),
@@ -3257,6 +3299,7 @@ fn row(
     at: usize,
     m: &Move,
     step: f64,
+    sides: Option<pricer_core::optimize::Sides>,
     priced: Option<&UniquePrices>,
     slot: Option<&pricer_core::inventory::Slot>,
     want_icons: &mut bool,
@@ -3414,7 +3457,35 @@ fn row(
                 RISING
             };
             let share = best.share_of_start(step);
-            if best.headline().is_some() {
+            if let Some(s) = sides {
+                // EHP weighed in: what it did to each, as shares of the
+                // start. The score they were weighed into is in no unit
+                // anyone reads.
+                for (name, v) in [("DPS", s.goal), ("EHP", s.ehp)] {
+                    let colour = match v {
+                        _ if dim || v.abs() < 0.05 => MUTED,
+                        v if v < 0.0 => BAD,
+                        _ => RISING,
+                    };
+                    // A hair under nothing reads "0%", not "-0.0%" (nor
+                    // "±0%": the game's font has no ±).
+                    let shown = if v.abs() < 0.05 {
+                        "0%".to_owned()
+                    } else {
+                        format!("{v:+.1}%")
+                    };
+                    ui.label(
+                        RichText::new(format!("{name} {shown}"))
+                            .strong()
+                            .color(colour),
+                    )
+                    .on_hover_text(match name {
+                        "DPS" => "What it adds to what you asked to go up, against the start",
+                        _ => "What it adds to your EHP, against the start",
+                    });
+                }
+            // Both weapon sets' gains added are no number of DPS: a share.
+            } else if best.headline().is_some() && best.weapon_set2.is_none() {
                 ui.label(
                     RichText::new(format!(
                         "{}{}",
@@ -3832,18 +3903,35 @@ mod tests {
         assert!(o.request().slot_kinds.is_empty());
     }
 
-    /// The survival weight is the build's own, and goes to the search.
+    /// The DPS to EHP slider's place is the build's own, goes to the
+    /// search, and is the only thing weighing the two: no floor beside it.
     #[test]
-    fn survival_is_per_build() {
+    fn the_balance_is_per_build() {
         let mut o = Optimizer::new();
         o.build_now = Some(PathBuf::from("/b/shadow.xml"));
-        assert_eq!(o.request().survival, 0.0);
-        o.set_survival(1.5);
-        assert_eq!(o.request().survival, 1.5);
+        assert_eq!(o.request().balance, Some(0.75));
+        for (at, share) in [(100, 1.0), (0, 0.0), (40, 0.4)] {
+            o.set_balance(at);
+            assert_eq!(o.request().balance, Some(share));
+            assert_eq!(o.request().keep, 0.0);
+        }
         o.build_now = Some(PathBuf::from("/b/other.xml"));
-        assert_eq!(o.request().survival, 0.0);
-        assert_eq!(trim_number(1.0), "1");
-        assert_eq!(trim_number(1.25), "1.25");
+        assert_eq!(o.request().balance, Some(0.75));
+    }
+
+    /// The survival weight kept from before the slider becomes the
+    /// slider's place that weighs the same, and isn't written again.
+    #[test]
+    fn an_old_survival_weight_becomes_the_sliders_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("optimizer.json");
+        std::fs::write(&path, r#"{"survival": {"/b/shadow.xml": 3.0}}"#).unwrap();
+        let mut o = Optimizer::new();
+        o.set_store(path.clone());
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        assert_eq!(o.balance(), 25);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("survival"), "{text}");
     }
 
     /// A unique budget kept from before slots had budgets becomes every
