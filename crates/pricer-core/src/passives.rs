@@ -495,7 +495,7 @@ impl RankBy {
 /// A change in percent, when there is a number to compare with.
 fn pct(before: Option<f64>, after: Option<f64>) -> Option<f64> {
     let (b, a) = (before?, after?);
-    (b > 0.0 && a.is_finite()).then(|| (a / b - 1.0) * 100.0)
+    (b > 0.0 && a.is_finite()).then_some((a / b - 1.0) * 100.0)
 }
 
 impl NextPassive {
