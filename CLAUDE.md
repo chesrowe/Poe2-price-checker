@@ -223,7 +223,13 @@ crates/
     pob_calc/                          PoB's own DPS numbers: `pob-calc` helper, PoB's Lua
                                        on the built-in LuaJIT (mlua, vendored), driver.lua
                                        (adapted from PoB, MIT), native.rs and lua_utf8.lua
-                                       (stand-ins for PoB's zlib and lua-utf8), Service;
+                                       (stand-ins for PoB's zlib and lua-utf8);
+                                       calc.rs: Calc, one helper asked one thing at a time;
+                                       service.rs: Service, the overlay's helpers and their queue;
+                                       jobs.rs: what's asked (Job, TraderAsk) and answered;
+                                       optimize.rs: the optimizer's runs; plan.rs: unsaved
+                                       changes kept beside a build; host.rs: PoB's Lua and the
+                                       patches run in the helper; process.rs: starting it;
                                        rankings (Next passives) on a second helper,
                                        so no window waits minutes for them;
                                        the Trader's ops (PoB's TradeQueryGenerator);
