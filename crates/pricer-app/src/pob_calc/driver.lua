@@ -5463,6 +5463,13 @@ end
 -- worked out with none, then show no gain from it, and only the rotation
 -- can judge it. Read from the gem's stats as PoB maps them, not heard while
 -- it is tried: a passive that asks for the same would be heard too.
+--
+-- The same goes for a gem whose stats become mods only the rotation plays
+-- out (the app's patches map them, PoB's numbers never use them): Impale's
+-- and Bursting Plague's. The Impale support was third best for the test
+-- build's rotation (+26%), but as PoB has no Impale it showed only its cost
+-- there, came 75th by promise and was never worked out (2026-12-24).
+heard.rotation_mods = { ImpaleTimesOnHit = true, ImpaleExtraExtractChance = true, SpectralImpale = true, BurstingPlagueStore = true }
 function heard.gem_asks(granted)
 	for _, set in ipairs(granted.statSets or {}) do
 		local names = {}
@@ -5470,6 +5477,7 @@ function heard.gem_asks(granted)
 		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
 		for _, name in ipairs(names) do
 			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				if type(m) == "table" and heard.rotation_mods[m.name] then return true end
 				for _, tag in ipairs(type(m) == "table" and m or {}) do
 					if type(tag) == "table" and heard.setting[tag.var] then return true end
 				end

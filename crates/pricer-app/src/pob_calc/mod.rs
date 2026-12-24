@@ -11448,6 +11448,46 @@ mod tests {
         assert!(best > 1.3 * before, "{best} vs {before}");
     }
 
+    /// Gems whose whole worth is Impales or Plague, which PoB doesn't have
+    /// and only the rotation plays out, are worked out over it whatever
+    /// they promise: the Impale support, third best for a rotation (+26%),
+    /// came 75th by PoB's numbers and was never tried (2026-12-24).
+    /// Excision's extra Extraction reaches the rotation at all.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn gems_only_the_rotation_plays_out_are_always_worked_out() {
+        use pricer_core::gems::GemPlace;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&find(&dir).unwrap(), cache.path()).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let main = b.skill_named("High Velocity Rounds");
+        let info = calc.gems(main, None).unwrap();
+        // With no room for the promising ones, only these are left.
+        let always: Vec<&str> = info
+            .rotation_shortlist(0)
+            .iter()
+            .map(|(c, _)| info.candidates[*c].name.as_str())
+            .collect();
+        println!("always worked out: {always:?}");
+        for gem in ["Impale", "Excision", "Arakaali's Lust"] {
+            assert!(always.contains(&gem), "{gem}: {always:?}");
+        }
+        assert!(always.len() <= 15, "each takes PoB a second: {always:?}");
+        let place = GemPlace {
+            group: info.group.unwrap(),
+            target: info.new_socket.unwrap(),
+            gem: "Excision".into(),
+        };
+        let rotation = audit_rotation(&["High Velocity Rounds"]);
+        let w = calc
+            .work_rotation_with(&b, &rotation, main, Some(&place))
+            .unwrap();
+        assert_eq!(w.numbers[0].variants[0].extracts, Some(2.0));
+    }
+
     /// Culmination II over a rotation of Viper Strike and Viper's Bite, on
     /// a copy of a real build: worth nothing until the rotation counted
     /// Combo, 4% more damage for each Viper Strike before the Bite now.
