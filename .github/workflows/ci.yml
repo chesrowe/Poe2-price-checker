@@ -137,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        part: [1, 2, 3]
     timeout-minutes: 30
     env:
       # The machine has no graphics card, and Windows' own OpenGL (1.1) is too
@@ -175,21 +175,9 @@ jobs:
       - name: Harness suite
         shell: bash
         run: |
-          for n in 1 2 3 4 5 6; do
-            python scripts/harness_suite.py --exe target/harness/release/poe2-pricer.exe \
-              --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" \
-              --no-game --screen off optimizer_long || {
-                python - "$RUNNER_TEMP/harness/optimizer_long" <<'PY'
-          import json, sys, pathlib
-          d = pathlib.Path(sys.argv[1])
-          st = json.loads((d / "failed-state.json").read_text(encoding="utf-8"))
-          print("STATE", json.dumps(st.get("optimizer", {}).get("long"))[:6000])
-          print("ROW", {k: v for k, v in st.get("optimizer", {}).items() if k in ("row", "rows_closed", "view", "editing", "problem", "failed")})
-          print("LOG", (d / "failed-log.txt").read_text(encoding="utf-8")[-5000:])
-          print("STEPS", (d / "transcript.jsonl").read_text(encoding="utf-8")[-4000:])
-          PY
-                exit 1; }
-          done
+          python scripts/harness_suite.py --exe target/harness/release/poe2-pricer.exe \
+            --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" \
+            --no-game --screen off --shard ${{ matrix.part }}/3
       # What the failing scripts saw: pictures, widgets and state.
       - uses: actions/upload-artifact@v4
         if: failure()
