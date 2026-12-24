@@ -281,6 +281,7 @@ data/pob/         augment_limits.json: socketables' "Limited to" (from PoB's Mod
                   MIT; scripts/augment_limits.py)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
+fixtures/http/lists/ the trade site's own mod and currency lists (recorded, whole), for the harness
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
@@ -293,7 +294,9 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   fake_client_log.py: lines in Client.txt's format;
                   draw_icon.py: draws the icon (Pillow), every size;
                   package.ps1: the release zip;
-                  release_notes.py: a release's notes from its PRs
+                  release_notes.py: a release's notes from its PRs;
+                  tested_key.py: a key for the checked-out code, so a release
+                  can skip tests its PR already passed
 ```
 
 `pricer-core` must stay free of I/O and async. Windows-only crates (eframe,
@@ -325,7 +328,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   --out-dir <scratchpad> --lists <dir> item.txt...` runs both sites' stand-ins
   (`mock_sites.py`; scenarios `varied`, `fixed`, `recorded`, `empty`) and saves
   a PNG per item, plus `requests.jsonl` with every request the app sent.
-  `--lists` is a folder with GGG's `stats-*.json`/`static-*.json` (copy them
+  `--lists` is a folder with GGG's `stats-*.json`/`static-*.json`:
+  `fixtures/http/lists` (recorded 2026-12-13), or newer ones (copy them
   from `%LOCALAPPDATA%\poe2-pricer\cache\trade` with Git Bash: this
   machine's Python is sandboxed and can't see `%LOCALAPPDATA%`); without it
   few mods match.
@@ -347,8 +351,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   (a change to the PoB build's plan, as the editing windows will), `mock`
   (the stand-in answers 429s, challenge pages, errors, delays, no results)
   and `expect_requests` (what the app sent) cover the rest.
-  **The suite:** `python scripts/harness_suite.py --out-dir <scratchpad>
-  --lists <dir>` runs every script in `scripts/harness/` (about a minute;
+  **The suite:** `python scripts/harness_suite.py --out-dir <scratchpad>`
+  runs every script in `scripts/harness/` (about a minute;
   `--no-pob` skips the ones needing PoB, `--no-game` the ones needing
   the game's files). Run it after changing the panel,
   the Settings, the Market or the harness, and add a script there for a
@@ -403,9 +407,21 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **Milestones** (spec, "Milestones"): M0 to M7. Each ends with `cargo test
   --workspace` and clippy `-D warnings` passing. Then stop and report to the
   user before starting the next.
-- **No CI** (the user removed it on 2026-12-14: not worth it for this
-  project yet). The checks above run locally before each commit. Only
-  `.github/workflows/release.yml` is left: every push to `main` (docs
+- **CI on pull requests** (back since 2026-12-24, at the user's OK, so builds
+  no longer queue on their PC). `.github/workflows/ci.yml` checks every pull
+  request (docs aside) on GitHub: fmt, clippy and tests on Linux and
+  Windows, the MSRV, and the harness suite on Windows (all but the scripts
+  that need the game's files). So: open the pull request early, let GitHub do
+  the Windows building and testing, and merge once it is green. Don't build
+  on the user's PC for what CI covers. For what's left there (the `"game"`
+  scripts, the user's own build, real monitors), download the pull request's
+  ready-made exe instead of compiling:
+  `gh run download <run id> -n poe2-pricer-test-exe -D target/ci` (under a
+  `target` folder it never updates itself), then
+  `python scripts/harness_suite.py --exe target/ci/poe2-pricer.exe ...`.
+  A failed harness job keeps its pictures and dumps as `harness-output-N`.
+  CI's PoB and Mesa are pinned in `ci.yml`: raise PoB's when a new one is out.
+  Releases are `.github/workflows/release.yml`'s: every push to `main` (docs
   aside) raises the patch version, commits that bump to `main`, and
   publishes a release; pull from `main` before branching. Don't bump the
   version in a PR unless you mean a minor or major release. Every PR body

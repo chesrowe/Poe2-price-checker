@@ -1,8 +1,5 @@
 {
   "about": "Top mods (pricer_core::quick): Ches's Blood Mantle is searched by its life total and armour alone; \"Search all mods\" searches again with every non-filler mod, and \"Search top mods\" goes back.",
-  "needs": [
-    "lists"
-  ],
   "steps": [
     {"price": "../../fixtures/items/rare_blood_mantle_cuirass.txt"},
     {"wait": "ready"},

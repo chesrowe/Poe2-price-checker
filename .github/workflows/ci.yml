@@ -133,37 +133,56 @@ jobs:
   harness:
     needs: exe
     runs-on: windows-latest
-    timeout-minutes: 60
+    # In three parts at once: the whole suite takes about 20 minutes here.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    timeout-minutes: 30
+    env:
+      # The machine has no graphics card, and Windows' own OpenGL (1.1) is too
+      # old for the overlay. Mesa's opengl32.dll beside the exe draws it on the
+      # processor instead. Pinned, and checked against its hash.
+      MESA: 26.3.2
+      MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
+      GALLIUM_DRIVER: llvmpipe
+      # The Path of Building the scripts run on. Pinned, so a new one doesn't
+      # fail every open pull request on the day it comes out. Raise it once the
+      # suite passes on the new one. (0.28.0 fails trader_off_hand: it renamed
+      # the shield types.)
+      POB: v0.27.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: poe2-pricer-test-exe
+          # Under a `target` folder the app never updates itself.
           path: target/harness/release
-      - name: Mesa (what is there)
+      - name: Fetch Mesa and Path of Building
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/pal1000/mesa-dist-win/releases/latest --jq '.tag_name, (.assets[] | [.name, .digest, .size] | @tsv)'
-          gh release download --repo pal1000/mesa-dist-win --pattern '*release-msvc.7z' --dir "$RUNNER_TEMP"
-          7z x -o"$RUNNER_TEMP/mesa" "$RUNNER_TEMP"/mesa3d-*-release-msvc.7z x64 >/dev/null
-          ls -la "$RUNNER_TEMP/mesa/x64" | head -60
-          cp "$RUNNER_TEMP"/mesa/x64/{opengl32,libgallium_wgl}.dll target/harness/release/
-      - name: Path of Building
-        shell: bash
-        run: git clone -q --depth 1 --branch v0.28.0 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2 "$RUNNER_TEMP/pob"
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          file="mesa3d-$MESA-release-msvc.7z"
+          gh release download "$MESA" --repo pal1000/mesa-dist-win --pattern "$file"
+          echo "$MESA_SHA256  $file" | sha256sum -c
+          7z x -omesa "$file" x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
+          cp mesa/x64/*.dll "$GITHUB_WORKSPACE/target/harness/release/"
+          git clone -q --depth 1 --branch "$POB" \
+            https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2 pob
       - name: Harness suite
         shell: bash
-        env:
-          GALLIUM_DRIVER: llvmpipe
         run: |
           python scripts/harness_suite.py --exe target/harness/release/poe2-pricer.exe \
-            --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" --no-game --screen off
+            --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" \
+            --no-game --screen off --shard ${{ matrix.part }}/3
+      # What the failing scripts saw: pictures, widgets and state.
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: harness-output
+          name: harness-output-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/harness/**/transcript.jsonl
             ${{ runner.temp }}/harness/**/failed*

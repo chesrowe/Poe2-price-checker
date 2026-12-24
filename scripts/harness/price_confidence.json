@@ -1,8 +1,5 @@
 {
   "about": "A searched rare's estimate shows how sure it is: the meter's level, and how many sellers it rests on.",
-  "needs": [
-    "lists"
-  ],
   "steps": [
     {
       "price": "../../fixtures/items/ee2_rare_item.txt"
