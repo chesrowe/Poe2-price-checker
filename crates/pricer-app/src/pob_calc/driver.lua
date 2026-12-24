@@ -4454,6 +4454,10 @@ local function outcome(b, calcBase, output, base_stat, minion, power, base_stats
 	}
 end
 
+-- The rotation's settings PoB is listened to for (set with the skill
+-- rotation's scorer, below; ops.gems asks it about a gem).
+local heard
+
 -- The skill gem planner: the main skill's socket group, what each of its
 -- supports adds (the build worked out with it turned off), and each
 -- support gem that can support the skill, tried in each support's place
@@ -4602,6 +4606,7 @@ function ops.gems(req)
 					-- Tier 0 and not Lineage: retired in 1.0 (Bleed, Poison
 					-- I to III...), no longer engraved from Uncut Support Gems.
 					retired = (tonumber(gemData.Tier) == 0 and not ge.isLineage) and true or false,
+					by_rotation = heard.gem_asks(ge),
 					description = ge.description,
 					tries = tries,
 				}
@@ -4756,8 +4761,9 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- The rotation asks for most steps under several settings few builds have
 -- a line for: twice when its enemies die, as an Opening Blow and not
 -- (rotation/opening.rs), and under each count of Poisons inflicted
--- recently it is used with (rotation/mechanics/recently.rs; Escalating
--- Toxins alone asks). Working every step out under each for the rest would
+-- recently, of Poisons on the enemy and of Combo it is used with
+-- (rotation/mechanics/recently.rs, play.rs, mechanics/combo.rs; Escalating
+-- Toxins, Arakaali's Lust and Culmination ask). Working every step out under each for the rest would
 -- make a passive's tooltip and each of the optimizer's tries many times
 -- slower for the same numbers. So PoB's own look-ups are listened to: a
 -- variant worked out without PoB once asking for such a setting has the
@@ -4766,11 +4772,13 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- lines, holds for whatever can bring one (a passive being tried, an
 -- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local heard = {
+heard = {
 	-- The settings listened for, by the name PoB's modifiers look up.
 	setting = {
 		OpeningBlow = "conditionOpeningBlow",
 		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+		PoisonStacks = "multiplierPoisonOnEnemy",
+		ComboStacks = "multiplierCombo",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -4791,11 +4799,56 @@ function heard.listen()
 				class[name] = function(self, var, cfg, no_mod)
 					local setting = heard.setting[var]
 					if setting then heard.asked[setting] = true end
-					return look_up(self, var, cfg, no_mod)
+					local got = look_up(self, var, cfg, no_mod)
+					-- The Poisons on the enemy (heard.tell), once: a store
+					-- adds its parent's look-up, asked with no_mod.
+					if var == "PoisonStacks" and heard.poisons and not no_mod and name == "GetMultiplier" then
+						local a = self.actor
+						if a and a.enemy and a.enemy == a.player then return got + heard.poisons end
+					end
+					return got
 				end
 			end
 		end
 	end
+end
+
+-- What goes in the Configuration for a rotation's setting `var`: its
+-- `value`, but for the Poisons on the enemy. PoB reads that option twice:
+-- as the count its modifiers ask for (Arakaali's Lust), which is what the
+-- rotation means, and as "ailment stacks config override", how many Poisons
+-- the skill itself keeps up (CalcOffence's configStacks). The rotation
+-- takes each use's own Poisons back out of that, so telling PoB of 5 on the
+-- enemy through the option would make a use that lands one land however
+-- many hold 5 up (found 2026-12-24, the day it was first told). So the
+-- option is kept empty (the build's own number too) and the count is
+-- answered where modifiers look it up, on the enemy only: "for each Poison
+-- on you" asks the player's store by the same name.
+function heard.tell(var, value)
+	if var ~= "multiplierPoisonOnEnemy" then return value end
+	heard.poisons = tonumber(value)
+	return 0
+end
+
+-- Whether a gem's own stats ask for one of those settings (Arakaali's
+-- Lust the Poisons on the enemy, Culmination the Combo): PoB's own numbers,
+-- worked out with none, then show no gain from it, and only the rotation
+-- can judge it. Read from the gem's stats as PoB maps them, not heard while
+-- it is tried: a passive that asks for the same would be heard too.
+function heard.gem_asks(granted)
+	for _, set in ipairs(granted.statSets or {}) do
+		local names = {}
+		for _, stat in ipairs(set.constantStats or {}) do names[#names + 1] = stat[1] end
+		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
+		for _, name in ipairs(names) do
+			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				for _, tag in ipairs(type(m) == "table" and m or {}) do
+					if type(tag) == "table" and heard.setting[tag.var] then return true end
+				end
+			end
+		end
+	end
+	return false
 end
 
 -- The numbers of a variant already worked out (`done`: each its settings,
@@ -4876,7 +4929,7 @@ make_rotation_dps = function(b, rot_steps)
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
 							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
+							rot_input[var] = heard.tell(var, value)
 							changed = true
 						end
 					end
@@ -4914,6 +4967,7 @@ make_rotation_dps = function(b, rot_steps)
 							ailments = setmetatable({}, { __jsontype = "array" }) }
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
+					heard.poisons = nil
 					if changed then tab:BuildModList() end
 					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
@@ -4924,6 +4978,7 @@ make_rotation_dps = function(b, rot_steps)
 		end)
 		quiet_hooks.extra_ailments = nil
 		quiet_hooks.glory_speed = nil
+		heard.poisons = nil
 		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
 		if not ok then error(err, 0) end
 		reply({ ok = true, rotation_numbers = true, steps = answers })
@@ -9851,6 +9906,14 @@ rotation_numbers_of = function(env, out)
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- Combo: Culmination's (it brings its own maximum) is built and
+	-- expended by the rotation; a skill that needs a set Combo to be used
+	-- (Tempest Bell, a Combo Finisher) isn't played out, and keeps the
+	-- Configuration's (rotation.rs StepNumbers::own_combo).
+	if skill.skillTypes and SkillType.ComboStacking and skill.skillTypes[SkillType.ComboStacking]
+		and (num(skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ComboStacksMax")) or 0) == 0 then
+		facts.own_combo = true
+	end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
 	-- Recently" (Pursuit) on the steps after it.
 	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
@@ -10227,7 +10290,7 @@ function ops.rotation(req)
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
 						was[var] = { value = input[var] }
-						input[var] = value
+						input[var] = heard.tell(var, value)
 					elseif value ~= false then
 						-- Only a setting that would turn something on is worth
 						-- telling the user about: the rotation sends every
@@ -10293,6 +10356,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
+				heard.poisons = nil
 				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
@@ -10303,6 +10367,7 @@ function ops.rotation(req)
 	end)
 	quiet_hooks.extra_ailments = nil
 	quiet_hooks.glory_speed = nil
+	heard.poisons = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do

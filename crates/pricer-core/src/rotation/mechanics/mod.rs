@@ -45,6 +45,7 @@ use super::target::Target;
 use super::*;
 
 mod cloud_vipers;
+mod combo;
 mod darkness;
 mod empowered;
 mod gas_cloud;
@@ -234,6 +235,9 @@ pub(super) fn build(
     let mut list: Vec<Box<dyn Mechanic>> = Vec::new();
     list.push(Box::new(weapon_swap::WeaponSwap::default()));
     list.push(Box::new(recently::Recently::default()));
+    if let Some(c) = combo::Combo::new(steps, numbers) {
+        list.push(Box::new(c));
+    }
     if let Some(d) = darkness::Darkness::new(numbers) {
         list.push(Box::new(d));
     }

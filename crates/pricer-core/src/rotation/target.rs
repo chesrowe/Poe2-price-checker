@@ -232,6 +232,17 @@ impl Target {
             .sum()
     }
 
+    /// How many Poisons are on it, as an average: every one, Necrotic or
+    /// not, those past the limit too ("the more Poisons are on the target"
+    /// asks what is on it, not what deals damage).
+    pub(super) fn poisons(&self) -> f64 {
+        self.on
+            .iter()
+            .filter(|i| i.kind == "Poison")
+            .map(|i| i.weight)
+            .sum()
+    }
+
     pub(super) fn regular_poison(&self) -> f64 {
         self.on
             .iter()
