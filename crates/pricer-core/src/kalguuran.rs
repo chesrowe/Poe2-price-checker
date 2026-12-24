@@ -1,6 +1,7 @@
 //! What the Kalguuran gems are worth: the league's skills and supports that
-//! runeshapes make ("Rain of Blades", "Runic Infusion"), for their own tab
-//! in "Market at a glance".
+//! runeshapes make ("Rain of Blades", "Runic Infusion"), for the Runeshape
+//! Rewards tab in "Market at a glance" (`crate::runeshape` adds the other
+//! rewards).
 //!
 //! Why it exists: the game's Runeshape Combinations page lists them by name
 //! only, with no item to copy, so Ches wanted the prices side by side
@@ -137,6 +138,20 @@ pub fn is_support(name: &str) -> bool {
         .any(|g| g.name == name && g.category.as_deref() == Some("Support Skill Gem"))
 }
 
+/// A gem's row id, the same wherever its price came from, so a favourite
+/// holds if poe.ninja starts (or stops) listing it.
+fn row_id(name: &str) -> String {
+    name.to_lowercase().replace('\'', "").replace(' ', "-")
+}
+
+/// Whether the tab's row `id` is one of these gems (the tab's other rows
+/// need no look-up on the trade site).
+pub fn is_gem_id(id: &str) -> bool {
+    items::index()
+        .kalguuran_gems()
+        .any(|g| row_id(&g.name) == id)
+}
+
 /// The search for one gem, `name` spelled as the site does: instant buyout,
 /// uncorrupted, one listing a seller (so nobody's row of copies sets the
 /// price alone), cheapest first.
@@ -184,7 +199,7 @@ pub struct Status {
     pub none_listed: Vec<String>,
 }
 
-/// The tab's rows, dearest first: poe.ninja's price where it lists the gem,
+/// The gems' rows, dearest first: poe.ninja's price where it lists the gem,
 /// else the scan's if it is of `league`.
 pub fn board(
     scan: &Scan,
@@ -204,9 +219,7 @@ pub fn board(
             let line = lines.iter().find(|r| r.name == p.name)?;
             Some((rates.to_primary(p.value, &o.core.primary)?, line.clone()))
         });
-        // The same id wherever the price came from, so a favourite holds if
-        // poe.ninja starts (or stops) listing the gem.
-        let id = name.to_lowercase().replace('\'', "").replace(' ', "-");
+        let id = row_id(&name);
         if let Some((value, line)) = on_ninja {
             rows.push((value, Row { id, ..line }));
             continue;
@@ -238,6 +251,7 @@ pub fn board(
                 sparkline: None,
                 volume: None,
                 thin: kept.listings < FEW,
+                base: None,
             },
         ));
     }
@@ -291,6 +305,12 @@ mod tests {
             assert_eq!(is_support(name), support, "{name}");
         }
         assert!(!names.iter().any(|n| n == "Fireball"));
+    }
+
+    #[test]
+    fn a_gem_s_row_is_told_from_the_tab_s_others() {
+        assert!(is_gem_id("olroths-hubris") && is_gem_id("fist-of-kalguur"));
+        assert!(!is_gem_id("olroths-saga") && !is_gem_id("divine-x10"));
     }
 
     #[test]

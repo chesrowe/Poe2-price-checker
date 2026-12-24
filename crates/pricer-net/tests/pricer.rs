@@ -1575,8 +1575,19 @@ async fn a_kalguuran_gem_is_one_search_and_one_fetch_then_on_the_tab() {
     let tab = pricer_core::market::tab(KIND).unwrap();
     let quote = pricer.market(tab).await.unwrap();
     let names: Vec<_> = quote.board.rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["Olroth's Hubris", "Fragments Of The Past"]);
-    assert!(!quote.gems.unwrap().unpriced.is_empty());
+    // Among the other rewards, dearest first.
+    let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
+    assert!(at("10x Divine Orb") < at("Olroth's Hubris"));
+    assert!(at("Olroth's Hubris") < at("Divine Orb"));
+    assert!(at("Divine Orb") < at("Fragments Of The Past"));
+    let status = quote.rewards.unwrap();
+    assert!(!status.gems.unpriced.is_empty());
+    // The stand-in answers for Currency and the gems alone: the tab still
+    // opens, and says what it couldn't get.
+    assert!(
+        status.unavailable.iter().any(|k| k == "Omens"),
+        "{status:?}"
+    );
 }
 
 /// A refused item list is asked for once, not again for every gem (seen in

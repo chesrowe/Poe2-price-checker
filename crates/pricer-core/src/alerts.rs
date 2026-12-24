@@ -172,6 +172,7 @@ mod tests {
             sparkline: None,
             volume: None,
             thin: false,
+            base: None,
         }
     }
 

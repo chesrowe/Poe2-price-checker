@@ -1,0 +1,29 @@
+{
+  "about": "The Runeshape Rewards tab: every reward of the game's Runeshape Combinations page, priced from several poe.ninja categories, whole stacks included; one kind can be picked. Opening it looks the Kalguuran gems up on the trade site one by one (no pause against the stand-in), and the rows come in as they are priced.",
+  "steps": [
+    {"market": "Currency"},
+    {"wait": "ready"},
+    {"wait_ms": 1000},
+    {"expect_state": {"path": "/market/gem_scan/looked_up", "equals": 0}},
+    {"market": "Runeshape Rewards"},
+    {"wait": "ready"},
+    {"wait_for": "10x Divine Orb"},
+    {"wait_for": "Olroth's Saga"},
+    {"expect_no_text": "Omen of Light"},
+    {"shot": "runeshape-rewards.png"},
+    {"click": "Sagas"},
+    {"wait_ms": 300},
+    {"expect_text": "Medved's Saga"},
+    {"expect_no_text": "10x Divine Orb"},
+    {"shot": "runeshape-sagas.png"},
+    {"click": "Skill gems"},
+    {"wait_for": "Animus Exchange"},
+    {"wait_ms": 20000},
+    {"tree": "runeshape-gems.txt"},
+    {"state": "runeshape.json"},
+    {"shot": "runeshape-skill-gems.png"},
+    {"expect_no_text": "Olroth's Saga"},
+    {"click": "All rewards"},
+    {"wait_for": "10x Divine Orb"}
+  ]
+}

@@ -54,6 +54,7 @@ pub mod query;
 pub mod quick;
 pub mod rotation;
 pub mod route;
+pub mod runeshape;
 pub mod sheet;
 pub mod socketables;
 pub mod stats;

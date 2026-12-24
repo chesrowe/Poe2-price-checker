@@ -464,9 +464,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       listings, and a unique, a currency and a charm are still priced at once.
       (automated: `priced_at_once` and `price_and_search` scripts,
       2026-12-15)
-- [ ] The Market's Kalguuran Gems tab fills on the real trade site, about
+- [ ] The gems on the Market's Runeshape Rewards tab fill on the real trade site, about
       one gem a minute, and its prices are near what the site shows for a
-      few of them. (`market_kalguuran_gems` runs it on the stand-in.)
+      few of them. (`market_runeshape_rewards` runs it on the stand-in.)
 - [ ] In game: a Kalguuran skill gem and support gem ("Remnants of Kalguur",
       "Runic Infusion") are priced with no press of Search. (The panel's
       part is automated in `priced_at_once`, but from hand-written item

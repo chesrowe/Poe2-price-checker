@@ -18,6 +18,7 @@ use pricer_core::history::{Entry, History, ago};
 use pricer_core::kalguuran;
 use pricer_core::market::{self, KeyRates, Row, TABS, Tab};
 use pricer_core::price::{Money, age_text};
+use pricer_core::runeshape;
 use pricer_net::pricer::MarketQuote;
 
 use super::panel::{BAD, MUTED, PRICE, RISING, chart, money};
@@ -225,6 +226,9 @@ pub struct Market {
     pub convert_to: String,
     /// The recent checks, for the Recent tab.
     pub history: History,
+    /// The Runeshape Rewards tab: only this kind of reward
+    /// (`runeshape::SECTIONS`), or all of them, dearest first.
+    pub reward_kind: Option<&'static str>,
     /// Only rows whose name holds this.
     pub filter: String,
     pub boards: HashMap<&'static str, Loaded>,
@@ -266,6 +270,7 @@ impl Market {
             convert_from: "divine".to_owned(),
             convert_to: "exalted".to_owned(),
             history: History::default(),
+            reward_kind: None,
             filter: String::new(),
             boards: HashMap::new(),
         }
@@ -473,12 +478,15 @@ impl Market {
     }
 
     /// Whether the Kalguuran gems are in use: their tab is shown, or one is
-    /// a favourite. (A search over every tab isn't a reason to start pricing
+    /// a favourite (another reward starred there needs no trade search). (A search over every tab isn't a reason to start pricing
     /// them on the trade site.)
     pub fn uses_gems(&self) -> bool {
         let gems = |tab: &Tab| tab.kind == kalguuran::KIND;
         let shown = self.open && !self.searching() && TABS.get(self.tab).is_some_and(gems);
-        shown || self.favourite_tabs().into_iter().any(gems)
+        let starred = |key: &String| {
+            market::favourite(key).is_some_and(|(tab, id)| gems(tab) && kalguuran::is_gem_id(id))
+        };
+        shown || self.favourites.iter().any(starred)
     }
 
     /// Whether the Kalguuran gems' tab has an answer that a newly found
@@ -508,7 +516,10 @@ impl Market {
         for tab in TABS {
             if let Some(Loaded::Got { quote, .. }) = self.boards.get(tab.kind) {
                 for r in &quote.board.rows {
-                    if r.divines.is_some() && !rows.iter().any(|o| o.id == r.id) {
+                    // A Runeshape reward is another tab's item, or a stack
+                    // of it: not a thing of its own to convert.
+                    if r.base.is_none() && r.divines.is_some() && !rows.iter().any(|o| o.id == r.id)
+                    {
                         rows.push(r);
                     }
                 }
@@ -733,11 +744,21 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             }
             // Some tabs come in sections (the uncut gems: spirit, skill,
             // support), each under its heading.
-            let rows: Vec<(Option<&str>, &'static Tab, &Row)> =
+            let mut rows: Vec<(Option<&str>, &'static Tab, &Row)> =
                 market::sectioned(tab, &quote.board.rows)
                     .into_iter()
                     .map(|(head, r)| (head, tab, r))
                     .collect();
+            if quote.rewards.is_some() {
+                reward_kinds(ui, &mut m.reward_kind);
+                match m.reward_kind {
+                    Some(kind) => rows.retain(|(head, ..)| *head == Some(kind)),
+                    // One list, dearest first, with no headings: the page in
+                    // the game mixes the kinds, and the first of its rewards
+                    // met going down this list is the one to make.
+                    None => rows = quote.board.rows.iter().map(|r| (None, tab, r)).collect(),
+                }
+            }
             used = board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
         }
     }
@@ -1106,6 +1127,9 @@ fn search_rows<'a>(m: &'a Market, filter: &str) -> Vec<(Option<&'a str>, &'stati
             rows.extend(
                 market::sectioned(tab, &quote.board.rows)
                     .into_iter()
+                    // A reward that is one of another tab's item is found
+                    // there; a stack ("10x Divine Orb") is only here.
+                    .filter(|(_, r)| r.base.as_ref() != Some(&r.id))
                     .filter(|(_, r)| r.name.to_lowercase().contains(filter))
                     .map(|(head, r)| (head, tab, r)),
             );
@@ -1209,8 +1233,8 @@ fn board_age(fetched: Duration, got: Instant, now: Instant) -> Duration {
 /// the time since (a board is kept while it refreshes, and after a failed
 /// refresh).
 fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
-    if let Some(gems) = &quote.gems {
-        return gems_header(ui, quote, gems, age);
+    if let Some(rewards) = &quote.rewards {
+        return rewards_header(ui, quote, rewards, age);
     }
     ui.label(
         RichText::new(format!(
@@ -1226,18 +1250,48 @@ fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
     );
 }
 
-/// The Kalguuran gems' source, and which have no price: poe.ninja doesn't
-/// list most of them, so they are looked up on the trade site one by one.
-fn gems_header(ui: &mut Ui, quote: &MarketQuote, gems: &kalguuran::Status, age: Duration) {
-    let mut text = format!("trade site's cheapest listings, {}", quote.league);
+/// The kinds of reward to pick from: all of them, or one.
+fn reward_kinds(ui: &mut Ui, picked: &mut Option<&'static str>) {
+    ui.horizontal_wrapped(|ui| {
+        // "All rewards", not "All": the harness finds buttons by their text.
+        ui.selectable_value(picked, None, "All rewards");
+        for &kind in runeshape::SECTIONS {
+            // The Market has Currency and Runes tabs too: say which these are.
+            ui.selectable_value(picked, Some(kind), kind)
+                .on_hover_text(format!("Only the rewards of this kind: {kind}"));
+        }
+    });
+}
+
+/// The Runeshape rewards' sources, and which have no price. poe.ninja
+/// doesn't list most of the gems, so they are looked up on the trade site
+/// one by one.
+fn rewards_header(ui: &mut Ui, quote: &MarketQuote, rewards: &runeshape::Status, age: Duration) {
+    let gems = &rewards.gems;
+    let mut text = format!(
+        "the game's Runeshape Combinations, priced by poe.ninja (gems: the trade site), {}",
+        quote.league
+    );
     if age >= Duration::from_secs(3600) {
         text += &format!(", up to {} old", age_text(age));
     }
     ui.label(RichText::new(text).small().color(MUTED))
         .on_hover_text(
-            "What the cheapest instant buyouts ask, at any gem level, without the very \
-             lowest. Looked up again once a day while you use this tab.",
+            "A reward of several (\"3x Chaos Orb\") is priced whole. A gem is what the \
+             cheapest instant buyouts ask, at any gem level, without the very lowest, \
+             looked up again once a day while you use this tab. Random uniques and random \
+             currency aren't listed: they have no one price.",
         );
+    if !rewards.unavailable.is_empty() {
+        ui.label(
+            RichText::new(format!(
+                "Missing for now, poe.ninja didn't answer: {}",
+                rewards.unavailable.join(", ")
+            ))
+            .small()
+            .color(BAD),
+        );
+    }
     // Folded: at first it is every gem, which would push the prices away.
     let mut list = |id: &str, title: String, names: &[String]| {
         if names.is_empty() {
@@ -1255,13 +1309,21 @@ fn gems_header(ui: &mut Ui, quote: &MarketQuote, gems: &kalguuran::Status, age: 
     };
     list(
         "gems unpriced",
-        format!("{} still to price, about one a minute", gems.unpriced.len()),
+        format!(
+            "{} gems still to price, about one a minute",
+            gems.unpriced.len()
+        ),
         &gems.unpriced,
     );
     list(
         "gems none listed",
-        format!("{} with none on sale", gems.none_listed.len()),
+        format!("{} gems with none on sale", gems.none_listed.len()),
         &gems.none_listed,
+    );
+    list(
+        "rewards no price",
+        format!("{} with no price on poe.ninja", rewards.no_price.len()),
+        &rewards.no_price,
     );
 }
 
@@ -1333,8 +1395,8 @@ fn board_grid(
                 if star.on_hover_text(hint).clicked() {
                     used = Some(MarketUse::ToggleFavourite(key));
                 }
-                let gem = tab.kind == kalguuran::KIND;
-                match icons.get(ui.ctx(), &r.id) {
+                let gem = tab.kind == kalguuran::KIND && r.base.is_none();
+                match icons.get(ui.ctx(), r.base.as_ref().unwrap_or(&r.id)) {
                     // A gem's picture is the game's, by its name.
                     _ if gem => super::gem_icons::show(ui, &r.name, ICON),
                     Some(icon) => {
@@ -1594,6 +1656,38 @@ mod tests {
         assert!(!m.searching(), "a tab picked shows the tab");
     }
 
+    /// The Runeshape Rewards tab repeats other tabs' items: a search shows
+    /// each once, and starring one there doesn't start the gems' look-ups.
+    #[test]
+    fn a_runeshape_reward_is_no_second_find_and_no_reason_to_price_gems() {
+        let mut m = Market::new();
+        let rewards = market::tab(kalguuran::KIND).unwrap();
+        let mut quote = omen_board(2.0);
+        let one = &mut quote.board.rows[0];
+        one.base = Some(one.id.clone());
+        let mut stack = one.clone();
+        stack.id += "-x3";
+        stack.name = "3x Omen of Light".to_owned();
+        quote.board.rows.push(stack);
+        m.answered(market::tab("Ritual").unwrap(), Ok(omen_board(2.0)));
+        m.answered(rewards, Ok(quote));
+        let found: Vec<_> = search_rows(&m, "omen")
+            .iter()
+            .map(|(_, t, r)| (t.kind, r.name.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Ritual", "Omen of Light".to_owned()),
+                (kalguuran::KIND, "3x Omen of Light".to_owned()),
+            ]
+        );
+        m.favourites = vec![market::favourite_key(rewards, "olroths-saga")];
+        assert!(!m.uses_gems());
+        m.favourites = vec![market::favourite_key(rewards, "skyfall")];
+        assert!(m.uses_gems());
+    }
+
     #[test]
     fn a_board_ages_from_poe_ninja_s_age_plus_the_time_since() {
         let got = Instant::now();
@@ -1650,11 +1744,12 @@ mod tests {
                     sparkline: None,
                     volume: None,
                     thin: false,
+                    base: None,
                 }],
             },
             key_rates: None,
             age: Duration::ZERO,
-            gems: None,
+            rewards: None,
         })
     }
 
