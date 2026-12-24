@@ -496,7 +496,7 @@ impl LongState {
         let ehp = after.ehp.filter(|_| share < 0.999).and_then(|ehp| {
             let goal_side = start * (after.score / start).powf(share);
             let gain = (find.score / goal_side).powf(1.0 / (1.0 - share));
-            (gain.is_finite() && gain > 0.0).then(|| ehp / gain)
+            (gain.is_finite() && gain > 0.0).then_some(ehp / gain)
         });
         Some(Numbers {
             score: start,

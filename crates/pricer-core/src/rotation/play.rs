@@ -1328,7 +1328,7 @@ pub(super) fn simulate_enemies(
                 (!whole_packs.is_empty())
                     .then(|| whole_packs.iter().sum::<f64>() / whole_packs.len() as f64)
             } else {
-                (packs > 0.0).then(|| span / packs)
+                (packs > 0.0).then_some(span / packs)
             },
             bursts_per_pack: (packs > 0.0).then(|| match burst {
                 Some(b) => (u1[b] - u0[b]) as f64 / packs,

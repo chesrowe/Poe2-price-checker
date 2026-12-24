@@ -245,7 +245,7 @@ impl Side {
     /// In percent; none when the build has none of it (nothing to be a
     /// share of).
     pub fn change(&self) -> Option<f64> {
-        (self.before.abs() > 1e-12).then(|| (self.after / self.before - 1.0) * 100.0)
+        (self.before.abs() > 1e-12).then_some((self.after / self.before - 1.0) * 100.0)
     }
 
     /// `+30.7% Poison DPS`; `Poison DPS 1,234` when it was nothing before.
