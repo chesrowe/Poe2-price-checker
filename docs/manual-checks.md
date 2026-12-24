@@ -1316,6 +1316,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       that Sorrowshroud keeps you at your Shade Limit; that gaining
       Killstreak counts as an "On-Kill Effect" for Killjoy, and Grip of
       Kulemak's double Power for Killstreak.
+- [ ] Patch 1.0.1 (2026-12-24), checked against clones of PoB 0.27 and
+      0.28 by ignored tests only. Check in game: that Herald of Plague's
+      "Spread to 5 enemies" goes to the nearest ones, and what it does with
+      fewer than 5 near (taken as one copy each); that only one of
+      Multitrap's traps goes off under a boss (they land apart); Soul
+      Collector's 30% increased Damage from a Killstreak of 150.
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by
