@@ -1004,9 +1004,11 @@ knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage
 (times its Impale magnitude), at most 20 on an enemy; each later attack
 hit that can't Impale Extracts the strongest for that damage (counted to
-the Impaling skill). Spectral Impales (Ethereal Knives from Stealth, its
+the Impaling skill), which is part of that hit, so its Poison grows with
+it. Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
-from a Poisoned enemy erupts for 20% on the pack. Weapon sets: a step
+from a Poisoned enemy erupts for 20% on the pack and leaves each a
+Festering Wound (2% more from Poison, 8 s, up to 20). Weapon sets: a step
 whose skill is only in your other weapon set (a trap in weapon set 2:
 its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
 first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap

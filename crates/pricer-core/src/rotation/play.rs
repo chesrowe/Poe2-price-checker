@@ -636,7 +636,15 @@ impl<'a> Play<'a> {
         let mut heavy = 0.0;
         let mut main_chance = 0.0;
         let mut poisons = 0.0;
-        for &k in &targets {
+        // Damage the mechanics add to the hit on each enemy, before its
+        // ailments, which it raises (the Impales it Extracts).
+        let mut added = vec![0.0; targets.len()];
+        self.each(|m, play| {
+            for (sum, more) in added.iter_mut().zip(m.adds(play, u, &targets)) {
+                *sum += more;
+            }
+        });
+        for (&k, &added) in targets.iter().zip(&added) {
             let e = &mut self.enemies[k];
             // An enemy that died earlier in this use (its own hit, a
             // burst) takes nothing more.
@@ -645,7 +653,7 @@ impl<'a> Play<'a> {
             }
             let n = numbers_for(e.id);
             e.take_hit_by(hit_of(n), now, Some(i));
-            let inflicted = e.inflict(n, i, now);
+            let inflicted = e.inflict(n, added, i, now);
             poisons += inflicted.poisons;
             if k == 0 {
                 main_chance = inflicted.chance;

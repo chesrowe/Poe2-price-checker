@@ -32,6 +32,13 @@ pub struct AilmentNumbers {
     /// the strongest of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stacks: Option<f64>,
+    /// Damage per second each point of the hit's own damage is worth to it
+    /// (`single_dps` over the hit's pre-mitigation damage it is worked out
+    /// from): what damage added to the hit after PoB's numbers, an
+    /// Extracted Impale's, brings this ailment ([`Target::inflict`]). None:
+    /// not a Poison, or an answer from before the app read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_damage: Option<f64>,
     /// Seconds each lasts.
     pub duration: f64,
     /// How many can affect the target at once (the strongest count);
@@ -328,6 +335,16 @@ pub const IMPALE_LIMIT: f64 = 20.0;
 /// A Spectral Impale's explosion, as a share of its stored damage (PoB's
 /// `SpectralImpaleAoEDamagePercentage`).
 pub const SPECTRAL_EXPLOSION: f64 = 0.6;
+/// How much more Poison deals to an enemy for each Festering Wound on it
+/// ("Poison has 2% more Effect on targets per Festering Wound they have";
+/// PoB's `FesteringWoundsPoisonMagnitude`, which PoB never uses). The
+/// eruption of an Impale Extracted from a Poisoned enemy leaves one on
+/// every enemy it hits.
+pub const WOUND_POISON: f64 = 0.02;
+/// The most Festering Wounds on an enemy.
+pub const WOUND_LIMIT: f64 = 20.0;
+/// Seconds a Festering Wound lasts (8 since the game's 1.0.0B, 4 before).
+pub const WOUND_SECONDS: f64 = 8.0;
 /// Extracting an Impale from a Poisoned enemy erupts for this share of
 /// its stored damage on it and every enemy within 1.5 m (PoB's
 /// `PoisonImpaleAoEDamagePercentage`).

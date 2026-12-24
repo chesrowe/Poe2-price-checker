@@ -8895,8 +8895,27 @@ rotation_numbers_of = function(env, out)
 				if unmitigated and unmitigated > 0 then
 					single = unmitigated / dur * (num(out[kind .. "EffMult"]) or 1)
 				end
+				-- What each point of the hit's damage is worth to one
+				-- Poison: the Impales the rotation has the hit Extract add
+				-- to its pre-mitigation damage, and so to its Poison
+				-- (rotation/target.rs inflict). The one application over
+				-- the damage PoB worked it out from: the hit's average
+				-- Physical and Chaos (crits counted, before mitigation:
+				-- PoB's StoredCombinedAvg), and any other type a line lets
+				-- Poison.
+				local per_damage
+				if kind == "Poison" and single then
+					local from = 0
+					for _, t in ipairs({ "Physical", "Chaos", "Lightning", "Cold", "Fire" }) do
+						if t == "Physical" or t == "Chaos" or mods:Flag(cfg, t .. "CanPoison") or mods:Flag(cfg, "CanPoison") then
+							from = from + (num(out[t .. "StoredCombinedAvg"]) or 0)
+						end
+					end
+					if from > 0 then per_damage = single / from end
+				end
 				facts.ailments[#facts.ailments + 1] = {
 					kind = kind,
+					per_damage = per_damage,
 					per_use = per_use,
 					each_dps = dps / math.min(stacks, max),
 					single_dps = single,
@@ -9011,7 +9030,12 @@ rotation_numbers_of = function(env, out)
 				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
-			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit]
+			-- Blade Vortex's blades and the like: attack hits whose own
+			-- stats say they "cannot Extract Impale". (Viper's Bite's
+			-- serpent has no such stat, so its two hits do Extract: read
+			-- from the game's data, not yet checked in play.)
+			and not mods:Flag(cfg, "CannotExtractImpale") then
 			facts.attack_hit = true
 			-- "N% Surpassing chance to extract an additional Impale": each
 			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
