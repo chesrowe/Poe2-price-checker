@@ -201,6 +201,9 @@ crates/
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
                                        scan (one search a minute), which to use, when to sweep
+    build_asks.rs                      a build window's asks to PoB and which answers it
+                                       takes: one from before the build changed is dropped
+                                       (`About`, `Hovers`); a new build window uses it
     free_memory.rs                     the memory the PC has left (the long search's workers)
     clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs

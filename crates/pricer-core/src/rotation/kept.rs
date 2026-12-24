@@ -496,6 +496,11 @@ impl Rotation {
                     .iter()
                     .filter(|o| o.at.group == s.at.group && o.at != s.at)
                     .filter(|o| trigger_of(&o.name).is_none())
+                    // Only a warcry Empowers attacks to trigger its
+                    // shockwave: PoB gives other skills the same name.
+                    .filter(|o| {
+                        !matches!(kind, TriggerKind::AfterWarcry { .. }) || o.name == INTIMIDATE
+                    })
                     .filter(|o| self.steps.iter().any(|x| x.skill == o.name))
                     .map(|o| o.name.clone())
                     .collect();
@@ -515,7 +520,9 @@ impl Rotation {
                 // enemy that died (1.8 m, up to twice the area at full
                 // Plague), and a pack stands close.
                 let targets = match kind {
-                    TriggerKind::AfterAmbush { .. } | TriggerKind::OnDeath => 0,
+                    TriggerKind::AfterAmbush { .. }
+                    | TriggerKind::AfterWarcry { .. }
+                    | TriggerKind::OnDeath => 0,
                     _ => 1,
                 };
                 let mut settings = Settings::new();
@@ -573,6 +580,37 @@ impl Rotation {
                         hits: SERPENT_HITS,
                         threshold: self.serpent_threshold,
                     },
+                });
+            }
+        }
+        // The other parts of a step's own hit (Gladiator's Prowess's
+        // explosion, Cyclone's blood waves): left out when a step of the
+        // rotation is that part already (added by hand).
+        if !self.no_triggers {
+            for (skill, part, kind) in OWN_PARTS {
+                let used = |at: Option<u32>| {
+                    self.steps
+                        .iter()
+                        .find(|s| s.skill == *skill && s.part.unwrap_or(1) == at.unwrap_or(1))
+                };
+                let Some(own) = used(None) else {
+                    continue;
+                };
+                if used(Some(*part)).is_some() || build.skill_named(skill).is_none() {
+                    continue;
+                }
+                steps.push(Step {
+                    skill: (*skill).to_owned(),
+                    part: Some(*part),
+                    free: true,
+                    // On a layout its own radius decides.
+                    targets: own.targets,
+                    ..Step::default()
+                });
+                triggered.push(Triggered {
+                    step: steps.len() - 1,
+                    by: vec![(*skill).to_owned()],
+                    kind: kind.clone(),
                 });
             }
         }
@@ -645,10 +683,9 @@ impl Rotation {
                 // pick in PoB may be the serpent, which would count the
                 // serpent's hit and poison as every Bite's.
                 let part = step.part.or_else(|| {
-                    SERPENT_PARTS
-                        .iter()
-                        .any(|(s, _)| *s == step.skill)
-                        .then_some(1)
+                    (SERPENT_PARTS.iter().any(|(s, _)| *s == step.skill)
+                        || OWN_PARTS.iter().any(|(s, _, _)| *s == step.skill))
+                    .then_some(1)
                 });
                 Ok(StepAsk {
                     group: at.group,

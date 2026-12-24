@@ -1011,7 +1011,15 @@ for each enemy it has killed, up to 50% (the gem's text; a kill by its
 poison counts as its kill). An Empowered Viper's Bite's Virulent Burst lands
 with its hit, so the Bite turns the burst's poison too (else, with
 Lethal Venom, the burst's weak poison would block the next Viper
-Strike's). A Viper's Bite step itself is its "Strike" part. Impale, as
+Strike's). A Viper's Bite step itself is its "Strike" part. The Duelist's
+stances: Gladiator's Prowess goes off with its blood explosion and sand
+disks and leaves you in Blood and Sand Stance (it is taken to have a Frenzy
+Charge every time), and a Cyclone after it sends out blood waves and sand
+disks for the first 6 s of the channel (each disk is taken to hit an enemy
+3 times as it flies past, a guess). "enemy Parried" as something a step
+leaves (Engage with Greentusk in the off hand) counts only on the enemies
+that step hit. Intimidate leaves the enemy Intimidated for 8 s and its next
+two melee attacks set off its Shockwave. Impale, as
 PoE2 has it (PoB has none): a skill that Impales (Ethereal Knives: every
 knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage

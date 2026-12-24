@@ -325,17 +325,17 @@ struct App {
     sheet: sheet::Sheet,
     sheet_iconed: bool,
     /// The build its stats are of: its file and when it was saved.
-    sheet_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    sheet_build: crate::build_asks::Seen<app_windows::Mark>,
     sheet_window: Placed,
     /// The Calcs window: PoB's Calcs tab for the character playing.
     calcs: calcs::Calcs,
     calcs_iconed: bool,
-    calcs_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    calcs_build: crate::build_asks::Seen<app_windows::Mark>,
     calcs_window: Placed,
     /// The Skill rotation window: the rotation's damage, step by step.
     rotation: rotation::RotationWindow,
     rotation_iconed: bool,
-    rotation_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    rotation_build: crate::build_asks::Seen<app_windows::Mark>,
     rotation_window: Placed,
     /// A harness run's own clipboard (its `clipboard` step), in place of
     /// the PC's: a run on the user's PC mustn't replace what they copied,
@@ -345,19 +345,19 @@ struct App {
     /// playing (kept in their build, or in the plan while one is open).
     pob_config: pob_config::PobConfig,
     pob_config_iconed: bool,
-    pob_config_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    pob_config_build: crate::build_asks::Seen<app_windows::Mark>,
     pob_config_window: Placed,
     /// The Skills window: PoB's Skills tab for the character playing
     /// (changes are a plan until saved).
     skills: skills::Skills,
     skills_iconed: bool,
-    skills_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    skills_build: crate::build_asks::Seen<app_windows::Mark>,
     skills_window: Placed,
     /// The Items window: PoB's Items tab for the character playing
     /// (changes are a plan until saved).
     items: items::Items,
     items_iconed: bool,
-    items_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    items_build: crate::build_asks::Seen<app_windows::Mark>,
     items_window: Placed,
     /// The passive tree window: PoB's tree for the character playing
     /// (changes are a plan until saved).
@@ -365,13 +365,13 @@ struct App {
     pob_tree_iconed: bool,
     /// The build its numbers are for, and what the file said
     /// ([`crate::pob::Watched::print`]).
-    pob_tree_build: Option<(std::path::PathBuf, Option<u64>)>,
+    pob_tree_build: crate::build_asks::Seen<app_windows::Mark>,
     pob_tree_window: Placed,
     /// The Build window: PoB's notes, build code and share links for the
     /// character playing.
     build_win: build::BuildWindow,
     build_win_iconed: bool,
-    build_win_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    build_win_build: crate::build_asks::Seen<app_windows::Mark>,
     build_win_window: Placed,
     /// The build optimizer's window, and its search (on a PoB helper of
     /// its own, running with the window closed too).
@@ -606,36 +606,36 @@ impl App {
             gems_build: None,
             sheet: sheet::Sheet::new(),
             sheet_iconed: false,
-            sheet_build: None,
+            sheet_build: crate::build_asks::Seen::new(),
             sheet_window: Placed::default(),
             calcs: calcs::Calcs::new(),
             calcs_iconed: false,
-            calcs_build: None,
+            calcs_build: crate::build_asks::Seen::new(),
             calcs_window: Placed::default(),
             rotation: rotation::RotationWindow::new(),
             rotation_iconed: false,
-            rotation_build: None,
+            rotation_build: crate::build_asks::Seen::new(),
             rotation_window: Placed::default(),
             harness_clipboard: harness.is_some().then(String::new),
             pob_config: pob_config::PobConfig::new(),
             pob_config_iconed: false,
-            pob_config_build: None,
+            pob_config_build: crate::build_asks::Seen::new(),
             pob_config_window: Placed::default(),
             skills: skills::Skills::new(),
             skills_iconed: false,
-            skills_build: None,
+            skills_build: crate::build_asks::Seen::new(),
             skills_window: Placed::default(),
             items: items::Items::new(),
             items_iconed: false,
-            items_build: None,
+            items_build: crate::build_asks::Seen::new(),
             items_window: Placed::default(),
             pob_tree: tree::Tree::new(),
             pob_tree_iconed: false,
-            pob_tree_build: None,
+            pob_tree_build: crate::build_asks::Seen::new(),
             pob_tree_window: Placed::default(),
             build_win: build::BuildWindow::new(),
             build_win_iconed: false,
-            build_win_build: None,
+            build_win_build: crate::build_asks::Seen::new(),
             build_win_window: Placed::default(),
             optimizer: optimizer::Optimizer::new(),
             optimizer_run: None,
