@@ -4785,7 +4785,10 @@ mod tests {
         let long = LongAsk {
             worker: 0,
             workers: 1,
-            tick_seconds: Some(1.0),
+            // Often: this build's seed takes under half a second after the
+            // first trees, and a tick between them is wanted below (at
+            // one a second there sometimes was none).
+            tick_seconds: Some(0.05),
             ..LongAsk::default()
         };
         // Every find, and the last checkpoint, once a tree has been

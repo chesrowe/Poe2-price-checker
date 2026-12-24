@@ -5967,13 +5967,16 @@ function ops.optimize(req)
 	local skipped_phases, skipped_list = {}, {}
 	local phase = nil
 	local looked = started
+	-- (Sooner when a test asks for quicker ticks: a small build's whole
+	-- seed can take less than half a second, and no tick fell in it.)
+	local look_every = math.min(0.5, tonumber(long_req and long_req.tick_seconds) or 0.5)
 	-- Stopped or out of time: the whole search ends (the rounds' loop
 	-- looks at this alone, so a skipped last phase doesn't end it).
 	local function halted()
 		if out_of_time or stopped then return true end
 		local now = os.clock()
 		if seconds > 0 and now - started > seconds then out_of_time = true end
-		if now - looked > 0.5 then
+		if now - looked > look_every then
 			looked = now
 			if long_req then
 				-- The long search's own stop (the app's answer to a tick);
