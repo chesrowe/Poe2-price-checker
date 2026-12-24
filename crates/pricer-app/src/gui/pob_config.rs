@@ -111,9 +111,8 @@ impl PobConfig {
         self.info.is_none() && self.asking.is_none() && self.problem.is_none()
     }
 
-    /// The build was saved, switched, or its plan changed. The old
-    /// options stay shown until the new ones come.
-    /// The build was saved, switched, or its plan changed: asked again.
+    /// The build was saved, switched, or its plan changed: asked again (the
+    /// old options stay shown until the new ones come).
     /// For another build (`other_build`), custom modifiers typed and not
     /// yet sent go: they were the old build's. (Audit: they stayed, and
     /// were sent into the build switched to.)

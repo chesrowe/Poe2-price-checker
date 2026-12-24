@@ -496,6 +496,9 @@ impl Tree {
     pub fn build_changed(&mut self) {
         self.stale = self.asking.is_some();
         self.tips.clear();
+        // One still being worked out is of the build before: dropped too,
+        // or it would be kept as the new build's.
+        self.asking_tip = None;
         // Node power is the old build's; an ask under way is dropped.
         self.power_info = None;
         self.asking_power = None;

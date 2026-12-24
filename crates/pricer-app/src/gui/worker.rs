@@ -636,7 +636,6 @@ impl Worker {
         });
     }
 
-    /// The trade site's stat list for the Trader (from disk when kept).
     /// The trade site's page for one listing the Trader found (one
     /// anonymous search: [`pricer_net::pricer::Pricer::listing_page`]).
     pub fn trader_listing_page(
@@ -673,6 +672,7 @@ impl Worker {
         })
     }
 
+    /// The trade site's stat list for the Trader (from disk when kept).
     pub fn trader_stats(self: &Arc<Self>) {
         let pricer = self.pricer();
         let worker = Arc::clone(self);

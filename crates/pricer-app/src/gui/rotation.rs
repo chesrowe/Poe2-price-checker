@@ -198,6 +198,11 @@ impl RotationWindow {
             .get(&crate::rotation::build_key(path))
             .cloned()
             .unwrap_or_default();
+        // What was unfolded, picked or being renamed was the old build's
+        // rotation: a name typed for it would go to this one's.
+        self.open_steps.clear();
+        self.picked_step = None;
+        self.renaming = false;
     }
 
     /// Something else's write since the last look ([`Self::set_store`]

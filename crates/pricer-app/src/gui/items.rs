@@ -215,6 +215,11 @@ impl Items {
         self.stale = self.asking.is_some();
         self.tips.clear();
         self.new_tips.clear();
+        // Those still being worked out are of the build before: dropped
+        // too. (Items are numbered alike in every build, so another
+        // build's helmet would be shown with the old one's tooltip.)
+        self.asking_tip = None;
+        self.asking_new_tip = None;
         if self.open {
             self.refresh();
         } else {
