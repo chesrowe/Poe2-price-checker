@@ -65,6 +65,9 @@ struct Editor {
     id: u32,
     name: String,
     text: String,
+    /// Its sockets as the editor opened: which socket-bound runes an edit
+    /// takes out (the game wouldn't let them) is told from these.
+    sockets_had: Vec<String>,
     /// PoB's "Add modifier..." list for the item: asked once the section
     /// is opened; the source and words picked.
     mods: Option<Result<ItemMods, String>>,
@@ -526,7 +529,15 @@ impl Items {
                     .map(|c| json!({ "label": c.label, "picked": c.picked_name() }))
                     .collect::<Vec<_>>(),
                 "runes": match &e.runes {
-                    Some(Ok(r)) => json!({ "count": r.runes.len(), "socket_limit": r.socket_limit }),
+                    Some(Ok(r)) => json!({
+                        "count": r.runes.len(),
+                        "socket_limit": r.socket_limit,
+                        // Socket-bound runes this edit takes out, told in red.
+                        "bound_out": r.bound_taken_out(
+                            &e.sockets_had,
+                            &pricer_core::pob_items::sockets(&e.text),
+                        ),
+                    }),
                     Some(Err(err)) => json!({ "error": err }),
                     None => json!(null),
                 },
@@ -1069,6 +1080,7 @@ fn editor_for(info: &ItemsInfo, id: u32) -> Option<Editor> {
         id,
         name: item.name.clone(),
         text: item.raw.trim_end().to_owned(),
+        sockets_had: pricer_core::pob_items::sockets(&item.raw),
         mods: None,
         mods_shown: false,
         source: String::new(),
@@ -1401,6 +1413,9 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
                             )
                             .on_hover_ui(|ui| {
                                 ui.label(RichText::new(&r.name).strong());
+                                if r.bound {
+                                    ui.label(RichText::new(BOUND_TEXT).color(MUTED));
+                                }
                                 if r.limit.is_some() {
                                     ui.label(RichText::new(limit_text(r)).color(MUTED));
                                 }
@@ -1420,11 +1435,22 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
             );
         });
     }
+    // Said, not refused: a plan may well try the item without it (another
+    // copy of it, bought or made), but the one worn can't be changed so.
+    for name in runes.bound_taken_out(&ed.sockets_had, &current) {
+        ui.colored_label(
+            BAD,
+            format!("{name} is socket-bound: in the game it can't be taken out or replaced."),
+        );
+    }
     if changed {
         ed.text = pricer_core::pob_items::set_sockets(&ed.text, &current);
     }
     changed
 }
+
+/// What the game's "Socket-bound" means, in a rune's tooltip.
+const BOUND_TEXT: &str = "Socket-bound: can't be taken out or replaced once socketed";
 
 /// A limited socketable's limit as the game words it ("Limited to 1 per
 /// character", "Limited to 1 Ancient Augment per character"): PoB's count
@@ -1612,6 +1638,7 @@ mod tests {
             id,
             name: "Helmet".into(),
             text: text.into(),
+            sockets_had: Vec::new(),
             mods: None,
             mods_shown: false,
             source: String::new(),

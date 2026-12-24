@@ -1,5 +1,5 @@
 {
-  "about": "The item editor's sockets on the fixture build's gloves, retyped without sockets: PoB says how many sockets the base can have; + adds an empty socket to the text, - takes it away; Save with a socket plans it (the fixture is never saved), Drop plan takes it back.",
+  "about": "The item editor's sockets on the fixture build's gloves, retyped without sockets: PoB says how many sockets the base can have; + adds an empty socket to the text, - takes it away; Save with a socket plans it (the fixture is never saved), Drop plan takes it back. Then a socket-bound rune (Astrid's Creativity): planned in the gloves, and taking it out again is told in red, as the game never lets it out.",
   "needs": [
     "pob"
   ],
@@ -113,6 +113,92 @@
         "path": "/items/planned",
         "equals": false
       }
+    },
+    {
+      "click": {
+        "label": "Edit",
+        "role": "Button",
+        "nth": 1
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "role": "MultilineTextInput",
+        "nth": 0
+      }
+    },
+    {
+      "key": "ctrl+a"
+    },
+    {
+      "type": "Rarity: RARE\nHarness Grip\nCultist Gauntlets\nSockets: S\nRune: Astrid's Creativity\nImplicits: 0\n+40 to maximum Life"
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/runes/bound_out/0",
+        "exists": false
+      }
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_log": "the build's plan changed"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Edit",
+        "role": "Button",
+        "nth": 1
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/sockets/0",
+        "equals": "Astrid's Creativity"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/runes/bound_out/0",
+        "exists": false
+      }
+    },
+    {
+      "click": {
+        "label": "-",
+        "role": "Button"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/runes/bound_out/0",
+        "equals": "Astrid's Creativity"
+      }
+    },
+    {
+      "shot": "items-socket-bound.png"
+    },
+    {
+      "click": "Cancel"
+    },
+    {
+      "click": "Drop plan"
+    },
+    {
+      "expect_log": "the build's plan dropped"
+    },
+    {
+      "wait": "ready"
     }
   ]
 }

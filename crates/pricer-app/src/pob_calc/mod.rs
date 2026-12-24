@@ -2,7 +2,7 @@
 //! build's DPS, life and defences, as PoB's item tooltip says it.
 //!
 //! The app's own copy of PoB (PoE2) is run without its window in a helper process,
-//! `poe2-pricer pob-calc`: [`host`] runs [`DRIVER`] with the LuaJIT built
+//! `poe2-pricer pob-calc`: [`host()`] runs [`DRIVER`] with the LuaJIT built
 //! into this program, which starts PoB as its headless mode does and
 //! answers JSON lines. [`Calc`] starts the helper and asks it things. A
 //! separate process, so nothing PoB does can stop the overlay. The copy is
