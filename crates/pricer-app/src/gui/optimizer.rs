@@ -58,6 +58,7 @@ use pricer_core::optimize::{
 };
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::rotation::Rotation;
+use pricer_core::steps::{self, label as step_label, round_steps};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -225,6 +226,11 @@ pub struct Optimizer {
     /// driver looks every half second, and a phase's progress line can
     /// take longer than that), so a second press isn't sent.
     skip_asked: Vec<String>,
+    /// The kind of change the running search is to keep to (the inner
+    /// none: every kind), for the app to hand on, and the one pressed
+    /// last, until the search says it's at it.
+    focus: Option<Option<steps::Group>>,
+    focus_asked: Option<Option<steps::Group>>,
     /// The search last started, as asked (without the prices: only its
     /// set-up is looked at, each frame), and its set-up in words. The
     /// set-up can be changed while it runs (to start a long search beside
@@ -394,6 +400,8 @@ impl Optimizer {
             stop: false,
             skip: None,
             skip_asked: Vec::new(),
+            focus: None,
+            focus_asked: None,
             run_ask: None,
             run_words: None,
             run: None,
@@ -951,6 +959,12 @@ impl Optimizer {
         std::mem::take(&mut self.stop)
     }
 
+    /// The kind of change to keep to, once: the app hands it to the running
+    /// search.
+    pub fn take_focus(&mut self) -> Option<Option<steps::Group>> {
+        self.focus.take()
+    }
+
     /// The phase to skip, once: the app hands it to the running search.
     pub fn take_skip(&mut self) -> Option<String> {
         self.skip.take()
@@ -1050,6 +1064,15 @@ impl Optimizer {
     pub fn event(&mut self, event: OptimizeEvent) {
         match event {
             OptimizeEvent::Progress(info) => {
+                // It's at what was pressed (or was, and that's over).
+                if let Some(to) = self.focus_asked {
+                    let to = to.map(steps::Group::name);
+                    if info.focus.as_deref() == to
+                        || (to.is_some() && info.focus_over.as_deref() == to)
+                    {
+                        self.focus_asked = None;
+                    }
+                }
                 if let Some(Run::Running { best, .. }) = &mut self.run {
                     *best = Some(info);
                 }
@@ -1129,6 +1152,8 @@ impl Optimizer {
         self.planner = None;
         self.skip = None;
         self.skip_asked.clear();
+        self.focus = None;
+        self.focus_asked = None;
     }
 
     /// The inventory for a search's result: what the build wore when it
@@ -1387,6 +1412,12 @@ impl Optimizer {
             v["stopped"] = json!(best.stopped);
             v["phase"] = json!(best.phase);
             v["skipped"] = json!(best.skipped);
+            v["focus"] = json!(best.focus);
+            v["focus_over"] = json!(best.focus_over);
+            v["focus_asked"] = json!(
+                self.focus_asked
+                    .map(|g| g.map_or("auto", steps::Group::name))
+            );
             v["round"] = json!(best.round);
             v["ending"] = json!(format!("{:?}", best.ending()));
             v["step_gains"] = json!(best.step_gains());
@@ -2988,38 +3019,6 @@ fn button_room(ui: &Ui, label: &str) -> f32 {
     text.size().x + ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x + 4.0
 }
 
-/// What a phase is called on the progress line.
-fn phase_label(phase: &str) -> &str {
-    match phase {
-        "gems" => "Support gems",
-        "uniques" => "Uniques",
-        "rares" => "Rares",
-        "jewels" => "Jewels",
-        "flasks" => "Flasks and charms",
-        "anoints" => "Anoints",
-        "socketables" => "Socketables",
-        "passives" => "Passives",
-        other => other,
-    }
-}
-
-/// The phases a search runs, in the driver's order, as asked.
-fn phases(ask: &OptimizeRequest) -> Vec<&'static str> {
-    [
-        ("gems", ask.gems),
-        ("uniques", ask.items),
-        ("rares", ask.rares),
-        ("jewels", ask.jewels),
-        ("flasks", ask.flasks),
-        ("anoints", ask.anoints),
-        ("socketables", ask.socketables),
-        ("passives", ask.passives),
-    ]
-    .into_iter()
-    .filter_map(|(p, on)| on.then_some(p))
-    .collect()
-}
-
 /// The running search: what it's trying now (each kind ticked off as the
 /// round passes it), its clock and calculations, and Stop, which says it
 /// keeps the best so far.
@@ -3030,20 +3029,17 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
     let round = best.as_ref().map_or(1, |b| b.round.max(1));
     let tried = best.as_ref().map_or(0, |b| b.tried);
     let seconds = o.run_started.map_or(0, |t| t.elapsed().as_secs());
-    let asked = phases(o.run_ask.as_ref().unwrap_or(&o.ask));
+    let asked = round_steps(o.run_ask.as_ref().unwrap_or(&o.ask));
     let skipped = best.as_ref().map(|b| b.skipped.clone()).unwrap_or_default();
     card(ui, ON_FILL, ON_EDGE, |ui| {
         ui.horizontal(|ui| {
             ui.spinner();
-            let now = if stopping {
-                "Stopping...".to_owned()
-            } else {
-                match &phase {
-                    Some(p) => format!("Searching {}", phase_label(p).to_lowercase()),
-                    None => "Searching".to_owned(),
-                }
+            let now = match &phase {
+                _ if stopping => "Stopping...".to_owned(),
+                Some(p) => steps::line(&asked, p),
+                None => "Starting...".to_owned(),
             };
-            ui.label(RichText::new(now).strong());
+            ui.label(RichText::new(now).size(16.0).strong());
             ui.label(
                 RichText::new(format!("· round {round}"))
                     .small()
@@ -3076,7 +3072,7 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
                 // round.
                 if skipped.iter().any(|s| s == p) {
                     ui.label(
-                        RichText::new(format!("{} (skipped)", phase_label(p)))
+                        RichText::new(format!("{} (skipped)", step_label(p)))
                             .small()
                             .strikethrough()
                             .color(MUTED),
@@ -3089,12 +3085,35 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
                     _ => ("", MUTED),
                 };
                 ui.label(
-                    RichText::new(format!("{mark}{}", phase_label(p)))
+                    RichText::new(format!("{mark}{}", step_label(p)))
                         .small()
                         .color(colour),
                 );
             }
         });
+        let focus = best.as_ref().and_then(|b| b.focus.as_deref());
+        let focus = focus.and_then(steps::Group::from_name);
+        let ask = o.run_ask.as_ref().unwrap_or(&o.ask);
+        let pressed = focus_row(ui, ask, focus, o.focus_asked, !stopping, |g| {
+            format!(
+                "Only {} until nothing more of it gains, then everything again",
+                g.label().to_lowercase()
+            )
+        });
+        if let Some(to) = pressed {
+            o.focus = Some(to);
+            o.focus_asked = Some(to);
+        }
+        if let (Some(_), Some(best)) = (focus, &best) {
+            let ago = best
+                .focus_seconds
+                .map(|at| format!("{} ago", clock((best.seconds - at).max(0.0) as u64)));
+            ui.label(
+                RichText::new(steps::gain_words(best.focus_gain, ago))
+                    .small()
+                    .color(MUTED),
+            );
+        }
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -3117,9 +3136,9 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
             if let Some(p) = phase.as_deref().filter(|p| !skipped.iter().any(|s| s == p)) {
                 let asked_already = o.skip_asked.iter().any(|s| s == p);
                 let label = if asked_already {
-                    format!("Skipping {}...", phase_label(p).to_lowercase())
+                    format!("Skipping {}...", step_label(p).to_lowercase())
                 } else {
-                    format!("Skip {}", phase_label(p).to_lowercase())
+                    format!("Skip {}", step_label(p).to_lowercase())
                 };
                 if ui
                     .add_enabled(
@@ -3146,6 +3165,60 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
     // The clock ticks while nothing else changes.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
+}
+
+/// "Work on": every kind of change (Auto) or one of them, the one it's at
+/// lit (Ches, 2026-12-24: "a button for each step and you could press each
+/// to make it focus on each"). Shared by the quick search's card and a long
+/// one's strip, so the two read and work alike. `asked`: pressed and not
+/// taken up yet, which shows as lit at once, since a long search takes
+/// seconds to turn round and a press that shows nothing is pressed again.
+/// What was pressed now, if anything. Nothing is drawn when the set-up
+/// leaves one kind only.
+fn focus_row(
+    ui: &mut Ui,
+    ask: &OptimizeRequest,
+    at: Option<steps::Group>,
+    asked: Option<Option<steps::Group>>,
+    enabled: bool,
+    tip: impl Fn(steps::Group) -> String,
+) -> Option<Option<steps::Group>> {
+    let groups = steps::groups(ask);
+    if groups.is_empty() {
+        return None;
+    }
+    let lit = asked.unwrap_or(at);
+    let mut pressed = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Work on:");
+        let all = std::iter::once(None).chain(groups.into_iter().map(Some));
+        for group in all {
+            let (label, hover) = match group {
+                None => (
+                    "Auto",
+                    "Every kind of change in turn. Only this finds what pays off together, \
+                     such as an item that needs other passives"
+                        .to_owned(),
+                ),
+                Some(g) => (g.label(), tip(g)),
+            };
+            let button = egui::Button::new(label)
+                .selected(lit == group)
+                .min_size(egui::vec2(0.0, 28.0));
+            if ui
+                .add_enabled(enabled, button)
+                .on_hover_text(hover)
+                .clicked()
+                && lit != group
+            {
+                pressed = Some(group);
+            }
+        }
+        if asked.is_some_and(|a| a != at) {
+            ui.label(RichText::new("switching...").small().color(MUTED));
+        }
+    });
+    pressed
 }
 
 /// `2 min 14 s`, `48 s`.
@@ -3214,7 +3287,7 @@ fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, keep: Opti
         let names: Vec<String> = best
             .skipped
             .iter()
-            .map(|p| phase_label(p).to_lowercase())
+            .map(|p| step_label(p).to_lowercase())
             .collect();
         format!("{text} Skipped by you: {}.", names.join(", "))
     };
@@ -3609,13 +3682,7 @@ fn results(
     if shown.quick || shown.long.is_some() {
         setup_line(ui, o, facts, &shown);
     }
-    if o.running() {
-        progress_card(ui, o);
-        if !shown.quick && ui.button("Show its results").clicked() {
-            o.show(View::Quick);
-            o.row = Some(RowId::Quick);
-        }
-    } else if shown.quick {
+    if !o.running() && shown.quick {
         match &o.run {
             Some(Run::Done(Err(e))) => {
                 ui.colored_label(BAD, format!("The search failed: {e}"));
@@ -4532,6 +4599,17 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     };
     let unsaved = facts.as_ref().is_some_and(|f| f.edits.unsaved);
     o.sync_find_in_plan(unsaved);
+    // What runs, before all else, whatever the window shows (Ches,
+    // 2026-12-24: the step it's on, "draw this at the top"). The quick
+    // search's stood under the set-up line and went while the set-up was
+    // open.
+    if o.running() {
+        progress_card(ui, o);
+        if !o.shown().quick && ui.button("Show its results").clicked() {
+            o.show(View::Quick);
+            o.row = Some(RowId::Quick);
+        }
+    }
     long::strips(ui, o);
     if let Some(e) = &o.failed {
         ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
@@ -4778,7 +4856,7 @@ mod tests {
         o.started(PathBuf::from("/b/shadow.xml"), None);
         o.ask.gems = false;
         o.set_balance(100);
-        assert!(phases(o.run_ask.as_ref().unwrap()).contains(&"gems"));
+        assert!(round_steps(o.run_ask.as_ref().unwrap()).contains(&"gems"));
         let words = o.run_words.clone().unwrap();
         assert_eq!(words.goal, "DPS 50%, EHP 50%");
         assert!(words.rest.contains("support gems"), "{}", words.rest);

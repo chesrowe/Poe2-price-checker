@@ -1601,8 +1601,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       searched goes on to the passives without stopping; gems show struck
       out, and the ending names them as skipped. Needs PoB.
 - [ ] On your own character: Start with passives ticked, and while
-      "Searching passives" shows, "Skip passives": the search moves on (or
+      its card says it's on Passives, "Skip passives": the search moves on (or
       finishes) within a second or so, keeping the passives found so far.
+- [ ] (Harness, `optimizer_focus`, `optimizer_focus_long`) "Work on"
+      keeps a quick and a long search to one kind of change, says what it
+      gained, and "Auto" goes back to every step. Needs PoB.
+- [ ] On your own character, a long search with everything ticked: "Work
+      on: Passives" for a while, then Gear, then Auto. Each switch shows
+      within half a minute (longer in the middle of a whole-tree step), the
+      best never goes down, and its row has both the passives and the gear.
 - [ ] (Harness, `optimizer_rotation`) Every rotation made in the Skill
       rotation window is offered as "Skill rotation DPS", picking one
       leaves that window's pick alone, and a search for it finds passives.

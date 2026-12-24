@@ -148,6 +148,8 @@ crates/
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
+    steps.rs                           the optimizer's steps in order and by name, and the groups
+                                       it can be kept to ("Work on": passives, gear, gems, runes)
     rotation/                          the skill rotation: steps, PoB's numbers per step,
                                        a rotation as a code to send (share.rs),
                                        played out over time (play.rs: cooldowns, poison limit,

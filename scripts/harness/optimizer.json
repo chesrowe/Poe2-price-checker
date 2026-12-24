@@ -182,7 +182,7 @@
       }
     },
     {
-      "expect_text": "Searching passives"
+      "expect_text": ": Passives"
     },
     {
       "shot": "optimizer-running.png"

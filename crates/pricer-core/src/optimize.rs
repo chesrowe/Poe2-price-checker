@@ -511,6 +511,19 @@ pub struct OptimizeInfo {
     /// end, and the window says so.
     #[serde(default)]
     pub skipped: Vec<String>,
+    /// The kind of change it keeps to for now ([`crate::steps::Group`]'s
+    /// name; none: every kind), the last one that ran out of things to try
+    /// (until another is asked for), what the focus gained since it was
+    /// asked for (a share of the score then), and at which second of the
+    /// search it last did.
+    #[serde(default)]
+    pub focus: Option<String>,
+    #[serde(default)]
+    pub focus_over: Option<String>,
+    #[serde(default)]
+    pub focus_gain: Option<f64>,
+    #[serde(default)]
+    pub focus_seconds: Option<f64>,
     /// The round it is on (each round tries every kind of change again);
     /// at the end, the rounds run.
     #[serde(default)]

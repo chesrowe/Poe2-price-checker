@@ -350,6 +350,74 @@ fn the_optimizer_on_a_copy_of_pobs_source() {
     }
 }
 
+/// The window's own search told to keep to the passives (Ches,
+/// 2026-12-24): what it was on is left for later, only passives are tried
+/// until they gain nothing more, and then every kind again, gems among them.
+#[test]
+#[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+fn a_quick_search_keeps_to_what_its_told_then_goes_on() {
+    use pricer_core::optimize::OptimizeRequest;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (wake_tx, wake_rx) = channel();
+    let run = OptimizeRun::start(
+        cache.path().join("pob-calc"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
+        String::new(),
+        OptimizeRequest {
+            points: 12,
+            ..OptimizeRequest::default()
+        },
+        None,
+        move || {
+            let _ = wake_tx.send(());
+        },
+    );
+    // What it was on, each time that changed: (focus, phase, over).
+    let mut seen: Vec<(Option<String>, Option<String>, Option<String>)> = Vec::new();
+    let mut gained = None;
+    let done = 'run: loop {
+        wake_rx.recv_timeout(Duration::from_secs(600)).unwrap();
+        while let Ok(event) = run.events.try_recv() {
+            match event {
+                OptimizeEvent::Progress(p) => {
+                    if seen.is_empty() {
+                        run.focus(Some("passives"));
+                    }
+                    gained = p.focus_gain.or(gained);
+                    let now = (p.focus, p.phase, p.focus_over);
+                    if seen.last() != Some(&now) {
+                        seen.push(now);
+                    }
+                }
+                OptimizeEvent::Done(r) => break 'run r.unwrap(),
+            }
+        }
+    };
+    println!("{seen:#?}\n{gained:?}");
+    assert!(!done.stopped && done.skipped.is_empty(), "{:?}", done.notes);
+    let on = |f: &Option<String>| f.as_deref() == Some("passives");
+    let from = seen.iter().position(|(f, ..)| on(f)).expect("the focus");
+    let to = seen.iter().rposition(|(f, ..)| on(f)).unwrap();
+    // (Moves of the kind it was on when pressed can still be told under
+    // the focus; every phase begun under it is the passives'.)
+    assert!(
+        seen[from..=to]
+            .iter()
+            .skip_while(|(_, p, _)| p.as_deref() != Some("passives"))
+            .all(|(f, p, _)| on(f) && p.as_deref() == Some("passives")),
+        "{seen:?}"
+    );
+    assert!(gained.is_some_and(|g| g > 0.0), "{gained:?}");
+    let after = &seen[to + 1..];
+    assert!(on(&after[0].2), "it says the focus is over: {after:?}");
+    assert!(after.iter().any(|(_, p, _)| p.as_deref() == Some("gems")));
+    // Nothing left over for the next search.
+    assert!(!focus_file(&cache.path().join("pob-calc")).exists());
+}
+
 /// Rares: rares alone on the fixture's build. Each rare has at most
 /// three prefixes and three suffixes, no two of a family (its lines
 /// differ), asks for no more than the character's level, reads as

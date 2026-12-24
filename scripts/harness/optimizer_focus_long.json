@@ -1,0 +1,40 @@
+{
+  "about": "A long search kept to one kind of change while it runs, and switched (Ches, 2026-12-24: \"have it all only passives for a while ... press equipment for a while, and then switch back\"): its strip says the step it's on and has the buttons; \"Gear\" then \"Passives\" each start from the best build so far and say what they gained, so the find kept after both has items and passives; \"Auto\" goes on with every step. A window title of its own: the long search pauses while the game is in front.",
+  "config": "window_title = \"poe2-pricer harness\"",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Keep searching", "role": "RadioButton", "exact": true}},
+    {"click": {"label": "Start searching", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_for": "Work on:"},
+    {"wait_for": "Step "},
+    {"expect_state": {"path": "/optimizer/long/searches/0/takes_focus", "equals": true}},
+    {"shot": "optimizer-focus-long-auto.png"},
+    {"click": {"label": "Gear", "role": "Button", "exact": true, "nth": 0}},
+    {"expect_state": {"path": "/optimizer/long/focusing", "equals": 1}},
+    {"wait_for": "Only gear"},
+    {"wait_for": "score so far"},
+    {"expect_state": {"path": "/optimizer/long/searches/0/focus", "equals": "gear"}},
+    {"shot": "optimizer-focus-long-gear.png"},
+    {"click": {"label": "Passives", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_for": "Only passives"},
+    {"wait_for": "score so far"},
+    {"expect_state": {"path": "/optimizer/long/searches/0/foci/gear/last", "exists": true}},
+    {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": true}},
+    {"shot": "optimizer-focus-long-passives.png"},
+    {"click": {"label": "Auto", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_for": "Step "},
+    {"expect_state": {"path": "/optimizer/long/searches/0/focus", "equals": null}},
+    {"expect_state": {"path": "/optimizer/long/focusing", "equals": 0}},
+    {"click": {"label": "Stop", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_for": {"label": "Continue", "role": "Button", "exact": true}}
+  ]
+}

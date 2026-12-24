@@ -26,6 +26,7 @@ use eframe::egui::{self, RichText, Ui};
 use pricer_core::long_search::{Find, LongState, Status};
 use pricer_core::optimize::{Move, OptimizeRequest};
 use pricer_core::pob::Change;
+use pricer_core::steps;
 
 use super::{
     BAD, CARD_FILL, Head, MUTED, ON_EDGE, ON_FILL, Optimizer, PRICE, RISING, RowId, SetupWords,
@@ -91,6 +92,9 @@ pub struct LongPage {
     pub problem: Option<String>,
     /// Stop asked: the file says running until the workers' next tick.
     stopping: Vec<PathBuf>,
+    /// The kind of change a running search was asked to keep to (the inner
+    /// none: every kind), until it has taken it up.
+    focusing: Vec<(PathBuf, Option<steps::Group>)>,
     /// Running searches asked to stop and be forgotten: shown so until
     /// they're gone.
     clearing: Vec<PathBuf>,
@@ -276,6 +280,10 @@ impl LongPage {
             .collect();
         self.still_starting(&alive);
         self.stopping.retain(|p| alive.contains(p));
+        // (The search deletes the file as it takes up what it says, after
+        // it has written so in its own.)
+        self.focusing
+            .retain(|(p, _)| alive.contains(p) && crate::long_search::focus_path(p).exists());
         // A search clears itself as it ends, but one started before the
         // program could (it runs from its own older copy, for days) only
         // stops: its files are deleted here then.
@@ -340,6 +348,10 @@ impl LongPage {
                         .collect::<Vec<_>>()
                 }),
                 "trees": s.workers.values().map(|w| w.trees().map(|t| t.0)).collect::<Vec<_>>(),
+                "step": s.step(),
+                "takes_focus": s.takes_focus,
+                "focus": s.focus,
+                "foci": s.foci,
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "starting": self.starting.is_some(),
@@ -352,6 +364,7 @@ impl LongPage {
             // Searches asked to stop and not yet ended (their Stop greyed
             // out): the harness sees its Stop click was taken.
             "stopping": self.stopping.len(),
+            "focusing": self.focusing.len(),
             "clearing": self.clearing.len(),
             // The question open, if any. Cancel changes nothing else, and
             // the harness takes a click on a button that then goes as done
@@ -436,7 +449,105 @@ fn strip(ui: &mut Ui, o: &mut Optimizer, file: &Path, state: &LongState, now: u6
         if let Some(text) = &state.trouble {
             ui.colored_label(PRICE, text);
         }
+        if !stopping {
+            step_lines(ui, o, file, state, now);
+        }
     });
+}
+
+/// The step a running search is on, the buttons to keep it to one kind of
+/// change, and what came of that. None of it for a search an older version
+/// started: it says no step and takes no focus until it's stopped and
+/// continued, so it gets what its worker says it's doing and how to have
+/// the buttons.
+fn step_lines(ui: &mut Ui, o: &mut Optimizer, file: &Path, state: &LongState, now: u64) {
+    if !state.takes_focus {
+        ui.label(
+            RichText::new(
+                "Started by an older version: Stop and Continue it once to choose what it \
+                 works on.",
+            )
+            .small()
+            .color(MUTED),
+        );
+        return;
+    }
+    let focus = state.focus.as_deref().and_then(steps::Group::from_name);
+    let all = steps::long_steps(&state.ask);
+    let line = match (focus, state.step()) {
+        // The set-up's own steps don't count under a focus: it's the kind
+        // that's named, then what of it is being tried.
+        (Some(g), Some(step)) if step != g.name() => {
+            format!("Only {}: {}", g.label().to_lowercase(), steps::label(step))
+        }
+        (Some(g), _) => format!("Only {}", g.label().to_lowercase()),
+        (None, Some(step)) => steps::line(&all, step),
+        (None, None) => "Starting...".to_owned(),
+    };
+    ui.label(RichText::new(line).size(16.0).strong())
+        .on_hover_ui(|ui| {
+            ui.label("Its steps, with Auto:");
+            for (i, step) in all.iter().enumerate() {
+                ui.label(format!("{}. {}", i + 1, steps::label(step)));
+            }
+        });
+    let words = |g: steps::Group| {
+        state.foci.get(g.name()).map(|note| {
+            let last = note.last.map(|at| ago(at, now));
+            let over = if note.over {
+                "; ran out of things to try"
+            } else {
+                ""
+            };
+            format!("{}{over}", steps::gain_words(note.gain(), last))
+        })
+    };
+    let asked = o
+        .long
+        .focusing
+        .iter()
+        .find(|(p, _)| p == file)
+        .map(|(_, g)| *g);
+    let pressed = super::focus_row(ui, &state.ask, focus, asked, true, |g| {
+        let mut tip = format!(
+            "Only {} from here on, starting from the best build found so far{}",
+            g.label().to_lowercase(),
+            if g.endless(&state.ask) {
+                ", until you press another"
+            } else {
+                ". It runs out of things to try in minutes, then goes back to Auto"
+            }
+        );
+        if let Some(words) = words(g) {
+            tip += &format!("\n\nLast time: {words}");
+        }
+        tip
+    });
+    if let Some(to) = pressed {
+        match crate::long_search::ask_focus(file, to) {
+            Ok(()) => {
+                o.long.focusing.retain(|(p, _)| p != file);
+                o.long.focusing.push((file.to_owned(), to));
+            }
+            Err(e) => o.long.problem = Some(format!("couldn't ask it to switch: {e:#}")),
+        }
+    }
+    let note = match focus {
+        Some(g) => words(g),
+        // Said, not only on hover: it's why the light went back to Auto.
+        None => {
+            let over: Vec<&str> = steps::Group::ALL
+                .into_iter()
+                .filter(|g| state.foci.get(g.name()).is_some_and(|n| n.over))
+                .map(steps::Group::label)
+                .collect();
+            (!over.is_empty())
+                .then(|| format!("Nothing left to try on its own: {}", over.join(", ")))
+        }
+    };
+    if let Some(note) = note {
+        ui.label(RichText::new(note).small().color(MUTED));
+    }
 }
 
 /// "best +30.7% Poison DPS · +29.4% EHP", as its row in the list says.

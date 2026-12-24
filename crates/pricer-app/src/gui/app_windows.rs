@@ -771,6 +771,11 @@ impl App {
         {
             run.skip(&phase);
         }
+        if let Some(to) = self.optimizer.take_focus()
+            && let Some(run) = &self.optimizer_run
+        {
+            run.focus(to.map(pricer_core::steps::Group::name));
+        }
         // Every rotation of the build's is a goal the optimizer offers.
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));

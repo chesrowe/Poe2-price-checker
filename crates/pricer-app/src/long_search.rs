@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use pricer_core::long_search::{Combo, LongAsk, LongSeed, LongState, Status, VERSION, WorkerState};
+use pricer_core::long_search::{Combo, LongAsk, LongState, Status, VERSION, WorkerState};
 use pricer_core::optimize::{OptimizeRequest, RareSource};
 
 use crate::optimize::{Prepared, Request};
@@ -158,6 +158,33 @@ fn named_path(cache_dir: &Path, build: &Path, ask: &OptimizeRequest) -> PathBuf 
 /// The file that asks a long search to stop.
 pub fn stop_path(state: &Path) -> PathBuf {
     state.with_extension("stop")
+}
+
+/// The file that says which kind of change a running long search is to keep
+/// to (steps.rs's groups, or "auto"). A worker takes it at its next tick
+/// and the search deletes it, so while it's there it isn't answered yet.
+pub fn focus_path(state: &Path) -> PathBuf {
+    state.with_extension("focus")
+}
+
+/// Asks a running long search to keep to one kind of change (none: every
+/// kind).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn ask_focus(state: &Path, group: Option<pricer_core::steps::Group>) -> Result<()> {
+    crate::pob_calc::files::write_replacing(&focus_path(state), group.map_or("auto", |g| g.name()))
+}
+
+/// What the focus file asks for, if it's there and is a change from `now`:
+/// some kind, or every one (the inner none).
+fn focus_asked(state: &Path, now: Option<&str>) -> Option<Option<&'static str>> {
+    let text = std::fs::read_to_string(focus_path(state)).ok()?;
+    let to = pricer_core::steps::Group::from_name(text.trim()).map(|g| g.name());
+    if to == now {
+        // Nothing to change (pressed twice, or pressed back in time).
+        let _ = std::fs::remove_file(focus_path(state));
+        return None;
+    }
+    Some(to)
 }
 
 pub fn hash_text(text: &str) -> String {
@@ -405,7 +432,7 @@ fn remove_files(state: &Path) -> Result<()> {
         }
         _ => {}
     }
-    for beside in ["ask.json", "log"] {
+    for beside in ["ask.json", "log", "focus"] {
         let _ = std::fs::remove_file(state.with_extension(beside));
     }
     Ok(())
@@ -530,6 +557,10 @@ struct Shared {
     seen: Option<(String, Instant)>,
     rebuild: Option<String>,
     refused: Option<String>,
+    /// The kind of change to keep to from here on (the inner none: every
+    /// kind), which the workers are ending for, and whether that's because
+    /// the one it was at ran out of things to try.
+    refocus: Option<(Option<&'static str>, bool)>,
 }
 
 /// Says every few seconds that the search lives, until dropped. The
@@ -670,6 +701,9 @@ enum Ending {
     /// The build changed (and stayed changed): load it, try the finds
     /// again on it, and go on.
     Rebuild,
+    /// Another kind of change to keep to: every worker starts again from
+    /// the best build any of them found.
+    Refocus,
     /// The PC is nearly out of memory: this worker gives its own back, and
     /// waits (never the answer of a worker's thread: it starts again).
     Memory,
@@ -735,6 +769,9 @@ fn hold(
             sh.save(false);
             if sh.rebuild.is_some() {
                 return Some(Ending::Rebuild);
+            }
+            if sh.refocus.is_some() {
+                return Some(Ending::Refocus);
             }
         }
         // (Memory that can't be told is tried for.)
@@ -819,6 +856,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let file = state_path(&req.cache_dir, &path, &ask);
     let stop = stop_path(&file);
     let _ = std::fs::remove_file(&stop);
+    let _ = std::fs::remove_file(focus_path(&file));
     let started_at = now();
     let workers = long.workers.unwrap_or_else(default_workers).max(1);
     let fresh = || {
@@ -865,8 +903,8 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 s.workers.insert(
                     0,
                     WorkerState {
-                        cursor: serde_json::Value::Null,
                         tried,
+                        ..WorkerState::default()
                     },
                 );
                 eprintln!("a different number of workers: the stages start again (finds kept)");
@@ -885,6 +923,14 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     if before.is_some() {
         state.before = before;
     }
+    // A kind it was kept to when it stopped is gone on with, unless the
+    // set-up it has now leaves nothing of it to change.
+    if let Some(f) = &state.focus
+        && !pricer_core::steps::Group::from_name(f).is_some_and(|g| g.asked(&ask))
+    {
+        state.refocus(None, false);
+    }
+    state.takes_focus = true;
     state.status = Status::Running;
     state.error = None;
     state.trouble = None;
@@ -918,6 +964,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         seen: None,
         rebuild: None,
         refused: None,
+        refocus: None,
     }));
     let beat = Beat::start(&shared, Duration::from_secs(10))?;
     let deadline = long
@@ -930,25 +977,41 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         let refresh_at = Instant::now() + Duration::from_secs(REFRESH_HOURS * 3600);
         // The old finds not tried on this build yet, from this change or
         // left by a run that ended first.
-        let rescore = {
+        let (rescore, focus) = {
             let mut sh = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             sh.waiting.clear();
             sh.gave_up = 0;
+            // Kept to a kind that's over in minutes, every worker would do
+            // the same work: one does it.
+            let kept_to = sh.state.focus.as_deref();
+            let kept_to = kept_to.and_then(pricer_core::steps::Group::from_name);
+            sh.all = match kept_to {
+                Some(g) if !g.endless(&ask) => 1,
+                _ => workers,
+            };
+            sh.state.workers.values_mut().for_each(WorkerState::away);
             sh.set_trouble();
-            sh.state.to_retry()
+            (sh.state.to_retry(), sh.state.focus.clone())
         };
-        // One worker, started with what it's to do (and the seed, when
-        // one is known).
-        let spawn = |w: u32,
-                     seed: Option<LongSeed>|
-         -> Result<std::thread::JoinHandle<Result<Ending>>> {
+        let at_once = match &focus {
+            Some(_) => {
+                shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .all
+            }
+            None => workers,
+        };
+        // One worker, started with what it's to do (from the state as it is
+        // then: the seed, when one is known, or the find it goes on from).
+        let spawn = |w: u32| -> Result<std::thread::JoinHandle<Result<Ending>>> {
             // Each worker tries again its share of the old finds.
             let share: Vec<Combo> = rescore
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| *i as u32 % workers == w)
+                .filter(|(i, _)| *i as u32 % at_once == w)
                 .map(|(_, c)| c.clone())
                 .collect();
             let tick_seconds = long.tick_seconds;
@@ -966,6 +1029,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
             let (pause, look, settle) = (long.pause, long.look, long.settle);
             let config_file = long.config_file.clone();
             let shop = shop.clone();
+            let (file, focus) = (file.clone(), focus.clone());
             let handle = std::thread::Builder::new()
                 .name(format!("long-search-{w}"))
                 .spawn(move || -> Result<Ending> {
@@ -976,10 +1040,15 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     };
                     // Times in a row its helper ended by itself.
                     let mut in_a_row = 0;
-                    let mut seed = seed;
                     loop {
                         let began = Instant::now();
-                        let mut ending = Ending::Stop;
+                        // How it ends when nothing ends it: the whole search
+                        // stops there; one kept to a kind of change has
+                        // nothing left of it to try.
+                        let mut ending = match focus {
+                            Some(_) => Ending::Refocus,
+                            None => Ending::Stop,
+                        };
                         // From where this worker is by now, and with what's
                         // still to be tried again: the same for the first
                         // start and any after.
@@ -987,23 +1056,14 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                             let sh = lock();
                             let waiting = sh.state.to_retry();
                             LongAsk {
-                                worker: w,
-                                workers,
-                                resume: sh
-                                    .state
-                                    .workers
-                                    .get(&w)
-                                    .map(|s| s.cursor.clone())
-                                    .filter(|c| !c.is_null()),
+                                workers: at_once,
                                 rescore: share
                                     .iter()
                                     .filter(|c| waiting.contains(c))
                                     .cloned()
                                     .collect(),
                                 tick_seconds,
-                                seed: seed
-                                    .take()
-                                    .or_else(|| sh.state.seed.as_ref().map(LongSeed::of)),
+                                ..sh.state.ask_of(w)
                             }
                         };
                         let ran = (|| -> Result<()> {
@@ -1056,9 +1116,13 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         sh.count_time();
                                         let before = sh.tried_before.get(&w).copied().unwrap_or(0);
                                         let entry = sh.state.workers.entry(w).or_default();
-                                        entry.cursor = cursor;
+                                        // A step just begun is told at once,
+                                        // for the window to name it.
+                                        let was = entry.step().map(str::to_owned);
+                                        entry.at(focus.as_deref(), cursor);
                                         entry.tried = before + tried;
-                                        sh.save(false);
+                                        let moved = entry.step().map(str::to_owned) != was;
+                                        sh.save(moved);
                                         let asked_stop = |deadline: Option<Instant>| {
                                             stop.exists()
                                                 || deadline.is_some_and(|d| Instant::now() >= d)
@@ -1074,6 +1138,17 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         // Another worker saw the build change: all end.
                                         if sh.rebuild.is_some() {
                                             ending = Ending::Rebuild;
+                                            return false;
+                                        }
+                                        // Another kind of change asked for
+                                        // (or this one over): all end too.
+                                        if sh.refocus.is_none()
+                                            && let Some(to) = focus_asked(&file, focus.as_deref())
+                                        {
+                                            sh.refocus = Some((to, false));
+                                        }
+                                        if sh.refocus.is_some() {
+                                            ending = Ending::Refocus;
                                             return false;
                                         }
                                         if memory_left().is_some_and(|mb| mb < TOO_LITTLE) {
@@ -1172,7 +1247,13 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                             Ok(())
                         })();
                         let for_memory = match &ran {
-                            Ok(()) if ending != Ending::Memory => return Ok(ending),
+                            Ok(()) if ending != Ending::Memory => {
+                                if ending == Ending::Refocus {
+                                    // (Ended by itself: over, back to all.)
+                                    lock().refocus.get_or_insert((None, true));
+                                }
+                                return Ok(ending);
+                            }
                             Ok(()) => true,
                             // PoB's own no (the build has no such skill) would
                             // be the same again.
@@ -1209,6 +1290,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                             );
                             // Its helper counts its calculations from nothing.
                             let tried = sh.state.workers.get(&w).map_or(0, |s| s.tried);
+                            if let Some(s) = sh.state.workers.get_mut(&w) {
+                                s.away();
+                            }
                             sh.tried_before.insert(w, tried);
                             sh.count_time();
                             sh.waiting.insert(w, for_memory);
@@ -1237,27 +1321,31 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         };
         // The seed found already on this build (none after a change: the
         // build's first worker works it out again).
-        let seed_now = || {
+        let seed_known = || {
             let sh = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            sh.state.seed.as_ref().map(LongSeed::of)
+            sh.state.seed.is_some()
         };
         let mut handles = Vec::new();
-        let known = seed_now();
         // Without a seed, the first worker works it out and the others
         // wait for it, then put it in (rather than each work out the same
-        // answer: an hour on Ches's build).
-        let first = if known.is_some() { workers } else { 1 };
+        // answer: an hour on Ches's build). Kept to one kind of change, none
+        // is needed: that starts from the best there is.
+        let first = if focus.is_some() || seed_known() {
+            at_once
+        } else {
+            1
+        };
         for w in 0..first {
-            handles.push(spawn(w, known.clone())?);
+            handles.push(spawn(w)?);
         }
-        if first < workers {
+        if first < at_once {
             loop {
                 std::thread::sleep(SEED_LOOK);
-                if let Some(seed) = seed_now() {
-                    for w in first..workers {
-                        handles.push(spawn(w, Some(seed.clone()))?);
+                if seed_known() {
+                    for w in first..at_once {
+                        handles.push(spawn(w)?);
                     }
                     break;
                 }
@@ -1273,7 +1361,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
             match h.join() {
                 Ok(Ok(Ending::Refresh)) => refresh = true,
                 Ok(Ok(Ending::Rebuild)) => rebuild = true,
-                Ok(Ok(Ending::Stop | Ending::Memory)) => {}
+                Ok(Ok(Ending::Stop | Ending::Memory | Ending::Refocus)) => {}
                 Ok(Err(e)) => errors.push(format!("{e:#}")),
                 Err(_) => errors.push("a worker panicked".into()),
             }
@@ -1291,7 +1379,48 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 .collect();
         }
         let stopped = stop.exists() || deadline.is_some_and(|d| Instant::now() >= d);
-        if !(refresh || rebuild) || stopped || errors.len() as u32 >= workers {
+        let refocused = {
+            let mut sh = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut to = sh.refocus.take();
+            let mut failed = false;
+            // A find it couldn't start from (an edit PoB no longer takes)
+            // would end the search each time it was continued. The whole
+            // search can still start from the optimizer's own answer.
+            if to.is_none()
+                && !stopped
+                && errors.len() as u32 >= at_once
+                && (focus.is_some() || sh.state.base.is_some())
+            {
+                eprintln!(
+                    "couldn't go on from the best find ({}); on with the whole search",
+                    errors.join("; ")
+                );
+                to = Some((None, false));
+                failed = true;
+                errors.clear();
+            }
+            if let Some((to, over)) = to {
+                sh.state.refocus(to, over);
+                if failed {
+                    sh.state.base = None;
+                }
+                println!(
+                    "{}  on with {}",
+                    clock(sh.state.seconds as u64),
+                    to.unwrap_or("every kind of change")
+                );
+                sh.save(true);
+                // After it's written: the window takes the file going as
+                // the sign that what it asked for shows in the state.
+                let _ = std::fs::remove_file(focus_path(&file));
+                true
+            } else {
+                false
+            }
+        };
+        if !(refresh || rebuild || refocused) || stopped || errors.len() as u32 >= workers {
             break;
         }
         if rebuild {
@@ -1502,6 +1631,13 @@ pub fn stage_label(stage: &str) -> &str {
         "triples" => "threes from the best and the pairs that work together",
         "quads" => "fours from the best and the pairs that work together",
         "explore" => "exploring, led by what scored well",
+        // One kind of change alone (steps.rs's groups), and before any of
+        // it is found.
+        "focus" => "one kind of change alone",
+        "passives" => "only passives",
+        "gear" => "only gear",
+        "gems" => "only gems",
+        "runes" => "only runes & anoints",
         other => other,
     }
 }
@@ -1538,6 +1674,13 @@ fn print_state(state: &LongState, at: u64) {
         clock(state.seconds as u64),
         thousands(state.tried())
     );
+    if let Some(f) = &state.focus {
+        println!("  kept to: {f}");
+    }
+    if let Some(step) = state.step() {
+        let steps = pricer_core::steps::long_steps(&state.ask);
+        println!("  {}", pricer_core::steps::line(&steps, step));
+    }
     for (w, s) in &state.workers {
         let progress = s
             .progress()
@@ -1642,6 +1785,7 @@ mod tests {
             seen: None,
             rebuild: None,
             refused: None,
+            refocus: None,
         }));
         let beat = Beat::start(&shared, Duration::from_millis(5)).unwrap();
         let started = Instant::now();
@@ -1692,7 +1836,12 @@ mod tests {
             Some(kept.build_hash.clone()),
             build_hash(cache.path(), &build)
         );
-        assert_eq!(LongSeed::of(kept.seed.as_ref().unwrap()).changes.len(), 1);
+        assert_eq!(
+            pricer_core::long_search::LongSeed::of(kept.seed.as_ref().unwrap())
+                .changes
+                .len(),
+            1
+        );
         assert_eq!(kept.gain_text(120.0).as_deref(), Some("+20.0%"));
         assert_eq!(kept.tally.len(), 1);
         assert!(!begin(xml, &ask), "written over a search kept already");
@@ -1847,6 +1996,131 @@ mod tests {
         let s = read(&file).unwrap();
         assert_eq!(s.status, Status::Stopped);
         assert_eq!(s.build_hash, second);
+    }
+
+    /// Told to keep to one kind of change and then another while it runs
+    /// (Ches, 2026-12-24): each goes on from the best build found, never
+    /// changes what it wasn't asked to, and the ones that run out of things
+    /// to try go back to the whole search by themselves.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn a_running_long_search_keeps_to_what_its_told() {
+        use pricer_core::steps::Group;
+        std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::write(&build, include_str!("../../../fixtures/pob/build.xml")).unwrap();
+        let req = Request {
+            config: pricer_core::config::Config::default(),
+            cache_dir: cache.path().to_owned(),
+            file: Some(build),
+            ask: OptimizeRequest {
+                rares: false,
+                anoints: false,
+                jewels: false,
+                socketables: false,
+                flasks: false,
+                points: 6,
+                ..OptimizeRequest::default()
+            },
+            prices: None,
+            save_prices: None,
+            always: Vec::new(),
+            find_passive: None,
+            rotation: None,
+            pack: None,
+            layout: None,
+            ask_file: None,
+            json: false,
+        };
+        let runner = std::thread::spawn(move || {
+            run(
+                req,
+                LongRun {
+                    workers: Some(2),
+                    fresh: true,
+                    pause: false,
+                    tick_seconds: Some(1.0),
+                    ..LongRun::default()
+                },
+            )
+        });
+        let wait = |what: &str, f: &dyn Fn(&LongState) -> bool| {
+            let started = Instant::now();
+            loop {
+                if let Some((_, s)) = states(cache.path()).into_iter().next() {
+                    if f(&s) {
+                        println!(
+                            "{:>4.0} s  {what}: best {:?}, focus {:?}, step {:?}, {:?}",
+                            s.seconds,
+                            s.best(),
+                            s.focus,
+                            s.step(),
+                            s.foci
+                        );
+                        return s;
+                    }
+                    assert!(s.error.is_none(), "{what}: {:?}", s.error);
+                }
+                assert!(started.elapsed() < Duration::from_secs(600), "{what}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        let best = |s: &LongState| s.start_from().map(|f| f.score);
+        // Before the optimizer's own answer is in, already.
+        let s = wait("a step named", &|s| s.step().is_some());
+        assert!(s.takes_focus);
+        let (file, _) = states(cache.path()).into_iter().next().unwrap();
+        ask_focus(&file, Some(Group::Gear)).unwrap();
+        let s = wait("gear found something", &|s| {
+            s.focus.as_deref() == Some("gear") && s.foci["gear"].last.is_some()
+        });
+        assert!(s.seed.is_none(), "the whole search isn't run meanwhile");
+        assert!(
+            s.top[0].moves.iter().all(|m| m.kind == "item"),
+            "{:#?}",
+            s.top[0]
+        );
+        let gear = best(&s);
+
+        ask_focus(&file, Some(Group::Passives)).unwrap();
+        let s = wait("passives found something", &|s| {
+            s.focus.as_deref() == Some("passives") && s.foci["passives"].last.is_some()
+        });
+        assert!(best(&s) > gear, "{:?} after {gear:?}", best(&s));
+        assert!(!focus_path(&file).exists());
+        // The gear found is still in the build.
+        let kinds: std::collections::BTreeSet<&str> =
+            s.top[0].moves.iter().map(|m| m.kind.as_str()).collect();
+        assert!(
+            kinds.contains("item") && kinds.contains("passive"),
+            "{kinds:?}"
+        );
+        assert!(!kinds.contains("gem"), "{kinds:?}");
+        let passives = best(&s);
+
+        // Gems run out, and the whole search takes over from there.
+        ask_focus(&file, Some(Group::Gems)).unwrap();
+        let s = wait("gems over, back to everything", &|s| {
+            s.focus.is_none() && s.foci.get("gems").is_some_and(|n| n.over)
+        });
+        assert!(best(&s) >= passives);
+        let from = best(&s);
+        let s = wait("the optimizer's own answer, from there", &|s| {
+            s.seed.is_some()
+        });
+        assert!(s.seed.as_ref().map(|f| f.score) >= from, "{:?}", s.seed);
+        let s = wait("both workers on the whole search", &|s| {
+            s.workers.len() == 2
+                && s.workers
+                    .values()
+                    .all(|w| w.focus.is_none() && w.step().is_some())
+        });
+        assert!(s.alive(now()));
+        ask_stop(&file).unwrap();
+        runner.join().unwrap().unwrap();
+        assert_eq!(read(&file).unwrap().status, Status::Stopped);
     }
 
     /// A quick answer that changes nothing still starts the other workers:

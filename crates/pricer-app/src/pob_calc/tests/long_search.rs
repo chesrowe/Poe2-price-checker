@@ -611,6 +611,84 @@ fn the_long_search_goes_singles_pairs_then_candidates() {
     }
 }
 
+/// Every step is named to the app as it begins, in the order steps.rs has
+/// them (the window counts "Step 9 of 13" by it), to the exploring. Six
+/// uniques within the budget, so all the combinations take seconds; every
+/// unique there is takes the test above more than its 25.
+#[test]
+#[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+fn a_long_search_names_each_step_it_takes() {
+    use pricer_core::long_search::LongAsk;
+    use pricer_core::optimize::OptimizeRequest;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    calc.load(&build).unwrap();
+    let ask = OptimizeRequest {
+        rares: false,
+        gems: false,
+        jewels: false,
+        flasks: false,
+        anoints: false,
+        socketables: false,
+        points: 1,
+        respec: 0,
+        budget: 5.0,
+        prices: [
+            "Mageblood",
+            "Hinekora's Sight",
+            "Atziri's Step",
+            "Candlemaker",
+            "Goldrim",
+            "Blood Price",
+        ]
+        .into_iter()
+        .map(|n| (n.to_owned(), 1.0))
+        .collect(),
+        ..OptimizeRequest::default()
+    };
+    let long = LongAsk {
+        workers: 1,
+        tick_seconds: Some(1.0),
+        ..LongAsk::default()
+    };
+    let mut steps: Vec<String> = Vec::new();
+    let started = std::time::Instant::now();
+    calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+        LongEvent::Tick { cursor, .. } => {
+            if let Some(step) = cursor["step"].as_str()
+                && steps.last().is_none_or(|s| s != step)
+            {
+                println!("{:>6.1}s {step}", started.elapsed().as_secs_f64());
+                steps.push(step.to_owned());
+            }
+            steps.last().is_none_or(|s| s != "explore")
+                && started.elapsed() < Duration::from_secs(600)
+        }
+        _ => true,
+    })
+    .unwrap();
+    let order = pricer_core::steps::long_steps(&ask);
+    // A step over within the driver's half second can go by untold, and
+    // the seed's own come round again: the rest are each there, in turn.
+    let from = steps.iter().position(|s| s == "trees").expect("trees");
+    let after = order.iter().position(|s| *s == "trees").unwrap();
+    assert!(
+        steps.iter().all(|s| order.contains(&s.as_str())),
+        "{steps:?}"
+    );
+    let mut at = after;
+    for s in &steps[from..] {
+        let i = order.iter().position(|o| o == s).unwrap();
+        assert!(i >= at, "{steps:?}");
+        at = i;
+    }
+    assert_eq!(steps.last().map(String::as_str), Some("explore"));
+}
+
 /// The exploring goes on for days, a few items put in PoB's list by
 /// each try: they're taken out again after it. They stayed until the
 /// search ended, tens of thousands of them after a day, each bought

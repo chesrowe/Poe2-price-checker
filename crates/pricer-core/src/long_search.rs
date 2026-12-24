@@ -176,13 +176,73 @@ pub struct WorkerState {
     /// Calculations this worker ran, every run added.
     #[serde(default)]
     pub tried: u64,
+    /// Its cursors while kept to one kind of change, by the kind's name
+    /// (steps.rs's groups): each goes on where it was when that kind is
+    /// asked for again, and `cursor` waits for the whole search's turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub focused: BTreeMap<String, serde_json::Value>,
+    /// Which of them it's at (none: `cursor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
 }
 
 impl WorkerState {
+    /// The cursor of what it's at now.
+    fn live(&self) -> &serde_json::Value {
+        self.focus
+            .as_ref()
+            .and_then(|f| self.focused.get(f))
+            .unwrap_or(&self.cursor)
+    }
+
+    fn cursors_mut(&mut self) -> impl Iterator<Item = &mut serde_json::Value> {
+        std::iter::once(&mut self.cursor).chain(self.focused.values_mut())
+    }
+
+    /// Keeps what the worker said of where it stands.
+    pub fn at(&mut self, focus: Option<&str>, cursor: serde_json::Value) {
+        self.focus = focus.map(str::to_owned);
+        match focus {
+            Some(f) => {
+                self.focused.insert(f.to_owned(), cursor);
+            }
+            None => self.cursor = cursor,
+        }
+    }
+
+    /// What a worker about to start goes on from. The first time on the
+    /// passives alone, with the trees the whole search found: they're the
+    /// best there are to search around.
+    pub fn resume(&self, focus: Option<&str>) -> Option<serde_json::Value> {
+        let kept = match focus {
+            None => Some(self.cursor.clone()),
+            Some(f) => self.focused.get(f).cloned().or_else(|| {
+                let trees = self.cursor.get("trees")?;
+                Some(serde_json::json!({ "trees": trees }))
+            }),
+        };
+        kept.filter(|c| !c.is_null())
+    }
+
+    /// It isn't at any step now (not started yet, or its helper ended).
+    /// Its last one stayed in the file, and a search started again showed
+    /// a worker still waiting as the one furthest behind.
+    pub fn away(&mut self) {
+        for c in self.cursors_mut() {
+            if let Some(c) = c.as_object_mut() {
+                c.remove("step");
+            }
+        }
+    }
+
+    /// The step it says it's on (steps.rs's names).
+    pub fn step(&self) -> Option<&str> {
+        self.live()["step"].as_str()
+    }
     /// What it's doing now: `seed`, `rescore`, `jewelry`, `pairs`,
     /// `triples` or `explore`.
     pub fn doing(&self) -> &str {
-        self.cursor["doing"].as_str().unwrap_or("seed")
+        self.live()["doing"].as_str().unwrap_or("seed")
     }
 
     /// While it searches whole passive trees: how many it has weighed by
@@ -192,7 +252,7 @@ impl WorkerState {
         if self.doing() != "trees" {
             return None;
         }
-        let count = |k: &str| self.cursor["trees"][k].as_f64().unwrap_or(0.0) as u64;
+        let count = |k: &str| self.live()["trees"][k].as_f64().unwrap_or(0.0) as u64;
         Some((count("weighed"), count("worked")))
     }
 
@@ -205,8 +265,34 @@ impl WorkerState {
         if self.doing() == "trees" {
             return None;
         }
-        let total = self.cursor["total"].as_u64()?;
-        Some((self.cursor["done"].as_u64().unwrap_or(0), total))
+        let total = self.live()["total"].as_u64()?;
+        Some((self.live()["done"].as_u64().unwrap_or(0), total))
+    }
+}
+
+/// What came of keeping the search to one kind of change, since it was
+/// last asked to.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FocusNote {
+    /// The best score when it was asked for (none known yet: the first
+    /// find says what the build had), and the best it found.
+    #[serde(default)]
+    pub from: Option<f64>,
+    #[serde(default)]
+    pub best: Option<f64>,
+    /// When it last found something better (Unix seconds).
+    #[serde(default)]
+    pub last: Option<u64>,
+    /// It ran out of things to try.
+    #[serde(default)]
+    pub over: bool,
+}
+
+impl FocusNote {
+    /// What it gained, as a share of the score it started from.
+    pub fn gain(&self) -> Option<f64> {
+        let from = self.from.filter(|f| *f > 0.0)?;
+        Some(self.best? / from - 1.0)
     }
 }
 
@@ -277,6 +363,24 @@ pub struct LongState {
     /// window ("waiting for free memory"). None: nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
+    /// The one kind of change it keeps to (steps.rs's groups; none: every
+    /// kind), as Ches asked for (2026-12-24), and what came of each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub foci: BTreeMap<String, FocusNote>,
+    /// The best a focus left behind: what the whole search goes on from
+    /// (it went on from the optimizer's own answer, so what the focus
+    /// gained would have been lost to every build tried after it). Kept
+    /// rather than looked up, as a better find can take its place on the
+    /// list, and the next start would then begin from the worse answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Find>,
+    /// The program running it looks for a focus asked for. One started by
+    /// an older version (it runs from its own copy, for days) doesn't, and
+    /// the window then shows no buttons that would do nothing.
+    #[serde(default)]
+    pub takes_focus: bool,
 }
 
 /// How long without a word before a running search counts as ended.
@@ -357,6 +461,13 @@ impl LongState {
             return false;
         }
         let new_best = self.best().is_none_or(|b| find.score > b + tie(b));
+        if let Some(note) = self.foci.get_mut(&find.stage) {
+            let from = *note.from.get_or_insert(find.start.unwrap_or(0.0));
+            let had = note.best.unwrap_or(from);
+            if find.score > had + tie(had) {
+                (note.best, note.last) = (Some(find.score), Some(now));
+            }
+        }
         let key = find.key();
         if let Some(at) = self.top.iter().position(|f| f.key() == key) {
             if self.top[at].score >= find.score {
@@ -421,10 +532,14 @@ impl LongState {
         let over = self.retry.len().saturating_sub(TOP);
         self.retry.drain(..over);
         self.seed = None;
+        self.base = None;
+        for note in self.foci.values_mut() {
+            (note.from, note.best) = (None, None);
+        }
         // The old build's; the first find on the new one brings its own.
         self.before = None;
         for w in self.workers.values_mut() {
-            if let Some(c) = w.cursor.as_object_mut() {
+            for c in w.cursors_mut().filter_map(|c| c.as_object_mut()) {
                 c.remove("best");
                 c.remove("best_combo");
                 c.remove("plain");
@@ -448,6 +563,86 @@ impl LongState {
         self.to_retry()
     }
 
+    /// Keeps the search to one kind of change from now on (none: every
+    /// kind). `over`: the one it was at ran out of things to try.
+    pub fn refocus(&mut self, to: Option<&str>, over: bool) {
+        if let Some(was) = self.focus.take() {
+            if let Some(note) = self.foci.get_mut(&was) {
+                note.over = over;
+            }
+            // Only a focus's own find: the whole search's own are
+            // combinations it tries around its start, not a new start.
+            let best = self
+                .top
+                .first()
+                .filter(|f| self.foci.contains_key(&f.stage));
+            if let Some(best) = best
+                && self.start_from().is_none_or(|s| best.score > s.score)
+            {
+                self.base = Some(best.clone());
+            }
+        }
+        if let Some(to) = to {
+            self.focus = Some(to.to_owned());
+            let from = self.start_from().map(|f| f.score).or_else(|| self.start());
+            self.foci.insert(
+                to.to_owned(),
+                FocusNote {
+                    from,
+                    ..FocusNote::default()
+                },
+            );
+        }
+    }
+
+    /// The build a worker starts from (none: the build as it is): the best
+    /// found so far when kept to one kind of change; else the optimizer's
+    /// own answer, or what a focus made better than that.
+    pub fn start_from(&self) -> Option<&Find> {
+        let best = self.top.first().filter(|_| self.focus.is_some());
+        let mut from: Option<&Find> = None;
+        for f in [self.seed.as_ref(), self.base.as_ref(), best]
+            .into_iter()
+            .flatten()
+        {
+            if from.is_none_or(|had| f.score > had.score) {
+                from = Some(f);
+            }
+        }
+        from
+    }
+
+    /// What a worker is asked, but for its share of the work (`worker`,
+    /// `workers`, `rescore`, `tick_seconds`).
+    pub fn ask_of(&self, worker: u32) -> LongAsk {
+        let from = self.start_from();
+        let is_seed = from.map(|f| f.stage == "seed");
+        LongAsk {
+            worker,
+            resume: self
+                .workers
+                .get(&worker)
+                .and_then(|w| w.resume(self.focus.as_deref())),
+            seed: from.map(LongSeed::of),
+            focus: self.focus.clone(),
+            from_find: is_seed == Some(false),
+            base_combo: from.map(|f| f.combo.clone()).unwrap_or_default(),
+            greedy: self.focus.is_none() && self.seed.is_none() && from.is_some(),
+            ..LongAsk::default()
+        }
+    }
+
+    /// The step the search is on: of the worker furthest behind, as the
+    /// others are past it.
+    pub fn step(&self) -> Option<&str> {
+        let steps = crate::steps::long_steps(&self.ask);
+        self.workers
+            .values()
+            .filter(|w| w.focus == self.focus)
+            .filter_map(WorkerState::step)
+            .min_by_key(|s| steps.iter().position(|x| x == s))
+    }
+
     /// The combinations waiting to be tried again.
     pub fn to_retry(&self) -> Vec<Combo> {
         self.retry.iter().map(|f| f.combo.clone()).collect()
@@ -464,7 +659,8 @@ impl LongState {
     pub fn start(&self) -> Option<f64> {
         self.workers
             .values()
-            .find_map(|w| w.cursor["start_score"].as_f64())
+            .flat_map(|w| std::iter::once(&w.cursor).chain(w.focused.values()))
+            .find_map(|c| c["start_score"].as_f64())
             .or_else(|| self.seed.as_ref().and_then(|f| f.start))
             .or_else(|| self.top.iter().find_map(|f| f.start))
     }
@@ -579,6 +775,18 @@ pub struct LongAsk {
     /// (an hour on Ches's full set-up, and every worker ran it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<LongSeed>,
+    /// The one kind of change to keep to (steps.rs's groups).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    /// `seed` is a find gone on from, not the optimizer's own answer; the
+    /// uniques it's a combination of; and whether that answer is still to
+    /// be worked out (from there).
+    #[serde(default)]
+    pub from_find: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub base_combo: Combo,
+    #[serde(default)]
+    pub greedy: bool,
 }
 
 /// A seed for a worker to put in (see [`LongAsk::seed`]): its edits, as
@@ -680,6 +888,84 @@ mod tests {
         LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 100)
     }
 
+    /// Kept to the passives, then to every kind again (Ches, 2026-12-24):
+    /// each start is the best build so far, and what the passives gained
+    /// is where the whole search goes on from, also once it has found
+    /// better elsewhere.
+    #[test]
+    fn a_focus_goes_on_from_the_best_and_leaves_its_best_behind() {
+        let mut s = state();
+        s.workers.entry(0).or_default().at(
+            None,
+            serde_json::json!({"stage": "pairs", "step": "pairs", "start_score": 100.0,
+                "trees": {"round": 2}}),
+        );
+        s.add_find(find("seed", 120.0, &[]), 1);
+        s.add_find(find("pairs", 150.0, &["Ring A"]), 2);
+        // The whole search starts from the optimizer's answer, as ever.
+        let ask = s.ask_of(0);
+        assert!(!ask.from_find && !ask.greedy && ask.focus.is_none());
+        assert_eq!(s.start_from().unwrap().score, 120.0);
+        assert_eq!(s.step(), Some("pairs"));
+
+        s.refocus(Some("passives"), false);
+        let ask = s.ask_of(0);
+        assert_eq!(ask.focus.as_deref(), Some("passives"));
+        assert!(ask.from_find && !ask.greedy);
+        assert_eq!(ask.base_combo["Slot 0"], "Ring A");
+        // Its first time: the trees found so far, not the pairs' place.
+        assert_eq!(ask.resume, Some(serde_json::json!({"trees": {"round": 2}})));
+        // The worker isn't heard from yet: no step of the search before.
+        assert_eq!(s.step(), None);
+        s.add_find(find("passives", 165.0, &["Ring A"]), 50);
+        let note = &s.foci["passives"];
+        assert!((note.gain().unwrap() - 0.1).abs() < 1e-9);
+        assert_eq!(note.last, Some(50));
+        s.workers.get_mut(&0).unwrap().at(
+            Some("passives"),
+            serde_json::json!({"step": "passives", "doing": "trees", "trees": {"weighed": 9.0}}),
+        );
+        assert_eq!(s.step(), Some("passives"));
+        assert_eq!(s.workers[&0].trees(), Some((9, 0)));
+
+        s.refocus(None, true);
+        assert!(s.foci["passives"].over);
+        s.add_find(find("triples", 200.0, &["Ring B"]), 60);
+        assert_eq!(s.start_from().unwrap().score, 165.0);
+        let ask = s.ask_of(0);
+        assert!(ask.from_find && ask.focus.is_none() && !ask.greedy);
+        // Back where the whole search was.
+        assert_eq!(ask.resume.unwrap()["stage"], "pairs");
+
+        // Read back as kept.
+        let back: LongState = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+
+        // Another build: nothing of the old one to start from.
+        s.build_changed("h2".into(), 70);
+        assert!(s.start_from().is_none());
+        assert_eq!(s.foci["passives"].gain(), None);
+    }
+
+    /// Asked for before the optimizer's own answer was in: that answer is
+    /// then worked out from what the focus found.
+    #[test]
+    fn a_focus_before_the_seed_starts_the_seed_from_its_best() {
+        let mut s = state();
+        s.refocus(Some("gear"), false);
+        assert!(s.start_from().is_none());
+        let mut first = find("gear", 130.0, &["Ring A"]);
+        first.start = Some(100.0);
+        s.add_find(first, 5);
+        assert!((s.foci["gear"].gain().unwrap() - 0.3).abs() < 1e-9);
+        s.refocus(None, false);
+        let ask = s.ask_of(0);
+        assert!(ask.greedy && ask.from_find && ask.seed.is_some());
+        s.add_find(find("seed", 140.0, &["Ring A"]), 9);
+        let ask = s.ask_of(1);
+        assert!(!ask.greedy && !ask.from_find);
+    }
+
     /// The build's own DPS and EHP: as the helper told them, or worked back
     /// from the score for a search that kept none (Ches's own, 2026-12-24:
     /// its finds showed the score alone).
@@ -758,6 +1044,7 @@ mod tests {
         let worker = |start: f64| WorkerState {
             cursor: serde_json::json!({ "doing": "trees", "start_score": start }),
             tried: 1,
+            ..WorkerState::default()
         };
         let mut s = state();
         assert_eq!(s.start(), None);
@@ -836,6 +1123,7 @@ mod tests {
                     "best_combo": {"Gloves": "C"}, "anneal": {"score": 3.0, "temp": 0.01},
                 }),
                 tried: 9,
+                ..WorkerState::default()
             },
         );
         let combos = s.build_changed("h2".into(), 3);
@@ -911,6 +1199,7 @@ mod tests {
             WorkerState {
                 cursor: serde_json::json!({ "doing": "pairs", "done": 7, "total": 70 }),
                 tried: 5,
+                ..WorkerState::default()
             },
         );
         let text = serde_json::to_string(&s).unwrap();
@@ -932,12 +1221,14 @@ mod tests {
                 "trees": {"weighed": 12000, "worked": 40, "round": 2},
             }),
             tried: 5,
+            ..WorkerState::default()
         };
         assert_eq!(w.trees(), Some((12000, 40)));
         assert_eq!(w.progress(), None);
         let w = WorkerState {
             cursor: serde_json::json!({"doing": "pairs", "done": 7, "total": 70}),
             tried: 5,
+            ..WorkerState::default()
         };
         assert_eq!(w.trees(), None);
         assert_eq!(w.progress(), Some((7, 70)));
