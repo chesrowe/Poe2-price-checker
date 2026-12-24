@@ -23,6 +23,7 @@ use pricer_core::market;
 use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
+use pricer_core::runeshape;
 use pricer_core::trade::FetchResult;
 use pricer_core::trader;
 use pricer_core::{Config, ListingStatus};
@@ -168,12 +169,13 @@ pub struct MarketQuote {
     pub tab: &'static market::Tab,
     pub board: market::Board,
     pub key_rates: Option<market::KeyRates>,
-    /// How old poe.ninja's answer is (the Kalguuran gems: the oldest price).
+    /// How old poe.ninja's answer is (the Runeshape rewards: the oldest
+    /// price, the gems' included).
     #[serde(skip)]
     pub age: Duration,
-    /// On the Kalguuran gems' tab: which have no price yet.
+    /// On the Runeshape rewards' tab: which have no price.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gems: Option<kalguuran::Status>,
+    pub rewards: Option<runeshape::Status>,
 }
 
 /// What the Trader's search found for a slot.
@@ -970,7 +972,7 @@ impl Pricer {
                     league: league.clone(),
                 })?;
         if tab.kind == kalguuran::KIND {
-            return self.gem_market(tab, league, ninja_league).await;
+            return self.reward_market(tab, league, ninja_league).await;
         }
         let overview = self.ninja.exchange(&ninja_league, tab.kind).await?;
         let rates = self.rates_for(&ninja_league).await;
@@ -984,14 +986,15 @@ impl Pricer {
             age: overview.age(),
             league: ninja_league,
             tab,
-            gems: None,
+            rewards: None,
         })
     }
 
-    /// The Kalguuran gems' tab, from the prices kept so far: no trade
-    /// request, and at most two poe.ninja overviews (the rates, and the
-    /// lineage supports for the gems it lists there).
-    async fn gem_market(
+    /// The Runeshape rewards' tab: the poe.ninja overviews that list them
+    /// (each kept an hour and shared with its own tab, so seven requests at
+    /// most and usually fewer), and the gems' prices kept so far. No trade
+    /// request.
+    async fn reward_market(
         &self,
         tab: &'static market::Tab,
         league: String,
@@ -1011,25 +1014,45 @@ impl Pricer {
             .exchange(&ninja_league, kalguuran::NINJA_KIND)
             .await
             .ok();
-        let (board, status) = kalguuran::board(
+        let gems = kalguuran::board(
             &scan,
             &league,
             ninja.as_ref().map(|o| &o.value),
             &rates,
             &self.config.display_currency,
         );
-        let oldest = (scan.league == league)
+        let mut age = (scan.league == league)
             .then(|| scan.prices.values().map(|p| p.at).min())
-            .flatten();
+            .flatten()
+            .map_or(Duration::ZERO, |at| {
+                Duration::from_secs(unix_now().saturating_sub(at))
+            });
+        // One at a time, as the tabs are asked for. A category that fails
+        // costs only its own rewards, and the tab says which are missing.
+        let mut overviews = Vec::new();
+        for kind in runeshape::ninja_kinds() {
+            let answer = self.ninja.exchange(&ninja_league, kind).await;
+            match &answer {
+                Ok(o) => age = age.max(o.age()),
+                Err(e) => {
+                    tracing::info!(error = %e, kind, "rewards of this kind are missing");
+                }
+            }
+            overviews.push((kind, answer.ok()));
+        }
+        let overviews: Vec<_> = overviews
+            .iter()
+            .map(|(kind, o)| (*kind, o.as_ref().map(|o| &o.value)))
+            .collect();
+        let (board, status) =
+            runeshape::board(&overviews, gems, &rates, &self.config.display_currency);
         Ok(MarketQuote {
             board,
             key_rates: Some(market::KeyRates::of(&rates)),
-            age: oldest.map_or(Duration::ZERO, |at| {
-                Duration::from_secs(unix_now().saturating_sub(at))
-            }),
+            age,
             league: ninja_league,
             tab,
-            gems: Some(status),
+            rewards: Some(status),
         })
     }
 

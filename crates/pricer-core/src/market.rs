@@ -6,9 +6,10 @@ use serde::Serialize;
 use crate::kalguuran;
 use crate::ninja::{ExchangeOverview, Sparkline};
 use crate::price::{Money, Rates};
+use crate::runeshape;
 
-/// One tab: a poe.ninja exchange category (`type=`), or the Kalguuran gems
-/// ([`kalguuran::KIND`]), and what it is called.
+/// One tab: a poe.ninja exchange category (`type=`), or the Runeshape
+/// rewards ([`kalguuran::KIND`]), and what it is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Tab {
     pub kind: &'static str,
@@ -74,10 +75,12 @@ pub const TABS: &[Tab] = &[
         kind: "Verisium",
         label: "Verisium",
     },
-    // Not poe.ninja's: priced from the trade site (`crate::kalguuran`).
+    // Not one category: the rewards of several, with the gems priced from
+    // the trade site (`crate::runeshape`, `crate::kalguuran`). The kind is
+    // from when the tab held only the gems: starred gems are kept by it.
     Tab {
         kind: kalguuran::KIND,
-        label: "Kalguuran Gems",
+        label: "Runeshape Rewards",
     },
 ];
 
@@ -114,6 +117,11 @@ pub struct Row {
     /// Barely traded lately (`price::thin_traded`): the price may be off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub thin: bool,
+    /// On the Runeshape Rewards tab: the id of the item this is one or some
+    /// of, which is on another tab too. Its picture goes by it, and the
+    /// converter and the search leave the copy out.
+    #[serde(skip)]
+    pub base: Option<String>,
 }
 
 /// A category's items, dearest first.
@@ -173,6 +181,7 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
                 sparkline: l.sparkline.clone(),
                 volume: l.volume_primary_value.map(show),
                 thin: crate::price::thin_traded(l.volume_primary_value, l.primary_value).is_some(),
+                base: None,
             })
         })
         .collect();
@@ -197,15 +206,16 @@ fn section_list(tab: &Tab) -> &'static [(&'static str, &'static str)] {
 /// under "Other". On a tab without sections, the rows as they are, with no
 /// headings.
 pub fn sectioned<'a>(tab: &Tab, rows: &'a [Row]) -> Vec<(Option<&'static str>, &'a Row)> {
-    // The Kalguuran gems' names don't tell a skill from a support, so their
-    // sections come from the item list, not from how a name starts.
+    // The rewards' names don't tell their kind, so their sections come from
+    // the list of them, not from how a name starts.
     if tab.kind == kalguuran::KIND {
-        let (supports, skills): (Vec<_>, Vec<_>) =
-            rows.iter().partition(|r| kalguuran::is_support(&r.name));
-        let under = |head, rows: Vec<&'a Row>| rows.into_iter().map(move |r| (Some(head), r));
-        return under("Skill gems", skills)
-            .chain(under("Support gems", supports))
+        let mut out: Vec<_> = rows
+            .iter()
+            .map(|r| (Some(runeshape::section(r)), r))
             .collect();
+        // Stable: dearest first holds within a section.
+        out.sort_by_key(|(s, _)| runeshape::SECTIONS.iter().position(|o| Some(*o) == *s));
+        return out;
     }
     let list = section_list(tab);
     if list.is_empty() {

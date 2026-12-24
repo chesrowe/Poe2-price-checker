@@ -477,7 +477,7 @@ same windows except the simulator.
 the tray's) opens a window with the rates between divine, exalted
 and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
 Soul Cores, Runes, Essences, Abyss, Forgemarks (Forgemarks & Bloodmarks),
-Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium, plus one for Kalguuran gems (below). Each lists what one of an item is worth,
+Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium, plus one for Runeshape rewards (below). Each lists what one of an item is worth,
 dearest first, with its icon, its change over the week and a small chart of
 it, and a box filters by name. A tab asks poe.ninja once when first shown and
 again when its answer is an hour old (answers are kept on disk, as for
@@ -502,14 +502,21 @@ every word typed stay (in any order, ignoring case and punctuation, so
 **Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
 gems apart, each under its heading and dearest first within it.
 
-**Kalguuran gems:** the Kalguuran Gems tab prices the league's rune-made
-skills and supports, the ones the game's Runeshape Combinations page names
-("Rain of Blades", "Runic Infusion"), so you can see which is worth making.
-poe.ninja lists only Olroth's two, so the app looks the others up on the
+**Runeshape rewards:** the Runeshape Rewards tab prices what the game's
+Runeshape Combinations page offers (Sagas, currency, runes, alloys and
+fluxes, uncut gems, Kalguuran gems) in one list, dearest first, so you can
+see which is worth making. Rewards are named as the page names them, and a
+stack is priced whole ("10x Divine Orb"). The buttons above the list show
+one kind alone. Random uniques and random currency are left out, having no
+one price, and rewards poe.ninja doesn't list are named under "with no price
+on poe.ninja".
+
+poe.ninja lists only Olroth's two of the Kalguuran skills and supports
+("Rain of Blades", "Runic Infusion"), so the app looks the others up on the
 trade site itself: one gem a minute in the background, from when you first
 open the tab (about half an hour for all of them), then once a day for as
 long as you have opened the tab in the last week or starred one of its
-rows. A price is what the cheapest instant buyouts ask at any gem level,
+gems. A price is what the cheapest instant buyouts ask at any gem level,
 leaving out the very lowest. Prices are kept between runs.
 
 **Search:** the box under the tabs searches every tab at once: type part of
