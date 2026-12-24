@@ -1,0 +1,38 @@
+{
+  "about": "A quick answer that goes on as a long search (Ches, 2026-12-24: the two were \"doing the same thing basically\"): a finished quick search offers \"Keep searching from here\", which starts a long search from that answer; the two share one list, the quick answer in it once, and each row says its DPS and EHP change as two numbers (Ches, the same day: one \"+28%\" didn't say what it was of), as the running search's strip does. A window title of its own, as optimizer_long's.",
+  "config": "window_title = \"poe2-pricer harness\"",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": "Passives"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/running", "equals": false}},
+    {"expect_state": {"path": "/optimizer/view", "equals": "quick"}},
+    {"expect_state": {"path": "/optimizer/row", "equals": "quick"}},
+    {"expect_text": "Best builds found"},
+    {"expect_text": "Quick answer"},
+    {"expect_text": "% DPS"},
+    {"expect_text": "% EHP"},
+    {"shot": "optimizer-quick-row.png"},
+    {"click": {"label": "Keep searching from here", "role": "Button", "exact": true}},
+    {"wait_for": "What it is doing now"},
+    {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": true}},
+    {"expect_state": {"path": "/optimizer/long/searches/0/seed", "exists": true}},
+    {"expect_text": "Quick answer"},
+    {"expect_no_text": "Keep searching from here"},
+    {"shot": "optimizer-keep-searching.png"},
+    {"click": {"label": "Stop", "role": "Button", "exact": true}},
+    {"wait_for": {"label": "Continue", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": false}}
+  ]
+}

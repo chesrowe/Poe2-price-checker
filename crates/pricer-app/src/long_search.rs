@@ -285,6 +285,64 @@ pub fn states(cache_dir: &Path) -> Vec<(PathBuf, LongState)> {
     list
 }
 
+/// "Keep searching from here": lays down the long search of `ask` with the
+/// quick answer `best` already in it, so that when it's started it goes on
+/// from that answer instead of working it out again (an hour on Ches's full
+/// set-up). It's written as a stopped search that got that far, which
+/// [`run`] goes on with as it does any: nothing there has to know where the
+/// answer came from. `xml` is the build's text `best` is changes to,
+/// `label` the goal in words until the search names it itself.
+///
+/// False, and nothing written, when it wouldn't be right to: the set-up has
+/// a search already (its finds are never written over), the build isn't
+/// what the answer was found on, or the set-up names a second weapon set
+/// (the search fills in where that skill sits, which changes the file's
+/// name: this one would be left lying beside it).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn begin_from(
+    cache_dir: &Path,
+    build: &Path,
+    ask: &OptimizeRequest,
+    xml: &str,
+    best: &pricer_core::optimize::OptimizeInfo,
+    label: &str,
+) -> Result<bool> {
+    let file = state_path(cache_dir, build, ask);
+    let Some(last) = best.moves.last() else {
+        return Ok(false);
+    };
+    let hash = build_hash(cache_dir, build).context("can't read the build")?;
+    // (A file that's there but can't be read is an older or newer version's:
+    // left alone too.)
+    if ask.weapon_sets.is_some() || file.exists() || hash_with_plan(xml, "") != hash {
+        return Ok(false);
+    }
+    let now = now();
+    let mut state = LongState::new(build.display().to_string(), hash, ask.clone(), now);
+    state.goal_label = label.to_owned();
+    state.before = best.before.clone();
+    state.status = Status::Stopped;
+    state.add_find(
+        pricer_core::long_search::Find {
+            combo: Combo::default(),
+            stage: "seed".into(),
+            score: last.score_after,
+            worker: 0,
+            tried: best.tried,
+            found_at: now,
+            after: best.after.clone(),
+            moves: best.moves.clone(),
+            tree_alloc: best.tree_alloc.clone(),
+            tree_chosen: best.tree_chosen.clone(),
+            tree_weapon_sets: best.tree_weapon_sets.clone(),
+            start: best.goal_start.or(best.before.as_ref().map(|b| b.score)),
+        },
+        now,
+    );
+    write(&file, &state)?;
+    Ok(true)
+}
+
 /// Asks a long search to stop (it stops within a tick of each worker:
 /// some seconds).
 pub fn ask_stop(state: &Path) -> Result<()> {
@@ -1503,6 +1561,48 @@ fn print_state(state: &LongState, at: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Keep searching from here": the quick answer is laid down as the
+    /// search's own, so it isn't worked out again; never over a search kept
+    /// already, nor on a build it isn't of.
+    #[test]
+    fn a_search_begins_from_the_quick_answer() {
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("b.xml");
+        let xml = "<PathOfBuilding2>\n<Build level=\"50\"/>\n</PathOfBuilding2>\n";
+        std::fs::write(&build, xml).unwrap();
+        let ask = OptimizeRequest::default();
+        let best: pricer_core::optimize::OptimizeInfo = serde_json::from_value(serde_json::json!({
+            "goal_start": 100.0,
+            "moves": [{"kind": "passive", "text": "Take it", "gain": "+20%", "score_after": 120.0,
+                       "change": {"kind": "alloc", "node": 7}}],
+            "tree_alloc": [7],
+        }))
+        .unwrap();
+        let begin = |xml: &str, ask: &OptimizeRequest| {
+            begin_from(cache.path(), &build, ask, xml, &best, "DPS").unwrap()
+        };
+        assert!(!begin("<PathOfBuilding2/>", &ask), "another build's");
+        let sets = OptimizeRequest {
+            weapon_sets: Some(Default::default()),
+            ..OptimizeRequest::default()
+        };
+        assert!(!begin(xml, &sets));
+        assert!(states(cache.path()).is_empty());
+        assert!(begin(xml, &ask));
+        let kept = read(&state_path(cache.path(), &build, &ask)).unwrap();
+        // What `run` asks of a search to go on with.
+        assert_eq!(kept.version, VERSION);
+        assert!(same_ask(&kept.ask, &ask) && !kept.alive(now()));
+        assert_eq!(
+            Some(kept.build_hash.clone()),
+            build_hash(cache.path(), &build)
+        );
+        assert!(LongSeed::of(kept.seed.as_ref().unwrap()).is_some());
+        assert_eq!(kept.gain_text(120.0).as_deref(), Some("+20.0%"));
+        assert_eq!(kept.tally.len(), 1);
+        assert!(!begin(xml, &ask), "written over a search kept already");
+    }
 
     /// One file per build and set-up: the prices (fetched each run) don't
     /// make another; a goal or a budget does.
