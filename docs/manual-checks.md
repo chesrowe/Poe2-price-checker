@@ -1116,6 +1116,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Character window (PoB's sidebar)
 
+- [ ] With the game open and Next passives ranking by a skill rotation
+      (the passive tree window says it is working), open the Character
+      window: its numbers come within a few seconds. A second
+      `poe2-pricer.exe pob-calc` runs in Task Manager meanwhile, and ends
+      about a minute after the ranking does.
 - [ ] (Harness, `sheet`) On the fixture build the window shows Level 90
       Ranger, Total Life 1,248 (PoB 0.27) and PoB's requirement warnings; a level-1
       plan shows at once, and Drop plan in the window takes it back;

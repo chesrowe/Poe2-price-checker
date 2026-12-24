@@ -378,6 +378,39 @@ fn the_panels_and_the_crafts_newest_jobs_are_both_kept() {
     assert_eq!(ids, [TRADER | 2, TRADER | 3]);
 }
 
+/// A quick job goes ahead of the long ones waiting, and the edits keep
+/// their order among the quick.
+#[test]
+fn quick_jobs_go_ahead_of_long_ones() {
+    let job = |id: u64, ask| Job {
+        id: TRADER | id,
+        calc_dir: PathBuf::new(),
+        build: PathBuf::new(),
+        item: None,
+        trader: Some(ask),
+        skill: String::new(),
+    };
+    let mut waiting = vec![
+        job(1, TraderAsk::Rotation(Default::default())),
+        job(2, TraderAsk::Undo),
+        job(
+            3,
+            TraderAsk::Passives {
+                depth: 5,
+                rotation: true,
+                rotation_name: None,
+                small: SmallRotation::No,
+            },
+        ),
+        job(4, TraderAsk::Sheet),
+    ];
+    let mut order = Vec::new();
+    while !waiting.is_empty() {
+        order.push(next_job(&mut waiting).id & !TRADER);
+    }
+    assert_eq!(order, [2, 4, 1, 3]);
+}
+
 #[test]
 fn paths_reach_lua_plainly() {
     assert_eq!(
@@ -490,6 +523,7 @@ fn dead_helper(install: &Path) -> Calc {
         patches_off: String::new(),
         scratch: false,
         settled: None,
+        unwanted: None,
     }
 }
 

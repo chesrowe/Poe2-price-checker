@@ -5507,6 +5507,23 @@ function heard.twin(done, overrides)
 	return nil
 end
 
+-- One calculation of the build as `override` has it (PoB's calculator
+-- mode: `mainSocketGroup` the group whose picked skill is told), its
+-- environment. All a rotation's step needs.
+--
+-- Not `recalc`: that is a whole frame of PoB's. It works out every skill
+-- of the build for the sidebar's warnings, all of it again with
+-- breakdowns for the Calcs tab, and once more for the calculator, and a
+-- rotation asks for each step under many settings. One rotation took over
+-- a minute with the game open, and every other window waited for it
+-- (Ches, 2026-12-24: the Character window never came).
+function heard.work_out(b, override)
+	local calcs = b.calcsTab.calcs
+	local env = calcs.initEnv(b, "CALCULATOR", override)
+	calcs.perform(env)
+	return env
+end
+
 -- A scorer of the skill rotation for tries made in CALCULATOR mode (the
 -- optimizer's tries, Next passives' passives): `rot_steps` are the steps
 -- the app settled once (`rotation_steps`: each step's group, skill, part
@@ -5583,8 +5600,7 @@ make_rotation_dps = function(b, rot_steps)
 					-- (Ches, 2026-12-21). With no set asked, PoB picks the
 					-- group's own set already.
 					if o.weaponSet then o.weaponSet = group_weapon_set(grp, o.weaponSet) end
-					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
-					b.calcsTab.calcs.perform(env)
+					local env = heard.work_out(b, o)
 					local skill = env.player and env.player.mainSkill
 					local name = skill and skill.activeEffect and skill.activeEffect.grantedEffect
 						and skill.activeEffect.grantedEffect.name
@@ -10963,9 +10979,6 @@ rotation_numbers_of = function(env, out)
 	end)
 	return facts
 end
-local function rotation_numbers(b)
-	return rotation_numbers_of(b.calcsTab.mainEnv, b.calcsTab.mainOutput)
-end
 -- A normal monster's life at the enemy level the build's calculations
 -- use (CalcSetup: the Configuration's enemy level, else the character's,
 -- at most the game's highest), from PoB's monster life table, times its
@@ -11048,6 +11061,9 @@ function ops.rotation(req)
 	-- by the glory patch's single-skill guess.
 	quiet_hooks.glory_speed = true
 	local ok, err = pcall(function()
+		-- Which skills each group has with the gem in (or off): the steps
+		-- below look them up, and only a whole frame lists them.
+		if with_list or with_off then recalc(b) end
 		for i, step in ipairs(req.steps or {}) do
 			local group = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
 			if not group then error("step " .. i .. ": the build has no skill group " .. tostring(step.group), 0) end
@@ -11127,9 +11143,17 @@ function ops.rotation(req)
 					end
 				end
 				tab:BuildModList()
-				recalc(b)
-				local got = rotation_numbers(b)
-				got.name = main_skill_name(b)
+				-- The step's skill, or another of its gem's (a trap's two
+				-- halves, below), under the settings just put in.
+				local function numbers_of(which)
+					group.mainActiveSkill = which
+					local env = heard.work_out(b, { mainSocketGroup = tonumber(step.group) })
+					local facts = rotation_numbers_of(env, env.player.output)
+					local skill = env.player.mainSkill
+					facts.name = skill and skill.activeEffect.grantedEffect.name
+					return facts
+				end
+				local got = numbers_of(active)
 				got.enemy_life = normal_monster_life(b)
 				if is_burst then
 					got.plague_burst = (got.hit or 0) / stored
@@ -11160,11 +11184,9 @@ function ops.rotation(req)
 				end
 				if (active == throw_at or active == off_at) and throw_at and off_at then
 					local name = got.name
-					pick_main(b, { group = tonumber(step.group), active = throw_at })
-					local throw = rotation_numbers(b)
-					pick_main(b, { group = tonumber(step.group), active = off_at })
-					local set_off = rotation_numbers(b)
-					pick_main(b, { group = tonumber(step.group), active = active })
+					local throw = numbers_of(throw_at)
+					local set_off = numbers_of(off_at)
+					group.mainActiveSkill = active
 					got = throw
 					got.name = name
 					got.hit = set_off.hit
