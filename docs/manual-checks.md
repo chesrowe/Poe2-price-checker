@@ -1770,6 +1770,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       have in them, and hovering a lit slot names the unique, its price
       and what it replaces.
 
+### The optimizer's support gems
+
+- [ ] After a character import, `pob-calc\gem-sockets.json` in the cache
+      gives each skill gem as many sockets as the game's Skills panel shows
+      support sockets for it (full and empty).
+- [ ] With "Skill rotation DPS" as the goal, Support gems rows name the
+      skill each goes on, with its icon; a skill with an empty support
+      socket gets a gem "in an empty socket", one with none only swaps.
+- [ ] (By hand, `the_optimizer_fills_empty_support_sockets_on_a_rotations_skills`)
+      The same on the fixture build, never more gems than sockets, and the
+      edits make the DPS the search said.
+
 ### The skill gem planner (`poe2-pricer gems`)
 
 - [ ] (Harness, `optimizer`, `skills`) The build optimizer has no tabs, and

@@ -4589,7 +4589,10 @@ mod tests {
         // Each skill's, and never more than its gem holds (the first gem
         // picked for Fragmentation Rounds leaves nothing a second adds).
         for (name, n) in sockets {
-            let on = info.moves.iter().filter(|m| m.skill.as_deref() == Some(name));
+            let on = info
+                .moves
+                .iter()
+                .filter(|m| m.skill.as_deref() == Some(name));
             assert!((1..=n as usize).contains(&on.count()), "{name}");
         }
         for change in info.changes() {

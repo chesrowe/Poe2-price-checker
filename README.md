@@ -1347,7 +1347,11 @@ words under it say the trade ("1% more DPS counts as much as 3% more
 EHP", where it starts); its right end is whatever you picked, the skill
 rotation too, and its place is kept for each build. Tick what
 may change: the skill's support gems (each support's place tried with
-every support gem that can support it), uniques (every unique in PoB's
+every support gem that can support it, and the skill gem's empty support
+sockets filled; with the skill rotation as the goal, on every skill the
+rotation uses, each row naming its skill; how many sockets each skill gem
+has comes with your character's import, and until one, or on a build you
+made by hand, only the supports there are swapped), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
 (bought on the trade site by default: for each slot, Path of Building's
 own weighted search for your goal, as the Trader's "Find best" makes it,
