@@ -285,17 +285,55 @@ fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, f
         .and_then(|at| moves.get(at))
         .filter(|m| !m.gain.is_empty())
     {
-        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
-        let galley =
-            painter.layout_no_wrap(m.gain.clone(), egui::FontId::proportional(10.0), colour);
-        let at = rect.right_bottom() - galley.size() - vec2(2.0, 1.0);
-        painter.rect_filled(
-            Rect::from_min_size(at - vec2(1.0, 0.0), galley.size() + vec2(2.0, 0.0)),
-            1.0,
-            Color32::from_black_alpha(190),
-        );
-        painter.galley(at, galley, colour);
+        // One line per number, from the bottom up, each shrunk to the slot
+        // if need be: in one line "+39.6%, EHP -16.1%" ran over the slots
+        // beside it (Ches's PC, 2026-12-24).
+        let mut bottom = rect.bottom() - 1.0;
+        for line in badge_lines(&m.gain).iter().rev() {
+            let colour = if line.contains('-') { BAD } else { RISING };
+            let lay = |size: f32| {
+                painter.layout_no_wrap(line.clone(), egui::FontId::proportional(size), colour)
+            };
+            let mut galley = lay(10.0);
+            let room = rect.width() - 4.0;
+            if galley.size().x > room {
+                galley = lay((10.0 * room / galley.size().x).max(7.0));
+            }
+            let at = egui::pos2(
+                rect.right() - 2.0 - galley.size().x,
+                bottom - galley.size().y,
+            );
+            bottom = at.y;
+            painter.rect_filled(
+                Rect::from_min_size(at - vec2(1.0, 0.0), galley.size() + vec2(2.0, 0.0)),
+                1.0,
+                Color32::from_black_alpha(190),
+            );
+            painter.galley(at, galley, colour);
+        }
     }
+}
+
+/// A move's gain for its badge on a slot: a line for each of its numbers
+/// ("+39.6%, EHP -16.1%" is "+40%" over "EHP -16%"), in whole percents
+/// when there are several (the row under the inventory has the tenths).
+fn badge_lines(gain: &str) -> Vec<String> {
+    let parts: Vec<&str> = gain.split(", ").collect();
+    if parts.len() < 2 {
+        return vec![gain.to_owned()];
+    }
+    parts
+        .iter()
+        .map(|part| {
+            let (name, number) = part.rsplit_once(' ').unwrap_or(("", part));
+            let short = match number.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()) {
+                Some(n) if n.abs() < 0.5 => "0%".to_owned(),
+                Some(n) => format!("{n:+.0}%"),
+                None => number.to_owned(),
+            };
+            format!("{name} {short}").trim_start().to_owned()
+        })
+        .collect()
 }
 
 /// An item's picture, as big as fits in `inner` and centred there; the
@@ -498,7 +536,13 @@ pub fn compare(
     }
     ui.add_space(4.0);
     if !m.gain.is_empty() {
-        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+        // Red only for a plain loss: with EHP beside it, less damage may be
+        // just what the slider asked for.
+        let colour = if m.gain.starts_with('-') && !m.gain.contains(", ") {
+            BAD
+        } else {
+            RISING
+        };
         ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
     }
     // A bought rare's price is its listing's asking price; a unique's,
@@ -580,5 +624,27 @@ fn describe(ui: &mut Ui, item: &Shown, against: Option<(&Shown, bool)>) {
             }
             ui.label(RichText::new(&m.text).color(mod_colour(m.kind)));
         });
+    }
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::badge_lines;
+
+    /// A badge fits its slot: each number its own short line.
+    #[test]
+    fn a_gain_of_two_numbers_is_two_short_lines() {
+        assert_eq!(badge_lines("+39.6%, EHP -16.1%"), ["+40%", "EHP -16%"]);
+        assert_eq!(badge_lines("+0.2%, EHP 0%"), ["0%", "EHP 0%"]);
+        assert_eq!(
+            badge_lines("set 1 +4.2%, set 2 0%, EHP +3.0%"),
+            ["set 1 +4%", "set 2 0%", "EHP +3%"]
+        );
+        // One number stays as it was.
+        assert_eq!(badge_lines("+39.6%"), ["+39.6%"]);
+        assert_eq!(
+            badge_lines("+5.0% damage, EHP 0%"),
+            ["+5.0% damage", "EHP 0%"]
+        );
     }
 }
