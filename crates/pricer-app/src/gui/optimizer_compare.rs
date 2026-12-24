@@ -212,7 +212,7 @@ fn whole(ui: &mut Ui, c: &BuildCompare) {
         super::super::gem_icons::skill_label(
             ui,
             skill,
-            RichText::new(format!("Damage is {skill}'s.")).color(MUTED),
+            RichText::new(format!("Damage is from {skill}.")).color(MUTED),
         );
     }
     if c.rows.is_empty() {
@@ -238,7 +238,7 @@ fn whole(ui: &mut Ui, c: &BuildCompare) {
         super::super::gem_icons::skill_label(
             ui,
             skill,
-            RichText::new(format!("{skill}'s damage.")).color(MUTED),
+            RichText::new(format!("Damage is from {skill}.")).color(MUTED),
         );
         rows_table(ui, "second", rows);
     }
