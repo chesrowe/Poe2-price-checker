@@ -27,8 +27,8 @@ use pricer_core::long_search::{Find, LongState, Status};
 use pricer_core::optimize::OptimizeRequest;
 
 use super::{
-    BAD, CARD_FILL, Head, MUTED, ON_EDGE, ON_FILL, Optimizer, PRICE, RISING, SetupWords, View,
-    card, edge, row_head,
+    BAD, CARD_FILL, Head, MUTED, ON_EDGE, ON_FILL, Optimizer, PRICE, RISING, RowId, SetupWords,
+    View, card, edge, row_head,
 };
 use crate::long_search::{ago, clock, stage_label, trees_text};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
@@ -127,6 +127,16 @@ impl LongPage {
             self.sent = Some((find, line));
         }
         true
+    }
+
+    /// What came of the last send, if its find was one of this search's and
+    /// is on the list (`rows`) no more.
+    fn sent_and_gone(&self, file: &Path, rows: &[RowId]) -> Option<&Result<String, String>> {
+        let (find, result) = self.sent.as_ref()?;
+        let listed = rows
+            .iter()
+            .any(|r| matches!(r, RowId::Find(id) if id == find));
+        (find.0 == file && !listed).then_some(result)
     }
 
     /// Whether the finds of `state` are of the build as it was before it
@@ -1115,6 +1125,39 @@ pub(super) fn find_card(
     pressed
 }
 
+/// What came of sending a find to the in-game planner.
+fn sent_lines(ui: &mut Ui, result: &Result<String, String>) {
+    match result {
+        Ok(line) => {
+            ui.label(RichText::new(line).color(RISING));
+            ui.label(
+                RichText::new(
+                    "In game, open your passive tree and pick it under Build Planner (top left).",
+                )
+                .color(MUTED),
+            );
+        }
+        Err(e) => {
+            ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
+        }
+    }
+}
+
+/// The same, over the list, for a find no longer on it. A running search
+/// can push the find off its best ten in the moment it takes to send, and
+/// the answer, which shows in the find's own row, was then never seen: the
+/// button looked as if it had done nothing (the `optimizer_long` harness
+/// script on GitHub, 2026-12-24).
+pub(super) fn sent_find_gone(ui: &mut Ui, o: &Optimizer, file: &Path, rows: &[RowId]) {
+    if let Some(result) = o.long.sent_and_gone(file, rows) {
+        sent_lines(ui, result);
+        ui.label(
+            RichText::new("Better builds have since pushed the one you sent off this list.")
+                .color(MUTED),
+        );
+    }
+}
+
 fn find_body(
     ui: &mut Ui,
     o: &mut Optimizer,
@@ -1210,20 +1253,10 @@ fn find_body(
             o.compare.toggle(of, ask);
         }
     });
-    match &o.long.sent {
-        Some((f, Ok(line))) if *f == id => {
-            ui.label(RichText::new(line).color(RISING));
-            ui.label(
-                RichText::new(
-                    "In game, open your passive tree and pick it under Build Planner (top left).",
-                )
-                .color(MUTED),
-            );
-        }
-        Some((f, Err(e))) if *f == id => {
-            ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
-        }
-        _ => {}
+    if let Some((f, result)) = &o.long.sent
+        && *f == id
+    {
+        sent_lines(ui, result);
     }
     let of = super::compare::Of::Find(id);
     if o.compare.is_open(&of) {
@@ -1518,6 +1551,24 @@ mod tests {
         long.still_starting(&[]);
         assert!(!long.is_starting());
         assert!(long.take_heard().is_none());
+    }
+
+    /// A sent find that a better one pushed off the list still says it was
+    /// sent; one still listed says so in its own row, and another search's
+    /// says nothing here.
+    #[test]
+    fn a_sent_find_off_the_list_still_says_so() {
+        let file = PathBuf::from("a.json");
+        let sent: FindId = (file.clone(), 1, 2);
+        let better = RowId::Find((file.clone(), 3, 4));
+        let mut long = LongPage::default();
+        let rows = [better.clone(), RowId::Quick];
+        assert_eq!(long.sent_and_gone(&file, &rows), None, "nothing sent");
+        long.sent = Some((sent.clone(), Ok("Sent".into())));
+        assert_eq!(long.sent_and_gone(&file, &rows), Some(&Ok("Sent".into())));
+        let rows = [better, RowId::Find(sent)];
+        assert_eq!(long.sent_and_gone(&file, &rows), None, "its row says it");
+        assert_eq!(long.sent_and_gone(Path::new("b.json"), &[]), None);
     }
 
     /// "Find N is in your plan" goes once its plan is gone, not in the

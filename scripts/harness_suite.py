@@ -47,6 +47,19 @@ def transcript(out: Path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def on_screen(out: Path) -> str:
+    """The words on the screen where a script stopped, top to bottom. Printed
+    because on GitHub the pictures are in a download, which an agent's
+    machine may not reach, while the job's log always is."""
+    path = out / "failed-tree.json"
+    if not path.exists():
+        return ""
+    widgets = json.loads(path.read_text(encoding="utf-8"))
+    shown = [w.get("label") or w.get("value") for w in widgets if w.get("bounds")]
+    text = " | ".join(" ".join(t.split()) for t in shown if t and t.strip())
+    return text if len(text) <= 4000 else text[:4000] + " ..."
+
+
 def judge(meta: dict, done, steps: list) -> str | None:
     """Why the run didn't end as the script says, or None if it did."""
     failed = next((s for s in steps if not s.get("ok")), None)
@@ -133,6 +146,8 @@ def main():
             bad.append(script.stem)
             print(f"     {meta.get('about', '')}")
             print(f"     output: {out}")
+            if screen := on_screen(out):
+                print(f"     on the screen: {screen}", flush=True)
     for name, why in skipped:
         print(f"skip {name:<28}        {why}")
     print(f"\n{len(scripts) - len(bad) - len(skipped)} as they should, "
