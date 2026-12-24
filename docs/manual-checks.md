@@ -1497,6 +1497,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       DPS it said. A radius jewel's reached passives are ringed on the
       tree in the jewel's colour. With only Flasks and charms ticked, a
       unique charm it picks is ticked active in the plan.
+- [ ] On your own character: the optimizer with only Jewels ticked, when it
+      picks a unique whose copies differ (Pale Sovereign's Demand,
+      Megalomaniac): the row names its mods, shows a price and a seller,
+      and "Open on trade site" shows a listing with those mods. With a
+      Jewels budget under that price it is left out, and a note says what
+      it costs. (PoB-source test
+      `the_optimizer_says_and_prices_the_copy_of_a_unique_it_means`; not
+      yet tried on the live trade site.)
 - [ ] On your own character: your amulet's anoint shows in the editor; a
       notable's three emotions match the game's anointing window; the
       optimizer with only Anoints ticked names an anoint and Put in plan

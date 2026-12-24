@@ -6834,13 +6834,167 @@ function ops.optimize(req)
 		if slot.slotName:match("Swap") then return false end
 		return not slot.shown or slot.shown()
 	end
+	-- Uniques whose copies aren't alike: some roll which mods they have
+	-- (Pale Sovereign's Demand its affinities, Megalomaniac its notables,
+	-- Mageblood its legacies), which PoB writes as variants. PoB's own copy
+	-- has one pick of them, the one every number here is of. Until
+	-- 2026-12-24 a row named only the unique, priced as poe.ninja has it:
+	-- the cheapest copy, whatever it rolled. A friend of Ches was told to
+	-- buy "Pale Sovereign's Demand", not which, where the copy worked out
+	-- cost 10 to 40 divines. So a row names the mods that make the copy
+	-- (W.named), and its price is a real listing's with those mods, asked
+	-- of the trade site (W.copy_of).
+	-- (Fields of W, not locals: ops.optimize is near LuaJIT's limit of 200.)
+
+	-- The mods that make `item` the copy it is, as rolled in PoB's copy
+	-- (the trade site is searched by them). Not the lines an item only had
+	-- in an older patch: those variants are versions of it ("Pre 0.4.0",
+	-- "Current"), and every copy sold is alike in them.
+	function W.traits(item)
+		local list = setmetatable({}, { __jsontype = "array" })
+		local names = item.variantList or {}
+		-- The variants that are picks, not versions.
+		local picks = {}
+		for v, name in ipairs(names) do
+			name = tostring(name)
+			if not (name:match("^Pre ") or name:match("^Post ") or name:match("^Current") or name:match("^%d+%.%d")
+				or name:find("(Pre ", 1, true)) then picks[#picks + 1] = v end
+		end
+		if #picks < 2 then return list end
+		for _, kind in ipairs({ "enchantModLines", "implicitModLines", "explicitModLines" }) do
+			for _, line in ipairs(item[kind] or {}) do
+				if line.variantList and line.line ~= "" and item:CheckModLineVariant(line) then
+					-- A line every pick has tells no copy from another.
+					local some, all = false, true
+					for _, v in ipairs(picks) do
+						if line.variantList[v] then some = true else all = false end
+					end
+					if some and not all then
+						list[#list + 1] = StripEscapes(itemLib.applyRange(line.line, line.range or 0.5))
+					end
+				end
+			end
+		end
+		return list
+	end
+	-- What tells the copy of a unique PoB means from others of its name:
+	-- its mods (W.traits), and its base for a name several bases share
+	-- (Grand Spectrum's Ruby, Emerald and Sapphire, each its own price).
+	-- False when a copy is as good as another.
+	W.copy_facts = {}
+	function W.copy(u)
+		local facts = W.copy_facts[u]
+		if facts ~= nil then return facts end
+		if not W.same_title then
+			W.same_title = {}
+			for _, other in ipairs(optimizer_uniques()) do
+				local title = unique_title(other)
+				W.same_title[title] = (W.same_title[title] or 0) + 1
+			end
+		end
+		local ok, traits = pcall(W.traits, u.item)
+		if not ok then traits = setmetatable({}, { __jsontype = "array" }) end
+		local shared = (W.same_title[unique_title(u)] or 0) > 1
+		facts = (shared or #traits > 0) and { traits = traits, shared = shared } or false
+		W.copy_facts[u] = facts
+		return facts
+	end
+	-- A unique's name for a row, with what makes the copy: "Pale
+	-- Sovereign's Demand (Lesser Agility Affinity, Moderate ...)".
+	function W.named(u)
+		local copy, title = W.copy(u), unique_title(u)
+		if not copy then return title end
+		local what = {}
+		if copy.shared then what[1] = u.item.baseName end
+		for _, t in ipairs(copy.traits) do what[#what + 1] = (t:gsub("^Grants ", "")) end
+		return string.format("%s (%s)", title, table.concat(what, ", "))
+	end
+	-- The cheapest listing of the copy PoB means: { price, ref } (`ref`:
+	-- the listing, for the move), or without a price when none is known.
+	-- The app searches the trade site as it does for a slot's rares (one
+	-- line always comes back). Once a unique and run, and only for one
+	-- about to be picked: each is a search, and the site allows few.
+	W.copies = {}
+	function W.copy_known(u)
+		local c = W.copies[u]
+		if c and c.again and os.clock() >= c.again then return nil end
+		return c
+	end
+	function W.copy_of(u)
+		local copy, known = W.copy(u), W.copy_known(u)
+		if not copy or known then return known end
+		local c = {}
+		W.copies[u] = c
+		if W.copies_off then return c end
+		reply({ ok = true, trade_search = true, slot = "", query = { copy_of = {
+			name = unique_title(u), base = u.item.baseName, traits = copy.traits,
+			status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status or "securable",
+		} } })
+		local line = io.read("l")
+		local got = line and json.decode(line)
+		if type(got) == "table" and got.ok then
+			for _, l in ipairs(type(got.listings) == "table" and got.listings or {}) do
+				local price = tonumber(l.price)
+				if price and (not c.price or price < c.price) then c.price, c.ref = price, l.ref end
+			end
+			if not c.price then
+				W.note_once(string.format("%s: no copy with these mods was found for sale, so what it costs isn't known.",
+					W.named(u)))
+			end
+		else
+			local why = type(got) == "table" and tostring(got.error or "no answer") or "no answer"
+			if type(got) == "table" and got.again then
+				-- Held back by the site's limits, this one only. A long
+				-- search asks again later, as for a slot's rares.
+				if req.long then c.again = os.clock() + 60 end
+			else
+				-- Any other failure would meet every one alike.
+				W.copies_off = why
+			end
+			W.note_once(string.format("%s: its price couldn't be looked up (%s).", W.named(u), why))
+		end
+		return c
+	end
+	-- What a unique costs: the listing's price of the copy PoB means,
+	-- else poe.ninja's by its name (nil: not known).
+	function W.unique_price(u)
+		if W.copy(u) then return W.copy_of(u).price end
+		return tonumber(prices[unique_title(u)])
+	end
 	-- A unique may go in `name` at its price (with a budget, a unique
-	-- poe.ninja has no price for isn't tried: it may be dear).
-	local function affordable(u, name)
+	-- poe.ninja has no price for isn't tried: it may be dear). Where
+	-- copies differ, poe.ninja's price is only the least it can cost, so
+	-- one that passes here is looked at again before it's picked
+	-- (W.sure); once its own price is known, that is what counts.
+	-- `least`: by poe.ninja alone, whatever has been looked up since.
+	local function affordable(u, name, least)
 		local most = budget_of(name)
 		if most <= 0 then return true end
 		local price = tonumber(prices[unique_title(u)])
-		return price ~= nil and price <= most
+		if price == nil or price > most then return false end
+		local known = not least and W.copy(u) and W.copy_known(u)
+		if known then return known.price ~= nil and known.price <= most end
+		return true
+	end
+	-- The same, sure: the copy's own price looked up where copies differ.
+	function W.sure(u, name)
+		if budget_of(name) <= 0 or not affordable(u, name) then return affordable(u, name) end
+		local copy = W.copy(u) and W.copy_of(u)
+		if not copy then return true end
+		if copy.price and copy.price > budget_of(name) then
+			W.note_once(string.format("%s left out: the cheapest like it costs %.4g%s, over the budget (%.4g).",
+				W.named(u), copy.price, req.currency and req.currency ~= "" and " " .. tostring(req.currency) or "",
+				budget_of(name)))
+		end
+		return affordable(u, name)
+	end
+	-- The unique just picked, on its move: its price, and the listing it
+	-- is the price of.
+	function W.priced_move(u)
+		local m = moves[#moves]
+		m.price = W.unique_price(u)
+		m.trade_ref = W.copy(u) and W.copy_of(u).ref or nil
+		m.item_text = W.raw_of(u.item)
 	end
 	-- What's been spent on each slot so far in this search: the item bought
 	-- for it (a unique, a bought rare; its price, or 0 when it has none),
@@ -7143,6 +7297,7 @@ function ops.optimize(req)
 		for _ = 1, 12 do
 			if time_up() then break end
 			local best, best_out, best_score
+			local wins = {}   -- every try that gains, for the next best
 			local per_slot = {}
 			for _, slot in ipairs(slots) do
 				local name = slot.slotName
@@ -7164,8 +7319,11 @@ function ops.optimize(req)
 							local s = score(output)
 							per_slot[name] = per_slot[name] or {}
 							table.insert(per_slot[name], { u = u, s = s })
-							if better(s) and (not best_score or s > best_score) then
-								best, best_out, best_score = { u = u, slot = slot }, output, s
+							if better(s) then
+								wins[#wins + 1] = { u = u, slot = slot, s = s }
+								if not best_score or s > best_score then
+									best, best_out, best_score = wins[#wins], output, s
+								end
 							end
 						end
 					end
@@ -7177,6 +7335,24 @@ function ops.optimize(req)
 					table.sort(list, function(x, y) return x.s > y.s end)
 					shortlist[name] = {}
 					for i = 1, math.min(#list, 8) do shortlist[name][i] = list[i].u end
+				end
+			end
+			-- The best whose own copy is within the budget (see W.sure):
+			-- one found too dear gives way to the next best, rather than
+			-- to another round of every unique in every slot.
+			if best and not W.sure(best.u, best.slot.slotName) then
+				table.sort(wins, function(x, y) return x.s > y.s end)
+				best = nil
+				for _, w in ipairs(wins) do
+					if W.sure(w.u, w.slot.slotName) then best = w break end
+				end
+				if best then
+					-- (Its numbers weren't kept: a whole output each.)
+					local was_active = best.slot.active
+					if kept_up then best.slot.active = true end
+					best_out = calc({ repSlotName = best.slot.slotName, repItem = best.u.item })
+					best.slot.active = was_active
+					if not best_out then break end
 				end
 			end
 			if not best then break end
@@ -7195,12 +7371,11 @@ function ops.optimize(req)
 				slot.active = true
 			end
 			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
-			record(move_kind, string.format("%s in %s%s", unique_title(best.u), labels and labels[name] or name,
+			record(move_kind, string.format("%s in %s%s", W.named(best.u), labels and labels[name] or name,
 				kept_up and " (counted as kept up)" or ""),
 				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
 					active = kept_up or nil }, best_out)
-			moves[#moves].price = tonumber(prices[unique_title(best.u)])
-			moves[#moves].item_text = W.raw_of(item)
+			W.priced_move(best.u)
 			spent[name] = moves[#moves].price or 0
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
@@ -7368,10 +7543,10 @@ function ops.optimize(req)
 			itemsTab.items[id] = item
 			temp_items[id] = true
 			local e = slot_edit(slot, id)
-			record("jewel", string.format("%s in %s", unique_title(cand.u), label),
+			record("jewel", string.format("%s in %s", W.named(cand.u), label),
 				{ kind = "add_item", source = "unique", name = cand.u.name, wear = true, slot = slot.slotName },
 				output, quiet)
-			moves[#moves].price = tonumber(prices[unique_title(cand.u)])
+			W.priced_move(cand.u)
 			spent[slot.slotName] = moves[#moves].price or 0
 			slot_edits[moves[#moves]] = { e }
 			return
@@ -8809,7 +8984,11 @@ function ops.optimize(req)
 			end
 			if not best then break end
 			local take = true
-			if best_mode ~= 0 then
+			-- A jewel whose own copy turns out too dear: looked at again
+			-- without it (it isn't among the candidates any more).
+			if best_spot and best_spot.cand.u and not W.sure(best_spot.cand.u, "Jewels") then
+				take = false
+			elseif best_mode ~= 0 then
 				-- Worked out in both sets now: the one-set try took the
 				-- other set's numbers as they stood, which a passive
 				-- counting allocated passives (not their mods) could move.
@@ -9286,7 +9465,10 @@ function ops.optimize(req)
 					local item = u.item
 					local level = item.requirements and item.requirements.level or 0
 					local weapon_ok = weapon_kind_ok(name, worn, item)
-					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
+					-- (By poe.ninja's price alone: what the trade site has
+					-- of a copy comes and goes, and a list that changed
+					-- would start the pairs from the first again.)
+					if weapon_ok and (allow_higher or level <= character) and affordable(u, name, true)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
 						us[#us + 1] = u
@@ -9321,6 +9503,10 @@ function ops.optimize(req)
 	-- One calculation of the combination in the seed's build (nil: it
 	-- can't be worked out, or a guard refuses it).
 	function long_fns.raw_score(combo)
+		-- A copy found too dear since the list was made.
+		for name, uname in pairs(combo) do
+			if not affordable(by_name[uname], name) then return nil end
+		end
 		local undo = {}
 		for name, uname in pairs(combo) do
 			local slot = itemsTab.slots[name]
@@ -9339,6 +9525,11 @@ function ops.optimize(req)
 		local names = {}
 		for name in pairs(combo) do names[#names + 1] = name end
 		table.sort(names)
+		-- Each at its own copy's price, before anything is put on.
+		for _, name in ipairs(names) do
+			local u = by_name[combo[name]]
+			if not u or not W.sure(u, name) then return false end
+		end
 		for _, name in ipairs(names) do
 			local slot = itemsTab.slots[name]
 			local u = by_name[combo[name]]
@@ -9352,10 +9543,9 @@ function ops.optimize(req)
 			slot.selItemId = id
 			local out = calc({})
 			if not out then return false end
-			record("item", string.format("%s in %s", unique_title(u), name),
+			record("item", string.format("%s in %s", W.named(u), name),
 				{ kind = "add_item", source = "unique", name = u.name, wear = true, slot = name }, out, true)
-			moves[#moves].price = tonumber(prices[unique_title(u)])
-			moves[#moves].item_text = W.raw_of(u.item)
+			W.priced_move(u)
 			spent[name] = moves[#moves].price or 0
 			locked[name] = true
 		end
@@ -9890,7 +10080,11 @@ function ops.optimize(req)
 		local by_key = {}
 		if not req.jewels then return by_key end
 		for _, cand in ipairs(jewel_candidates()) do
-			if cand.u then by_key["u:" .. cand.u.name] = cand
+			-- (Only those the budget is sure to cover: a whole tree is
+			-- grown around the jewels it buys, so one found too dear at
+			-- the end would throw the tree away.)
+			if cand.u then
+				if W.sure(cand.u, "Jewels") then by_key["u:" .. cand.u.name] = cand end
 			elseif not cand.from then by_key["own:" .. tostring(cand.item.id)] = cand end
 		end
 		return by_key

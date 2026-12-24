@@ -357,6 +357,23 @@ pub(crate) struct RareShop {
     /// The currency prices (and each slot's budget) are put in (the
     /// unique prices').
     pub currency: String,
+    /// The uniques' copies looked up (see [`RareShop::copy_async`]), kept a
+    /// while: a long search's workers each ask for the same ones.
+    pub copies: CopiesKept,
+}
+
+/// Listings of uniques' copies by their search, for an hour (as long as
+/// poe.ninja's prices are kept).
+pub(crate) type CopiesKept = std::sync::Arc<
+    std::sync::Mutex<pricer_net::cache::TtlCache<String, crate::pob_calc::RareListings>>,
+>;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn copies_kept() -> CopiesKept {
+    let hour = std::time::Duration::from_secs(3600);
+    std::sync::Arc::new(std::sync::Mutex::new(pricer_net::cache::TtlCache::new(
+        hour,
+    )))
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -381,7 +398,10 @@ impl RareShop {
         budget: Option<f64>,
     ) -> Result<crate::pob_calc::RareListings, crate::pob_calc::RareSearchError> {
         use crate::pob_calc::{RareListings, RareSearchError};
-        use pricer_net::NetError;
+        // One copy of a unique, not a slot's weighted search.
+        if let Some(copy) = query.get("copy_of") {
+            return self.copy_async(copy).await;
+        }
         let stop = |message: String| RareSearchError {
             message,
             again: false,
@@ -416,30 +436,13 @@ impl RareShop {
             .pricer
             .trader_search(&query, self.want, bearer.as_ref())
             .await
-            .map_err(|e| RareSearchError {
-                // Held back by this app's own pacing (nothing sent): only
-                // this slot goes without; anything else stops the buying.
-                again: matches!(
-                    e,
-                    NetError::RateLimited { .. } | NetError::FailedRecently { .. }
-                ),
-                message: e.to_string(),
-            })?;
+            .map_err(search_error)?;
         let rates = rates.or(found.rates);
         let listings = found
             .results
             .into_iter()
             .filter_map(|result| {
-                let price = result.listing.price.as_ref().and_then(|p| {
-                    if p.currency == self.currency {
-                        return Some(p.amount);
-                    }
-                    let r = rates.as_ref()?;
-                    Some(
-                        r.from_primary(r.to_primary(p.amount, &p.currency)?, &self.currency)?
-                            .amount,
-                    )
-                });
+                let price = self.price_of(&result, rates.as_ref());
                 match (budget, price) {
                     (Some(b), Some(p)) if p > b => None,
                     (Some(_), None) => None,
@@ -451,6 +454,78 @@ impl RareShop {
             listings,
             url: found.url,
         })
+    }
+
+    /// A listing's asking price in the shop's currency.
+    fn price_of(
+        &self,
+        result: &pricer_core::trade::FetchResult,
+        rates: Option<&pricer_core::price::Rates>,
+    ) -> Option<f64> {
+        let p = result.listing.price.as_ref()?;
+        if p.currency == self.currency {
+            return Some(p.amount);
+        }
+        let r = rates?;
+        Some(
+            r.from_primary(r.to_primary(p.amount, &p.currency)?, &self.currency)?
+                .amount,
+        )
+    }
+
+    /// The cheapest listings of one copy of a unique (`copy`: a
+    /// [`pricer_core::trader::UniqueCopy`]), for its price: poe.ninja has
+    /// one price a name, the cheapest copy's whatever its mods. One search
+    /// and one fetch, anonymous as every search but the weighted ones
+    /// (rule 7), through the app's limiter (rule 4). None when the site
+    /// doesn't know one of its mods: the price isn't known then.
+    async fn copy_async(
+        &self,
+        copy: &serde_json::Value,
+    ) -> Result<crate::pob_calc::RareListings, crate::pob_calc::RareSearchError> {
+        let bad = |message: String| crate::pob_calc::RareSearchError {
+            message,
+            again: false,
+        };
+        let copy: pricer_core::trader::UniqueCopy =
+            serde_json::from_value(copy.clone()).map_err(|e| bad(e.to_string()))?;
+        let stats = self.pricer.trade_stats().await.map_err(search_error)?;
+        let query = match pricer_core::trader::copy_query(&copy, &stats) {
+            Ok(query) => query,
+            Err(unknown) => {
+                tracing::warn!(name = %copy.name, %unknown, "the trade site has no such mod");
+                return Ok(crate::pob_calc::RareListings::default());
+            }
+        };
+        let key = query.to_string();
+        let lock = || {
+            self.copies
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let kept = lock().get(&key);
+        if let Some(kept) = kept {
+            return Ok(kept);
+        }
+        let found = self
+            .pricer
+            .unique_listings(&query, pricer_core::trader::LISTINGS_PER_UNIQUE)
+            .await
+            .map_err(search_error)?;
+        let listings = found
+            .results
+            .into_iter()
+            .map(|result| {
+                let price = self.price_of(&result, found.rates.as_ref());
+                (result, price)
+            })
+            .collect();
+        let found = crate::pob_calc::RareListings {
+            listings,
+            url: found.url,
+        };
+        lock().insert(key, found.clone());
+        Ok(found)
     }
 
     #[cfg(windows)]
@@ -468,6 +543,21 @@ impl RareShop {
             "buying rares on the real trade site needs the GGG sign-in, kept on Windows only"
                 .into(),
         )
+    }
+}
+
+/// Why a search failed, for the driver. Held back by this app's own pacing
+/// (nothing sent): only this one goes without; anything else stops the
+/// asking.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn search_error(e: pricer_net::NetError) -> crate::pob_calc::RareSearchError {
+    use pricer_net::NetError;
+    crate::pob_calc::RareSearchError {
+        again: matches!(
+            e,
+            NetError::RateLimited { .. } | NetError::FailedRecently { .. }
+        ),
+        message: e.to_string(),
     }
 }
 
@@ -514,14 +604,14 @@ pub fn run(req: Request) -> Result<()> {
     // Bought rares: priced in the unique prices' currency (else the
     // display one), and under the same budget as a unique.
     trade_as_set(&mut ask, priced.as_ref(), &req.config);
-    let buying = ask.rares && ask.rares_from == pricer_core::optimize::RareSource::Trade;
+    let asking = ask.asks_the_trade_site();
     // Its own runtime, multi-threaded: the search's thread blocks on it
     // while a slot's listings come (see RareShop::handle).
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let shop = if buying {
+    let shop = if asking {
         let pricer = pricer_net::pricer::Pricer::new(
             &req.config,
             &req.cache_dir,
@@ -534,6 +624,7 @@ pub fn run(req: Request) -> Result<()> {
             contact: req.config.contact_email.clone(),
             want: req.config.trader_listings as usize,
             currency: ask.currency.clone(),
+            copies: copies_kept(),
         }))
     } else {
         None
@@ -545,7 +636,7 @@ pub fn run(req: Request) -> Result<()> {
             again: false,
         }),
         None => Err(crate::pob_calc::RareSearchError {
-            message: "not asked to buy rares".into(),
+            message: "the trade site is not at hand".into(),
             again: false,
         }),
     };
@@ -591,7 +682,7 @@ fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
     println!("changes, in order:");
     for m in &info.moves {
         let price = match (priced, m.kind.as_str()) {
-            (Some(p), "item") => m
+            (Some(p), "item" | "jewel" | "flask") if m.is_bought() => m
                 .price
                 .map(|v| format!("  {}", p.show(v)))
                 .unwrap_or_else(|| "  no price".into()),

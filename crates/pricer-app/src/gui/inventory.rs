@@ -573,7 +573,7 @@ pub fn compare(
         ui.label(format!("Listed at {asking}"));
     } else if let (Some(p), Some(v)) = (priced, m.price) {
         ui.label(format!("About {}", p.show(v)));
-    } else if priced.is_some() && m.kind == "item" {
+    } else if priced.is_some() && m.is_bought() {
         ui.label(RichText::new("No price").color(MUTED));
     }
     let lines: Vec<(String, bool)> = m

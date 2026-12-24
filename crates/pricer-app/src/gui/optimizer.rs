@@ -4420,8 +4420,10 @@ fn row(
                         Some(a) => ui.label(a.to_string()),
                         None => ui.label(RichText::new("no price").small().color(MUTED)),
                     },
-                    (Some(p), "item", Some(v)) => ui.label(p.show(v)),
-                    (Some(_), "item", None) => {
+                    // (Jewels, flasks and charms too: one cost a friend of
+                    // Ches 10 divines, and its row said nothing of it.)
+                    (Some(p), "item" | "jewel" | "flask", Some(v)) => ui.label(p.show(v)),
+                    (Some(_), "item" | "jewel" | "flask", None) if m.is_bought() => {
                         ui.label(RichText::new("no price").small().color(MUTED))
                     }
                     _ => ui.label(""),

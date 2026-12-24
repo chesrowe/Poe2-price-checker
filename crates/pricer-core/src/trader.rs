@@ -687,6 +687,104 @@ pub fn unique_query(pick: &UniquePick, options: &SearchOptions, required: &[Requ
     with_required(&query, required)
 }
 
+/// One copy of a unique whose copies differ (Pale Sovereign's Demand's
+/// affinities, Megalomaniac's notables): the one the optimizer worked its
+/// numbers out with, as the driver sends it (`W.copy_of`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UniqueCopy {
+    pub name: String,
+    pub base: String,
+    /// The mods that make it that copy, as rolled in PoB's.
+    #[serde(default)]
+    pub traits: Vec<String>,
+    /// The listing status searched for (`securable`...).
+    pub status: String,
+}
+
+/// The kinds a unique's mod may be listed under: PoB calls Megalomaniac's
+/// notables enchants, the site has them as explicit mods too.
+const COPY_KINDS: [&str; 3] = ["explicit", "enchant", "implicit"];
+
+/// The search (inner query) for listings of `copy`: its name and base, and
+/// every one of its mods, a rolled one at least as high. `Err` is a mod the
+/// site's list (`stats`) doesn't have: without it the search would find
+/// other copies, at other prices, which is what this is there to avoid.
+pub fn copy_query(copy: &UniqueCopy, stats: &crate::trade::TradeStatList) -> Result<Value, String> {
+    // "+3 to Level of all Fireball Skills" is "+# to Level..." there: the
+    // text with its numbers out, and the numbers. The sign goes too, as
+    // the site isn't of one mind about writing it.
+    let template = |text: &str| -> (String, Vec<f64>) {
+        let (mut out, mut numbers, mut number) = (String::new(), Vec::new(), String::new());
+        for c in text.trim().chars().chain(['\n']) {
+            if c.is_ascii_digit() || (c == '.' && !number.is_empty()) {
+                number.push(c);
+                continue;
+            }
+            if !number.is_empty() {
+                // A full stop after a number isn't part of it.
+                let whole = number.trim_end_matches('.');
+                numbers.extend(whole.parse::<f64>().ok());
+                out.push('#');
+                out.push_str(&number[whole.len()..]);
+                number.clear();
+            }
+            out.push(c);
+        }
+        (out.replace("+#", "#").trim().to_owned(), numbers)
+    };
+    let listed = stats.entries();
+    let mut groups = Vec::new();
+    for text in &copy.traits {
+        let of_kind = |id: &str| {
+            id.split_once('.')
+                .is_some_and(|(kind, _)| COPY_KINDS.contains(&kind))
+        };
+        let (wanted, numbers) = template(text);
+        // As written first: "Legacy of Ruby" and the like are mods of
+        // their own, and a number may be part of a name.
+        let mut min = None;
+        let mut ids: Vec<&String> = listed
+            .iter()
+            .filter(|(id, t)| of_kind(id) && t == text)
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            ids = listed
+                .iter()
+                .filter(|(id, t)| of_kind(id) && template(t).0 == wanted)
+                .map(|(id, _)| id)
+                .collect();
+            // "Adds 5 to 10": the site counts the middle.
+            if !numbers.is_empty() {
+                min = Some(numbers.iter().sum::<f64>() / numbers.len() as f64);
+            }
+        }
+        if ids.is_empty() {
+            return Err(text.clone());
+        }
+        let filters: Vec<Value> = ids
+            .into_iter()
+            .map(|id| match min {
+                Some(min) => json!({ "id": id, "value": { "min": min } }),
+                None => json!({ "id": id }),
+            })
+            .collect();
+        // Any one of the kinds it may be listed under.
+        groups.push(json!({ "type": "count", "value": { "min": 1 }, "filters": filters }));
+    }
+    // One listing a seller and none mirrored, as [`unique_query`].
+    Ok(json!({
+        "status": { "option": copy.status },
+        "name": copy.name,
+        "type": copy.base,
+        "stats": groups,
+        "filters": {
+            "trade_filters": { "filters": { "collapse": { "option": "true" } } },
+            "misc_filters": { "filters": { "mirrored": { "option": "false" } } },
+        },
+    }))
+}
+
 /// The trade site's request for [`unique_query`]'s: the cheapest first.
 pub fn unique_search_body(query: &Value) -> Value {
     json!({ "query": query, "sort": { "price": "asc" } })
@@ -1164,6 +1262,55 @@ mod tests {
         );
         let body = unique_search_body(&limited);
         assert_eq!(body["sort"], json!({ "price": "asc" }));
+    }
+
+    /// The search for one copy of a unique, by the trade site's own mod
+    /// list: each mod found as written or by its numbers, and a mod the
+    /// site doesn't have refused rather than left out.
+    #[test]
+    fn a_unique_copys_search_asks_for_its_own_mods() {
+        let stats = crate::trade::TradeStatList::from_json(include_str!(
+            "../../../fixtures/http/lists/stats-recorded.json"
+        ))
+        .unwrap();
+        let copy = |name: &str, traits: &[&str]| UniqueCopy {
+            name: name.into(),
+            base: "Diamond".into(),
+            traits: traits.iter().map(|t| (*t).to_owned()).collect(),
+            status: "securable".into(),
+        };
+        let q = copy_query(
+            &copy(
+                "Pale Sovereign's Demand",
+                &[
+                    "Grants Lesser Agility Affinity",
+                    "Grants Moderate Marksman Affinity",
+                ],
+            ),
+            &stats,
+        )
+        .unwrap();
+        assert_eq!(q["name"], "Pale Sovereign's Demand");
+        assert_eq!(q["type"], "Diamond");
+        assert_eq!(q["status"]["option"], "securable");
+        assert_eq!(q["stats"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            q["stats"][0],
+            json!({ "type": "count", "value": { "min": 1 },
+                    "filters": [{ "id": "explicit.stat_1867001943|13" }] })
+        );
+        // A rolled one: at least as high.
+        let q = copy_query(
+            &copy("Prism of Belief", &["+2 to Level of all Fireball Skills"]),
+            &stats,
+        )
+        .unwrap();
+        assert_eq!(
+            q["stats"][0]["filters"][0],
+            json!({ "id": "explicit.stat_448592698|57", "value": { "min": 2.0 } })
+        );
+        let none = copy_query(&copy("X", &["Grants Imaginary Affinity"]), &stats);
+        assert_eq!(none, Err("Grants Imaginary Affinity".to_owned()));
     }
 
     /// Over the limit by poe.ninja: left out. No price, or no way to
