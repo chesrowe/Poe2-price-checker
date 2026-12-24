@@ -200,6 +200,7 @@ crates/
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
                                        scan (one search a minute), which to use, when to sweep
+    free_memory.rs                     the memory the PC has left (the long search's workers)
     clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
@@ -218,6 +219,7 @@ crates/
                                        (adapted from PoB, MIT), native.rs and lua_utf8.lua
                                        (stand-ins for PoB's zlib and lua-utf8), Service;
                                        the Trader's ops (PoB's TradeQueryGenerator);
+                                       stopped.rs: why the helper ended, in plain words;
                                        tree_search.lua: the long search's whole passive
                                        trees (pure: guesses and proposes trees; driver.lua's
                                        deep_* has PoB work them out);
@@ -230,7 +232,8 @@ crates/
     optimize.rs                        `optimize`: the build optimizer from the command line
     long_search.rs                     `optimize --long`: the long search (workers at low
                                        priority, paused while the game is in front
-                                       unless `long_search_while_playing`, kept
+                                       unless `long_search_while_playing`, waiting while
+                                       the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)

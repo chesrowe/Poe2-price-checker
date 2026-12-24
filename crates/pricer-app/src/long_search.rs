@@ -32,6 +32,12 @@
 //!   start again from their cursors with the finds to try again. Not at
 //!   once: a find tried in the plan and dropped, or a run of saves while
 //!   passives are taken, would each cost a new seed.
+//! * A worker whose PoB ended by itself starts again from its cursor, the
+//!   others going on meanwhile: one helper refused memory used to end the
+//!   whole search (Ches, 2026-12-24, the game holding 15 GB). Short of
+//!   memory it waits until there is some, for as long as that takes, so a
+//!   PC with room for one worker runs one. Anything else that keeps
+//!   ending it is a fault to be told, after [`TRIES`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,6 +49,7 @@ use pricer_core::long_search::{Combo, LongAsk, LongSeed, LongState, Status, VERS
 use pricer_core::optimize::{OptimizeRequest, RareSource};
 
 use crate::optimize::{Prepared, Request};
+use crate::pob_calc::stopped::{helper_stopped, out_of_memory};
 use crate::pob_calc::{Calc, LongEvent};
 
 /// Hours between fetches of the unique prices (each restarts the workers
@@ -64,6 +71,29 @@ pub const LOOK_BUILD: Duration = Duration::from_secs(60);
 /// while passives are being taken, shouldn't each start the seed again
 /// (the seed, the greedy optimizer, is the costliest part of a restart).
 pub const SETTLE: Duration = Duration::from_secs(10 * 60);
+
+/// Megabytes the PC must be able to give before a worker that ended for
+/// want of them starts again: the about 1 GB a helper grows to, and as
+/// much again left for the game.
+const ROOM_TO_START: u64 = 2048;
+/// With less than this left, a worker gives its helper's memory back
+/// before anything is refused any: the next one refused could be the game.
+/// Well under [`ROOM_TO_START`] with a helper's 1 GB added, or it would
+/// start again on the memory it had just given back, over and over.
+const TOO_LITTLE: u64 = 512;
+/// After this long short of [`ROOM_TO_START`], [`LEAST_ROOM`] will do:
+/// Windows makes its page file bigger only once a program asks for more
+/// than there is, so waiting alone may never show enough.
+const LONG_SHORT: Duration = Duration::from_secs(10 * 60);
+const LEAST_ROOM: u64 = 1536;
+/// How long a worker waits to start again: the first time, and the most it
+/// grows to, doubling each time in a row.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+/// Stops in a row, not for want of memory, before a worker gives up.
+const TRIES: u32 = 4;
+/// A worker that ran this long was well: a stop after it is a first one.
+const STEADY: Duration = Duration::from_secs(30 * 60);
 
 /// The long searches' folder.
 pub fn dir(cache_dir: &Path) -> PathBuf {
@@ -390,6 +420,10 @@ pub struct LongRun {
     pub settle: Duration,
     /// CPU seconds between a helper's ticks (none: driver.lua's 10).
     pub tick_seconds: Option<f64>,
+    /// The memory left, in MB ([`crate::free_memory::left_mb`]; a test
+    /// says its own), and how long the first wait to start again is.
+    pub memory_left: fn() -> Option<u64>,
+    pub first_wait: Duration,
 }
 
 impl Default for LongRun {
@@ -403,6 +437,8 @@ impl Default for LongRun {
             look: LOOK_BUILD,
             settle: SETTLE,
             tick_seconds: None,
+            memory_left: crate::free_memory::left_mb,
+            first_wait: FIRST_WAIT,
         }
     }
 }
@@ -423,6 +459,11 @@ struct Shared {
     /// When seconds were last added (only while not paused).
     counted: Instant,
     paused: u32,
+    /// How many workers there are, and those whose helper ended: waiting to
+    /// start again (true: for memory), or given up on.
+    all: u32,
+    waiting: BTreeMap<u32, bool>,
+    gave_up: u32,
     /// When the build was last looked at, the changed hash seen and since
     /// when (it must stay [`SETTLE`]), the hash the workers are ending
     /// for, and one that couldn't be loaded (not tried again).
@@ -445,9 +486,37 @@ impl Shared {
     fn count_time(&mut self) {
         let spent = self.counted.elapsed().as_secs_f64();
         self.counted = Instant::now();
-        if self.paused == 0 {
+        if self.paused == 0 && self.at_work() > 0 {
             self.state.seconds += spent;
         }
+    }
+
+    fn at_work(&self) -> u32 {
+        let away = u32::try_from(self.waiting.len()).unwrap_or(u32::MAX);
+        self.all.saturating_sub(self.gave_up.saturating_add(away))
+    }
+
+    /// A worker ends for good; the others go on without it.
+    fn give_up(&mut self) {
+        self.count_time();
+        self.gave_up += 1;
+        self.set_trouble();
+        self.save(true);
+    }
+
+    /// Says in the state what holds the workers up (see [`trouble_text`]).
+    fn set_trouble(&mut self) {
+        let for_memory = self.waiting.values().any(|m| *m);
+        self.state.trouble = if self.waiting.is_empty() && self.gave_up == 0 {
+            None
+        } else {
+            Some(trouble_text(
+                self.all,
+                self.at_work(),
+                !self.waiting.is_empty(),
+                for_memory,
+            ))
+        };
     }
 
     fn set_status(&mut self) {
@@ -494,6 +563,85 @@ enum Ending {
     /// The build changed (and stayed changed): load it, try the finds
     /// again on it, and go on.
     Rebuild,
+    /// The PC is nearly out of memory: this worker gives its own back, and
+    /// waits (never the answer of a worker's thread: it starts again).
+    Memory,
+}
+
+/// How long to wait before starting a worker's helper again after it ended
+/// by itself for the `in_a_row`th time. None: give up. Never for want of
+/// memory: the game closes at the end of the evening, and a search left
+/// for days should be going again when it does.
+fn wait_after(for_memory: bool, in_a_row: u32, first: Duration) -> Option<Duration> {
+    if !for_memory && in_a_row >= TRIES {
+        return None;
+    }
+    let doubled = first.saturating_mul(1 << in_a_row.saturating_sub(1).min(10));
+    Some(doubled.min(LONGEST_WAIT))
+}
+
+/// What holds the search up, for its card: `at_work` of its `all` workers
+/// searching, others waiting to start again (`for_memory`, or after a
+/// fault) or given up on.
+fn trouble_text(all: u32, at_work: u32, waiting: bool, for_memory: bool) -> String {
+    let mut text = if for_memory {
+        "Your PC is short of free memory.".to_owned()
+    } else {
+        "Path of Building stopped unexpectedly.".to_owned()
+    };
+    if at_work > 0 {
+        text += &format!(" {at_work} of {all} workers still searching");
+        text += if waiting {
+            "; the rest start again by themselves."
+        } else {
+            "."
+        };
+    } else if for_memory {
+        text += " The search goes on by itself once there is enough; nothing found is lost.";
+    } else {
+        text += " It's being started again; nothing found is lost.";
+    }
+    text
+}
+
+/// Holds a worker until its helper may start again: `wait` long, then
+/// (`memory_left`) until the PC has room for it. Some: the search ends or
+/// starts over meanwhile, and the worker with it.
+fn hold(
+    shared: &Mutex<Shared>,
+    wait: Duration,
+    memory_left: Option<fn() -> Option<u64>>,
+    ends: &dyn Fn() -> Option<Ending>,
+) -> Option<Ending> {
+    let from = Instant::now();
+    loop {
+        if let Some(ending) = ends() {
+            return Some(ending);
+        }
+        {
+            // Still alive, for the window.
+            let mut sh = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            sh.state.heartbeat = now();
+            sh.count_time();
+            sh.save(false);
+            if sh.rebuild.is_some() {
+                return Some(Ending::Rebuild);
+            }
+        }
+        // (Memory that can't be told is tried for.)
+        let needs = if from.elapsed() >= LONG_SHORT {
+            LEAST_ROOM
+        } else {
+            ROOM_TO_START
+        };
+        let room = memory_left.is_none_or(|left| left().is_none_or(|mb| mb >= needs));
+        if from.elapsed() >= wait && room {
+            return None;
+        }
+        std::thread::sleep(SEED_LOOK.min(wait));
+    }
 }
 
 /// The points to spend and to swap after the build changed: ones asked as
@@ -570,7 +718,6 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let _ = std::fs::remove_file(&stop);
     let started_at = now();
     let workers = long.workers.unwrap_or_else(default_workers).max(1);
-    let mut rescore: Vec<Combo> = Vec::new();
     let fresh = || {
         LongState::new(
             path.display().to_string(),
@@ -595,10 +742,10 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     ask.points = follow_points(ask.points, Some(had_spare), spare_points);
                     ask.respec = follow_points(ask.respec, Some(had_used), used_points);
                 }
-                rescore = s.build_changed(hash.clone(), started_at);
+                let again = s.build_changed(hash.clone(), started_at);
                 eprintln!(
                     "the build changed since the last run: its {} finds are tried again on it",
-                    rescore.len()
+                    again.len()
                 );
             } else {
                 eprintln!(
@@ -637,6 +784,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     }
     state.status = Status::Running;
     state.error = None;
+    state.trouble = None;
     state.pid = Some(std::process::id());
     state.heartbeat = started_at;
     write(&file, &state)?;
@@ -660,6 +808,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         tried_before,
         counted: Instant::now(),
         paused: 0,
+        all: workers,
+        waiting: BTreeMap::new(),
+        gave_up: 0,
         looked: Instant::now(),
         seen: None,
         rebuild: None,
@@ -673,35 +824,31 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let mut errors: Vec<String> = Vec::new();
     loop {
         let refresh_at = Instant::now() + Duration::from_secs(REFRESH_HOURS * 3600);
+        // The old finds not tried on this build yet, from this change or
+        // left by a run that ended first.
+        let rescore = {
+            let mut sh = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            sh.waiting.clear();
+            sh.gave_up = 0;
+            sh.set_trouble();
+            sh.state.to_retry()
+        };
         // One worker, started with what it's to do (and the seed, when
         // one is known).
         let spawn = |w: u32,
                      seed: Option<LongSeed>|
          -> Result<std::thread::JoinHandle<Result<Ending>>> {
-            let resume = {
-                let sh = shared
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                sh.state
-                    .workers
-                    .get(&w)
-                    .map(|s| s.cursor.clone())
-                    .filter(|c| !c.is_null())
-            };
-            let long_ask = LongAsk {
-                worker: w,
-                workers,
-                resume,
-                // Each worker tries again its share of the old finds.
-                rescore: rescore
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i as u32 % workers == w)
-                    .map(|(_, c)| c.clone())
-                    .collect(),
-                tick_seconds: long.tick_seconds,
-                seed,
-            };
+            // Each worker tries again its share of the old finds.
+            let share: Vec<Combo> = rescore
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i as u32 % workers == w)
+                .map(|(_, c)| c.clone())
+                .collect();
+            let tick_seconds = long.tick_seconds;
+            let (memory_left, first_wait) = (long.memory_left, long.first_wait);
             let shared = Arc::clone(&shared);
             let (pob, calc_dir, path, ask, stop, title, cache_dir) = (
                 pob.clone(),
@@ -718,157 +865,268 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
             let handle = std::thread::Builder::new()
                 .name(format!("long-search-{w}"))
                 .spawn(move || -> Result<Ending> {
-                    let mut calc = Calc::start_with(&pob, &calc_dir, true)?;
-                    calc.load(&path)?;
-                    let mut ending = Ending::Stop;
-                    let must_pause =
-                        || pause && game_in_front(&title) && !plays_on(config_file.as_deref());
-                    let mut hook = |event: LongEvent| -> bool {
-                        let mut sh = shared
+                    let lock = || {
+                        shared
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let at = now();
-                        sh.state.heartbeat = at;
-                        match event {
-                            LongEvent::Find(find) => {
-                                let (stage, score) = (find.stage.clone(), find.score);
-                                let items = find.items();
-                                if sh.state.add_find(*find, at) {
-                                    println!(
-                                        "{}  new best ({stage}): {} {}{}",
-                                        clock(sh.state.seconds as u64),
-                                        sh.state.goal_label,
-                                        pricer_core::pob::thousands(score),
-                                        sh.state
-                                            .gain_text(score)
-                                            .zip(sh.state.measure())
-                                            .map(|(g, m)| format!(" ({g} over {})", m.name()))
-                                            .unwrap_or_default(),
-                                    );
-                                    for item in items {
-                                        println!("    {item}");
-                                    }
-                                } else if stage == "seed" {
-                                    println!(
-                                        "{}  the optimizer's answer: {} {}",
-                                        clock(sh.state.seconds as u64),
-                                        sh.state.goal_label,
-                                        pricer_core::pob::thousands(score)
-                                    );
-                                }
-                                sh.save(true);
-                                true
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    };
+                    // Times in a row its helper ended by itself.
+                    let mut in_a_row = 0;
+                    let mut seed = seed;
+                    loop {
+                        let began = Instant::now();
+                        let mut ending = Ending::Stop;
+                        // From where this worker is by now, and with what's
+                        // still to be tried again: the same for the first
+                        // start and any after.
+                        let long_ask = {
+                            let sh = lock();
+                            let waiting = sh.state.to_retry();
+                            LongAsk {
+                                worker: w,
+                                workers,
+                                resume: sh
+                                    .state
+                                    .workers
+                                    .get(&w)
+                                    .map(|s| s.cursor.clone())
+                                    .filter(|c| !c.is_null()),
+                                rescore: share
+                                    .iter()
+                                    .filter(|c| waiting.contains(c))
+                                    .cloned()
+                                    .collect(),
+                                tick_seconds,
+                                seed: seed
+                                    .take()
+                                    .or_else(|| sh.state.seed.as_ref().and_then(LongSeed::of)),
                             }
-                            LongEvent::Tick { cursor, tried } => {
-                                sh.count_time();
-                                let before = sh.tried_before.get(&w).copied().unwrap_or(0);
-                                let entry = sh.state.workers.entry(w).or_default();
-                                entry.cursor = cursor;
-                                entry.tried = before + tried;
-                                sh.save(false);
-                                let asked_stop = |deadline: Option<Instant>| {
-                                    stop.exists() || deadline.is_some_and(|d| Instant::now() >= d)
-                                };
-                                if asked_stop(deadline) {
-                                    ending = Ending::Stop;
-                                    return false;
-                                }
-                                if Instant::now() >= refresh_at {
-                                    ending = Ending::Refresh;
-                                    return false;
-                                }
-                                // Another worker saw the build change: all end.
-                                if sh.rebuild.is_some() {
-                                    ending = Ending::Rebuild;
-                                    return false;
-                                }
-                                if sh.looked.elapsed() >= look {
-                                    sh.looked = Instant::now();
-                                    match build_hash(&cache_dir, &path) {
-                                        Some(h)
-                                            if h != sh.state.build_hash
-                                                && sh.refused.as_ref() != Some(&h) =>
-                                        {
-                                            let settled =
-                                                sh.seen.as_ref().is_some_and(|(s, at)| {
-                                                    *s == h && at.elapsed() >= settle
-                                                });
-                                            if settled {
-                                                sh.rebuild = Some(h);
-                                                ending = Ending::Rebuild;
-                                                return false;
+                        };
+                        let ran = (|| -> Result<()> {
+                            let mut calc = Calc::start_with(&pob, &calc_dir, true)?;
+                            calc.load(&path)?;
+                            let must_pause = || {
+                                pause && game_in_front(&title) && !plays_on(config_file.as_deref())
+                            };
+                            let mut hook = |event: LongEvent| -> bool {
+                                let mut sh = shared
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                let at = now();
+                                sh.state.heartbeat = at;
+                                match event {
+                                    LongEvent::Find(find) => {
+                                        let (stage, score) = (find.stage.clone(), find.score);
+                                        let items = find.items();
+                                        if sh.state.add_find(*find, at) {
+                                            println!(
+                                                "{}  new best ({stage}): {} {}{}",
+                                                clock(sh.state.seconds as u64),
+                                                sh.state.goal_label,
+                                                pricer_core::pob::thousands(score),
+                                                sh.state
+                                                    .gain_text(score)
+                                                    .map(|g| format!(" ({g} over your build)"))
+                                                    .unwrap_or_default(),
+                                            );
+                                            for item in items {
+                                                println!("    {item}");
                                             }
-                                            if sh.seen.as_ref().is_none_or(|(s, _)| *s != h) {
-                                                sh.seen = Some((h, Instant::now()));
-                                            }
+                                        } else if stage == "seed" {
+                                            println!(
+                                                "{}  the optimizer's answer: {} {}",
+                                                clock(sh.state.seconds as u64),
+                                                sh.state.goal_label,
+                                                pricer_core::pob::thousands(score)
+                                            );
                                         }
-                                        // Back as it was (a plan tried and
-                                        // dropped), or unreadable mid-save.
-                                        _ => sh.seen = None,
+                                        sh.save(true);
+                                        true
                                     }
-                                }
-                                if must_pause() {
-                                    sh.paused += 1;
-                                    sh.set_status();
-                                    sh.save(true);
-                                    drop(sh);
-                                    let mut stopping = false;
-                                    loop {
-                                        std::thread::sleep(PAUSE_LOOK);
+                                    LongEvent::TriedAgain(combo) => {
+                                        sh.state.tried_again(&combo);
+                                        sh.save(true);
+                                        true
+                                    }
+                                    LongEvent::Tick { cursor, tried } => {
+                                        sh.count_time();
+                                        let before = sh.tried_before.get(&w).copied().unwrap_or(0);
+                                        let entry = sh.state.workers.entry(w).or_default();
+                                        entry.cursor = cursor;
+                                        entry.tried = before + tried;
+                                        sh.save(false);
+                                        let asked_stop = |deadline: Option<Instant>| {
+                                            stop.exists()
+                                                || deadline.is_some_and(|d| Instant::now() >= d)
+                                        };
                                         if asked_stop(deadline) {
-                                            stopping = true;
-                                            break;
+                                            ending = Ending::Stop;
+                                            return false;
                                         }
-                                        // The heartbeat goes on while paused:
-                                        // the window tells paused from ended.
-                                        {
+                                        if Instant::now() >= refresh_at {
+                                            ending = Ending::Refresh;
+                                            return false;
+                                        }
+                                        // Another worker saw the build change: all end.
+                                        if sh.rebuild.is_some() {
+                                            ending = Ending::Rebuild;
+                                            return false;
+                                        }
+                                        if memory_left().is_some_and(|mb| mb < TOO_LITTLE) {
+                                            ending = Ending::Memory;
+                                            sh.save(true);
+                                            return false;
+                                        }
+                                        if sh.looked.elapsed() >= look {
+                                            sh.looked = Instant::now();
+                                            match build_hash(&cache_dir, &path) {
+                                                Some(h)
+                                                    if h != sh.state.build_hash
+                                                        && sh.refused.as_ref() != Some(&h) =>
+                                                {
+                                                    let settled =
+                                                        sh.seen.as_ref().is_some_and(|(s, at)| {
+                                                            *s == h && at.elapsed() >= settle
+                                                        });
+                                                    if settled {
+                                                        sh.rebuild = Some(h);
+                                                        ending = Ending::Rebuild;
+                                                        return false;
+                                                    }
+                                                    if sh.seen.as_ref().is_none_or(|(s, _)| *s != h)
+                                                    {
+                                                        sh.seen = Some((h, Instant::now()));
+                                                    }
+                                                }
+                                                // Back as it was (a plan tried and
+                                                // dropped), or unreadable mid-save.
+                                                _ => sh.seen = None,
+                                            }
+                                        }
+                                        if must_pause() {
+                                            sh.paused += 1;
+                                            sh.set_status();
+                                            sh.save(true);
+                                            drop(sh);
+                                            let mut stopping = false;
+                                            loop {
+                                                std::thread::sleep(PAUSE_LOOK);
+                                                if asked_stop(deadline) {
+                                                    stopping = true;
+                                                    break;
+                                                }
+                                                // The heartbeat goes on while paused:
+                                                // the window tells paused from ended.
+                                                {
+                                                    let mut sh = shared.lock().unwrap_or_else(
+                                                        std::sync::PoisonError::into_inner,
+                                                    );
+                                                    sh.state.heartbeat = now();
+                                                    sh.save(false);
+                                                }
+                                                // The game left, or the tick to
+                                                // search while playing was set.
+                                                if !must_pause() {
+                                                    break;
+                                                }
+                                            }
                                             let mut sh = shared
                                                 .lock()
                                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                            sh.state.heartbeat = now();
-                                            sh.save(false);
+                                            sh.count_time();
+                                            sh.paused = sh.paused.saturating_sub(1);
+                                            sh.set_status();
+                                            sh.save(true);
+                                            if stopping {
+                                                ending = Ending::Stop;
+                                                return false;
+                                            }
                                         }
-                                        // The game left, or the tick to
-                                        // search while playing was set.
-                                        if !must_pause() {
-                                            break;
-                                        }
-                                    }
-                                    let mut sh = shared
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    sh.count_time();
-                                    sh.paused = sh.paused.saturating_sub(1);
-                                    sh.set_status();
-                                    sh.save(true);
-                                    if stopping {
-                                        ending = Ending::Stop;
-                                        return false;
+                                        true
                                     }
                                 }
-                                true
+                            };
+                            let mut search =
+                                |query: &serde_json::Value, budget: Option<f64>| match &shop {
+                                    Some(shop) => shop
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .search(query, budget),
+                                    None => Err(crate::pob_calc::RareSearchError {
+                                        message: "not asked to buy rares".into(),
+                                        again: false,
+                                    }),
+                                };
+                            calc.optimize_long(
+                                &ask,
+                                main,
+                                &long_ask,
+                                &mut |_| {},
+                                &mut hook,
+                                Some(&mut search),
+                            )?;
+                            Ok(())
+                        })();
+                        let for_memory = match &ran {
+                            Ok(()) if ending != Ending::Memory => return Ok(ending),
+                            Ok(()) => true,
+                            // PoB's own no (the build has no such skill) would
+                            // be the same again.
+                            Err(e) if !helper_stopped(e) => {
+                                lock().give_up();
+                                return ran.map(|()| ending);
                             }
+                            Err(e) => out_of_memory(e),
+                        };
+                        if began.elapsed() >= STEADY {
+                            in_a_row = 0;
                         }
-                    };
-                    let mut search = |query: &serde_json::Value, budget: Option<f64>| match &shop {
-                        Some(shop) => shop
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .search(query, budget),
-                        None => Err(crate::pob_calc::RareSearchError {
-                            message: "not asked to buy rares".into(),
-                            again: false,
-                        }),
-                    };
-                    calc.optimize_long(
-                        &ask,
-                        main,
-                        &long_ask,
-                        &mut |_| {},
-                        &mut hook,
-                        Some(&mut search),
-                    )?;
-                    Ok(ending)
+                        in_a_row += 1;
+                        let Some(wait) = wait_after(for_memory, in_a_row, first_wait) else {
+                            lock().give_up();
+                            return ran.map(|()| ending);
+                        };
+                        {
+                            let mut sh = lock();
+                            eprintln!(
+                                "{}  worker {} stopped ({}); starting it again in {}{}",
+                                clock(sh.state.seconds as u64),
+                                w + 1,
+                                ran.as_ref().map_or_else(
+                                    |e| format!("{e:#}"),
+                                    |()| "the PC is nearly out of memory".into()
+                                ),
+                                clock(wait.as_secs()),
+                                if for_memory {
+                                    ", once there is memory for it"
+                                } else {
+                                    ""
+                                },
+                            );
+                            // Its helper counts its calculations from nothing.
+                            let tried = sh.state.workers.get(&w).map_or(0, |s| s.tried);
+                            sh.tried_before.insert(w, tried);
+                            sh.count_time();
+                            sh.waiting.insert(w, for_memory);
+                            sh.set_trouble();
+                            sh.save(true);
+                        }
+                        let ended = hold(&shared, wait, for_memory.then_some(memory_left), &|| {
+                            if stop.exists() || deadline.is_some_and(|d| Instant::now() >= d) {
+                                Some(Ending::Stop)
+                            } else {
+                                (Instant::now() >= refresh_at).then_some(Ending::Refresh)
+                            }
+                        });
+                        let mut sh = lock();
+                        sh.count_time();
+                        sh.waiting.remove(&w);
+                        sh.set_trouble();
+                        sh.save(true);
+                        if let Some(ending) = ended {
+                            return Ok(ending);
+                        }
+                    }
                 })
                 .context("starting a long search worker")?;
             Ok(handle)
@@ -911,7 +1169,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
             match h.join() {
                 Ok(Ok(Ending::Refresh)) => refresh = true,
                 Ok(Ok(Ending::Rebuild)) => rebuild = true,
-                Ok(Ok(Ending::Stop)) => {}
+                Ok(Ok(Ending::Stop | Ending::Memory)) => {}
                 Ok(Err(e)) => errors.push(format!("{e:#}")),
                 Err(_) => errors.push("a worker panicked".into()),
             }
@@ -928,7 +1186,6 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 .map(|(w, s)| (*w, s.tried))
                 .collect();
         }
-        rescore.clear();
         let stopped = stop.exists() || deadline.is_some_and(|d| Instant::now() >= d);
         if !(refresh || rebuild) || stopped || errors.len() as u32 >= workers {
             break;
@@ -965,7 +1222,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if let Some(hash) = hash {
-                        rescore = sh.state.build_changed(hash, now());
+                        sh.state.build_changed(hash, now());
                     }
                     sh.state.ask = ask.clone();
                     sh.state.goal_label = goal_label.clone();
@@ -979,7 +1236,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                         clock(sh.state.seconds as u64),
                         ask.points,
                         ask.respec,
-                        rescore.len()
+                        sh.state.retry.len()
                     );
                 }
                 // Only passives listed: can't happen here (no
@@ -996,7 +1253,11 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     let mut sh = shared
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    sh.refused = build_hash(&req.cache_dir, &path);
+                    // (For want of memory, it's tried again: nothing is
+                    // wrong with the build.)
+                    if !out_of_memory(&e) {
+                        sh.refused = build_hash(&req.cache_dir, &path);
+                    }
                 }
             }
         }
@@ -1023,14 +1284,19 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     // Read before the stop file goes: it says whether to keep what was
     // found.
     let clear = asked_to_clear(&stop);
+    let asked = stop.exists() || deadline.is_some_and(|d| Instant::now() >= d);
     let _ = std::fs::remove_file(&stop);
     let mut sh = shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     sh.count_time();
     sh.state.pid = None;
+    sh.state.trouble = None;
     sh.state.heartbeat = now();
-    if errors.len() as u32 >= workers {
+    // Any error it ended with, unless someone ended it: when the first
+    // worker failed before the others were started, it said "Stopped" and
+    // not why.
+    if !errors.is_empty() && !asked {
         sh.state.status = Status::Failed;
         sh.state.error = errors.first().cloned();
     } else {
@@ -1171,16 +1437,33 @@ fn print_state(state: &LongState, at: u64) {
             trees_text(s)
         );
     }
-    if let Some(seed) = &state.seed {
+    let gain = |score: f64| {
+        state
+            .gain_text(score)
+            .map(|g| format!(" ({g} over the build)"))
+            .unwrap_or_default()
+    };
+    if let Some(text) = &state.trouble {
+        println!("  {text}");
+    }
+    if let Some(start) = state.start() {
         println!(
-            "  the optimizer's answer: {}",
-            pricer_core::pob::thousands(seed.score)
+            "  the build as it is: {}",
+            pricer_core::pob::thousands(start)
         );
-    } else if let Some(m) = state.measure() {
+    }
+    match &state.seed {
+        Some(seed) => println!(
+            "  the optimizer's answer: {}{}",
+            pricer_core::pob::thousands(seed.score),
+            gain(seed.score)
+        ),
+        None => println!("  the optimizer's answer isn't in yet"),
+    }
+    if !state.retry.is_empty() {
         println!(
-            "  {}: {} (the optimizer's answer isn't in yet)",
-            m.name(),
-            pricer_core::pob::thousands(m.score())
+            "  {} finds from before the build changed still to be tried again",
+            state.retry.len()
         );
     }
     for (i, f) in state.top.iter().enumerate() {
@@ -1188,10 +1471,7 @@ fn print_state(state: &LongState, at: u64) {
             "  {:>2}. {}{}  ({})",
             i + 1,
             pricer_core::pob::thousands(f.score),
-            state
-                .gain_text(f.score)
-                .map(|g| format!(" {g}"))
-                .unwrap_or_default(),
+            gain(f.score),
             stage_label(&f.stage)
         );
         for item in f.items() {
@@ -1204,9 +1484,10 @@ fn print_state(state: &LongState, at: u64) {
             match &t.note {
                 Some(note) => println!("    {}  {note}", ago(t.at, at)),
                 None => println!(
-                    "    {}  {}  {}{}",
+                    "    {}  {}{}  {}{}",
                     ago(t.at, at),
                     pricer_core::pob::thousands(t.score),
+                    t.gain_text().map(|g| format!(" ({g})")).unwrap_or_default(),
                     stage_label(&t.stage),
                     if t.items.is_empty() {
                         String::new()
@@ -1361,6 +1642,146 @@ mod tests {
         let s = read(&file).unwrap();
         assert_eq!(s.status, Status::Stopped);
         assert_eq!(s.build_hash, second);
+    }
+
+    /// Short of memory, a worker waits for as long as it takes, longer each
+    /// time up to a limit; for anything else it gives up after a few.
+    #[test]
+    fn a_worker_waits_to_start_again() {
+        let first = Duration::from_secs(30);
+        let wait = |memory, n| wait_after(memory, n, first).map(|d| d.as_secs());
+        let waits: Vec<_> = (1..=5).map(|n| wait(true, n)).collect();
+        assert_eq!(waits, [30, 60, 120, 240, 300].map(Some));
+        assert_eq!(wait(true, 4000), Some(300));
+        assert_eq!(wait(false, 1), Some(30));
+        assert_eq!(wait(false, TRIES), None);
+    }
+
+    /// What the card says while workers wait: that the search goes on, and
+    /// with how many.
+    #[test]
+    fn the_card_says_what_holds_it_up() {
+        assert_eq!(
+            trouble_text(2, 0, true, true),
+            "Your PC is short of free memory. The search goes on by itself once there is enough; \
+             nothing found is lost."
+        );
+        assert_eq!(
+            trouble_text(2, 1, true, true),
+            "Your PC is short of free memory. 1 of 2 workers still searching; the rest start again \
+             by themselves."
+        );
+        assert_eq!(
+            trouble_text(2, 1, false, false),
+            "Path of Building stopped unexpectedly. 1 of 2 workers still searching."
+        );
+    }
+
+    /// The memory the PC has, as the test below has it.
+    #[cfg(target_os = "linux")]
+    static MEMORY_LEFT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(8192);
+
+    /// A helper killed under a running search, then a PC out of memory:
+    /// the search starts it again and goes on, its finds and counts kept
+    /// (Ches's ended for good, 2026-12-24). Linux only (it finds the
+    /// helper in /proc); run by hand as the test above.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn a_long_search_goes_on_when_its_helper_stops() {
+        use std::sync::atomic::Ordering;
+        std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::write(&build, include_str!("../../../fixtures/pob/build.xml")).unwrap();
+        let req = Request {
+            config: pricer_core::config::Config::default(),
+            cache_dir: cache.path().to_owned(),
+            file: Some(build),
+            ask: OptimizeRequest {
+                passives: false,
+                rares: false,
+                ..OptimizeRequest::default()
+            },
+            prices: None,
+            save_prices: None,
+            always: Vec::new(),
+            find_passive: None,
+            rotation: None,
+            pack: None,
+            layout: None,
+            ask_file: None,
+            json: false,
+        };
+        let runner = std::thread::spawn(move || {
+            run(
+                req,
+                LongRun {
+                    workers: Some(1),
+                    fresh: true,
+                    pause: false,
+                    tick_seconds: Some(1.0),
+                    memory_left: || Some(MEMORY_LEFT.load(Ordering::Relaxed)),
+                    first_wait: Duration::from_secs(1),
+                    ..LongRun::default()
+                },
+            )
+        });
+        let wait = |what: &str, f: &dyn Fn(&LongState) -> bool| {
+            let started = Instant::now();
+            loop {
+                if let Some((_, s)) = states(cache.path()).into_iter().next()
+                    && f(&s)
+                {
+                    return s;
+                }
+                assert!(started.elapsed() < Duration::from_secs(600), "{what}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let found = wait("a find past the seed", &|s| !s.top.is_empty());
+
+        // Our own helper only: the child of this process that runs it.
+        let us = std::process::id().to_string();
+        let helper = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .find(|p| {
+                let read = |f: &str| std::fs::read_to_string(p.path().join(f)).unwrap_or_default();
+                read("cmdline").contains("pob-calc")
+                    && read("status").contains(&format!("PPid:\t{us}\n"))
+            })
+            .expect("the helper");
+        let pid = helper.file_name().into_string().unwrap();
+        assert!(
+            std::process::Command::new("kill")
+                .args(["-9", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        wait("says it's starting again", &|s| s.trouble.is_some());
+        let s = wait("goes on counting", &|s| {
+            s.trouble.is_none() && s.tried() > found.tried() + 20
+        });
+        assert!(s.alive(now()));
+        assert!(s.top[0].score >= found.top[0].score);
+
+        // Nearly out of memory: it lets go, waits, and comes back.
+        MEMORY_LEFT.store(100, Ordering::Relaxed);
+        let s = wait("waits for memory", &|s| s.trouble.is_some());
+        assert!(s.trouble.unwrap().contains("short of free memory"));
+        assert_eq!(s.status, Status::Running);
+        MEMORY_LEFT.store(8192, Ordering::Relaxed);
+        let tried = s.workers[&0].tried;
+        wait("goes on again", &|s| {
+            s.trouble.is_none() && s.tried() > tried + 20
+        });
+        let (file, _) = states(cache.path()).into_iter().next().unwrap();
+        ask_stop(&file).unwrap();
+        runner.join().unwrap().unwrap();
+        assert_eq!(read(&file).unwrap().status, Status::Stopped);
     }
 
     /// A find is sent whole from the build it was found on, whether it's

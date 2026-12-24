@@ -1603,6 +1603,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game, on your own character: "Send to in-game planner" on a long
       search's find; "<build> (optimizer)" in the game's Build Planner has
       the passives "Show on tree" rings in green, and the find's items.
+- [ ] On your own PC, with the game open and little memory left: a running
+      long search says "Your PC is short of free memory" instead of ending,
+      and goes on by itself once there is room (close the game). Its finds
+      and the time searched are still there. (The restart itself is
+      checked by `a_long_search_goes_on_when_its_helper_stops`, by hand.)
 - [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
       again from nothing; Clear on the running search asks, stops it and
       it's gone from the tab; Cancel leaves it; with two set-ups' searches
