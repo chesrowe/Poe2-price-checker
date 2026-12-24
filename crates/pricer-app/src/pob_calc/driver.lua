@@ -467,6 +467,25 @@ local function patch_ConfigTab(class)
 	end
 end
 
+-- A saved tree put back leaves the saved copy as it was. PoB hands the
+-- copy's own table of picks (attributes, and the "one of two" passives: a
+-- quest's reward, an ascendancy's) to the tree it restores, and its next
+-- restore empties the table it finds there (ResetNodes). PoB itself puts
+-- each copy back once; the optimizer puts one back again and again, and
+-- from the second time on the build had lost those picks: resistances,
+-- energy shield, a charm slot. On Ches's build (2026-12-24) that read as
+-- mana running out sooner, so the long search refused the build's own
+-- tree and never searched whole trees at all. Only the table is the
+-- copy's own: the picks in it are never changed, just swapped for others.
+local function patch_PassiveSpec(class)
+	local restore = class.RestoreUndoState
+	class.RestoreUndoState = function(self, state, ...)
+		local own = setmetatable({ hashOverrides = {} }, { __index = state })
+		for id, pick in pairs(state.hashOverrides or {}) do own.hashOverrides[id] = pick end
+		return restore(self, own, ...)
+	end
+end
+
 function LoadModule(name, ...)
 	if not name:match("%.lua") then name = name .. ".lua" end
 	local func, err = loadfile(name)
@@ -479,6 +498,8 @@ function LoadModule(name, ...)
 		preload_patched_modules()
 	elseif name == "Classes/ConfigTab.lua" and common.classes.ConfigTab then
 		patch_ConfigTab(common.classes.ConfigTab)
+	elseif name == "Classes/PassiveSpec.lua" and common.classes.PassiveSpec then
+		patch_PassiveSpec(common.classes.PassiveSpec)
 	elseif name == "Data/SkillStatMap.lua" and type(r[1]) == "function" then
 		load_patches()
 		r[1] = patch_stat_map(r[1])
