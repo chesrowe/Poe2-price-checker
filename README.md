@@ -1455,9 +1455,15 @@ what must not drop and the time). Press "Find improvements": the search runs on 
 Building of its own, so the app's other windows keep working, and it goes
 on with the window closed for as long as it takes (or until "Stop after"
 minutes). Once it runs, the set-up folds to one line (Edit opens it again
-after) and a progress line says what it's trying (support gems, uniques,
-rares... and the round: each round tries every kind again, until a whole
-round gains nothing), its clock and its calculations. Its best so far
+after) and a card at the top of the window, there whatever else it shows, says
+which step it's on ("Step 3 of 8: Rares", and the round: each round tries
+every kind again, until a whole
+round gains nothing), its clock and its calculations. "Work on" keeps it
+to one kind of change for a while: Passives, Gear (uniques, rares, jewels,
+flasks and charms), Gems or Runes & anoints, of those the set-up ticks. It
+goes on from where the build stands, so nothing found is lost by
+switching, and says what that kind has gained since; once nothing more of
+it gains, the search goes back to Auto, every kind in turn. Its best so far
 shows as it goes; "Stop and keep the best so far" keeps that. Beside it,
 "Skip passives" (named after whatever it's trying now) leaves that kind of
 change with what it found so far and goes on to the next, without stopping
@@ -1550,7 +1556,17 @@ quick search, which goes on from that answer. The set-up is the same for
 both (goal, the skill rotation included, the slider from full EHP to full
 DPS, what may change, slots and their budgets, rules). While one runs, a
 strip at the top of the window says how it is doing and its best build so
-far, with "Stop"; a quick search can be run beside it. The search tries whole passive trees for your
+far, with "Stop"; a quick search can be run beside it. The strip also names
+the step it's on (hover it for all of them) and has the same "Work on"
+buttons: Passives (whole trees) and Gear (combinations of uniques) go on
+until you press another; Gems and Runes & anoints run out in minutes and
+go back to Auto. Each starts from the best build found so far, and says
+what it gained and how long ago it last found something. Switching takes
+some seconds: the calculation going on is finished, then Path of Building
+starts again from the best build. Auto alone finds what pays off only
+together, such as an item that needs other passives, and goes on from what
+the others found. One started by an older version has the buttons once
+it's been stopped and continued. The search tries whole passive trees for your
 build as it is first ("Search whole passive trees", on by default; see
 below), as they gain a lot quickly, then the optimizer's own answer, which with a skill
 rotation can take most of an hour, then whole trees again for that

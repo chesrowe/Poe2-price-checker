@@ -1,0 +1,31 @@
+{
+  "about": "The optimizer kept to one kind of change (Ches, 2026-12-24: \"a button for each step and you could press each to make it focus on each\"): the quick search says the step it's on at the top of the window, with \"Work on\" and a button for each kind the set-up ticks (no Runes & anoints here); \"Passives\" keeps it to them and says what they gained, \"Auto\" goes back to every kind.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_for": "Work on:"},
+    {"expect": {"label": "Gear", "role": "Button", "exact": true}},
+    {"expect_no_text": "Runes & anoints"},
+    {"wait_for": "Step "},
+    {"click": {"label": "Passives", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_for": "score so far"},
+    {"expect_state": {"path": "/optimizer/focus", "equals": "passives"}},
+    {"expect_state": {"path": "/optimizer/phase", "equals": "passives"}},
+    {"expect_text": "of 3: Passives"},
+    {"shot": "optimizer-focus.png"},
+    {"click": {"label": "Auto", "role": "Button", "exact": true, "nth": 0}},
+    {"wait_ms": 2500},
+    {"expect_no_text": "switching..."},
+    {"expect_state": {"path": "/optimizer/focus", "equals": null}},
+    {"expect_state": {"path": "/optimizer/stopped", "equals": false}}
+  ]
+}

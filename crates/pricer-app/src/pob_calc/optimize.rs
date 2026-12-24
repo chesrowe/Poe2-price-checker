@@ -103,6 +103,13 @@ pub(super) fn rare_listings(
     }
 }
 
+/// Where the app says which kind of change a running optimizer is to keep
+/// to (steps.rs's groups; "auto": every kind), with when it was pressed,
+/// so the same kind pressed again is a new press to the driver.
+pub fn focus_file(calc_dir: &Path) -> PathBuf {
+    calc_dir.join("optimize.focus")
+}
+
 /// What a long search's worker says (see [`Calc::optimize_long`]).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum LongEvent {
@@ -139,6 +146,7 @@ impl OptimizeRun {
         let dir = calc_dir.clone();
         let _ = std::fs::remove_file(stop_file(&calc_dir));
         let _ = std::fs::remove_file(skip_file(&calc_dir));
+        let _ = std::fs::remove_file(focus_file(&calc_dir));
         std::thread::Builder::new()
             .name("pob-optimize".into())
             .spawn(move || {
@@ -175,6 +183,18 @@ impl OptimizeRun {
     pub fn stop(&self) {
         if let Err(e) = files::write_replacing(&stop_file(&self.calc_dir), "stop") {
             tracing::warn!(error = format!("{e:#}"), "asking the optimizer to stop");
+        }
+    }
+
+    /// Has the search keep to one kind of change (steps.rs's groups) until
+    /// it gains nothing more or another is asked for; none: every kind.
+    pub fn focus(&self, group: Option<&str>) {
+        let pressed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let text = format!("{} {pressed}", group.unwrap_or("auto"));
+        if let Err(e) = files::write_replacing(&focus_file(&self.calc_dir), &text) {
+            tracing::warn!(error = format!("{e:#}"), group, "focusing the optimizer");
         }
     }
 

@@ -1475,6 +1475,7 @@ impl Calc {
                 // Skips belong to the search that just ended: one left
                 // over would skip that phase from the next search's start.
                 let _ = std::fs::remove_file(skip_file(&self.calc_dir));
+                let _ = std::fs::remove_file(focus_file(&self.calc_dir));
                 return Ok(info);
             }
         }

@@ -58,6 +58,7 @@ pub mod runeshape;
 pub mod sheet;
 pub mod socketables;
 pub mod stats;
+pub mod steps;
 pub mod trade;
 pub mod trader;
 pub mod triage;

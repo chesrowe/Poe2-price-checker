@@ -6140,6 +6140,41 @@ function ops.optimize(req)
 	-- is a table of slots, and a shared name had the rounds' loop reading
 	-- that one instead.)
 	local skipped_phases, skipped_list = {}, {}
+	-- Focus: Ches (2026-12-24) asked for "a button for each step ... have
+	-- it all only passives for a while, if it never finishes, you could
+	-- press equipment for a while, and then switch back". The kinds of
+	-- change are many; the buttons are few, so each stands for the phases
+	-- a player would call by one word (the app's steps.rs has the same
+	-- names). While one is on (W.focus), only its phases run; once a round
+	-- of them gains nothing it's over, and the search goes on with every
+	-- kind, as if none had been pressed ("Auto").
+	W.FOCUS = {
+		passives = { passives = true },
+		gear = { uniques = true, rares = true, jewels = true, flasks = true },
+		gems = { gems = true },
+		runes = { anoints = true, socketables = true },
+	}
+	-- The file the app writes the focus into, for the window's own search
+	-- (a long search is started again for its focus: see long_req.focus).
+	-- "passives 1766595600000": the kind (or "auto") and the time pressed,
+	-- so pressing a kind again after it was over is seen as a new press.
+	W.focus_file = SANDBOX .. "/optimize.focus"
+	function W.look_at_focus()
+		local f = raw_open(W.focus_file, "rb")
+		if not f then return end
+		local text = f:read("*a") or ""
+		f:close()
+		if text == W.focus_text then return end
+		W.focus_text = text
+		local name = text:match("^%a+")
+		W.focus = W.FOCUS[name] and name or nil
+		W.focus_over = nil
+		-- What it had gained by when it was pressed isn't its doing.
+		W.focus_from, W.focus_seconds = nil, nil
+		-- The round going on is cut short: that it gained nothing says
+		-- nothing then.
+		W.refocused = true
+	end
 	local phase = nil
 	local looked = started
 	-- (Sooner when a test asks for quicker ticks: a small build's whole
@@ -6171,6 +6206,7 @@ function ops.optimize(req)
 						end
 					end
 				end
+				W.look_at_focus()
 			end
 		end
 		return out_of_time or stopped
@@ -6181,7 +6217,14 @@ function ops.optimize(req)
 	-- found before the skip stays in the build).
 	local function time_up()
 		if halted() then return true end
-		return phase ~= nil and skipped_phases[phase] == true
+		return phase ~= nil and not W.runs(phase)
+	end
+	-- Whether a phase is to run now: with a focus on, its phases and no
+	-- others, one skipped before too (pressing Passives after "Skip
+	-- passives" asks for them again); else whatever wasn't skipped.
+	function W.runs(name)
+		if W.focus then return W.FOCUS[W.focus][name] == true end
+		return skipped_phases[name] ~= true
 	end
 	local tried = 0
 	local at = main_of(b)
@@ -6504,7 +6547,21 @@ function ops.optimize(req)
 			two_sides = W.two_sides, goal_start = W.goal_start,
 			moves = moves, tried = tried, seconds = os.clock() - started,
 			phase = phase, round = round, skipped = skipped_list,
+			focus = W.focus, focus_over = W.focus_over, focus_gain = W.focus_gain(),
+			focus_seconds = W.focus_seconds,
 		})
+	end
+	-- What the focus gained since it was pressed, as a share of the score
+	-- then (nil: none on, or a score of nothing to take a share of). Notes
+	-- when it last grew, for the window to say how long ago that was.
+	function W.focus_gain()
+		if not W.focus then return nil end
+		if not W.focus_from then W.focus_from, W.focus_last = current_score, current_score end
+		if current_score > W.focus_last + 1e-9 * math.max(1, math.abs(W.focus_last)) then
+			W.focus_last, W.focus_seconds = current_score, os.clock() - started
+		end
+		if W.focus_from <= 0 then return nil end
+		return current_score / W.focus_from - 1
 	end
 	-- Where each move started from (its gain is against it).
 	local move_from = {}
@@ -9068,6 +9125,8 @@ function ops.optimize(req)
 		return {
 			stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
 			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
+			-- The step it's on, for the window to name (none between).
+			step = phase, focus = L.focus,
 			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
 			synergy = L.synergy, plain = L.plain, trees = L.trees,
 			-- The build as it stands: what the finds before the seed are
@@ -9078,6 +9137,13 @@ function ops.optimize(req)
 			-- in PoB's list.
 			held = { lua_mb = math.floor(collectgarbage("count") / 1024), items = long_fns.items_held() },
 		}
+	end
+	-- Names the step the search is on, and has the next look at the time
+	-- tell the app at once: a step can be over before a tick falls in it,
+	-- and the window would say the one before for ten seconds.
+	function long_fns.step(name)
+		phase = name
+		L.last_tick = -math.huge
 	end
 	function long_fns.items_held()
 		local n = 0
@@ -9262,7 +9328,10 @@ function ops.optimize(req)
 		for _ = 1, 4 do
 			if time_up() then return end
 			local any = false
-			for _, f in ipairs(polish_phases) do
+			-- (With a focus on gear, only the phases that change gear: the
+			-- rest is what was asked to be left for now, and would take
+			-- most of each try's time.)
+			for _, f in ipairs(long_fns.focus_phases or polish_phases) do
 				if f() then any = true end
 			end
 			if rares and rare_phase() then any = true end
@@ -9290,7 +9359,9 @@ function ops.optimize(req)
 		reply({
 			ok = true, long_find = true,
 			find = {
-				combo = copy_combo(combo), stage = stage, score = s, worker = worker,
+				-- (With a focus on, what it found is told as its own: the
+				-- app counts it for that button, and goes on from it.)
+				combo = long_fns.with_base(combo), stage = L.focus or stage, score = s, worker = worker,
 				after = numbers(current), moves = moves, tried = tried, start = L.start_score,
 				-- The build's own numbers, for the window to say what the
 				-- find does to DPS and to EHP (the app keeps one copy).
@@ -9298,6 +9369,19 @@ function ops.optimize(req)
 				tree_alloc = tree.alloc, tree_chosen = tree.chosen, tree_weapon_sets = tree.weapon_sets,
 			},
 		})
+	end
+	-- A combination with the uniques of the find the search started from
+	-- (long_req.base_combo) that are still worn: what the build found is
+	-- made of, which is what's tried again once the character changes. One
+	-- the search has since put something else over is left out.
+	function long_fns.with_base(combo)
+		local c = copy_combo(combo)
+		for name, uname in pairs(L.base_combo or {}) do
+			local slot = itemsTab.slots[name]
+			local worn = slot and itemsTab.items[slot.selItemId or 0]
+			if c[name] == nil and worn and worn.name == L.base_worn[name] then c[name] = uname end
+		end
+		return c
 	end
 	local seed_state = nil
 	-- One try: the combination, polished, from the seed; its score (or
@@ -9325,7 +9409,9 @@ function ops.optimize(req)
 			-- own tree searched too. Only then, as it takes minutes.
 			local lead = L.plain == nil or s > L.plain + 1e-9 * math.max(1, math.abs(L.plain))
 			if lead then L.plain = s end
-			if lead and long_fns.deep_on() then
+			-- (Not with a focus on gear: minutes of passives each time a
+			-- better piece is found is what the button is pressed against.)
+			if lead and long_fns.deep_on() and not L.focus then
 				long_fns.deep_trees({ combo = combo, stage = stage, rounds = 3 })
 			end
 		end
@@ -10451,7 +10537,8 @@ function ops.optimize(req)
 			better_tree = true
 			local s = current_score
 			for name in pairs(o.combo) do locked[name] = true end
-			polish(false)
+			-- (`only`: the passives alone, the focus on them.)
+			if not o.only then polish(false) end
 			if not stopped and allowed(current) and current_score > s then
 				if current_score > L.best then L.best, L.best_combo = current_score, copy_combo(o.combo) end
 				report(o.combo, o.stage, current_score)
@@ -10495,6 +10582,7 @@ function ops.optimize(req)
 		local T = long_fns.trees_place("first/", current_score)
 		local left = long_fns.DEEP.FIRST_ROUNDS - (tonumber(T.round) or 0)
 		if T.over or left <= 0 then return end
+		long_fns.step("trees_first")
 		if L.best == nil then L.best = current_score end
 		-- (The window's progress lines are for the seed's own phases.)
 		local was_quiet = quiet_progress
@@ -10513,23 +10601,14 @@ function ops.optimize(req)
 		if not time_up() then T.over = true end
 		long_fns.load_state(seed_state)
 	end
-	local function long_search()
-		quiet_progress = true
-		L.seed_score = current_score
-		if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
-		if L.plain == nil or current_score > L.plain then L.plain = current_score end
-		seed_state = long_fns.save_state()
-		local slots_list
-		slots_list, worn_names = long_fns.long_slots()
-		-- Uniques not ticked: no combinations to try (they were tried all
-		-- the same until 2026-12-23), the passives alone are searched.
-		if not req.items then slots_list = {} end
-		-- The seed itself, the answer every find is measured against.
-		report(new_combo(), "seed", current_score)
-		-- After a change to the build, the old finds are tried again on it.
+	-- The old finds tried again on a build that changed; false: ended
+	-- before it was through them.
+	function long_fns.rescore()
 		L.doing = "rescore"
-		for _, c in ipairs(type(long_req.rescore) == "table" and long_req.rescore or {}) do
-			if time_up() then return end
+		local list = type(long_req.rescore) == "table" and long_req.rescore or {}
+		if #list > 0 then long_fns.step("rescore") end
+		for _, c in ipairs(list) do
+			if time_up() then return false end
 			local ok_combo = type(c) == "table" and next(c) ~= nil
 			for name, uname in pairs(type(c) == "table" and c or {}) do
 				if not by_name[uname] or not itemsTab.slots[name] then ok_combo = false end
@@ -10537,10 +10616,37 @@ function ops.optimize(req)
 			if ok_combo then try_combo(copy_combo(c), "rescore") end
 			-- Told one by one, once done with: the app keeps the ones not
 			-- told of for the next start (this run may end here).
-			if time_up() then return end
+			if time_up() then return false end
 			if type(c) == "table" then reply({ ok = true, long_tried_again = true, combo = copy_combo(c) }) end
 		end
+		return true
+	end
+	-- Where every long search begins, once it stands at the seed (or at
+	-- the find it goes on from). Returns the slots to try uniques in.
+	function long_fns.begin_long()
+		quiet_progress = true
+		L.seed_score = current_score
+		seed_state = long_fns.save_state()
+		local slots_list
+		slots_list, worn_names = long_fns.long_slots()
+		-- Uniques not ticked: no combinations to try (they were tried all
+		-- the same until 2026-12-23), the passives alone are searched.
+		if not req.items then slots_list = {} end
+		return slots_list
+	end
+	-- The whole search ("Auto"): every step in turn.
+	local function long_search()
+		if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
+		if L.plain == nil or current_score > L.plain then L.plain = current_score end
+		local slots_list = long_fns.begin_long()
+		-- The seed itself, the answer every find is measured against. (A
+		-- find gone on from is told already, and isn't the optimizer's own
+		-- answer: said to be, it would drop every find below it.)
+		if not long_req.from_find or long_req.greedy then report(new_combo(), "seed", current_score) end
+		-- After a change to the build, the old finds are tried again on it.
+		if not long_fns.rescore() then return end
 		if long_fns.deep_on() then
+			long_fns.step(#slots_list > 0 and "trees" or "trees_more")
 			long_fns.trees_stage()
 			if time_up() then return end
 			-- Nothing else to search: whole trees for as long as it's left
@@ -10549,6 +10655,14 @@ function ops.optimize(req)
 				long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true, again = true })
 			end
 		end
+		long_fns.stages(slots_list)
+	end
+	-- The combinations of uniques, stage after stage from where the cursor
+	-- stands, then the exploring, for good.
+	function long_fns.stages(slots_list)
+		-- (Nothing was tried without uniques to try: a stage more each
+		-- time it was started again, with nothing in it.)
+		if #slots_list == 0 then return end
 		local pool = {}
 		for _, sl in ipairs(slots_list) do
 			for _, u in ipairs(sl.uniques) do
@@ -10585,6 +10699,7 @@ function ops.optimize(req)
 			-- them), shared out among the workers by rank. Cheap enough to
 			-- do again on a resume within it.
 			L.stage, L.doing = "singles", "singles"
+			long_fns.step("singles")
 			for i = 1, math.min(long_fns.POLISH_SINGLES, #pool) do
 				if time_up() then return end
 				local e = pool[i]
@@ -10599,19 +10714,70 @@ function ops.optimize(req)
 		if at <= 2 then
 			-- Every pair (jewelry together too), each worker working out
 			-- every raw number for the synergies.
+			long_fns.step("pairs")
 			if not enumerate("pairs", pool, 2, false, true) then return end
 			L.stage, L.k = "triples", nil
 		end
 		if at <= 3 then
+			long_fns.step("triples")
 			if not enumerate("triples", long_fns.candidates(pool, long_fns.CANDIDATES.triples), 3, false) then return end
 			L.stage, L.k = "quads", nil
 		end
 		if at <= 4 then
+			long_fns.step("quads")
 			if not enumerate("quads", long_fns.candidates(pool, long_fns.CANDIDATES.quads), 4, false) then return end
 			L.stage, L.k = "explore", nil
 		end
-		if #slots_list > 0 then explore(slots_list) end
+		long_fns.step("explore")
+		explore(slots_list)
 	end
+	-- One kind of change alone (Ches, 2026-12-24: the window's Passives,
+	-- Gear, Gems and Runes & anoints buttons), from the best build found so
+	-- far, until the app says otherwise. What can go on for good does (whole
+	-- passive trees; combinations of uniques); the rest is over once a round
+	-- of it gains nothing, and the search then ends here: the app starts it
+	-- again on everything.
+	--
+	-- A run of its own rather than a turn in long_search: the app starts
+	-- every worker again from the best build any of them found, which one
+	-- worker can't know of, and each step's place is kept apart, so going
+	-- back to Auto goes on where that was.
+	function long_fns.focus_search()
+		-- Its own best: a kept one is of the build it last started from.
+		L.best, L.best_combo, L.plain, L.anneal = current_score, nil, current_score, nil
+		local slots_list = long_fns.begin_long()
+		if not long_fns.rescore() then return end
+		L.doing = "focus"
+		long_fns.step(L.focus)
+		if L.focus == "passives" and long_fns.deep_on() then
+			long_fns.trees_place("focus/", L.seed_score)
+			while not time_up() do
+				long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true, again = true, only = true })
+			end
+			return
+		end
+		local kinds = {
+			passives = { passive_phase },
+			gear = { item_phase, jewel_phase, flask_phase },
+			gems = { gem_phase },
+			runes = { anoint_phase, socket_phase },
+		}
+		long_fns.focus_phases = kinds[L.focus]
+		if not long_fns.focus_phases then error("no such focus: " .. tostring(L.focus), 0) end
+		-- Greedy first, as the optimizer does it: what gains by itself.
+		polish(L.focus == "gear" and req.rares)
+		if not allowed(current) then return end
+		if current_score > L.best + 1e-9 * math.max(1, math.abs(L.best)) then
+			L.best = current_score
+			report(new_combo(), L.focus, current_score)
+		end
+		if time_up() or L.focus ~= "gear" then return end
+		-- Then what only pays off together, around that.
+		L.plain = current_score
+		slots_list = long_fns.begin_long()
+		long_fns.stages(slots_list)
+	end
+
 
 	local ok, err = pcall(function()
 		local changed_tree = false
@@ -10624,7 +10790,10 @@ function ops.optimize(req)
 		-- moves): put in as it was found, instead of the greedy search run
 		-- again. The seed is the slowest part on a big set-up (an hour on
 		-- Ches's build), and every worker ran it, and again at each start.
+		-- With a focus, or going on after one, it's the best find instead
+		-- (`from_find`): the same in every way but what it's called.
 		local seed = long_req and type(long_req.seed) == "table" and long_req.seed or nil
+		L.focus = long_req and W.FOCUS[long_req.focus] and long_req.focus or nil
 		-- (One with no changes too: the greedy found nothing better.)
 		if seed and type(seed.changes) == "table" then
 			local spec = b.spec
@@ -10666,8 +10835,20 @@ function ops.optimize(req)
 			local out = calc({})
 			if not out then error("PoB couldn't work out the seed", 0) end
 			current, current_score = out, score(out)
-		else
-			if #wanted_list > 0 then take_wanted() end
+			-- Which uniques it was a combination of, and what PoB calls them.
+			L.base_combo, L.base_worn = long_req.base_combo or {}, {}
+			for name in pairs(L.base_combo) do
+				local slot = b.itemsTab.slots[name]
+				local worn = slot and b.itemsTab.items[slot.selItemId or 0]
+				L.base_worn[name] = worn and worn.name
+			end
+		elseif #wanted_list > 0 then
+			take_wanted()
+		end
+		-- The greedy search: always for the window's own; for a long search
+		-- until its answer (the seed) is known, also from a find a focus
+		-- made before then (`greedy`). Never with a focus on.
+		if not L.focus and (not seed or long_req.greedy) then
 			if long_req then long_fns.trees_first() end
 			-- Round after round, every kind of change again (what's worth
 			-- most moves as the rest changes), until a round gains nothing.
@@ -10676,17 +10857,23 @@ function ops.optimize(req)
 			-- window can say what's being tried; one not asked for is skipped
 			-- without a word (its own check returns at once).
 			-- A phase skipped (above) isn't run again, nor announced.
+			-- (Nor is one a focus leaves out.)
 			local function run_phase(name, asked, f)
-				if skipped_phases[name] then return false end
+				if not W.runs(name) then return false end
 				if asked then
+					if long_req then long_fns.step(name) end
 					phase = name
 					committed()
 				end
 				return f()
 			end
-			for n = 1, 12 do
+			-- At most 12 rounds, counted again from each press of a focus.
+			local rounds = 0
+			while true do
+				W.refocused = false
 				if halted() then break end
-				round = n
+				if W.refocused then rounds = 0 end
+				rounds, round = rounds + 1, round + 1
 				local g = run_phase("gems", req.gems, gem_phase)
 				local i = run_phase("uniques", req.items, item_phase)
 				local x = run_phase("rares", req.rares, rare_phase)
@@ -10696,12 +10883,23 @@ function ops.optimize(req)
 				local r = run_phase("socketables", req.socketables, socket_phase)
 				local p = run_phase("passives", req.passives, passive_phase)
 				changed_tree = changed_tree or p
-				if not (g or i or x or j or f or a or r or p) then break end
+				local gained = g or i or x or j or f or a or r or p
+				if W.refocused then
+					rounds = 0
+				elseif not gained or rounds >= 12 then
+					if not W.focus then break end
+					-- The focus is over: on with every kind, told before
+					-- the next one starts.
+					W.focus_over, W.focus, phase, rounds = W.focus, nil, nil, 0
+					committed()
+				end
 			end
 		end
 		-- The long search goes on from the greedy's answer, for as long as
 		-- the app lets it (a stop during the seed ends it there).
-		if long_req and not stopped and not out_of_time then long_search() end
+		if long_req and not stopped and not out_of_time then
+			if L.focus then long_fns.focus_search() else long_search() end
+		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
