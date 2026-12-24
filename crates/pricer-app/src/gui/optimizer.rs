@@ -3677,13 +3677,15 @@ struct Head {
     how: String,
 }
 
-/// "+30.7% Poison DPS · +29.4% EHP", a loss in red. `size`: the text's,
+/// "+30.7% Poison DPS  +29.4% EHP", a loss in red. `size`: the text's,
 /// the style's own when none. What was hovered, for a tooltip.
 fn side_labels(ui: &mut Ui, sides: &[Side], size: Option<f32>) -> Option<egui::Response> {
     let mut all: Option<egui::Response> = None;
     for (i, side) in sides.iter().enumerate() {
         if i > 0 {
-            ui.label("·");
+            // A gap, not a "·": it was left alone at the end of a line
+            // when the next number went to the one below.
+            ui.add_space(6.0);
         }
         let mut text =
             RichText::new(side.text())
