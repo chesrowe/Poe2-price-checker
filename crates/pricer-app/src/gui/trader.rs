@@ -1050,11 +1050,10 @@ impl Trader {
                         v
                     })
                     .collect();
-                json!({
+                let mut row = json!({
                     "slot": r.slot,
                     "label": r.label,
                     "jewel": r.jewel.as_ref().map(|_| r.kind.label()),
-                    "hand_kind": r.hand.as_ref().map(|_| &r.hand_kind),
                     "worn": r.worn,
                     "step": match &r.step {
                         Step::Idle => "idle".to_owned(),
@@ -1075,7 +1074,13 @@ impl Trader {
                         Ok(_) => "ok".to_owned(),
                         Err(e) => format!("failed: {e}"),
                     }),
-                })
+                });
+                // Only for an off-hand: a check `exists: false` holds for
+                // the rest.
+                if r.hand.is_some() {
+                    row["hand_kind"] = json!(r.hand_kind);
+                }
+                row
             })
             .collect();
         let info = match &self.info {

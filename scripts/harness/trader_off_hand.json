@@ -1,5 +1,5 @@
 {
-  "about": "The Trader's off-hand kinds (Ches, 2026-12-24): beside the fixture's crossbow an off-hand has no kinds; with a dagger and a shield worn it starts on Shield and searches only shields; \"Every kind\" clears the row, then searches shields, bucklers, focuses and sceptres in turn (each its own category), and scores and ranks them all together.",
+  "about": "The Trader's off-hand kinds (Ches, 2026-12-24): beside the fixture's crossbow an off-hand has no kinds; with a dagger and a shield worn it starts on Shield and searches only shields; \"Every kind\" clears the row, then searches shields, bucklers, focuses and sceptres in turn (each its own category), and scores and ranks them all together. (The shields' search is the first one over again, so its answer is reused and it isn't sent twice.)",
   "needs": ["pob"],
   "steps": [
     "trader",
@@ -28,7 +28,7 @@
     {"click": {"label": "Find best", "nth": 1}},
     {"wait": "ready"},
     {"expect_state": {"path": "/trader/rows/1/step", "equals": "done"}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "armour.shield", "count": 2}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "armour.shield", "count": 1}},
     {"expect_requests": {"method": "POST", "path": "/search", "contains": "armour.buckler", "count": 1}},
     {"expect_requests": {"method": "POST", "path": "/search", "contains": "armour.focus", "count": 1}},
     {"expect_requests": {"method": "POST", "path": "/search", "contains": "weapon.sceptre", "count": 1}},
