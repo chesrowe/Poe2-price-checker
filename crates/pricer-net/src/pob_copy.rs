@@ -1,7 +1,8 @@
 //! Fetching the app's own copy of Path of Building from PoB's GitHub
 //! repository, as PoB's own updater does: its `manifest.xml` names every
 //! file and its SHA-1, and each file is fetched from
-//! raw.githubusercontent.com at the release's tag and checked against it.
+//! raw.githubusercontent.com at the release's tag (or the released branch,
+//! for a release PoB didn't tag) and checked against it.
 //!
 //! An update check is one request (the released branch's manifest). Files
 //! are fetched only for a new version, only those that changed, a few at a
