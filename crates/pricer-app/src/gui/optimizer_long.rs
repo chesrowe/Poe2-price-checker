@@ -176,6 +176,15 @@ impl LongPage {
             // out): the harness sees its Stop click was taken.
             "stopping": self.stopping.len(),
             "clearing": self.clearing.len(),
+            // The question open, if any. Cancel changes nothing else, and
+            // the harness takes a click on a button that then goes as done
+            // only when the state moved: without this it pressed Cancel
+            // again at times and found it gone.
+            "confirm": self.confirm.as_ref().map(|c| match c {
+                Confirm::Clear(_) => "clear",
+                Confirm::StartOver(_) => "start over",
+                Confirm::ClearAll => "clear all",
+            }),
         })
     }
 }
