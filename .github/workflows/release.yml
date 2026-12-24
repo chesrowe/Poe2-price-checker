@@ -6,7 +6,11 @@ name: Release
 #      released as it is. Otherwise the patch number goes up by one (or the
 #      part chosen when run by hand), and the bump is committed to main, so
 #      a local build reports the same version as the release.
-#   2. `windows` tests that commit, builds the overlay, and publishes
+#   2. `test` runs the tests on that commit, unless ci.yml already passed
+#      this very code on the pull request (scripts/tested_key.py says what
+#      counts as the same; if main moved on since, the tests run).
+#   3. `windows` builds the overlay, at the same time as the tests.
+#   4. `publish` runs only once the build is there and no test failed: it makes
 #      release v<version> with poe2-pricer-<version>-windows-x64.zip, the
 #      bare poe2-pricer-<version>-windows-x64.exe (what the app's updater
 #      installs, checked against the sha256 digest GitHub gives it), and
@@ -36,6 +40,8 @@ on:
 permissions:
   contents: write
   pull-requests: read
+  # To look for the mark ci.yml leaves when a pull request's tests pass.
+  actions: read
 
 # One release at a time; a push during a run waits, then releases the
 # newest main.
@@ -50,6 +56,7 @@ jobs:
       version: ${{ steps.pick.outputs.version }}
       sha: ${{ steps.pick.outputs.sha }}
       notes: ${{ steps.notes.outputs.notes }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,6 +123,41 @@ jobs:
             cat notes.md
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
+      - id: tested
+        if: steps.pick.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          key=$(python3 -I scripts/tested_key.py)
+          # Only a mark left by this repository's own branches counts: the
+          # repository is public, and a fork's pull request could leave any.
+          # If GitHub can't say, the tests run.
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$key" \
+            --jq '[.artifacts[] | select((.expired | not)
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length' || echo 0)
+          if [ "$found" -gt 0 ]; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+            echo "The pull request's checks already passed this code ($key)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+            echo "Not tested as it is yet ($key): running the tests." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  test:
+    needs: version
+    if: needs.version.outputs.version != '' && needs.version.outputs.tested != 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Shared with ci.yml's test job, which does the same build.
+          shared-key: windows-test
+      - run: cargo test --workspace
 
   windows:
     needs: version
@@ -127,11 +169,32 @@ jobs:
           ref: ${{ needs.version.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Test
-        run: cargo test --workspace
       - name: Package
         shell: pwsh
         run: scripts/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [version, test, windows]
+    # `test` is skipped when the code was already tested, and a skipped job
+    # would skip this one too without the `!cancelled()`.
+    if: >-
+      !cancelled() && needs.windows.result == 'success'
+      && (needs.test.result == 'success'
+          || (needs.test.result == 'skipped' && needs.version.outputs.tested == 'true'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version.outputs.version }}

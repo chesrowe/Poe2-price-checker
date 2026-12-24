@@ -2063,8 +2063,8 @@ widgets and the state, and the command exits non-zero. Run on its own,
 the Settings or changes the Market's favourites changes them for real; give
 `--config` and `--cache-dir` to keep a run apart.
 `scripts/harness_mock.py` runs a script against the stand-in sites with a
-scratch config and cache. `scripts/harness_suite.py --out-dir <dir>
---lists <dir>` runs every script in `scripts/harness/` that way and checks
+scratch config and cache. `scripts/harness_suite.py --out-dir <dir>`
+runs every script in `scripts/harness/` that way and checks
 each ended as it says: passed, failed at the step it names (a check that
 must catch something), or refused before running. `scripts/fake_client_log.py` appends lines in the
 game's log format (a short session, or lines of your own) for `log --follow`
