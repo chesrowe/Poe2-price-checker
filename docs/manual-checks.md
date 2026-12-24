@@ -1572,8 +1572,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
-- [ ] (Harness, `optimizer_long`) The Long search tab starts a long search
-      with the set-up, shows it running, the optimizer's own answer and
+- [ ] (Harness, `optimizer_long`) The Long search tab opens on the
+      set-up (goal, DPS to EHP slider, what may change, slots, rules), the
+      same one as "Optimize build"; it starts a long search with it, folds
+      the set-up to one line with Edit, shows it running, the optimizer's own answer and
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. Needs PoB.
@@ -1585,6 +1587,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
       the optimizer's own answer; unticked, it's another set-up. Needs PoB.
+- [ ] On your own character, on the Long search tab: the long searches you
+      had are still listed and Continue goes on with them; Edit, move the
+      slider, and the button says Start (a new search beside the old ones);
+      move it back and it says Continue.
 - [ ] On your own character, a long search with Passives ticked, refunds
       allowed and your skill rotation as the goal: the first finds come
       from "whole passive trees" within some minutes, measured against

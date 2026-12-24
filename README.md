@@ -1488,11 +1488,14 @@ ids (small passives share names: give those by id), and `--prices
 **Long search (leave it running for days):** the optimizer takes one
 change at a time, the one that gains most on its own, so it never finds
 two items that only pay off together. The "Long search" tab of the
-optimizer's window starts a search that does, with the set-up of the
-"Optimize build" tab (goal, the skill rotation included, slots and their
-budgets, what may change): whole passive trees for your build as it is
-first ("Search whole passive trees", on by default; see below), as they
-gain a lot quickly, then the optimizer's own answer, which with a skill
+optimizer's window starts a search that does. The tab has the same set-up
+as "Optimize build" (goal, the skill rotation included, the slider from
+full EHP to full DPS, what may change, slots and their budgets, rules);
+it is one set-up for both tabs, so a change on either shows on the other.
+Once the build has a long search the set-up folds to one line above the
+searches, with "Edit". The search tries whole passive trees for your
+build as it is first ("Search whole passive trees", on by default; see
+below), as they gain a lot quickly, then the optimizer's own answer, which with a skill
 rotation can take most of an hour, then whole trees again for that
 answer's items, then every
 unique on its own (ranked by what it adds), every two uniques together
@@ -1503,7 +1506,7 @@ annealing), leaning towards the best uniques and the pairs found. Each
 combination is tried with the gems, passives and runes searched again
 around it, and the best ones with rares in the other slots: bought from
 the trade site within the slot's budget, or crafted (the ideal rare for
-those uniques), as "Rares" on the "Optimize build" tab says. Bought
+those uniques), as "Rares" in the set-up says. Bought
 rares are searched once per slot and worker, a slot the site's limits
 held back again a minute later. It runs as its own program in the background, below normal
 priority, pauses while the game is in front (tick "Keep searching while

@@ -231,6 +231,24 @@ fn same_ask(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
     plain_ask(a) == plain_ask(b)
 }
 
+/// Whether a kept search's set-up is the window's, weapon set 2's skill
+/// told by name alone: the search fills in where that skill sits in the
+/// build, which the window doesn't, so [`same_ask`] and the file's name
+/// never matched and the window offered to start what was already running.
+/// Only for telling them apart in the window: the files' names stay as
+/// they are, or searches already kept would be lost.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn same_setup(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
+    let named = |ask: &OptimizeRequest| {
+        let mut ask = ask.clone();
+        if let Some(ws) = ask.weapon_sets.as_mut() {
+            ws.main = None;
+        }
+        ask
+    };
+    same_ask(&named(a), &named(b))
+}
+
 /// How the long search is to run.
 pub struct LongRun {
     /// Helpers searching at once (none: half the cores, at most 4).
@@ -1317,5 +1335,32 @@ mod tests {
         assert!(plays_on(Some(&file)));
         std::fs::write(&file, "long_search_while_playing = [").unwrap();
         assert!(!plays_on(Some(&file)), "a broken file");
+    }
+
+    /// Weapon set 2's skill as the search found it in the build is still
+    /// the window's set-up; another skill, or slider place, isn't.
+    #[test]
+    fn a_weapon_set_search_is_told_as_the_windows_set_up() {
+        use pricer_core::optimize::WeaponSets;
+        let window = OptimizeRequest {
+            weapon_sets: Some(WeaponSets {
+                skill: "Poison Trap".into(),
+                ..WeaponSets::default()
+            }),
+            balance: Some(0.75),
+            ..OptimizeRequest::default()
+        };
+        let mut kept = window.clone();
+        kept.weapon_sets.as_mut().unwrap().main = Some(pricer_core::pob::SkillAt {
+            group: 2,
+            active: 1,
+        });
+        assert!(!same_ask(&window, &kept));
+        assert!(same_setup(&window, &kept));
+        kept.balance = Some(0.5);
+        assert!(!same_setup(&window, &kept));
+        kept.balance = window.balance;
+        kept.weapon_sets.as_mut().unwrap().skill = "Viper Strike".into();
+        assert!(!same_setup(&window, &kept));
     }
 }

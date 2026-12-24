@@ -222,6 +222,12 @@ pub struct Optimizer {
     /// driver looks every half second, and a phase's progress line can
     /// take longer than that), so a second press isn't sent.
     skip_asked: Vec<String>,
+    /// The search last started, as asked, and its set-up in words. The
+    /// set-up is shared with the Long search tab, where it can be changed
+    /// while a search of this tab runs, so what the running search (and
+    /// its results) says it was asked can't be read off `ask`.
+    run_ask: Option<OptimizeRequest>,
+    run_words: Option<SetupWords>,
     /// The last search, and who it was for (the build's file, and
     /// whose it is).
     pub run: Option<Run>,
@@ -356,6 +362,8 @@ impl Optimizer {
             stop: false,
             skip: None,
             skip_asked: Vec::new(),
+            run_ask: None,
+            run_words: None,
             run: None,
             run_build: None,
             run_whose: None,
@@ -789,7 +797,15 @@ impl Optimizer {
     }
 
     pub fn take_start(&mut self) -> Option<OptimizeRequest> {
-        self.start.take()
+        let ask = self.start.take()?;
+        // Every way a search starts comes through here, before anything of
+        // the set-up can change.
+        self.run_words = match &self.facts {
+            Some(Ok(f)) => Some(setup_words(self, f)),
+            _ => None,
+        };
+        self.run_ask = Some(ask.clone());
+        Some(ask)
     }
 
     pub fn take_stop(&mut self) -> bool {
@@ -1684,7 +1700,8 @@ fn now_line(facts: &OptimizeInfo) -> Option<String> {
 }
 
 /// "2 · What may it change?": a toggle for each kind of change, two
-/// across.
+/// across. On the Long search tab, the one choice only that search has
+/// (whole passive trees) as well.
 fn change_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let list = kinds(o, facts);
     card(ui, CARD_FILL, edge(ui), |ui| {
@@ -1701,6 +1718,9 @@ fn change_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         }
         if o.ask.rares {
             rare_source(ui, o);
+        }
+        if o.page == Page::Long {
+            long::whole_trees(ui, o);
         }
     });
 }
@@ -1733,6 +1753,8 @@ fn rare_source(ui: &mut Ui, o: &mut Optimizer) {
 /// "4 · Rules": folded to one line saying what holds (Ches: a long wall of
 /// settings above the results), unfolded on a click.
 fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    // A long search has no time limit: it runs until it's stopped.
+    let timed = o.page != Page::Long;
     card(ui, CARD_FILL, edge(ui), |ui| {
         ui.horizontal(|ui| {
             heading(ui, "4 · Rules");
@@ -1745,7 +1767,11 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 };
                 if ui
                     .small_button(label)
-                    .on_hover_text("Passives, what must not drop, and time")
+                    .on_hover_text(if timed {
+                        "Passives, what must not drop, and time"
+                    } else {
+                        "Passives, and what must not drop"
+                    })
                     .clicked()
                 {
                     o.rules_open = !o.rules_open;
@@ -1764,6 +1790,9 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         }
         ui.label(RichText::new("Keep safe").strong());
         keep_rules(ui, o);
+        if !timed {
+            return;
+        }
         super::look::separator(ui);
         ui.label(RichText::new("Time").strong());
         ui.horizontal(|ui| {
@@ -1821,7 +1850,9 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
             parts.push(format!("{slot}: {}", kinds_text(&kinds)));
         }
     }
-    parts.push(if o.minutes == 0 {
+    parts.push(if o.page == Page::Long {
+        "runs until you stop it".into()
+    } else if o.minutes == 0 {
         "stops when nothing more gains".into()
     } else {
         format!("stops after {} min", o.minutes)
@@ -2364,7 +2395,40 @@ fn always(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     }
 }
 
-/// The set-up: goal, changes, rules, and the button that starts it.
+/// The set-up's cards: goal and slider, changes, slots, rules. Drawn on
+/// the "Optimize build" tab and, the same cards on the same settings, on
+/// the Long search tab (Ches, 2026-12-24: "a setup for it, where I can
+/// choose what all I want it to optimize like the normal one"). One set-up
+/// for both, not one each: what Ches will pay, the slots left alone and
+/// the slider are already kept once, and two copies would leave him
+/// guessing which one a search had taken.
+fn setup_cards(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    goal_card(ui, o, facts);
+    ui.add_space(6.0);
+    change_card(ui, o, facts);
+    ui.add_space(6.0);
+    if o.changes_items() {
+        slots_card(ui, o);
+        ui.add_space(6.0);
+    }
+    rules_card(ui, o, facts);
+}
+
+/// Why a search with this set-up can't start yet (none: it can), on
+/// either tab.
+fn not_ready(o: &Optimizer) -> Option<&'static str> {
+    // A slot's budget holds uniques, runes and anoints by poe.ninja's
+    // prices: without them, every one would be skipped as unpriced.
+    if !o.ask.searches_anything() {
+        Some("Tick something it may change")
+    } else if o.ask.needs_prices() && !o.kept.slot_budgets.is_empty() && o.priced_ok().is_none() {
+        Some("Waiting for poe.ninja's prices (the budget needs them)")
+    } else {
+        None
+    }
+}
+
+/// The set-up: its cards, and the button that starts the search.
 fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
     // The start button stays in sight under the cards, which scroll.
     let room = (height.min(ui.available_height()) - 52.0).max(120.0);
@@ -2372,24 +2436,10 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
         .id_salt("optimizer-setup")
         .max_height(room)
         .auto_shrink([false, true])
-        .show(ui, |ui| {
-            goal_card(ui, o, facts);
-            ui.add_space(6.0);
-            change_card(ui, o, facts);
-            ui.add_space(6.0);
-            if o.changes_items() {
-                slots_card(ui, o);
-                ui.add_space(6.0);
-            }
-            rules_card(ui, o, facts);
-        });
+        .show(ui, |ui| setup_cards(ui, o, facts));
     o.ask.seconds = o.minutes * 60;
     super::look::separator(ui);
     ui.horizontal(|ui| {
-        // A slot's budget holds uniques, runes and anoints by poe.ninja's
-        // prices: without them, every one would be skipped as unpriced.
-        let waiting_prices =
-            o.ask.needs_prices() && !o.kept.slot_budgets.is_empty() && o.priced_ok().is_none();
         let start = egui::Button::new(
             RichText::new("Find improvements")
                 .size(15.0)
@@ -2398,13 +2448,7 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
         )
         .fill(Color32::from_rgb(201, 161, 74))
         .min_size(egui::vec2(0.0, 32.0));
-        let why = if !o.ask.searches_anything() {
-            Some("Tick something it may change")
-        } else if waiting_prices {
-            Some("Waiting for poe.ninja's prices (the budget needs them)")
-        } else {
-            None
-        };
+        let why = not_ready(o);
         let r = ui.add_enabled(why.is_none(), start);
         let r = match why {
             Some(w) => r.on_disabled_hover_text(w),
@@ -2427,23 +2471,73 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
     });
 }
 
+/// A set-up in words: the goal with the slider's place, whose skill (or
+/// which rotation) it's for, and what may change.
+#[derive(Debug, Clone, PartialEq)]
+struct SetupWords {
+    goal: String,
+    /// The skill, for its icon (none: a rotation, which has several, or
+    /// a build whose main skill isn't known).
+    skill: Option<String>,
+    rest: String,
+}
+
+fn setup_words(o: &Optimizer, facts: &OptimizeInfo) -> SetupWords {
+    let mut ask = o.ask.clone();
+    let ticked: Vec<&str> = kinds(o, facts)
+        .into_iter()
+        .map(|k| k.title)
+        .filter(|t| *kind_flag(&mut ask, t))
+        .collect();
+    // The rotation goal is every step's skill, not the main one's.
+    let rotation = (o.ask.goal == ROTATION_GOAL)
+        .then_some(o.rotation.as_ref())
+        .flatten();
+    let skill = facts.build.main_name().filter(|_| rotation.is_none());
+    let whose = match rotation {
+        Some(r) => format!("\"{}\"", r.shown_name()),
+        None => skill.unwrap_or("the main skill").to_owned(),
+    };
+    let ticked = if ticked.is_empty() {
+        "nothing ticked".to_owned()
+    } else {
+        ticked.join(", ").to_lowercase()
+    };
+    // The slider's place with the goal: it decides the results as much.
+    let dps = o.balance();
+    SetupWords {
+        goal: format!("{} {dps}%, EHP {}%", goal_short(o, facts), 100 - dps),
+        skill: skill.map(str::to_owned),
+        rest: format!("for {whose} · {ticked}"),
+    }
+}
+
 /// The set-up folded to one line while there are results: what was asked,
 /// and Edit (not while it runs: a running search can't change).
 fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let running = o.running();
-    let ticked: Vec<&str> = kinds(o, facts)
-        .into_iter()
-        .map(|k| k.title)
-        .filter(|t| *kind_flag(&mut o.ask.clone(), t))
-        .collect();
-    let skill = facts.build.main_name().unwrap_or("the main skill");
-    // The slider's place with the goal: it decides the results as much.
-    let dps = o.balance();
-    let goal = format!(
-        "{} {dps}%, EHP {}%",
-        goal_short(o, facts),
-        100 - dps.min(100)
-    );
+    let words = o.run_words.clone().unwrap_or_else(|| setup_words(o, facts));
+    if folded_setup(
+        ui,
+        &words,
+        "Edit",
+        "Change what to search for, and search again",
+        running.then_some("Stop the search first"),
+    ) {
+        o.setup_open = true;
+    }
+}
+
+/// A set-up's words in a card, with the button that opens it at the right
+/// (off, saying why, with `off`). True when it was pressed.
+fn folded_setup(
+    ui: &mut Ui,
+    said: &SetupWords,
+    button: &str,
+    hover: &str,
+    off: Option<&str>,
+) -> bool {
+    let mut pressed = false;
     card(ui, CARD_FILL, edge(ui), |ui| {
         // The words in a block of fixed width, Edit after it at the right:
         // they wrap before Edit rather than run under it. Bounded both
@@ -2458,30 +2552,27 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 |ui| {
                     ui.set_min_width(words);
                     ui.set_max_width(words);
-                    ui.label(RichText::new(goal).strong());
+                    ui.label(RichText::new(&said.goal).strong());
                     // One label, so the "·" never ends a line alone; the
                     // skill's icon before it (none for "the main skill").
-                    let rest = format!("for {skill} · {}", ticked.join(", ").to_lowercase());
-                    match facts.build.main_name() {
+                    match &said.skill {
                         Some(name) => {
-                            super::gem_icons::skill_label(ui, name, rest);
+                            super::gem_icons::skill_label(ui, name, said.rest.as_str());
                         }
                         None => {
-                            ui.label(rest);
+                            ui.label(&said.rest);
                         }
                     }
                 },
             );
-            if ui
-                .add_enabled(!running, egui::Button::new("Edit"))
-                .on_hover_text("Change what to search for, and search again")
-                .on_disabled_hover_text("Stop the search first")
-                .clicked()
-            {
-                o.setup_open = true;
-            }
+            pressed = ui
+                .add_enabled(off.is_none(), egui::Button::new(button))
+                .on_hover_text(hover)
+                .on_disabled_hover_text(off.unwrap_or_default())
+                .clicked();
         });
     });
+    pressed
 }
 
 /// What a phase is called on the progress line.
@@ -2526,7 +2617,7 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
     let round = best.as_ref().map_or(1, |b| b.round.max(1));
     let tried = best.as_ref().map_or(0, |b| b.tried);
     let seconds = o.run_started.map_or(0, |t| t.elapsed().as_secs());
-    let asked = phases(&o.ask);
+    let asked = phases(o.run_ask.as_ref().unwrap_or(&o.ask));
     let skipped = best.as_ref().map(|b| b.skipped.clone()).unwrap_or_default();
     card(ui, ON_FILL, ON_EDGE, |ui| {
         ui.horizontal(|ui| {
@@ -3940,6 +4031,28 @@ mod tests {
                 .unwrap()
                 .contains("\"budget\"")
         );
+    }
+
+    /// The set-up is shared with the Long search tab and can change there
+    /// while a search runs: the running one still says what it was asked.
+    #[test]
+    fn a_running_search_keeps_the_set_up_it_was_asked() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        o.facts = Some(Ok(OptimizeInfo::default()));
+        o.set_balance(50);
+        o.start = Some(o.request());
+        assert!(o.take_start().is_some());
+        o.started(PathBuf::from("/b/shadow.xml"), None);
+        o.ask.gems = false;
+        o.set_balance(100);
+        assert!(phases(o.run_ask.as_ref().unwrap()).contains(&"gems"));
+        let words = o.run_words.clone().unwrap();
+        assert_eq!(words.goal, "DPS 50%, EHP 50%");
+        assert!(words.rest.contains("support gems"), "{}", words.rest);
+        let now = setup_words(&o, &OptimizeInfo::default());
+        assert_eq!(now.goal, "DPS 100%, EHP 0%");
+        assert!(!now.rest.contains("support gems"), "{}", now.rest);
     }
 
     /// Audit (2026-12-18): a search that ended in an error dropped the
