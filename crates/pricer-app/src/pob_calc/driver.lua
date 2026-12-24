@@ -5252,6 +5252,46 @@ local function optimizer_uniques()
 	return list
 end
 
+-- Whether a second copy would do nothing in the game, though PoB's
+-- numbers may say it does. Asked of anything about to be bought, by the
+-- optimizer and the Trader alike. Two of a ring, a weapon or a jewel with
+-- no limit all count, so those are never refused here.
+-- (One table rather than locals: this file is near LuaJIT's limit of 200.)
+local copies = {}
+-- What a "Limited to" counts together, as PoB's CalcSetup does: every
+-- Timeless jewel as "Historic", any other item by its title.
+function copies.limit_key(item)
+	return item.base and item.base.subType == "Timeless" and "Historic" or item.title
+end
+-- `item` put in `slot`, with what the build's other slots wear now.
+function copies.useless(b, slot, item)
+	local itemsTab = b.itemsTab
+	local charm = item.base and item.base.type == "Charm"
+	local limit = tonumber(item.limit)
+	if not charm and not limit then return false end
+	local key, held = copies.limit_key(item), 0
+	for _, other in ipairs(itemsTab.orderedSlots or {}) do
+		local worn = other ~= slot and itemsTab.items[other.selItemId or 0]
+		-- What sits in a socket the tree doesn't reach isn't worn.
+		if worn and (not other.nodeId or b.spec.allocNodes[other.nodeId]) then
+			-- Charms of one base go off on the same thing, and never two
+			-- at once: the second waits until the first has run out. As
+			-- each is counted as kept up all the time, the second can add
+			-- nothing. (A friend of Ches's, 2026-12-24, was told to buy a
+			-- second For Utopia: an import leaves the worn one's slot
+			-- unticked, so PoB counted that as nothing and the new one,
+			-- tried ticked, as the whole gain.) By base rather than by
+			-- name: a rare Stone Charm shares For Utopia's trigger too.
+			if charm and worn.baseName == item.baseName then return true end
+			-- Past its limit the game won't let it be worn. PoB switches
+			-- one of them off, but which one goes by the slots' order, so
+			-- a better roll could still read as a gain.
+			if limit and copies.limit_key(worn) == key then held = held + 1 end
+		end
+	end
+	return limit ~= nil and held >= limit
+end
+
 -- The uniques that help most in a slot, for the Trader's "Uniques too"
 -- (Ches, 2026-12-24, asked for uniques in "Trade for items", ranked next
 -- to the rares). PoB's weighted search can't find them: it asks the site
@@ -5299,22 +5339,14 @@ function ops.trade_uniques(req)
 				kinds[own] = true
 			end
 		end
-		-- How many of each unique the other slots hold: one "Limited to: 1"
-		-- can't be worn a second time, though PoB's numbers would count it.
-		local elsewhere = {}
-		for _, other in ipairs(itemsTab.orderedSlots or {}) do
-			local item = other ~= slot and itemsTab.items[other.selItemId or 0]
-			if item and item.title then elsewhere[item.title] = (elsewhere[item.title] or 0) + 1 end
-		end
 		local level = tonumber(req.max_level)
 		local found, texts = {}, {}
 		for _, u in ipairs(optimizer_uniques()) do
 			local title = u.item.title or u.name:match("^(.-),") or u.name
 			local needs = u.item.requirements and u.item.requirements.level or 0
-			local limit = tonumber(u.item.limit)
 			if not skip[title] and (not level or needs <= level)
 				and (not kinds or kinds[hands.kind(u.item.base)])
-				and not (limit and (elsewhere[title] or 0) >= limit)
+				and not copies.useless(b, slot, u.item)
 				and itemsTab:IsItemValidForSlot(u.item, slot.slotName) then
 				-- A copy: the optimizer's own items stay as PoB made them.
 				local ok, text = pcall(function() return new_item(b, { source = "unique", name = u.name }):BuildRaw() end)
@@ -7172,6 +7204,20 @@ function ops.optimize(req)
 				local name = slot.slotName
 				local worn = itemsTab.items[slot.selItemId]
 				local list = shortlist and shortlist[name] or uniques
+				-- What the flask or charm worn here would add if it were
+				-- counted as kept up, as the ones tried in its place are.
+				-- An import leaves its slot unticked, so PoB counts it as
+				-- nothing: without this, every unique looked better than
+				-- the one worn, and one was put over a good charm while
+				-- the slot beside it was empty.
+				local loses = 0
+				if kept_up and worn and not slot.active then
+					slot.active = true
+					local up = calc({ repSlotName = name, repItem = worn })
+					slot.active = false
+					local s = up and score(up)
+					if s and s > current_score and s < math.huge then loses = s - current_score end
+				end
 				for _, u in ipairs(list) do
 					if time_up() then break end
 					local item = u.item
@@ -7179,13 +7225,14 @@ function ops.optimize(req)
 					local weapon_ok = weapon_kind_ok(name, worn, item)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
+						and not copies.useless(b, slot, item)
 						and itemsTab:IsItemValidForSlot(item, name) then
 						local was_active = slot.active
 						if kept_up then slot.active = true end
 						local output = calc({ repSlotName = name, repItem = item })
 						slot.active = was_active
 						if output and allowed(output) then
-							local s = score(output)
+							local s = score(output) - loses
 							per_slot[name] = per_slot[name] or {}
 							table.insert(per_slot[name], { u = u, s = s })
 							if better(s) and (not best_score or s > best_score) then
@@ -7347,7 +7394,10 @@ function ops.optimize(req)
 			local item = u.item
 			local level = item.requirements and item.requirements.level or 0
 			if item.type == "Jewel" and not (item.id and worn[item.id] and itemsTab.items[item.id] == item)
-				and (allow_higher or level <= character) and affordable(u, "Jewels") then
+				and (allow_higher or level <= character) and affordable(u, "Jewels")
+				-- (No slot yet: these go in sockets still to be allocated,
+				-- so every copy worn now is worn elsewhere.)
+				and not copies.useless(b, nil, item) then
 				list[#list + 1] = { u = u, item = item }
 			end
 		end
