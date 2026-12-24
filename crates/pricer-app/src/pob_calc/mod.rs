@@ -3432,6 +3432,14 @@ mod tests {
             -- PoB made it 10%, not 50%.
             s:learn(m, { { tree = far, gain = 0.1, slack = { 1 } } })
             assert(math.abs(s:guess(m, far) - 0.1) < 0.05, s:guess(m, far))
+            -- What new attribute passives gave is no credit to the rest:
+            -- 18 still costs 0.2 when PoB has 0.8 with 1.0 of it theirs
+            -- (counted in, the next trees came out short of dexterity).
+            m = measured({ slack = { 0 }, moves = { [18] = { -0.2 } } })
+            s:learn(m, { { tree = far, slack = { 0.8 }, given = { 1.0 } } })
+            assert(math.abs(m.moves[18][1] + 0.2) < 1e-9, m.moves[18][1])
+            s:learn(m, { { tree = far, slack = { 0.8 } } })
+            assert(m.moves[18][1] > 0, m.moves[18][1])
         "#,
         );
     }
@@ -4777,7 +4785,10 @@ mod tests {
         let long = LongAsk {
             worker: 0,
             workers: 1,
-            tick_seconds: Some(1.0),
+            // Often: this build's seed takes under half a second after the
+            // first trees, and a tick between them is wanted below (at
+            // one a second there sometimes was none).
+            tick_seconds: Some(0.05),
             ..LongAsk::default()
         };
         // Every find, and the last checkpoint, once a tree has been
