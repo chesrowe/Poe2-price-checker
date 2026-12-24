@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::craft::stable;
 use super::panel::{BAD, MUTED, RISING};
+use crate::build_asks::{About, Came, Queue};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Skill rotation";
@@ -38,12 +39,9 @@ pub const MIN_SIZE: [f32; 2] = [440.0, 320.0];
 
 pub struct RotationWindow {
     pub open: bool,
-    info: Option<Result<RotationWorked, String>>,
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
+    about: About<RotationWorked>,
+    queue: Queue,
     pub problem: Option<String>,
-    stale: bool,
     pub whose: Option<String>,
     pub mismatch: Option<String>,
     /// The rotation shown, for the build in use.
@@ -96,12 +94,9 @@ impl RotationWindow {
     pub fn new() -> RotationWindow {
         RotationWindow {
             open: false,
-            info: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
+            about: About::new(),
+            queue: Queue::new(ROTATION),
             problem: None,
-            stale: false,
             whose: None,
             mismatch: None,
             rotation: Rotation::default(),
@@ -281,32 +276,28 @@ impl RotationWindow {
         self.open_steps.clear();
         self.picked_step = None;
         self.renaming = false;
-        self.info = None;
+        self.about.info = None;
         self.edited();
     }
 
     pub fn refresh(&mut self) {
-        if self.asking.is_some() {
-            self.stale = true;
-            return;
+        // An edit while PoB works makes that one old, as a change of the
+        // build does: this rotation is asked once it's here.
+        self.about.outdate();
+        if !self.about.asking() {
+            self.about
+                .ask(&mut self.queue, TraderAsk::Rotation(self.rotation.clone()));
         }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ROTATION | self.next;
-        self.asking = Some(id);
-        self.asks
-            .push((id, TraderAsk::Rotation(self.rotation.clone())));
     }
 
     pub fn wants_info(&self) -> bool {
-        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed.
     pub fn build_changed(&mut self) {
-        if self.open {
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.info = None;
         }
     }
 
@@ -317,19 +308,21 @@ impl RotationWindow {
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if self.asking != Some(id) {
-            return;
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
+                return;
+            }
+            Came::Now => {}
         }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            self.refresh();
-            return;
-        }
-        self.info = Some(match answer {
+        self.about.info = Some(match answer {
             Ok(TraderAnswer::Rotation(w)) => Ok(*w),
             Ok(other) => Err(format!("unexpected answer {other:?}")),
             Err(e) => Err(e),
@@ -337,16 +330,16 @@ impl RotationWindow {
     }
 
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
-            && self.asks.is_empty()
-            && !(self.open && self.info.is_none() && self.problem.is_none())
+        !self.about.asking()
+            && self.queue.is_empty()
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness.
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "problem": self.problem,
             "whose": self.whose,
             "name": self.rotation.shown_name(),
@@ -367,7 +360,7 @@ impl RotationWindow {
             "enemy": self.rotation.enemy,
             "typing": self.typing,
         });
-        match &self.info {
+        match &self.about.info {
             Some(Ok(w)) => {
                 v["skills"] = json!(w.build.skills.iter().map(|s| &s.name).collect::<Vec<_>>());
                 v["worked_problem"] = json!(w.problem);
@@ -927,8 +920,8 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let working = r.asking.is_some();
-    let worked = match &r.info {
+    let working = r.about.asking();
+    let worked = match &r.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -939,7 +932,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                r.info = None;
+                r.about.info = None;
                 r.refresh();
             }
             return;
@@ -1967,5 +1960,20 @@ mod tests {
         w.renaming = true;
         w.set_build(Path::new("b.xml"));
         assert!(w.open_steps.is_empty() && w.picked_step.is_none() && !w.renaming);
+    }
+
+    /// Closed while Path of Building worked, and the build changed: the
+    /// numbers that come are the old build's. They were kept, and shown
+    /// when the window was opened again.
+    #[test]
+    fn a_closed_window_keeps_no_numbers_of_the_build_before() {
+        let mut r = RotationWindow::new();
+        r.open = true;
+        r.refresh();
+        let (id, _) = r.take_asks().pop().expect("the rotation asked for");
+        r.open = false;
+        r.build_changed();
+        r.answered(id, Err("the old build's".into()));
+        assert!(r.wants_info(), "asked again when it opens");
     }
 }

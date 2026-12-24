@@ -22,6 +22,7 @@ use pricer_net::pob_share::ShareSite;
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
+use crate::build_asks::{About, Came, Queue, answer_of};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Build";
@@ -32,15 +33,13 @@ pub const BUILD: u64 = 1 << 52;
 
 pub struct BuildWindow {
     pub open: bool,
-    notes: Option<Result<NotesInfo, String>>,
-    asking: Option<u64>,
+    about: About<NotesInfo>,
     asking_code: Option<u64>,
     /// The in-game planner's file being written, and what came of it (the
     /// line to show: where it went, or why it didn't).
     asking_planner: Option<u64>,
     planner: Option<Result<String, String>>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
+    queue: Queue,
     /// The notes as typed, and as the build had them when typing began.
     draft: String,
     held: String,
@@ -49,7 +48,6 @@ pub struct BuildWindow {
     pub setting: usize,
     pub failed: Option<String>,
     pub problem: Option<String>,
-    stale: bool,
     pub whose: Option<String>,
     pub mismatch: Option<String>,
     /// PoB's build code, once made, and the site to share it on.
@@ -71,20 +69,17 @@ impl BuildWindow {
     pub fn new() -> BuildWindow {
         BuildWindow {
             open: false,
-            notes: None,
-            asking: None,
+            about: About::new(),
             asking_code: None,
             asking_planner: None,
             planner: None,
-            next: 0,
-            asks: Vec::new(),
+            queue: Queue::new(BUILD),
             draft: String::new(),
             held: String::new(),
             sets: Vec::new(),
             setting: 0,
             failed: None,
             problem: None,
-            stale: false,
             whose: None,
             mismatch: None,
             code: None,
@@ -99,21 +94,12 @@ impl BuildWindow {
         }
     }
 
-    fn ask(&mut self, ask: TraderAsk) -> u64 {
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | BUILD | self.next;
-        self.asks.push((id, ask));
-        id
-    }
-
     pub fn refresh(&mut self) {
-        if self.asking.is_none() {
-            self.asking = Some(self.ask(TraderAsk::Notes));
-        }
+        self.about.ask(&mut self.queue, TraderAsk::Notes);
     }
 
     pub fn wants_info(&self) -> bool {
-        self.notes.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed: the notes are
@@ -127,7 +113,6 @@ impl BuildWindow {
             self.held.clear();
             self.sets.clear();
         }
-        self.stale = self.asking.is_some();
         self.code = None;
         self.link = None;
         // The same for one still on its way: its answer isn't waited for.
@@ -137,15 +122,13 @@ impl BuildWindow {
         // "Sent" was the old build's (or the old plan's): sending again is
         // up to the player.
         self.planner = None;
-        if self.open {
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.notes = None;
         }
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     pub fn take_sets(&mut self) -> Vec<Change> {
@@ -184,24 +167,20 @@ impl BuildWindow {
         }
         if self.asking_code == Some(id) {
             self.asking_code = None;
-            self.code = Some(match answer {
-                Ok(TraderAnswer::BuildCode(code)) => Ok(code),
-                Ok(other) => Err(format!("unexpected answer {other:?}")),
-                Err(e) => Err(e),
-            });
+            self.code = Some(answer_of!(answer, BuildCode));
             return;
         }
-        if self.asking != Some(id) {
-            return;
-        }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.open {
-                self.refresh();
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
+                return;
             }
-            return;
+            Came::Now => {}
         }
-        self.notes = Some(match answer {
+        self.about.info = Some(match answer {
             Ok(TraderAnswer::Notes(info)) => {
                 // What's typed and not saved stays; else the build's own.
                 if self.draft == self.held {
@@ -216,22 +195,22 @@ impl BuildWindow {
     }
 
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
+        !self.about.asking()
             && self.asking_code.is_none()
             && self.asking_planner.is_none()
-            && self.asks.is_empty()
+            && self.queue.is_empty()
             && self.sets.is_empty()
             && self.setting == 0
             && !self.sharing
             && self.share.is_none()
-            && !(self.open && self.notes.is_none() && self.problem.is_none())
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness.
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "setting": self.setting,
             "failed": self.failed,
             "problem": self.problem,
@@ -240,7 +219,7 @@ impl BuildWindow {
             "site": self.site.label(),
             "sharing": self.sharing,
         });
-        match &self.notes {
+        match &self.about.info {
             Some(Ok(n)) => {
                 v["notes"] = json!(n.text);
                 v["planned"] = json!(n.edits.unsaved);
@@ -312,7 +291,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let notes = match &b.notes {
+    let notes = match &b.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -323,7 +302,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                b.notes = None;
+                b.about.info = None;
                 b.refresh();
             }
             return;
@@ -334,7 +313,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
         if let Some(whose) = &b.whose {
             ui.label(RichText::new(format!("Path of Building's build for {whose}.")).color(MUTED));
         }
-        if b.asking.is_some() || b.setting > 0 {
+        if b.about.asking() || b.setting > 0 {
             ui.spinner();
         }
     });
@@ -367,7 +346,7 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                     .clicked()
                 {
                     b.link = None;
-                    b.asking_code = Some(b.ask(TraderAsk::BuildCode));
+                    b.asking_code = Some(b.queue.ask(TraderAsk::BuildCode));
                 }
                 if b.asking_code.is_some() {
                     ui.spinner();
@@ -518,7 +497,7 @@ fn planner_section(ui: &mut Ui, b: &mut BuildWindow, planned: bool) {
             .clicked()
         {
             b.planner = None;
-            b.asking_planner = Some(b.ask(TraderAsk::Planner { name: None }));
+            b.asking_planner = Some(b.queue.ask(TraderAsk::Planner { name: None }));
         }
         if b.asking_planner.is_some() {
             ui.spinner();
@@ -605,7 +584,7 @@ mod tests {
     #[test]
     fn a_send_to_the_planner_is_shown_until_the_build_changes() {
         let mut b = BuildWindow::new();
-        let id = b.ask(TraderAsk::Planner { name: None });
+        let id = b.queue.ask(TraderAsk::Planner { name: None });
         b.asking_planner = Some(id);
         assert!(!b.settled());
         b.answered(
@@ -631,7 +610,7 @@ mod tests {
     #[test]
     fn a_code_or_link_on_its_way_goes_with_the_build() {
         let mut b = BuildWindow::new();
-        let id = b.ask(TraderAsk::BuildCode);
+        let id = b.queue.ask(TraderAsk::BuildCode);
         b.asking_code = Some(id);
         b.sharing = true;
         b.build_changed(true);

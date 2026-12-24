@@ -29,6 +29,7 @@ use pricer_core::pob_tree::{NodeTip, Sprite, TreeAlloc, TreeLayout, TreeNode, ar
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED, RISING};
+use crate::build_asks::{About, Came, Hovers, Queue, answer_of};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Passive tree";
@@ -217,16 +218,12 @@ pub struct Tree {
     /// The tree shown instead of the build's, if any.
     pub preview: Option<Preview>,
     layout: Option<Result<TreeLayout, String>>,
-    alloc: Option<Result<TreeAlloc, String>>,
+    about: About<TreeAlloc>,
     /// The layout and the allocation being worked out.
     asking_layout: Option<u64>,
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
-    /// PoB's tooltips by passive; the one being worked out, and the last
-    /// one hovered (asked next).
-    tips: HashMap<u32, Result<NodeTip, String>>,
-    asking_tip: Option<(u64, u32)>,
+    queue: Queue,
+    /// PoB's tooltips by passive.
+    tips: Hovers<u32, NodeTip>,
     /// What the tooltips known were worked out for: the skill rotation's
     /// name when the tree is ranked by one ([`Tree::tip_rotation`]).
     tips_for: Option<String>,
@@ -234,7 +231,6 @@ pub struct Tree {
     /// whether one was kept since the numbers here were asked.
     rotations_kept: u64,
     rotations_stale: bool,
-    wanted: Option<u32>,
     /// The plan's changes (and its Save, Drop, Undo, Redo), for the app to send.
     edits: Vec<TraderAsk>,
     /// Sent and not yet answered.
@@ -246,7 +242,6 @@ pub struct Tree {
     asking_planner: Option<u64>,
     planner: Option<Result<String, String>>,
     pub problem: Option<String>,
-    stale: bool,
     skill: Option<String>,
     pub picked_skill: Option<String>,
     pub whose: Option<String>,
@@ -294,24 +289,19 @@ impl Tree {
             import_asked: false,
             preview: None,
             layout: None,
-            alloc: None,
+            about: About::new(),
             asking_layout: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
-            tips: HashMap::new(),
-            asking_tip: None,
+            queue: Queue::new(TREE),
+            tips: Hovers::new(),
             tips_for: None,
             rotations_kept: 0,
             rotations_stale: false,
-            wanted: None,
             edits: Vec::new(),
             editing: 0,
             failed: None,
             asking_planner: None,
             planner: None,
             problem: None,
-            stale: false,
             skill: None,
             picked_skill: None,
             whose: None,
@@ -401,18 +391,11 @@ impl Tree {
         power_lacks(self.power_info.as_ref(), self.power, &self.next_list)
     }
 
-    fn ask(&mut self, ask: TraderAsk) -> u64 {
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | TREE | self.next;
-        self.asks.push((id, ask));
-        id
-    }
-
     /// What the build allocates is asked (and the layout, until known;
     /// node power, while shown).
     pub fn refresh(&mut self) {
         if self.wants_power() && self.power_info.is_none() && self.asking_power.is_none() {
-            self.asking_power = Some(self.ask(TraderAsk::Passives {
+            self.asking_power = Some(self.queue.ask(TraderAsk::Passives {
                 depth: self.next_list.depth,
                 rotation: self.wants_rotation(),
                 rotation_name: Some(self.next_list.rotation.clone()).filter(|n| !n.is_empty()),
@@ -421,16 +404,14 @@ impl Tree {
             self.asked_power = Some(std::time::Instant::now());
         }
         if self.layout.is_none() && self.asking_layout.is_none() {
-            self.asking_layout = Some(self.ask(TraderAsk::Tree));
+            self.asking_layout = Some(self.queue.ask(TraderAsk::Tree));
         }
-        if self.asking.is_none() {
-            self.asking = Some(self.ask(TraderAsk::TreeAlloc));
-        }
+        self.about.ask(&mut self.queue, TraderAsk::TreeAlloc);
     }
 
     pub fn wants_info(&self) -> bool {
         self.problem.is_none()
-            && (self.alloc.is_none() && self.asking.is_none()
+            && (self.about.missing()
                 || self.finishing && self.power_info.is_none() && self.asking_power.is_none())
     }
 
@@ -494,11 +475,7 @@ impl Tree {
     /// allocates is asked again (the old shown meanwhile), the tooltips
     /// forgotten.
     pub fn build_changed(&mut self) {
-        self.stale = self.asking.is_some();
-        self.tips.clear();
-        // One still being worked out is of the build before: dropped too,
-        // or it would be kept as the new build's.
-        self.asking_tip = None;
+        self.tips.forget();
         // Node power is the old build's; an ask under way is dropped.
         self.power_info = None;
         self.asking_power = None;
@@ -506,16 +483,14 @@ impl Tree {
         // "Sent" was the plan before this change: the game's list has that
         // one until the player sends again.
         self.planner = None;
-        if self.active() {
+        if self.about.build_changed(self.active()) {
             self.refresh();
-        } else {
-            self.alloc = None;
         }
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
         self.ask_tip();
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     /// Re-import was pressed (and the plan, if any, is dropped).
@@ -553,7 +528,7 @@ impl Tree {
                 return;
             }
         };
-        self.asking_planner = Some(self.ask(ask));
+        self.asking_planner = Some(self.queue.ask(ask));
     }
 
     /// Shows another tree in place of the build's, or (none) the build's
@@ -574,21 +549,16 @@ impl Tree {
         // old choice. One still being worked out is dropped with them.
         let rotation = self.tip_rotation();
         if self.tips_for != rotation {
-            self.tips.clear();
-            self.asking_tip = None;
+            self.tips.forget();
             self.tips_for = rotation.clone();
         }
-        if self.asking_tip.is_some() || self.asking.is_some() || self.editing > 0 {
-            return;
+        if !self.about.asking() && self.editing == 0 {
+            self.tips
+                .ask(&mut self.queue, |node| TraderAsk::NodeTooltip {
+                    id: *node,
+                    rotation,
+                });
         }
-        let Some(node) = self.wanted.take() else {
-            return;
-        };
-        if self.tips.contains_key(&node) {
-            return;
-        }
-        let id = self.ask(TraderAsk::NodeTooltip { id: node, rotation });
-        self.asking_tip = Some((id, node));
     }
 
     /// A change to the plan was made (or refused).
@@ -608,16 +578,8 @@ impl Tree {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if let Some((asked, node)) = self.asking_tip
-            && asked == id
-        {
-            self.asking_tip = None;
-            let tip = match answer {
-                Ok(TraderAnswer::NodeTooltip(tip)) => Ok(tip),
-                Ok(other) => Err(format!("unexpected answer {other:?}")),
-                Err(e) => Err(e),
-            };
-            self.tips.insert(node, tip);
+        if self.tips.waits_for(id) {
+            self.tips.came(answer_of!(answer, NodeTooltip));
             return;
         }
         if self.asking_planner == Some(id) {
@@ -627,11 +589,7 @@ impl Tree {
         }
         if self.asking_power == Some(id) {
             self.asking_power = None;
-            self.power_info = Some(match answer {
-                Ok(TraderAnswer::Passives(info)) => Ok(info),
-                Ok(other) => Err(format!("unexpected answer {other:?}")),
-                Err(e) => Err(e),
-            });
+            self.power_info = Some(answer_of!(answer, Passives));
             // The depth was changed while PoB worked: asked again for it.
             // So was the rotation's wanted meanwhile (Rank by or Power
             // changed to it).
@@ -663,15 +621,15 @@ impl Tree {
             self.view = None;
             return;
         }
-        if self.asking != Some(id) {
-            return;
-        }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.active() {
-                self.refresh();
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.active() {
+                    self.refresh();
+                }
+                return;
             }
-            return;
+            Came::Now => {}
         }
         let alloc = match answer {
             Ok(TraderAnswer::TreeAlloc(alloc)) => Ok(*alloc),
@@ -685,25 +643,24 @@ impl Tree {
             self.layout = None;
             self.view = None;
             if self.asking_layout.is_none() {
-                self.asking_layout = Some(self.ask(TraderAsk::Tree));
+                self.asking_layout = Some(self.queue.ask(TraderAsk::Tree));
             }
         }
-        self.alloc = Some(alloc);
+        self.about.info = Some(alloc);
     }
 
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
+        !self.about.asking()
             && self.asking_layout.is_none()
             && self.asking_power.is_none()
-            && self.asking_tip.is_none()
+            && self.tips.settled()
             && self.asking_planner.is_none()
-            && self.wanted.is_none_or(|n| self.tips.contains_key(&n))
-            && self.asks.is_empty()
+            && self.queue.is_empty()
             && self.edits.is_empty()
             && self.editing == 0
             && self.art.as_ref().is_none_or(Art::ready)
             && !(self.open
-                && (self.alloc.is_none() || self.layout.is_none())
+                && (self.about.info.is_none() || self.layout.is_none())
                 && self.problem.is_none())
     }
 
@@ -715,7 +672,7 @@ impl Tree {
             // Closed: Next passives still being worked out, or done since.
             "finishing": self.finishing(),
             "finished": self.finished,
-            "asking": self.asking.is_some() || self.asking_layout.is_some(),
+            "asking": self.about.asking() || self.asking_layout.is_some(),
             "editing": self.editing,
             "failed": self.failed,
             "problem": self.problem,
@@ -808,7 +765,7 @@ impl Tree {
             Some(Err(e)) => v["layout_error"] = json!(e),
             None => {}
         }
-        match &self.alloc {
+        match &self.about.info {
             Some(Ok(a)) => {
                 v["skill"] = json!(a.build.main_name());
                 v["life"] = json!(a.build.life);
@@ -854,6 +811,7 @@ impl Tree {
         }
         let tips: serde_json::Map<String, Value> = self
             .tips
+            .known()
             .iter()
             .map(|(id, tip)| {
                 let tip = match tip {
@@ -1057,13 +1015,13 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         t.rotations_stale = false;
         t.build_changed();
     }
-    let working = t.asking.is_some() || t.editing > 0;
-    let (layout, alloc) = match (&t.layout, &t.alloc) {
+    let working = t.about.asking() || t.editing > 0;
+    let (layout, alloc) = match (&t.layout, &t.about.info) {
         (Some(Err(e)), _) | (_, Some(Err(e))) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
                 t.layout = None;
-                t.alloc = None;
+                t.about.info = None;
                 t.refresh();
             }
             return;
@@ -1843,8 +1801,8 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 weapon_set: None,
             }));
         }
-        if !t.tips.contains_key(&n.id) {
-            t.wanted = Some(n.id);
+        if t.tips.get(&n.id).is_none() {
+            t.tips.hovered(n.id);
             ui.ctx().request_repaint();
         }
     }
@@ -2566,13 +2524,13 @@ mod tests {
     #[test]
     fn a_tooltip_asked_before_a_change_is_not_shown_after_it() {
         let mut t = Tree::new();
-        t.wanted = Some(7);
+        t.tips.hovered(7);
         let (id, _) = t.take_asks().pop().expect("the tooltip asked for");
         t.build_changed();
         t.answered(id, Ok(TraderAnswer::NodeTooltip(NodeTip::default())));
-        assert!(t.tips.is_empty());
+        assert!(t.tips.known().is_empty());
         // Hovered still, it is asked for again.
-        t.wanted = Some(7);
+        t.tips.hovered(7);
         assert_eq!(t.take_asks().len(), 1);
     }
 

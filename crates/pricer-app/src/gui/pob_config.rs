@@ -17,6 +17,7 @@ use pricer_core::pob_config::{ConfigInfo, ConfigOption};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
+use crate::build_asks::{About, Came, Queue};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Configuration";
@@ -30,10 +31,8 @@ const SET: Color32 = Color32::from_rgb(115, 147, 179);
 
 pub struct PobConfig {
     pub open: bool,
-    info: Option<Result<ConfigInfo, String>>,
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
+    about: About<ConfigInfo>,
+    queue: Queue,
     /// Options set in the window, for the app to send.
     sets: Vec<Change>,
     /// Options sent and not yet answered.
@@ -41,7 +40,6 @@ pub struct PobConfig {
     /// The last set that failed.
     pub failed: Option<String>,
     pub problem: Option<String>,
-    stale: bool,
     skill: Option<String>,
     pub picked_skill: Option<String>,
     /// A patch ticked on or off here, for the app to keep (`pob_patches_off`).
@@ -66,15 +64,12 @@ impl PobConfig {
     pub fn new() -> PobConfig {
         PobConfig {
             open: false,
-            info: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
+            about: About::new(),
+            queue: Queue::new(POB_CONFIG),
             sets: Vec::new(),
             setting: 0,
             failed: None,
             problem: None,
-            stale: false,
             skill: None,
             picked_skill: None,
             patch_toggled: None,
@@ -98,17 +93,11 @@ impl PobConfig {
     }
 
     pub fn refresh(&mut self) {
-        if self.asking.is_some() {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | POB_CONFIG | self.next;
-        self.asking = Some(id);
-        self.asks.push((id, TraderAsk::Config));
+        self.about.ask(&mut self.queue, TraderAsk::Config);
     }
 
     pub fn wants_info(&self) -> bool {
-        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed: asked again (the
@@ -122,16 +111,13 @@ impl PobConfig {
             self.custom_held.clear();
             self.sets.clear();
         }
-        self.stale = self.asking.is_some();
-        if self.open {
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.info = None;
         }
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     pub fn take_sets(&mut self) -> Vec<Change> {
@@ -145,17 +131,17 @@ impl PobConfig {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if self.asking != Some(id) {
-            return;
-        }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.open {
-                self.refresh();
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
+                return;
             }
-            return;
+            Came::Now => {}
         }
-        self.info = Some(match answer {
+        self.about.info = Some(match answer {
             Ok(TraderAnswer::Config(info)) => {
                 let held: Vec<CustomModGroup> =
                     info.custom_mods.iter().map(|g| g.group()).collect();
@@ -172,11 +158,11 @@ impl PobConfig {
     }
 
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
-            && self.asks.is_empty()
+        !self.about.asking()
+            && self.queue.is_empty()
             && self.sets.is_empty()
             && self.setting == 0
-            && !(self.open && self.info.is_none() && self.problem.is_none())
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness: each section's options by
@@ -185,14 +171,14 @@ impl PobConfig {
         let mut v = json!({
             "open": self.open,
             "find": self.find,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "setting": self.setting,
             "failed": self.failed,
             "problem": self.problem,
             "whose": self.whose,
             "mismatch": self.mismatch,
         });
-        match &self.info {
+        match &self.about.info {
             Some(Ok(info)) => {
                 let mut sections = serde_json::Map::new();
                 let mut changed = Vec::new();
@@ -569,8 +555,8 @@ pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let working = c.asking.is_some() || c.setting > 0;
-    let info = match &c.info {
+    let working = c.about.asking() || c.setting > 0;
+    let info = match &c.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -581,7 +567,7 @@ pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                c.info = None;
+                c.about.info = None;
                 c.refresh();
             }
             return;
