@@ -4970,6 +4970,92 @@ mod tests {
         assert!(first["trees"]["round"].as_u64() >= Some(1), "{first}");
     }
 
+    /// The long search keeps the quest rewards picked in the campaign ("one
+    /// of two" passives). PoB empties a saved tree's picks when it is put
+    /// back a second time, and this search puts trees back all the time:
+    /// on Ches's build (2026-12-24) the build's own tree then came out
+    /// with less resistance and energy shield, was refused, and no whole
+    /// tree was searched; anything found counted without the rewards. Here
+    /// the build has +5% fire resistance (a tattoo) and 30% more charm
+    /// charges with a slot (a relic); each find put in the build must have
+    /// the EHP and DPS it said.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn the_long_search_keeps_the_quests_picks() {
+        use pricer_core::long_search::{Find, LongAsk};
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let plain = std::fs::read_to_string(fixture).unwrap();
+        let end = "</PathOfBuilding2>";
+        assert!(plain.contains(end));
+        let quests = r#"<Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" ascendClassId="0" nodes="7855,22820"><Overrides><VariantOverride nodeId="7855" effectId="47471"/><VariantOverride nodeId="22820" effectId="59392"/></Overrides></Spec></Tree>"#;
+        let builds = tempfile::tempdir().unwrap();
+        let build = builds.path().join("Quests.xml");
+        std::fs::write(&build, plain.replace(end, &format!("{quests}{end}"))).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        // The rewards are in, or the test would check nothing.
+        let without = builds.path().join("Plain.xml");
+        std::fs::write(&without, &plain).unwrap();
+        let bare = calc.load(&without).unwrap().clone();
+        let before = calc.load(&build).unwrap().clone();
+        assert!(before.ehp > bare.ehp, "{:?} vs {:?}", before.ehp, bare.ehp);
+
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 10,
+            respec: 0,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let mut finds: Vec<Find> = Vec::new();
+        let started = std::time::Instant::now();
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Find(f) => {
+                finds.push(*f);
+                true
+            }
+            LongEvent::TriedAgain(_) => true,
+            // The seed too: it is searched after the trees were put back.
+            LongEvent::Tick { .. } => {
+                !finds.iter().any(|f| f.stage == "seed")
+                    && started.elapsed() < Duration::from_secs(300)
+            }
+        })
+        .unwrap();
+        assert_eq!(finds[0].stage, "trees");
+        assert!(finds.iter().any(|f| f.stage == "seed"));
+        for f in &finds {
+            let changes = f.info().changes();
+            let mut put_in = None;
+            for c in &changes {
+                put_in = Some(calc.edit(c, None).unwrap().build);
+            }
+            let (said, has) = (f.after.as_ref().unwrap(), put_in.unwrap());
+            for (what, a, b) in [("DPS", said.dps, has.dps), ("EHP", said.ehp, has.ehp)] {
+                let (a, b) = (a.unwrap(), b.unwrap());
+                assert!((a - b).abs() < 1e-6 * b, "{} {what}: {a} vs {b}", f.stage);
+            }
+            for _ in &changes {
+                calc.undo(None).unwrap();
+            }
+        }
+    }
+
     /// The long search's smarter stages (Ches, 2026-12-20: "more
     /// intelligent, not just brute forcing every combination"): every
     /// unique alone, every pair (noting those worth more together), then
