@@ -102,6 +102,15 @@ pub struct OptimizeRequest {
     /// `damage`, `defence`, `both`, or one of PoB's power stats by its id
     /// (`PoisonDPS`, `Armour`...).
     pub goal: String,
+    /// The skill the goal's number is of, by its name in the build. A long
+    /// search is one skill's: without this, the same goal asked for
+    /// another skill went on in the first one's file, its finds ranked
+    /// against numbers of a different skill (2026-12-24). None: the config's
+    /// skill, as for a search kept from before this, and for the rotation
+    /// goal, whose number is the rotation's whatever skill is picked.
+    /// Written only when set, as `deep_passives` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
     pub gems: bool,
     pub items: bool,
     /// Rare items for each slot: bought on the trade site, or made from
@@ -318,6 +327,7 @@ impl Default for OptimizeRequest {
     fn default() -> OptimizeRequest {
         OptimizeRequest {
             goal: "damage".into(),
+            skill: None,
             gems: true,
             items: true,
             rares: true,
