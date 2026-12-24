@@ -12,6 +12,13 @@
 //! plan's edits, as the search tab's "Put in plan": the search goes on
 //! meanwhile on its own copy of the build.
 //!
+//! What it searches for is set on this tab too (Ches, 2026-12-24: he
+//! looked for the long search's set-up here and there was none): the same
+//! cards as the "Optimize build" tab's, on the same settings
+//! ([`super::setup_cards`] says why they share them), saying so. They show
+//! when the build has no long search yet, as that tab opens on them, and
+//! fold to one line above the searches once it has, with "Edit".
+//!
 //! A child module of the window's, so it reads the window's own state
 //! (the set-up, the plan's edits) as the window's own code does.
 
@@ -31,6 +38,19 @@ use crate::pob_calc::TraderAsk;
 /// How often the file is read again.
 const READ_EVERY: Duration = Duration::from_secs(3);
 
+/// How long a search just started may take to be heard from: its program
+/// loads Path of Building and the prices before it writes its file.
+const START_WAIT: Duration = Duration::from_secs(180);
+
+/// A search asked for and not heard from yet.
+struct Starting {
+    at: Instant,
+    /// The searches running when it was asked for: another one running
+    /// is it. (Not told by its file: weapon set 2's skill is filled in by
+    /// the search itself, which can change the file's name.)
+    beside: Vec<PathBuf>,
+}
+
 /// What was pressed and waits for a yes: these throw away what may be days
 /// of searching, and nothing brings it back. Asked on the tab itself, where
 /// the button was, not in a window of its own.
@@ -48,6 +68,13 @@ pub struct LongPage {
     pub cache_dir: Option<PathBuf>,
     /// The long searches of the build in use, newest heard from first.
     states: Vec<(PathBuf, LongState)>,
+    /// The set-up's cards are open over the searches (Edit pressed). With
+    /// no search of this build they show anyway.
+    setup_open: bool,
+    /// Between Start and the search's first word: without it the tab said
+    /// nothing for as long as Path of Building takes to load, and a second
+    /// press started a second program.
+    starting: Option<Starting>,
     /// The build's hash now (its file and plan), to tell finds of an older
     /// build.
     hash: Option<String>,
@@ -79,6 +106,51 @@ impl LongPage {
     /// A long search to start (the app runs `optimize --long`).
     pub fn take_start(&mut self) -> Option<OptimizeRequest> {
         self.start.take()
+    }
+
+    /// Asks the app to start a search, and folds the set-up away.
+    fn ask_start(&mut self, ask: OptimizeRequest) {
+        let now = crate::long_search::now();
+        self.starting = Some(Starting {
+            at: Instant::now(),
+            beside: self
+                .states
+                .iter()
+                .filter(|(_, s)| s.alive(now))
+                .map(|(p, _)| p.clone())
+                .collect(),
+        });
+        self.problem = None;
+        self.start = Some(ask);
+        self.setup_open = false;
+        self.read_at = None;
+    }
+
+    /// Whether a search asked for is still to be heard from; `alive` are
+    /// the ones running now.
+    fn still_starting(&mut self, alive: &[PathBuf]) {
+        let Some(s) = &self.starting else {
+            return;
+        };
+        let heard = alive.iter().any(|p| !s.beside.contains(p));
+        let late = s.at.elapsed() >= START_WAIT;
+        // A problem is the app's: the program couldn't be started.
+        if heard || late || self.problem.is_some() {
+            self.starting = None;
+        }
+        if late && !heard && self.problem.is_none() {
+            self.problem = Some(
+                "The long search hasn't started after 3 minutes. Its log is in the app's cache, \
+                 under pob-calc\\long."
+                    .into(),
+            );
+        }
+    }
+
+    /// Whether the set-up's cards show (else its one line and the
+    /// searches).
+    fn setup_shown(&self) -> bool {
+        self.starting.is_none() && (self.setup_open || self.states.is_empty())
     }
 
     /// The "Keep searching while I play" tick, when it was changed.
@@ -116,6 +188,7 @@ impl LongPage {
             .filter(|(_, s)| s.alive(now))
             .map(|(p, _)| p.clone())
             .collect();
+        self.still_starting(&alive);
         self.stopping.retain(|p| alive.contains(p));
         // A search clears itself as it ends, but one started before the
         // program could (it runs from its own older copy, for days) only
@@ -180,6 +253,8 @@ impl LongPage {
                 "trees": s.workers.values().map(|w| w.trees().map(|t| t.0)).collect::<Vec<_>>(),
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
+            "setup_shown": self.setup_shown(),
+            "starting": self.starting.is_some(),
             "problem": self.problem,
             "while_playing": self.while_playing,
             "put_in": self.put_in,
@@ -236,25 +311,120 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     }
     let now = crate::long_search::now();
     let states = o.long.states.clone();
-    let goal_now = o.ask.goal.clone();
     // The long search of the set-up as it is now (one per build and
     // set-up: another budget is another search, kept beside).
-    let this_file = match (&o.long.cache_dir, &o.build_now) {
+    let ask_now = o.request();
+    let (cache, build) = (o.long.cache_dir.clone(), o.build_now.clone());
+    let is_this = |file: &Path, s: &LongState| match (&cache, &build) {
         (Some(cache), Some(build)) => {
-            Some(crate::long_search::state_path(cache, build, &o.request()))
+            crate::long_search::is_search(file, &s.ask, cache, build, &ask_now)
         }
+        _ => false,
+    };
+    let has_goal = states.iter().any(|(p, s)| is_this(p, s));
+    let running_here = states.iter().any(|(p, s)| is_this(p, s) && s.alive(now));
+    let facts = match &o.facts {
+        Some(Ok(f)) => Some(f.clone()),
         _ => None,
     };
-    let has_goal = states.iter().any(|(p, _)| Some(p) == this_file.as_ref());
+    let start = StartRow {
+        ready: facts.is_some() && o.build_now.is_some(),
+        unsaved,
+        has_goal,
+        running_here,
+    };
+    if o.long.setup_shown() {
+        // As the "Optimize build" tab: the cards scroll, the start button
+        // stays in sight under them.
+        let room = (height.min(ui.available_height()) - 52.0).max(120.0);
+        egui::ScrollArea::vertical()
+            .id_salt("long-setup")
+            .max_height(room)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                about(ui, o);
+                ui.add_space(6.0);
+                match &facts {
+                    Some(f) => {
+                        if let Some(m) = &o.mismatch {
+                            ui.colored_label(BAD, m);
+                        }
+                        ui.label(
+                            RichText::new(
+                                "The same set-up as the \"Optimize build\" tab: a change here \
+                                 changes it there too.",
+                            )
+                            .color(MUTED),
+                        );
+                        super::setup_cards(ui, o, f);
+                    }
+                    None => no_facts(ui, o),
+                }
+            });
+        super::super::look::separator(ui);
+        ui.horizontal_wrapped(|ui| {
+            start_button(ui, o, &start);
+            if states.is_empty() {
+                ui.label(RichText::new("No long search of this build yet.").color(MUTED));
+            } else if ui.button("Back to long searches").clicked() {
+                o.long.setup_open = false;
+            }
+        });
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("long-search")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            about(ui, o);
+            ui.add_space(6.0);
+            match &facts {
+                Some(f) => {
+                    let words = super::setup_words(o, f);
+                    if super::folded_setup(
+                        ui,
+                        &words,
+                        "Edit",
+                        "Choose what a long search looks for: the goal, DPS against EHP, what may \
+                         change, the slots and their budgets. Searches already started keep theirs",
+                        None,
+                    ) {
+                        o.long.setup_open = true;
+                    }
+                }
+                None => no_facts(ui, o),
+            }
+            ui.horizontal_wrapped(|ui| {
+                start_button(ui, o, &start);
+                // With one search its own Clear is enough.
+                if states.len() > 1 && o.long.confirm != Some(Confirm::ClearAll) {
+                    clear_all(ui, o, &states);
+                }
+            });
+            if o.long.confirm == Some(Confirm::ClearAll) {
+                clear_all(ui, o, &states);
+            }
+            for (file, state) in &states {
+                ui.add_space(6.0);
+                search_card(ui, o, file, state, now, unsaved, is_this(file, state));
+            }
+        });
+}
+
+/// What a long search is, and how it shares the PC. How it goes about it
+/// is on hover: written out it was a wall of text above the set-up.
+fn about(ui: &mut Ui, o: &mut Optimizer) {
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "Long search");
         ui.label(
-            "Runs for as long as you leave it: whole passive trees first, then the optimizer's \
-             own answer, then every unique alone, every two together (noting pairs worth more together), threes and \
-             fours of the most promising, then it explores, leaning towards the best found. \
-             Rares are bought or crafted, as \"Rares\" on the Optimize build tab says. It \
-             runs in the background at low priority, and picks up where it was after a stop or \
-             a restart.",
+            "Finds what only pays off together. Leave it for hours or days: it runs in the \
+             background at low priority, and picks up where it was after a stop or a restart.",
+        )
+        .on_hover_text(
+            "Whole passive trees first, then the optimizer's own answer, then every unique \
+             alone, every two together (noting pairs worth more together), threes and fours of \
+             the most promising, then it explores, leaning towards the best found",
         );
         // Not part of the set-up: it's how the PC is shared, for every long
         // search, so it's a config key and a running search takes it too.
@@ -271,86 +441,92 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         {
             o.long.set_while_playing = Some(playing);
         }
-        // Part of the set-up, but only the long search has it, so it's
-        // picked here and not beside the Passives tick. Greyed out where
-        // it could do nothing, saying why.
-        let moves_passives = o.ask.passives && (o.ask.points > 0 || o.ask.respec > 0);
-        ui.add_enabled(
-            moves_passives,
-            egui::Checkbox::new(&mut o.ask.deep_passives, "Search whole passive trees"),
-        )
-        .on_hover_text(
-            "Compares thousands of whole trees instead of adding one passive at a time: it can \
-             give up a branch for a better one further away, and finds passives that only pay \
-             off together. It keeps to the points and refunds set on the \"Optimize build\" tab, \
-             and never refunds a passive you always want. Takes some minutes to an hour before \
-             the uniques start",
-        )
-        .on_disabled_hover_text(
-            "Tick Passives on the \"Optimize build\" tab, with points to spend or refunds allowed",
-        );
-        let ready = matches!(&o.facts, Some(Ok(_))) && o.build_now.is_some();
-        let label = if has_goal {
-            "Continue this set-up's long search"
-        } else {
-            "Start a long search with this set-up"
-        };
-        let running_here = states
-            .iter()
-            .any(|(p, s)| Some(p) == this_file.as_ref() && s.alive(now));
-        ui.horizontal_wrapped(|ui| {
-            let can = ready && !unsaved && !running_here;
-            if ui
-                .add_enabled(can, egui::Button::new(RichText::new(label).strong()))
-                .on_hover_text(
-                    "The goal, what may change, the slots and their budgets as the \"Optimize \
-                     build\" tab has them. The same set-up as before goes on from where it was",
-                )
-                .on_disabled_hover_text(if unsaved {
-                    "Save or drop your plan first: the long search works on the build as saved"
-                } else if running_here {
-                    "It's running"
-                } else {
-                    "Once Path of Building has worked the build out"
-                })
-                .clicked()
-            {
-                o.long.problem = None;
-                o.long.start = Some(o.request());
-                o.long.read_at = None;
-            }
-            ui.label(
-                RichText::new(format!(
-                    "Goal: {}",
-                    match &o.facts {
-                        Some(Ok(f)) => super::goal_shown(o, f),
-                        _ => goal_now.clone(),
-                    }
-                ))
-                .small()
-                .color(MUTED),
-            );
-        });
     });
-    if states.is_empty() {
-        ui.label(RichText::new("No long search of this build yet.").color(MUTED));
+}
+
+/// In the set-up's place until Path of Building has worked the build out
+/// (or why it can't).
+fn no_facts(ui: &mut Ui, o: &mut Optimizer) {
+    if let Some(problem) = &o.problem {
+        super::super::no_build::show(ui, problem);
+    } else if let Some(Err(e)) = &o.facts {
+        ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+        if ui.button("Try again").clicked() {
+            o.facts = None;
+            o.refresh();
+        }
+    } else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Path of Building is working your character out...");
+        });
+    }
+}
+
+/// "Search whole passive trees", among what may change: part of the
+/// set-up, but only the long search has it, so only this tab shows it.
+/// Greyed out where it could do nothing, saying why.
+pub(super) fn whole_trees(ui: &mut Ui, o: &mut Optimizer) {
+    let moves_passives = o.ask.passives && (o.ask.points > 0 || o.ask.respec > 0);
+    ui.add_enabled(
+        moves_passives,
+        egui::Checkbox::new(&mut o.ask.deep_passives, "Search whole passive trees"),
+    )
+    .on_hover_text(
+        "Compares thousands of whole trees instead of adding one passive at a time: it can give \
+         up a branch for a better one further away, and finds passives that only pay off \
+         together. It keeps to the points and refunds set in Rules, and never refunds a passive \
+         you always want. Takes some minutes to an hour before the uniques start",
+    )
+    .on_disabled_hover_text("Tick Passives, with points to spend or refunds allowed in Rules");
+}
+
+/// What the start button goes by.
+struct StartRow {
+    /// Path of Building has worked the build out.
+    ready: bool,
+    unsaved: bool,
+    /// This set-up has a long search already (it goes on), and it runs.
+    has_goal: bool,
+    running_here: bool,
+}
+
+fn start_button(ui: &mut Ui, o: &mut Optimizer, at: &StartRow) {
+    if o.long.starting.is_some() {
+        ui.spinner();
+        ui.label("Starting the long search...");
         return;
     }
-    // With one search its own Clear is enough.
-    if states.len() > 1 {
-        clear_all(ui, o, &states);
+    let why = if at.unsaved {
+        Some("Save or drop your plan first: the long search works on the build as saved")
+    } else if at.running_here {
+        Some("It's running")
+    } else if !at.ready {
+        Some("Once Path of Building has worked the build out")
+    } else {
+        super::not_ready(o)
+    };
+    let label = if at.has_goal {
+        "Continue this set-up's long search"
+    } else {
+        "Start a long search with this set-up"
+    };
+    if ui
+        .add_enabled(
+            why.is_none(),
+            egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(0.0, 28.0)),
+        )
+        .on_hover_text(if at.has_goal {
+            "This set-up was searched before: it goes on from where it was"
+        } else {
+            "Each set-up is a search of its own, kept beside the others"
+        })
+        .on_disabled_hover_text(why.unwrap_or_default())
+        .clicked()
+    {
+        let ask = o.request();
+        o.long.ask_start(ask);
     }
-    egui::ScrollArea::vertical()
-        .id_salt("long-search")
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            for (file, state) in &states {
-                let this = Some(file) == this_file.as_ref();
-                search_card(ui, o, file, state, now, unsaved, this);
-                ui.add_space(6.0);
-            }
-        });
 }
 
 /// "Clear all": every long search of this build (those shown here), for a
@@ -458,8 +634,20 @@ fn search_card(
                 ui.spinner();
             }
             ui.label(RichText::new(&state.goal_label).strong());
+            // Two searches of one goal can differ by the skill alone.
+            if let Some(skill) = &state.ask.skill {
+                super::super::gem_icons::skill_label(ui, skill, format!("for {skill}"));
+            }
             let (text, colour) = status_line(state, now, stopping, clearing);
-            ui.label(RichText::new(text).color(colour));
+            // Whole on the next line when it doesn't fit after the skill:
+            // "Stopped 0m / 00s ago" was broken over two (seen on the PC,
+            // 2026-12-24). A failure's error is long, so that one wraps.
+            let label = egui::Label::new(RichText::new(text).color(colour));
+            ui.add(if state.status == Status::Failed {
+                label
+            } else {
+                label.extend()
+            });
             if alive {
                 if ui
                     .add_enabled(!stopping, egui::Button::new("Stop"))
@@ -475,31 +663,28 @@ fn search_card(
                 }
             } else if ui
                 .add_enabled(
-                    !unsaved,
+                    !unsaved && o.long.starting.is_none(),
                     egui::Button::new(RichText::new("Continue").strong()),
                 )
                 .on_hover_text("Start it again with its own set-up, from where it was")
-                .on_disabled_hover_text(
-                    "Save or drop your plan first: the long search works on the build as saved",
-                )
+                .on_disabled_hover_text(HELD)
                 .clicked()
             {
-                o.long.problem = None;
-                o.long.start = Some(state.ask.clone());
-                o.long.read_at = None;
+                o.long.ask_start(state.ask.clone());
             }
             // Only for a stopped one: a running one would have to end
             // before its set-up could start again.
             if !alive
                 && ui
-                    .add_enabled(!unsaved, egui::Button::new("Start over"))
+                    .add_enabled(
+                        !unsaved && o.long.starting.is_none(),
+                        egui::Button::new("Start over"),
+                    )
                     .on_hover_text(
                         "Forget what it found and search again from nothing, with this search's \
                          own set-up",
                     )
-                    .on_disabled_hover_text(
-                        "Save or drop your plan first: the long search works on the build as saved",
-                    )
+                    .on_disabled_hover_text(HELD)
                     .clicked()
             {
                 o.long.confirm = Some(Confirm::StartOver(file.to_owned()));
@@ -547,8 +732,7 @@ fn search_card(
                         // Started only once it's gone: with the file still
                         // there it would go on from the old finds.
                         if o.long.clear(file) {
-                            o.long.start = Some(state.ask.clone());
-                            o.long.read_at = None;
+                            o.long.ask_start(state.ask.clone());
                         }
                     }
                 }
@@ -672,6 +856,10 @@ fn search_card(
     });
 }
 
+/// Why a stopped search's Continue and Start over are off.
+const HELD: &str = "Save or drop your plan first (the long search works on the build as saved), or \
+                    wait for the search now starting";
+
 /// What a search's set-up was, in one line: each long search is one
 /// set-up, so two of the same goal are told apart by it.
 fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
@@ -725,8 +913,14 @@ fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
         .iter()
         .map(|(slot, k)| format!("; {slot}: {}", k.join(" or ")))
         .collect();
+    // Slots left alone: two set-ups can differ by them alone.
+    let alone = if ask.skip_slots.is_empty() {
+        String::new()
+    } else {
+        format!("; leaves alone {}", ask.skip_slots.join(", "))
+    };
     format!(
-        "{}Changes {}; budgets: {budgets}{held}",
+        "{}Changes {}; budgets: {budgets}{held}{alone}",
         if this_setup { "This set-up. " } else { "" },
         kinds.join(", ")
     )
@@ -984,5 +1178,29 @@ mod tests {
             counted(&lines),
             ["Refund Ambush Damage ×3", "Allocate Shatter Palm"]
         );
+    }
+
+    /// The tab opens on the set-up when the build has no long search,
+    /// folds it away once one is asked for, and a program that didn't
+    /// start brings it back with the reason.
+    #[test]
+    fn the_tab_opens_on_the_set_up() {
+        let mut long = LongPage::default();
+        assert_eq!(long.state()["setup_shown"], true);
+        long.ask_start(OptimizeRequest::default());
+        assert_eq!(long.state()["setup_shown"], false);
+        assert_eq!(long.state()["starting"], true);
+        assert!(long.take_start().is_some());
+        let dir = tempfile::tempdir().unwrap();
+        long.cache_dir = Some(dir.path().to_owned());
+        let build = dir.path().join("b.xml");
+        long.refresh(Some(&build));
+        assert_eq!(long.state()["starting"], true, "not heard from yet");
+        long.problem = Some("no".into());
+        // Read again now, not in three seconds.
+        long.read_at = None;
+        long.refresh(Some(&build));
+        assert_eq!(long.state()["starting"], false);
+        assert_eq!(long.state()["setup_shown"], true);
     }
 }

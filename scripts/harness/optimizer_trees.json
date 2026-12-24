@@ -27,6 +27,7 @@
     {"shot": "optimizer-trees.png"},
     {"click": {"label": "Stop", "role": "Button", "exact": true}},
     {"wait_for": {"label": "Continue", "role": "Button", "exact": true}},
+    {"click": {"label": "Edit", "role": "Button", "exact": true}},
     {"click": {"label": "Search whole passive trees", "role": "CheckBox", "exact": true}},
     {"wait_for": "Start a long search with this set-up"},
     {"shot": "optimizer-trees-off.png"}
