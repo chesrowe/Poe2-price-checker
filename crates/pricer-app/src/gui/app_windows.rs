@@ -5,6 +5,89 @@
 //! (Out of `mod.rs`, which had grown past 6,000 lines, on 2026-12-24.)
 
 use super::*;
+use crate::build_asks::{Changed, Reply, Seen};
+
+/// What tells that the build's file changed.
+#[derive(PartialEq)]
+pub(super) enum Mark {
+    /// When it was saved.
+    Saved(Option<std::time::SystemTime>),
+    /// What it says (its fingerprint).
+    Says(Option<u64>),
+}
+
+/// A window about the build, and the build it last saw.
+type Part<W> = fn(&mut App) -> (&mut W, &mut Seen<Mark>);
+
+/// What such a window says of the build, set by the app.
+struct AboutBuild<'a> {
+    problem: &'a mut Option<String>,
+    whose: &'a mut Option<String>,
+    mismatch: &'a mut Option<String>,
+}
+
+/// A window about the build in use, asking PoB on it: what
+/// [`App::follow_build`] and [`App::send_asks`] need of one.
+trait BuildPane {
+    fn about_build(&mut self) -> AboutBuild<'_>;
+    /// The build's file, each frame, before a change of it is told.
+    fn build_is(&mut self, _path: &std::path::Path) {}
+    /// `other`: another build, not the same one saved again.
+    fn build_changed(&mut self, other: bool);
+    fn wants_info(&self) -> bool;
+    fn refresh(&mut self);
+    fn take_asks(&mut self) -> Vec<(u64, crate::pob_calc::TraderAsk)>;
+    fn answered(&mut self, id: u64, answer: Reply);
+}
+
+/// [`BuildPane`] by the window's own methods of the same names. How it is
+/// told of a change is given for each, as only those with something typed
+/// in them care whether it's another build.
+macro_rules! build_pane {
+    ($window:ty, $changed:expr $(, $build_is:ident)?) => {
+        impl BuildPane for $window {
+            fn about_build(&mut self) -> AboutBuild<'_> {
+                AboutBuild {
+                    problem: &mut self.problem,
+                    whose: &mut self.whose,
+                    mismatch: &mut self.mismatch,
+                }
+            }
+            $(fn build_is(&mut self, path: &std::path::Path) {
+                self.$build_is(path);
+            })?
+            fn build_changed(&mut self, other: bool) {
+                let changed: fn(&mut $window, bool) = $changed;
+                changed(self, other);
+            }
+            fn wants_info(&self) -> bool {
+                self.wants_info()
+            }
+            fn refresh(&mut self) {
+                self.refresh();
+            }
+            fn take_asks(&mut self) -> Vec<(u64, crate::pob_calc::TraderAsk)> {
+                self.take_asks()
+            }
+            fn answered(&mut self, id: u64, answer: Reply) {
+                self.answered(id, answer);
+            }
+        }
+    };
+}
+
+build_pane!(sheet::Sheet, |w, _| w.build_changed());
+build_pane!(calcs::Calcs, |w, _| w.build_changed());
+build_pane!(
+    rotation::RotationWindow,
+    |w, _| w.build_changed(),
+    set_build
+);
+build_pane!(pob_config::PobConfig, |w, other| w.build_changed(other));
+build_pane!(skills::Skills, |w, other| w.build_changed(other));
+build_pane!(items::Items, |w, other| w.build_changed(other));
+build_pane!(build::BuildWindow, |w, other| w.build_changed(other));
+build_pane!(tree::Tree, |w, _| w.build_changed());
 
 impl App {
     /// The Trader's window, while open (in the panel for a harness run):
@@ -142,6 +225,66 @@ impl App {
         (whose, mismatch)
     }
 
+    /// A window about the build kept up with the one in use: whose it is,
+    /// that it changed (saved, switched: `mark` says), or why there's none;
+    /// and its answer asked for when it has none. `part` is the window and
+    /// the build it last saw. Called while the window wants to know.
+    ///
+    /// Each window had its own copy of this and of [`App::send_asks`] until
+    /// 2026-12-24; what a window drops on a change is
+    /// [`crate::build_asks`]'s.
+    fn follow_build<W: BuildPane>(&mut self, mark: Mark, part: Part<W>) {
+        let build = self.pob.current(&crate::pob::place());
+        let path = self.pob.path().map(std::path::Path::to_owned);
+        let (Some(b), Some(path)) = (build, path) else {
+            let why = self.no_build();
+            *part(self).0.about_build().problem = Some(why);
+            return;
+        };
+        let (whose, mismatch) = self.whose_build(&b, &path);
+        let (window, seen) = part(self);
+        let about = window.about_build();
+        *about.problem = None;
+        *about.whose = Some(whose);
+        *about.mismatch = mismatch;
+        window.build_is(&path);
+        if let Some(changed) = seen.look(path, mark) {
+            // Another file, not the same one saved again: what was typed
+            // for the old build goes with it.
+            window.build_changed(changed == Changed::Other);
+        }
+        if window.wants_info() {
+            window.refresh();
+        }
+    }
+
+    /// What a window about the build has to ask PoB, sent for the build it
+    /// last saw. With none seen yet, each is answered with that.
+    fn send_asks<W: BuildPane>(&mut self, part: Part<W>) {
+        let (window, seen) = part(self);
+        let asks = window.take_asks();
+        if asks.is_empty() {
+            return;
+        }
+        let Some(build) = seen.path().map(std::path::Path::to_owned) else {
+            for (id, _) in asks {
+                window.answered(id, Err("no build yet".into()));
+            }
+            return;
+        };
+        let skill = self.config().pob_skill;
+        for (id, ask) in asks {
+            self.calc.ask(crate::pob_calc::Job {
+                id,
+                calc_dir: self.paths.cache_dir.join("pob-calc"),
+                build: build.clone(),
+                item: None,
+                skill: skill.clone(),
+                trader: Some(ask),
+            });
+        }
+    }
+
     /// The Character window, while open (in the panel for a harness run):
     /// asked again when the build is saved, switched or planned on.
     pub(super) fn show_sheet(&mut self, ctx: &egui::Context) {
@@ -159,52 +302,10 @@ impl App {
             self.sheet_iconed = false;
             self.sheet_window = Placed::default();
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.sheet.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.sheet.whose = Some(whose);
-                    self.sheet.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.sheet_build != now {
-                        let first = self.sheet_build.is_none();
-                        self.sheet_build = now;
-                        if !first {
-                            self.sheet.build_changed();
-                        }
-                    }
-                    if self.sheet.wants_info() {
-                        self.sheet.refresh();
-                    }
-                }
-                _ => {
-                    self.sheet.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.sheet, &mut a.sheet_build));
         }
-        let asks = self.sheet.take_asks();
-        if !asks.is_empty() {
-            match self.sheet_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.sheet.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.sheet, &mut a.sheet_build));
         // A preview or harness run shows it in the panel.
         if !self.sheet.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -251,52 +352,10 @@ impl App {
             self.calcs_iconed = false;
             self.calcs_window = Placed::default();
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.calcs.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.calcs.whose = Some(whose);
-                    self.calcs.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.calcs_build != now {
-                        let first = self.calcs_build.is_none();
-                        self.calcs_build = now;
-                        if !first {
-                            self.calcs.build_changed();
-                        }
-                    }
-                    if self.calcs.wants_info() {
-                        self.calcs.refresh();
-                    }
-                }
-                _ => {
-                    self.calcs.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.calcs, &mut a.calcs_build));
         }
-        let asks = self.calcs.take_asks();
-        if !asks.is_empty() {
-            match self.calcs_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.calcs.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.calcs, &mut a.calcs_build));
         // A preview or harness run shows it in the panel.
         if !self.calcs.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -341,53 +400,10 @@ impl App {
             self.rotation_iconed = false;
             self.rotation_window = Placed::default();
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.rotation.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.rotation.whose = Some(whose);
-                    self.rotation.mismatch = mismatch;
-                    self.rotation.set_build(&path);
-                    let now = Some((path, self.pob.saved()));
-                    if self.rotation_build != now {
-                        let first = self.rotation_build.is_none();
-                        self.rotation_build = now;
-                        if !first {
-                            self.rotation.build_changed();
-                        }
-                    }
-                    if self.rotation.wants_info() {
-                        self.rotation.refresh();
-                    }
-                }
-                _ => {
-                    self.rotation.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.rotation, &mut a.rotation_build));
         }
-        let asks = self.rotation.take_asks();
-        if !asks.is_empty() {
-            match self.rotation_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.rotation.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.rotation, &mut a.rotation_build));
         // A preview or harness run shows it in the panel.
         if !self.rotation.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -454,7 +470,7 @@ impl App {
         self.rotation.build_changed();
         self.pob_config.build_changed(false);
         self.skills.build_changed(false);
-        self.items.build_changed();
+        self.items.build_changed(false);
         self.pob_tree.build_changed();
         self.build_win.build_changed(false);
         self.optimizer.build_changed();
@@ -503,56 +519,10 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.pob_config.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.pob_config.whose = Some(whose);
-                    self.pob_config.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.pob_config_build != now {
-                        let first = self.pob_config_build.is_none();
-                        // Another file (not the same one saved again):
-                        // what was typed for the old build goes with it.
-                        let other = self.pob_config_build.as_ref().map(|(p, _)| p)
-                            != now.as_ref().map(|(p, _)| p);
-                        self.pob_config_build = now;
-                        if !first {
-                            self.pob_config.build_changed(other);
-                        }
-                    }
-                    if self.pob_config.wants_info() {
-                        self.pob_config.refresh();
-                    }
-                }
-                _ => {
-                    self.pob_config.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.pob_config, &mut a.pob_config_build));
         }
-        let asks = self.pob_config.take_asks();
-        if !asks.is_empty() {
-            match self.pob_config_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.pob_config.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.pob_config, &mut a.pob_config_build));
         // A preview or harness run shows it in the panel.
         if !self.pob_config.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -618,56 +588,10 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.skills.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.skills.whose = Some(whose);
-                    self.skills.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.skills_build != now {
-                        let first = self.skills_build.is_none();
-                        // Another file (not the same one saved again):
-                        // what was typed for the old build goes with it.
-                        let other = self.skills_build.as_ref().map(|(p, _)| p)
-                            != now.as_ref().map(|(p, _)| p);
-                        self.skills_build = now;
-                        if !first {
-                            self.skills.build_changed(other);
-                        }
-                    }
-                    if self.skills.wants_info() {
-                        self.skills.refresh();
-                    }
-                }
-                _ => {
-                    self.skills.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.skills, &mut a.skills_build));
         }
-        let asks = self.skills.take_asks();
-        if !asks.is_empty() {
-            match self.skills_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.skills.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.skills, &mut a.skills_build));
         // A preview or harness run shows it in the panel.
         if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -735,52 +659,10 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.items.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.items.whose = Some(whose);
-                    self.items.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.items_build != now {
-                        let first = self.items_build.is_none();
-                        self.items_build = now;
-                        if !first {
-                            self.items.build_changed();
-                        }
-                    }
-                    if self.items.wants_info() {
-                        self.items.refresh();
-                    }
-                }
-                _ => {
-                    self.items.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.items, &mut a.items_build));
         }
-        let asks = self.items.take_asks();
-        if !asks.is_empty() {
-            match self.items_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.items.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.items, &mut a.items_build));
         // A preview or harness run shows it in the panel.
         if !self.items.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -1099,56 +981,10 @@ impl App {
                 win::activate(game);
             }
         } else {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.build_win.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.build_win.whose = Some(whose);
-                    self.build_win.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.build_win_build != now {
-                        let first = self.build_win_build.is_none();
-                        // Another file (not the same one saved again):
-                        // what was typed for the old build goes with it.
-                        let other = self.build_win_build.as_ref().map(|(p, _)| p)
-                            != now.as_ref().map(|(p, _)| p);
-                        self.build_win_build = now;
-                        if !first {
-                            self.build_win.build_changed(other);
-                        }
-                    }
-                    if self.build_win.wants_info() {
-                        self.build_win.refresh();
-                    }
-                }
-                _ => {
-                    self.build_win.problem = Some(self.no_build());
-                }
-            }
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.build_win, &mut a.build_win_build));
         }
-        let asks = self.build_win.take_asks();
-        if !asks.is_empty() {
-            match self.build_win_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.build_win.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.build_win, &mut a.build_win_build));
         // A preview or harness run shows it in the panel.
         if !self.build_win.open || self.preview.is_some() || self.harness.is_some() {
             return;
@@ -1232,56 +1068,14 @@ impl App {
         }
         // Closed too, while Next passives are still being worked out.
         if self.pob_tree.watching() {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.pob_tree.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.pob_tree.whose = Some(whose);
-                    self.pob_tree.mismatch = mismatch;
-                    // By what it says, not when it was saved: the import
-                    // writes an unchanged character again every few minutes,
-                    // and the passives take PoB a minute or more.
-                    let now = Some((path, self.pob.print()));
-                    if self.pob_tree_build != now {
-                        let first = self.pob_tree_build.is_none();
-                        self.pob_tree_build = now;
-                        if !first {
-                            self.pob_tree.build_changed();
-                        }
-                    }
-                    if self.pob_tree.wants_info() {
-                        self.pob_tree.refresh();
-                    }
-                }
-                _ => {
-                    self.pob_tree.problem = Some(self.no_build());
-                }
-            }
+            // By what it says, not when it was saved: the import writes an
+            // unchanged character again every few minutes, and the passives
+            // take PoB a minute or more.
+            let mark = Mark::Says(self.pob.print());
+            self.follow_build(mark, |a| (&mut a.pob_tree, &mut a.pob_tree_build));
         }
         self.pob_tree.note_open();
-        let asks = self.pob_tree.take_asks();
-        if !asks.is_empty() {
-            match self.pob_tree_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.pob_tree.answered(id, Err("no build yet".into()));
-                    }
-                }
-            }
-        }
+        self.send_asks(|a| (&mut a.pob_tree, &mut a.pob_tree_build));
         // A preview or harness run shows it in the panel.
         if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
             return;

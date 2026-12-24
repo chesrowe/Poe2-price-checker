@@ -1204,9 +1204,16 @@ function ops.import(req)
 	__mainObject__.promptMsg = nil
 	-- The import may open a message (unrecognised gems): kept to report.
 	local messages = setmetatable({}, { __jsontype = "array" })
+	-- The gems it names, a line each after the first. Kept apart from the
+	-- message (one line there): the app needs to know whose sockets are
+	-- full with a gem that isn't in the build. PoB tells it nowhere else.
+	local skipped = setmetatable({}, { __jsontype = "array" })
 	local main = __mainObject__.main
 	local raw_popup = main.OpenMessagePopup
 	main.OpenMessagePopup = function(_, title, text)
+		for name in StripEscapes(tostring(text)):gmatch("\n([^\n]+)") do
+			skipped[#skipped + 1] = name
+		end
 		messages[#messages + 1] = StripEscapes(tostring(title) .. ": " .. tostring(text)):gsub("\n", " ")
 	end
 	-- PoB's import of the passive tree sets "Elemental Resistance penalty"
@@ -1257,6 +1264,7 @@ function ops.import(req)
 		xml = xml,
 		status = StripEscapes(type(tab.charImportStatus) == "string" and tab.charImportStatus or ""),
 		messages = messages,
+		skipped = skipped,
 	})
 end
 

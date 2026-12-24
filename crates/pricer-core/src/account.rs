@@ -315,7 +315,8 @@ pub fn character_path(name: &str) -> String {
     format!("/character/{REALM}/{}", encode(name))
 }
 
-/// How many support sockets a skill gem of the character has. Path of
+/// How many support sockets a skill gem of the character has for the
+/// build's supports. Path of
 /// Building's build keeps the gems but not the sockets, so an empty one
 /// can't be told from the build; the import notes them for the optimizer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,7 +330,12 @@ pub struct GemSockets {
 /// "PoE2 only; string is always W"). A gem without the list, or with fewer
 /// sockets than gems in them (then it doesn't mean what's thought), is
 /// left out: its sockets are unknown, and none is taken for empty.
-pub fn gem_sockets(character: &serde_json::Value) -> Vec<GemSockets> {
+///
+/// `skipped` names the gems the import left out of the build because Path
+/// of Building doesn't know them. The socket of such a support isn't
+/// counted: it's full in the game, though nothing in the build says so, and
+/// the optimizer would put another gem in it.
+pub fn gem_sockets(character: &serde_json::Value, skipped: &[String]) -> Vec<GemSockets> {
     let length = |v: &serde_json::Value| v.as_array().map(Vec::len);
     character["skills"]
         .as_array()
@@ -338,12 +344,19 @@ pub fn gem_sockets(character: &serde_json::Value) -> Vec<GemSockets> {
         .filter_map(|skill| {
             let sockets = length(&skill["gemSockets"])?;
             let filled = length(&skill["socketedItems"]).unwrap_or(0);
+            let unknown = skill["socketedItems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|gem| gem["typeLine"].as_str())
+                .filter(|name| skipped.iter().any(|s| s == name))
+                .count();
             let name = ["typeLine", "baseType"]
                 .iter()
                 .find_map(|k| skill[*k].as_str().filter(|n| !n.is_empty()))?;
             (sockets >= filled).then(|| GemSockets {
                 name: name.to_owned(),
-                sockets: sockets as u32,
+                sockets: (sockets - unknown) as u32,
             })
         })
         .collect()
@@ -524,13 +537,28 @@ mod tests {
               "socketedItems": [{}, {}] },
         ]});
         assert_eq!(
-            gem_sockets(&c),
+            gem_sockets(&c, &[]),
             [GemSockets {
                 name: "Viper Strike".into(),
                 sockets: 3
             }]
         );
-        assert!(gem_sockets(&serde_json::json!({})).is_empty());
+        assert!(gem_sockets(&serde_json::json!({}), &[]).is_empty());
+    }
+
+    /// On Ches's build (2026-12-24) PoB didn't know Toxic Residue: its
+    /// socket, full in the game, was taken for an empty one.
+    #[test]
+    fn a_support_the_import_skipped_still_fills_its_socket() {
+        let c = serde_json::json!({ "skills": [
+            { "typeLine": "Ghost Dance", "gemSockets": ["W", "W", "W"],
+              "socketedItems": [{ "typeLine": "Cooldown Recovery II" },
+                                { "typeLine": "Toxic Residue" }] },
+            { "typeLine": "Shroud", "gemSockets": ["W", "W"], "socketedItems": [] },
+        ]});
+        let sockets = gem_sockets(&c, &["Toxic Residue".into()]);
+        assert_eq!(sockets[0].sockets, 2);
+        assert_eq!(sockets[1].sockets, 2);
     }
 
     #[test]

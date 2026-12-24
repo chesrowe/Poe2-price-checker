@@ -459,7 +459,7 @@ pub fn import(req: &Request) -> Result<Outcome> {
     };
     // For the optimizer to fill the empty ones. The import itself is done,
     // so a failure here only leaves them unknown.
-    let sockets = account::gem_sockets(&character);
+    let sockets = account::gem_sockets(&character, &imported.skipped);
     if let Err(e) = crate::gem_sockets::keep(&req.cache_dir, target.path(), sockets) {
         tracing::warn!(error = format!("{e:#}"), "keeping the skill gems' sockets");
     }

@@ -97,6 +97,8 @@ pub(super) struct Target {
     pub(super) main_kinds_base: BTreeMap<String, f64>,
     /// Where it stands, in metres ([`crate::pack_layout`]).
     pub(super) at: Point,
+    /// Parried until then, by the use that hit it ([`PARRIED`]).
+    pub(super) parried: f64,
     /// Which enemy it is, over the whole play-out: a use's targets are
     /// kept by this while what it sets off (an Empowered burst) may kill
     /// some, moving the rest along the pack.

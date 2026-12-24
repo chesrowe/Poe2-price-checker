@@ -332,6 +332,42 @@ fn a_copy_of_pobs_source_keeps_the_resistance_penalty_through_an_import() {
     );
 }
 
+/// Ches's build (2026-12-24) had a support PoB didn't know (Toxic Residue):
+/// the import leaves it out, and must name it, or the optimizer takes its
+/// full socket for an empty one.
+#[test]
+#[ignore]
+fn a_copy_of_pobs_source_names_the_supports_an_import_skipped() {
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = cache.path().join("build.xml");
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pob/build.xml"),
+        &build,
+    )
+    .unwrap();
+    let answer = include_str!("../../../../../fixtures/pob/character.json");
+    let mut character = pricer_core::account::read_character(answer).unwrap();
+    character["skills"] = json!([{
+        "typeLine": "Viper Strike", "baseType": "Viper Strike", "support": false,
+        "properties": [], "gemSockets": ["W", "W", "W"],
+        "socketedItems": [{ "typeLine": "No Such Support", "baseType": "No Such Support",
+            "support": true, "properties": [] }],
+    }]);
+    let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+    let imported = calc.import(&build, &character, false).unwrap();
+    assert_eq!(
+        imported.skipped,
+        ["No Such Support"],
+        "{:?}",
+        imported.messages
+    );
+    let sockets = pricer_core::account::gem_sockets(&character, &imported.skipped);
+    assert_eq!(sockets[0].sockets, 2, "one of the three is full");
+}
+
 /// PoB's own import code, with the app's PoB copy: run by hand like
 /// the test above. The hand-written character's ring replaces the
 /// fixture build's rings, and the build names the character.

@@ -21,6 +21,7 @@ use pricer_core::pob_skills::{SkillGem, SkillGroup, SkillsInfo};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
+use crate::build_asks::{About, Came, Queue};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Skills";
@@ -34,10 +35,8 @@ const FOUND: usize = 8;
 
 pub struct Skills {
     pub open: bool,
-    info: Option<Result<SkillsInfo, String>>,
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
+    about: About<SkillsInfo>,
+    queue: Queue,
     /// The plan's changes (and its Save, Drop, Undo, Redo), for the app to send.
     edits: Vec<TraderAsk>,
     /// Sent and not yet answered.
@@ -45,7 +44,6 @@ pub struct Skills {
     /// The last change PoB refused.
     pub failed: Option<String>,
     pub problem: Option<String>,
-    stale: bool,
     skill: Option<String>,
     pub picked_skill: Option<String>,
     pub whose: Option<String>,
@@ -76,15 +74,12 @@ impl Skills {
     pub fn new() -> Skills {
         Skills {
             open: false,
-            info: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
+            about: About::new(),
+            queue: Queue::new(SKILLS),
             edits: Vec::new(),
             editing: 0,
             failed: None,
             problem: None,
-            stale: false,
             skill: None,
             picked_skill: None,
             whose: None,
@@ -112,17 +107,11 @@ impl Skills {
     }
 
     pub fn refresh(&mut self) {
-        if self.asking.is_some() {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | SKILLS | self.next;
-        self.asking = Some(id);
-        self.asks.push((id, TraderAsk::Skills));
+        self.about.ask(&mut self.queue, TraderAsk::Skills);
     }
 
     pub fn wants_info(&self) -> bool {
-        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed. The old groups
@@ -141,11 +130,8 @@ impl Skills {
             self.opened.clear();
             self.opened_once = false;
         }
-        self.stale = self.asking.is_some();
-        if self.open {
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.info = None;
         }
     }
 
@@ -169,7 +155,7 @@ impl Skills {
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
@@ -183,17 +169,17 @@ impl Skills {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if self.asking != Some(id) {
-            return;
-        }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.open {
-                self.refresh();
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
+                return;
             }
-            return;
+            Came::Now => {}
         }
-        self.info = Some(match answer {
+        self.about.info = Some(match answer {
             Ok(TraderAnswer::Skills(info)) => {
                 if !self.picked || self.selected >= info.groups.len() {
                     self.selected = info.groups.iter().position(|g| g.main).unwrap_or(0);
@@ -206,11 +192,11 @@ impl Skills {
     }
 
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
-            && self.asks.is_empty()
+        !self.about.asking()
+            && self.queue.is_empty()
             && self.edits.is_empty()
             && self.editing == 0
-            && !(self.open && self.info.is_none() && self.problem.is_none())
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness: each group (title, on, in
@@ -218,7 +204,7 @@ impl Skills {
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "editing": self.editing,
             "failed": self.failed,
             "problem": self.problem,
@@ -228,7 +214,7 @@ impl Skills {
             "find": self.find,
             "row_art": self.row_art,
         });
-        match &self.info {
+        match &self.about.info {
             Some(Ok(info)) => {
                 let groups: Vec<Value> = info
                     .groups
@@ -710,8 +696,8 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let working = s.asking.is_some() || s.editing > 0;
-    let info = match &s.info {
+    let working = s.about.asking() || s.editing > 0;
+    let info = match &s.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -722,7 +708,7 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                s.info = None;
+                s.about.info = None;
                 s.refresh();
             }
             return;
@@ -921,7 +907,7 @@ impl Skills {
         if edits.is_empty() {
             return;
         }
-        if working || self.stale {
+        if working || self.about.outdated() {
             self.failed = Some(
                 "Path of Building is still making the last change: try again once \
                  it's done"

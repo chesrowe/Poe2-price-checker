@@ -270,6 +270,10 @@ pub struct Imported {
     /// Any message PoB would have shown (unrecognised gems).
     #[serde(default)]
     pub messages: Vec<String>,
+    /// Those messages' lines after the first: the gems PoB doesn't know,
+    /// by name, which it left out of the build.
+    #[serde(default)]
+    pub skipped: Vec<String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }

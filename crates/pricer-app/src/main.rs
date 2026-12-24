@@ -2,6 +2,8 @@
 //! same pipeline from a saved item text on any OS.
 
 mod backtest;
+#[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
+mod build_asks;
 mod campaign;
 mod check;
 mod clip_watch;

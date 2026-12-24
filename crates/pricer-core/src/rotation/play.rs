@@ -30,6 +30,41 @@ pub(super) fn use_time(n: &StepNumbers, step: &Step) -> f64 {
     }
 }
 
+/// What can differ from one enemy of the pack to the next and changes
+/// PoB's numbers for a hit on it: whether it is an Opening Blow, whether
+/// the enemy is Parried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Standing {
+    pub(super) opens: bool,
+    pub(super) parried: bool,
+}
+
+/// PoB's numbers for the enemies a use reaches that stand differently from
+/// the main target, by [`Standing`] ([`Others::of`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Others<'n> {
+    numbers: [Option<&'n StepNumbers>; 4],
+    /// Set by hand for the use: the same for every enemy.
+    opens: Option<bool>,
+    parried: Option<bool>,
+}
+
+impl<'n> Others<'n> {
+    fn at(s: Standing) -> usize {
+        usize::from(s.opens) * 2 + usize::from(s.parried)
+    }
+    pub(super) fn of(&self, s: Standing) -> Option<&'n StepNumbers> {
+        self.numbers[Self::at(s)]
+    }
+    /// How enemy `k` stands for this use.
+    fn standing(&self, play: &Play<'_>, k: usize) -> Standing {
+        Standing {
+            opens: self.opens.unwrap_or_else(|| play.enemies[k].opens()),
+            parried: self.parried.unwrap_or_else(|| play.parried_now(k)),
+        }
+    }
+}
+
 /// A condition a step left, while it lasts.
 #[derive(Debug, Clone)]
 pub(super) struct Left {
@@ -173,6 +208,12 @@ impl<'a> Play<'a> {
             .filter(|l| l.after_attack.is_none() && l.ends > self.now + 1e-12)
             .map(|l| l.setting.as_str())
             .collect()
+    }
+
+    /// Enemy `k` is Parried now: a step left it ([`Play::active`]) and it
+    /// is one of those that step hit.
+    pub(super) fn parried_now(&self, k: usize) -> bool {
+        self.enemies[k].parried > self.now + 1e-12 && self.active().contains(&PARRIED)
     }
 
     /// After a use of `step`: an attack ends what lasts until it and
@@ -521,6 +562,10 @@ impl<'a> Play<'a> {
             m.conditions(now, &mut lately);
         }
         let mut on = self.active();
+        // Parried is the enemy's own: gone with the one that was hit.
+        if on.contains(&PARRIED) && !self.parried_now(0) {
+            on.retain(|s| *s != PARRIED);
+        }
         on.extend(lately.iter().copied());
         let mut settings = step.settings_with(&on, poisoned);
         // The Poisons on the main target before this use lands its own (a
@@ -557,37 +602,48 @@ impl<'a> Play<'a> {
         }
     }
 
-    /// PoB's numbers for the enemies step `i`'s use reaches whose Opening
-    /// Blow differs from the main target's (one still whole beside a main
-    /// target half dead, or the other way round): the use's `settings`
-    /// with that one condition turned. None when every enemy reached is
-    /// as the main target is, so a rotation on one target never asks PoB
-    /// for a second set.
-    fn others_numbers(
-        &mut self,
-        i: usize,
-        n: &StepNumbers,
-        settings: &Settings,
-    ) -> Option<&'a StepNumbers> {
-        self.life?;
-        let main = self.enemies[0].opens();
-        let on = settings.get(OPENING_BLOW) == Some(&serde_json::Value::Bool(true));
-        // Said by hand: it holds for every enemy.
-        if on != main {
-            return None;
+    /// PoB's numbers for the enemies step `i`'s use reaches that differ
+    /// from the main target in what counts per enemy ([`Standing`]: one
+    /// still whole beside a main target half dead, one an Engage didn't
+    /// touch): the use's `settings` with those conditions turned. Empty
+    /// when every enemy reached is as the main target is, so a rotation on
+    /// one target never asks PoB for a second set.
+    fn others_numbers(&mut self, i: usize, n: &StepNumbers, settings: &Settings) -> Others<'a> {
+        let mut others = Others::default();
+        if self.enemies.len() < 2 {
+            return others;
         }
-        if !self
-            .targets(i, n)
-            .iter()
-            .any(|&k| self.enemies[k].opens() != main)
-        {
-            return None;
+        // What the settings say otherwise than the main target is was set
+        // by hand.
+        let on = |name: &str| settings.get(name) == Some(&serde_json::Value::Bool(true));
+        let opens = on(OPENING_BLOW);
+        if self.life.is_none() || opens != self.enemies[0].opens() {
+            others.opens = Some(opens);
         }
-        let mut turned = settings.clone();
-        turned.insert(OPENING_BLOW.into(), (!main).into());
-        self.want(i, &turned);
-        let answers: &'a [StepAnswer] = self.numbers;
-        Some(answers[i].closest(&turned))
+        if self.steps[i].settings.contains_key(PARRIED) {
+            others.parried = Some(on(PARRIED));
+        }
+        let main = others.standing(self, 0);
+        let targets = self.targets(i, n);
+        for k in targets {
+            let s = others.standing(self, k);
+            if s == main || others.of(s).is_some() {
+                continue;
+            }
+            let mut turned = settings.clone();
+            if s.opens != main.opens {
+                turned.insert(OPENING_BLOW.into(), s.opens.into());
+            }
+            if s.parried {
+                turned.insert(PARRIED.into(), true.into());
+            } else if main.parried {
+                turned.remove(PARRIED);
+            }
+            self.want(i, &turned);
+            let answers: &'a [StepAnswer] = self.numbers;
+            others.numbers[Others::at(s)] = Some(answers[i].closest(&turned));
+        }
+        others
     }
 
     /// What use `u` does to the enemies: its hit, what the mechanics do
@@ -604,19 +660,20 @@ impl<'a> Play<'a> {
         // does: see Play::targets.
         let first = self.targets(i, n);
         let ids: Vec<u64> = first.iter().map(|&k| self.enemies[k].id).collect();
-        // Each enemy takes the numbers for its own Opening Blow, judged
-        // before anything of this use lands on it (its hit, or a burst
-        // that comes with it): `differs` are those that don't take the
-        // main target's.
-        let main_opens = self.enemies[0].opens();
-        let differs: Vec<u64> = first
+        // Each enemy takes the numbers for its own standing (an Opening
+        // Blow, Parried), judged before anything of this use lands on it
+        // (its hit, or a burst that comes with it).
+        let own: Vec<(u64, &StepNumbers)> = first
             .iter()
-            .filter(|&&k| u.others.is_some() && self.enemies[k].opens() != main_opens)
-            .map(|&k| self.enemies[k].id)
+            .filter_map(|&k| {
+                let s = u.others.standing(self, k);
+                Some((self.enemies[k].id, u.others.of(s)?))
+            })
             .collect();
-        let numbers_for = |id: u64| match u.others {
-            Some(o) if differs.contains(&id) => o,
-            _ => n,
+        let numbers_for = |id: u64| {
+            own.iter()
+                .find(|(e, _)| *e == id)
+                .map_or(n, |(_, theirs)| *theirs)
         };
         let hit_of = |n: &StepNumbers| n.hit.unwrap_or(0.0).max(0.0);
         self.hits[i] += hit_of(n);
@@ -679,6 +736,17 @@ impl<'a> Play<'a> {
             }
             if k == 0 {
                 heavy = e.poison_to_come(now);
+            }
+        }
+        // Parried by this use: only the enemies it hit ([`PARRIED`]); how
+        // long is told by the condition it leaves, unless in seconds.
+        if let Some(e) = step.effects.iter().find(|e| e.setting == PARRIED) {
+            let until = match e.lasts {
+                Lasts::Seconds(s) => now + s,
+                _ => f64::INFINITY,
+            };
+            for &k in &targets {
+                self.enemies[k].parried = until;
             }
         }
         let landing = Landing {
