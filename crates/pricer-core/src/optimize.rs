@@ -1279,7 +1279,7 @@ impl OptimizeInfo {
     /// it started at nothing, as a stat the build has none of does).
     pub fn share_of_start(&self, step: f64) -> Option<f64> {
         let start = self.score_start()?;
-        (start.abs() > 1e-12).then(|| step / start * 100.0)
+        (start.abs() > 1e-12).then_some(step / start * 100.0)
     }
 
     /// The goal's value before and after, when it is one number in units

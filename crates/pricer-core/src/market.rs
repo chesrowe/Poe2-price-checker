@@ -236,7 +236,7 @@ pub fn favourite(key: &str) -> Option<(&'static Tab, &str)> {
 /// `amount` of something worth `from` divines each, in things worth `to`
 /// divines each.
 pub fn convert(amount: f64, from: f64, to: f64) -> Option<f64> {
-    (from > 0.0 && to > 0.0).then(|| amount * from / to)
+    (from > 0.0 && to > 0.0).then_some(amount * from / to)
 }
 
 /// The rates between the main currencies: what a divine is worth in
