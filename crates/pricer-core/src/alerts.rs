@@ -173,6 +173,7 @@ mod tests {
             volume: None,
             thin: false,
             base: None,
+            looked_up: None,
         }
     }
 

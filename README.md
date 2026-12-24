@@ -514,10 +514,13 @@ on poe.ninja".
 poe.ninja lists only Olroth's two of the Kalguuran skills and supports
 ("Rain of Blades", "Runic Infusion"), so the app looks the others up on the
 trade site itself: one gem a minute in the background, from when you first
-open the tab (about half an hour for all of them), then once a day for as
-long as you have opened the tab in the last week or starred one of its
-gems. A price is what the cheapest instant buyouts ask at any gem level,
-leaving out the very lowest. Prices are kept between runs.
+open the tab (about half an hour for all of them). For an hour after you
+last had the tab open, prices over three hours old are looked up again, the
+dearest first; otherwise once a day, for as long as you have opened the tab
+in the last week or starred one of its gems. A price still waiting its turn
+says how old it is ("17h old"). A price is the cheapest instant buyout's, at any gem level; it
+is greyed when few are on sale or the next one asks far more, so it may be
+off. Prices are kept between runs.
 
 **Search:** the box under the tabs searches every tab at once: type part of
 a name ("omen", "rune") and the rows of every tab that hold it are listed,

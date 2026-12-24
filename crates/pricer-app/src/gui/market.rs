@@ -482,11 +482,19 @@ impl Market {
     /// them on the trade site.)
     pub fn uses_gems(&self) -> bool {
         let gems = |tab: &Tab| tab.kind == kalguuran::KIND;
-        let shown = self.open && !self.searching() && TABS.get(self.tab).is_some_and(gems);
         let starred = |key: &String| {
             market::favourite(key).is_some_and(|(tab, id)| gems(tab) && kalguuran::is_gem_id(id))
         };
-        shown || self.favourites.iter().any(starred)
+        self.shows_gems() || self.favourites.iter().any(starred)
+    }
+
+    /// Whether the Kalguuran gems' tab is on screen.
+    pub fn shows_gems(&self) -> bool {
+        self.open
+            && !self.searching()
+            && TABS
+                .get(self.tab)
+                .is_some_and(|t| t.kind == kalguuran::KIND)
     }
 
     /// Whether the Kalguuran gems' tab has an answer that a newly found
@@ -994,6 +1002,18 @@ fn converter(ui: &mut Ui, m: &mut Market, k: &KeyRates, icons: &mut Icons) {
     });
 }
 
+/// A gem's price this old says so: past a refresh, so it only shows on one
+/// whose turn hasn't come.
+const OLD_GEM_PRICE: Duration = kalguuran::REFRESH_IN_USE;
+
+/// How long ago `at` (Unix seconds) was.
+fn looked_up_age(at: u64) -> Duration {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .saturating_sub(Duration::from_secs(at))
+}
+
 /// A star button, drawn (the fonts have no star): filled when starred.
 fn star(ui: &mut Ui, filled: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
@@ -1278,8 +1298,9 @@ fn rewards_header(ui: &mut Ui, quote: &MarketQuote, rewards: &runeshape::Status,
     ui.label(RichText::new(text).small().color(MUTED))
         .on_hover_text(
             "A reward of several (\"3x Chaos Orb\") is priced whole. A gem is what the \
-             cheapest instant buyouts ask, at any gem level, without the very lowest, \
-             looked up again once a day while you use this tab. Random uniques and random \
+             cheapest instant buyout asks, at any gem level, \
+             looked up again while you use this tab once three hours \
+             old, the dearest first. Random uniques and random \
              currency aren't listed: they have no one price.",
         );
     if !rewards.unavailable.is_empty() {
@@ -1412,7 +1433,7 @@ fn board_grid(
                 }
                 if r.thin {
                     let why = if gem {
-                        "Few on sale or rarely traded: the price may be off"
+                        "Few on sale, or the next one asks far more: the price may be off"
                     } else {
                         "Rarely traded lately on poe.ninja: the price may be off"
                     };
@@ -1432,7 +1453,28 @@ fn board_grid(
                     Some(0.0) => "0%".to_owned(),
                     Some(c) => format!("{c:+}%"),
                 };
-                ui.label(RichText::new(text).small().color(color));
+                match r
+                    .looked_up
+                    .map(looked_up_age)
+                    .filter(|a| *a >= OLD_GEM_PRICE)
+                {
+                    // The trade site gives gems no weekly change, so its
+                    // place says how old the price is: it may have crashed.
+                    Some(age) if change.is_none() => {
+                        ui.label(
+                            RichText::new(format!("{} old", age_text(age)))
+                                .small()
+                                .color(MUTED),
+                        )
+                        .on_hover_text(
+                            "Looked up on the trade site then. While this tab is in use, \
+                             old prices are looked up again, the dearest first.",
+                        );
+                    }
+                    _ => {
+                        ui.label(RichText::new(text).small().color(color));
+                    }
+                }
                 match &r.sparkline {
                     Some(trend) => chart(ui, trend, egui::vec2(48.0, 14.0), color),
                     None => {
@@ -1745,6 +1787,7 @@ mod tests {
                     volume: None,
                     thin: false,
                     base: None,
+                    looked_up: None,
                 }],
             },
             key_rates: None,
