@@ -14,7 +14,10 @@
 //! * Workers at "below normal" priority, paused while the game is in
 //!   front: days of PoB's calculations must never cost the game frames.
 //!   A worker pauses by holding back its answer to a tick; the helper
-//!   waits on it, using no CPU.
+//!   waits on it, using no CPU. Whoever would rather have the search go
+//!   on ticks "Keep searching while I play" (Ches asked, 2026-12-23):
+//!   `long_search_while_playing` in the config, read again from its file
+//!   as it runs ([`plays_on`]), so the tick works on a search days old.
 //! * A stop is a file beside the state (`<key>.stop`), not the optimizer
 //!   window's optimize.stop: the window's Stop is for its own search.
 //! * The unique prices are fetched when it starts and every
@@ -143,6 +146,67 @@ pub fn ask_stop(state: &Path) -> Result<()> {
     crate::pob_calc::files::write_replacing(&stop_path(state), "stop")
 }
 
+/// What the stop file says when the search is to be forgotten as well.
+const CLEAR: &str = "clear";
+
+/// Whether a search was asked to end and be forgotten ([`clear`]), rather
+/// than only to stop. A stop file that's missing or can't be read says no:
+/// what was found is only ever deleted when that was asked for.
+fn asked_to_clear(stop: &Path) -> bool {
+    std::fs::read_to_string(stop).is_ok_and(|t| t.trim() == CLEAR)
+}
+
+/// Forgets a long search and all it found (Ches, 2026-12-23: "How do I
+/// clear the long searches and start fresh?"). True when it's gone now;
+/// false when it's still running, and goes once it has stopped (some
+/// seconds, as a stop).
+///
+/// Why a running one is asked rather than deleted under itself: its
+/// program holds the whole state in memory and writes the file again every
+/// few seconds, so a deleted file would come straight back. The stop file
+/// says "clear" instead, and the search deletes its own files as it ends.
+/// That also works when the window is closed meanwhile.
+// Only the window (Windows) calls it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn clear(state: &Path) -> Result<bool> {
+    let kept = read(state);
+    if kept.as_ref().is_some_and(|s| s.alive(now())) {
+        crate::pob_calc::files::write_replacing(&stop_path(state), CLEAR)?;
+        return Ok(false);
+    }
+    // "Running" but not heard from: nearly always a program that ended
+    // without a word (the PC restarted), but one deep in a slow
+    // calculation looks the same. The note is left for that one, so it
+    // can't bring the search back. With no such program the note does
+    // nothing: a search removes it as it starts.
+    let may_run = kept.is_some_and(|s| matches!(s.status, Status::Running | Status::Paused));
+    if may_run {
+        crate::pob_calc::files::write_replacing(&stop_path(state), CLEAR)?;
+    }
+    remove_files(state)?;
+    if !may_run {
+        let _ = std::fs::remove_file(stop_path(state));
+    }
+    Ok(true)
+}
+
+/// Deletes a search's state, and the set-up and log the window keeps
+/// beside it. Only the state must go (it alone is the search); the others
+/// are leftovers, and Windows may refuse the log while its program still
+/// has it open. They're overwritten when that set-up is searched again.
+fn remove_files(state: &Path) -> Result<()> {
+    match std::fs::remove_file(state) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("deleting {}", state.display()));
+        }
+        _ => {}
+    }
+    for beside in ["ask.json", "log"] {
+        let _ = std::fs::remove_file(state.with_extension(beside));
+    }
+    Ok(())
+}
+
 /// A set-up as it names a search: all but what's fetched or filled in
 /// afresh each run (the prices, the currency they're in, how a bought rare
 /// would be searched) and the time limit. The rares' source does name it
@@ -175,8 +239,12 @@ pub struct LongRun {
     pub hours: Option<f64>,
     /// Start again from nothing, forgetting what was found.
     pub fresh: bool,
-    /// Pause while the game is in front.
+    /// Pause while the game is in front (unless the config says to go on:
+    /// `config_file`). False (`--no-pause`): never.
     pub pause: bool,
+    /// The config's file, looked at for `long_search_while_playing` (none:
+    /// it isn't looked at).
+    pub config_file: Option<PathBuf>,
     /// How often the build is looked at, and how long a change must stay
     /// (the defaults: [`LOOK_BUILD`], [`SETTLE`]; a test makes them short).
     pub look: Duration,
@@ -192,6 +260,7 @@ impl Default for LongRun {
             hours: None,
             fresh: false,
             pause: true,
+            config_file: None,
             look: LOOK_BUILD,
             settle: SETTLE,
             tick_seconds: None,
@@ -261,6 +330,19 @@ fn game_in_front(title: &str) -> bool {
 #[cfg(not(windows))]
 fn game_in_front(_title: &str) -> bool {
     false
+}
+
+/// Whether the config says long searches go on while the game is in front.
+/// Read from its file each time: the search is a program of its own, and
+/// the tick must reach one that's running without stopping it. The file is
+/// small and only read with the game in front, every few seconds. One that
+/// can't be read says no: a pause costs some search time, a search nobody
+/// asked for costs the game frames.
+fn plays_on(config_file: Option<&Path>) -> bool {
+    config_file
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|text| pricer_core::Config::from_toml(&text).ok())
+        .is_some_and(|c| c.config.long_search_while_playing)
 }
 
 /// Why the workers end.
@@ -423,7 +505,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         "long search of {} for {goal_label}: {workers} worker{}, below normal priority{}; state in {}",
         path.display(),
         if workers == 1 { "" } else { "s" },
-        if long.pause {
+        if long.pause && !plays_on(long.config_file.as_deref()) {
             ", paused while the game is in front"
         } else {
             ""
@@ -492,6 +574,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 req.cache_dir.clone(),
             );
             let (pause, look, settle) = (long.pause, long.look, long.settle);
+            let config_file = long.config_file.clone();
             let shop = shop.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("long-search-{w}"))
@@ -499,6 +582,8 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     let mut calc = Calc::start_with(&pob, &calc_dir, true)?;
                     calc.load(&path)?;
                     let mut ending = Ending::Stop;
+                    let must_pause =
+                        || pause && game_in_front(&title) && !plays_on(config_file.as_deref());
                     let mut hook = |event: LongEvent| -> bool {
                         let mut sh = shared
                             .lock()
@@ -583,7 +668,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         _ => sh.seen = None,
                                     }
                                 }
-                                if pause && game_in_front(&title) {
+                                if must_pause() {
                                     sh.paused += 1;
                                     sh.set_status();
                                     sh.save(true);
@@ -604,7 +689,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                             sh.state.heartbeat = now();
                                             sh.save(false);
                                         }
-                                        if !game_in_front(&title) {
+                                        // The game left, or the tick to
+                                        // search while playing was set.
+                                        if !must_pause() {
                                             break;
                                         }
                                     }
@@ -794,6 +881,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         }
         errors.clear();
     }
+    // Read before the stop file goes: it says whether to keep what was
+    // found.
+    let clear = asked_to_clear(&stop);
     let _ = std::fs::remove_file(&stop);
     let mut sh = shared
         .lock()
@@ -806,6 +896,12 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         sh.state.error = errors.first().cloned();
     } else {
         sh.state.status = Status::Stopped;
+    }
+    if clear {
+        // The workers have ended, so nothing writes the file after this.
+        remove_files(&file)?;
+        println!("the long search was cleared");
+        return Ok(());
     }
     sh.save(true);
     let state = sh.state.clone();
@@ -1162,5 +1258,64 @@ mod tests {
         assert_eq!(states(dir.path()).len(), 1);
         ask_stop(&file).unwrap();
         assert!(stop_path(&file).exists());
+        assert!(!asked_to_clear(&stop_path(&file)));
+    }
+
+    /// Clearing: a stopped search goes at once with its files and leaves
+    /// the others; a running one is asked to, its file left to its own
+    /// program; one that only says it's running goes, with the note left
+    /// in case its program is alive after all.
+    #[test]
+    fn a_search_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let search = |goal: &str, status: Status, heartbeat: u64| {
+            let ask = OptimizeRequest {
+                goal: goal.into(),
+                ..OptimizeRequest::default()
+            };
+            let file = state_path(dir.path(), Path::new("b.xml"), &ask);
+            let mut s = LongState::new("b.xml".into(), "h".into(), ask, 5);
+            (s.status, s.heartbeat) = (status, heartbeat);
+            write(&file, &s).unwrap();
+            for beside in ["ask.json", "log"] {
+                std::fs::write(file.with_extension(beside), "x").unwrap();
+            }
+            file
+        };
+        let stopped = search("stopped", Status::Stopped, now());
+        let running = search("running", Status::Running, now());
+        let silent = search("silent", Status::Running, 5);
+
+        assert!(clear(&stopped).unwrap());
+        for left in ["json", "ask.json", "log", "stop"] {
+            assert!(!stopped.with_extension(left).exists(), "{left}");
+        }
+        assert!(!clear(&running).unwrap());
+        assert!(running.exists());
+        assert!(asked_to_clear(&stop_path(&running)));
+        assert!(clear(&silent).unwrap());
+        assert!(!silent.exists());
+        assert!(asked_to_clear(&stop_path(&silent)));
+        assert_eq!(states(dir.path()).len(), 1, "only the running one is left");
+        // Gone already (cleared twice): nothing to do, no error.
+        assert!(clear(&stopped).unwrap());
+    }
+
+    /// The tick to search while playing is read from the config's file as
+    /// it is now; with no file, or one that can't be read, it's off.
+    #[test]
+    fn the_tick_to_search_while_playing_is_read_as_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        assert!(!plays_on(None));
+        assert!(!plays_on(Some(&file)), "no file");
+        let mut config = pricer_core::Config::default();
+        crate::config_file::save(&file, &config).unwrap();
+        assert!(!plays_on(Some(&file)), "off by default");
+        config.long_search_while_playing = true;
+        crate::config_file::save(&file, &config).unwrap();
+        assert!(plays_on(Some(&file)));
+        std::fs::write(&file, "long_search_while_playing = [").unwrap();
+        assert!(!plays_on(Some(&file)), "a broken file");
     }
 }

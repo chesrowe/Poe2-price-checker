@@ -31,6 +31,16 @@ use crate::pob_calc::TraderAsk;
 /// How often the file is read again.
 const READ_EVERY: Duration = Duration::from_secs(3);
 
+/// What was pressed and waits for a yes: these throw away what may be days
+/// of searching, and nothing brings it back. Asked on the tab itself, where
+/// the button was, not in a window of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Confirm {
+    Clear(PathBuf),
+    StartOver(PathBuf),
+    ClearAll,
+}
+
 /// What the tab keeps.
 #[derive(Default)]
 pub struct LongPage {
@@ -45,10 +55,20 @@ pub struct LongPage {
     read_for: Option<PathBuf>,
     /// A long search to start, for the app (the window's set-up).
     start: Option<OptimizeRequest>,
+    /// Long searches go on while the game is in front (the config's
+    /// `long_search_while_playing`, set by the app).
+    pub while_playing: bool,
+    /// The tick for it changed, for the app to save.
+    set_while_playing: Option<bool>,
     /// Why the last start or stop didn't happen.
     pub problem: Option<String>,
     /// Stop asked: the file says running until the workers' next tick.
     stopping: Vec<PathBuf>,
+    /// Running searches asked to stop and be forgotten: shown so until
+    /// they're gone.
+    clearing: Vec<PathBuf>,
+    /// A clearing not said yes to yet.
+    confirm: Option<Confirm>,
     /// What was put in the plan last, said once.
     put_in: Option<String>,
     /// The plan `put_in` speaks of has shown as unsaved since.
@@ -59,6 +79,11 @@ impl LongPage {
     /// A long search to start (the app runs `optimize --long`).
     pub fn take_start(&mut self) -> Option<OptimizeRequest> {
         self.start.take()
+    }
+
+    /// The "Keep searching while I play" tick, when it was changed.
+    pub fn take_while_playing(&mut self) -> Option<bool> {
+        self.set_while_playing.take()
     }
 
     /// Reads the files again when it's time (or the build changed).
@@ -92,6 +117,40 @@ impl LongPage {
             .map(|(p, _)| p.clone())
             .collect();
         self.stopping.retain(|p| alive.contains(p));
+        // A search clears itself as it ends, but one started before the
+        // program could (it runs from its own older copy, for days) only
+        // stops: its files are deleted here then.
+        let ended: Vec<PathBuf> = self
+            .clearing
+            .iter()
+            .filter(|p| !alive.contains(p))
+            .cloned()
+            .collect();
+        self.clearing.retain(|p| alive.contains(p));
+        for file in ended {
+            self.clear(&file);
+        }
+    }
+
+    /// Forgets one search: at once when it isn't running, else once it has
+    /// stopped. True when it's gone now.
+    fn clear(&mut self, file: &Path) -> bool {
+        match crate::long_search::clear(file) {
+            Ok(true) => {
+                self.states.retain(|(p, _)| p != file);
+                true
+            }
+            Ok(false) => {
+                if !self.clearing.iter().any(|p| p == file) {
+                    self.clearing.push(file.to_owned());
+                }
+                false
+            }
+            Err(e) => {
+                self.problem = Some(format!("Couldn't clear the long search: {e:#}"));
+                false
+            }
+        }
     }
 
     /// What the harness's `state` step shows of the tab.
@@ -122,10 +181,21 @@ impl LongPage {
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "problem": self.problem,
+            "while_playing": self.while_playing,
             "put_in": self.put_in,
             // Searches asked to stop and not yet ended (their Stop greyed
             // out): the harness sees its Stop click was taken.
             "stopping": self.stopping.len(),
+            "clearing": self.clearing.len(),
+            // The question open, if any. Cancel changes nothing else, and
+            // the harness takes a click on a button that then goes as done
+            // only when the state moved: without this it pressed Cancel
+            // again at times and found it gone.
+            "confirm": self.confirm.as_ref().map(|c| match c {
+                Confirm::Clear(_) => "clear",
+                Confirm::StartOver(_) => "start over",
+                Confirm::ClearAll => "clear all",
+            }),
         })
     }
 }
@@ -183,9 +253,24 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
              own answer, then every unique alone, every two together (noting pairs worth more together), threes and \
              fours of the most promising, then it explores, leaning towards the best found. \
              Rares are bought or crafted, as \"Rares\" on the Optimize build tab says. It \
-             runs in the background at low priority, pauses while the game is in front, and \
-             picks up where it was after a stop or a restart.",
+             runs in the background at low priority, and picks up where it was after a stop or \
+             a restart.",
         );
+        // Not part of the set-up: it's how the PC is shared, for every long
+        // search, so it's a config key and a running search takes it too.
+        let mut playing = o.long.while_playing;
+        if ui
+            .checkbox(&mut playing, "Keep searching while I play")
+            .on_hover_text(
+                "Off: long searches pause while the game is in front, and go on when you switch \
+                 away. On: they keep going, using up to half your processor at a lower priority \
+                 than the game. If the game stutters, untick it: a running search pauses within \
+                 about half a minute",
+            )
+            .changed()
+        {
+            o.long.set_while_playing = Some(playing);
+        }
         // Part of the set-up, but only the long search has it, so it's
         // picked here and not beside the Passives tick. Greyed out where
         // it could do nothing, saying why.
@@ -251,6 +336,10 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         ui.label(RichText::new("No long search of this build yet.").color(MUTED));
         return;
     }
+    // With one search its own Clear is enough.
+    if states.len() > 1 {
+        clear_all(ui, o, &states);
+    }
     egui::ScrollArea::vertical()
         .id_salt("long-search")
         .max_height(height)
@@ -264,8 +353,60 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         });
 }
 
-fn status_line(state: &LongState, now: u64, stopping: bool) -> (String, egui::Color32) {
+/// "Clear all": every long search of this build (those shown here), for a
+/// clean start without clearing each set-up's in turn.
+fn clear_all(ui: &mut Ui, o: &mut Optimizer, states: &[(PathBuf, LongState)]) {
+    if o.long.confirm == Some(Confirm::ClearAll) {
+        let ask = format!(
+            "Clear all {} long searches of this build and everything they found? Any still \
+             running are stopped first. This can't be undone.",
+            states.len()
+        );
+        match yes_or_keep(ui, &ask, "Yes, clear all") {
+            Some(true) => {
+                o.long.confirm = None;
+                o.long.problem = None;
+                for (file, _) in states {
+                    o.long.clear(file);
+                }
+            }
+            Some(false) => o.long.confirm = None,
+            None => {}
+        }
+    } else if ui
+        .button("Clear all")
+        .on_hover_text("Forget every long search of this build, to start fresh")
+        .clicked()
+    {
+        o.long.confirm = Some(Confirm::ClearAll);
+    }
+}
+
+/// A question with its yes and its way out. None: not answered yet.
+fn yes_or_keep(ui: &mut Ui, question: &str, yes: &str) -> Option<bool> {
+    let mut answer = None;
+    ui.colored_label(PRICE, question);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(RichText::new(yes).strong()).clicked() {
+            answer = Some(true);
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Some(false);
+        }
+    });
+    answer
+}
+
+fn status_line(
+    state: &LongState,
+    now: u64,
+    stopping: bool,
+    clearing: bool,
+) -> (String, egui::Color32) {
     if state.alive(now) {
+        if clearing {
+            return ("Stopping, then clearing...".into(), PRICE);
+        }
         if stopping {
             return ("Stopping...".into(), PRICE);
         }
@@ -299,7 +440,8 @@ fn search_card(
     this_setup: bool,
 ) {
     let alive = state.alive(now);
-    let stopping = o.long.stopping.iter().any(|p| p == file);
+    let clearing = o.long.clearing.iter().any(|p| p == file);
+    let stopping = clearing || o.long.stopping.iter().any(|p| p == file);
     let older_build = o
         .long
         .hash
@@ -316,7 +458,7 @@ fn search_card(
                 ui.spinner();
             }
             ui.label(RichText::new(&state.goal_label).strong());
-            let (text, colour) = status_line(state, now, stopping);
+            let (text, colour) = status_line(state, now, stopping, clearing);
             ui.label(RichText::new(text).color(colour));
             if alive {
                 if ui
@@ -346,7 +488,73 @@ fn search_card(
                 o.long.start = Some(state.ask.clone());
                 o.long.read_at = None;
             }
+            // Only for a stopped one: a running one would have to end
+            // before its set-up could start again.
+            if !alive
+                && ui
+                    .add_enabled(!unsaved, egui::Button::new("Start over"))
+                    .on_hover_text(
+                        "Forget what it found and search again from nothing, with this search's \
+                         own set-up",
+                    )
+                    .on_disabled_hover_text(
+                        "Save or drop your plan first: the long search works on the build as saved",
+                    )
+                    .clicked()
+            {
+                o.long.confirm = Some(Confirm::StartOver(file.to_owned()));
+            }
+            if ui
+                .add_enabled(!clearing, egui::Button::new("Clear"))
+                .on_hover_text(if alive {
+                    "Stop it and forget this search and everything it found"
+                } else {
+                    "Forget this search and everything it found"
+                })
+                .clicked()
+            {
+                o.long.confirm = Some(Confirm::Clear(file.to_owned()));
+            }
         });
+        // Under the buttons of the search it's about. "Start over" can only
+        // be waiting on a stopped search: one that runs again meanwhile
+        // (Continue, or the command line) drops the question.
+        match o.long.confirm.clone() {
+            Some(Confirm::Clear(f)) if f == file => {
+                let ask = if alive {
+                    "Stop this search and clear everything it found? This can't be undone."
+                } else {
+                    "Clear this search and everything it found? This can't be undone."
+                };
+                if let Some(yes) = yes_or_keep(ui, ask, "Yes, clear it") {
+                    o.long.confirm = None;
+                    if yes {
+                        o.long.problem = None;
+                        o.long.clear(file);
+                    }
+                }
+            }
+            Some(Confirm::StartOver(f)) if f == file && (alive || unsaved) => {
+                o.long.confirm = None;
+            }
+            Some(Confirm::StartOver(f)) if f == file => {
+                let ask = "Clear everything this search found and start it again from nothing? \
+                           This can't be undone.";
+                if let Some(yes) = yes_or_keep(ui, ask, "Yes, start over") {
+                    o.long.confirm = None;
+                    if yes {
+                        o.long.problem = None;
+                        // Started only once it's gone: with the file still
+                        // there it would go on from the old finds.
+                        if o.long.clear(file) {
+                            o.long.start = Some(state.ask.clone());
+                            o.long.read_at = None;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
         ui.label(
             RichText::new(setup_line(&state.ask, this_setup))
                 .small()
@@ -548,6 +756,26 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
                 "Against {}",
                 state.measure().map_or("", |m| m.name())
             ));
+        }
+        // With EHP weighed in, the number above is the two blended: what
+        // the find does to each is said beside it.
+        if state.ask.dps_share() < 1.0
+            && let (Some(b), Some(a)) = (&state.before, &find.after)
+        {
+            let part = |name: &str, b: f64, a: f64| {
+                let gain = if b > 0.0 {
+                    format!(" ({:+.1}%)", (a / b - 1.0) * 100.0)
+                } else {
+                    String::new()
+                };
+                format!("{name} {}{gain}", pricer_core::pob::thousands(a))
+            };
+            let mut parts = vec![part("DPS", b.score, a.score)];
+            if let (Some(b), Some(a)) = (b.ehp, a.ehp) {
+                parts.push(part("EHP", b, a));
+            }
+            ui.label(parts.join(" · "))
+                .on_hover_text("Against your build as it was. The number before it weighs the two as your slider was set.");
         }
         ui.label(RichText::new(stage_label(&find.stage)).small().color(MUTED));
         let info = find.info();

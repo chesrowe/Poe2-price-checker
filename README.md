@@ -1322,15 +1322,19 @@ changed. Optional hotkey: `build_hotkey`.
 button's list or the tray opens a window with two tabs: "Optimize build"
 (this) and "Support gems" (the skill gem planner, below). "Optimize build"
 lets Path of Building search your character's build for the
-changes that give the most of what you pick: the skill's damage, defence
-(EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
+changes that give the most of what you pick: the skill's damage, or any
+stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
 each change worked out over all its steps (slower, as each try is
 several calculations). "Where the enemies stand" beside it starts at the
 rotation's own layout and can be changed for the search (with more than
 one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
-the command line). Tick what
+the command line). The slider under it weighs that against your EHP: all
+the way right is full DPS, all the way left full EHP, and between them the
+words under it say the trade ("1% more DPS counts as much as 3% more
+EHP", where it starts); its right end is whatever you picked, the skill
+rotation too, and its place is kept for each build. Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
@@ -1383,14 +1387,11 @@ that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
-says how long it lasts, before and after), and for a damage goal
-it keeps at least 90% of your EHP (the slider; the other way round for a
-defence goal). Gems and uniques above your level are left out unless
+says how long it lasts, before and after). Nothing else holds damage or
+EHP up: the slider alone weighs them. Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
 [skill]" with the goal's value now (every gain is measured from it),
-"Survival counts" (0, the default: the goal alone; 1: 1% more EHP is
-worth 1% more of the goal; up to 5; kept for each build: turn it up as
-the character nears the end game), a
+the slider from full EHP to full DPS, a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
 much?" (your gear on the game's inventory: click a slot, then untick
@@ -1469,7 +1470,7 @@ set 1's weapon's), armour and jewellery must serve both, and the guards
 can go to one set when that's worth more: a set 1 passive and a set 2 one
 share a point (up to 24 each, as in game), so two sets that want different
 passives get each its own for one point. Each change says what it did for
-each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+each set ("set 1 +4.2%, set 2 0%"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
 A skill kept to one weapon set in the Skills window (a Duelist's Cyclone on
@@ -1510,7 +1511,9 @@ the trade site within the slot's budget, or crafted (the ideal rare for
 those uniques), as "Rares" on the "Optimize build" tab says. Bought
 rares are searched once per slot and worker, a slot the site's limits
 held back again a minute later. It runs as its own program in the background, below normal
-priority, pauses while the game is in front, and goes on from where it
+priority, pauses while the game is in front (tick "Keep searching while
+I play" on the tab to have it go on; a running search takes the change by
+itself, and unticking it pauses it again), and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
 ten builds found (each against the optimizer's own answer, or your build
@@ -1536,6 +1539,11 @@ search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
+To start fresh, "Start over" on a stopped search forgets what it found and
+searches its set-up again from nothing, "Clear" forgets the search (one
+still running is stopped first), and "Clear all", shown when there are
+several, forgets every long search of this build. Each asks first, as
+nothing brings the finds back.
 Whole passive trees: the optimizer adds or swaps a few passives at a time,
 so it doesn't give up a whole branch for a better one further away, or
 take passives worth something only together. With Passives ticked and
@@ -1807,7 +1815,7 @@ poe2-pricer optimize --goal rotation              # ... for the skill rotation's
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
-poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
+poe2-pricer optimize --goal PoisonDPS --balance 40  # the DPS to EHP slider: 40% Poison DPS, 60% EHP (100: DPS alone, 0: EHP alone; default 75)
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal
@@ -1912,6 +1920,7 @@ key (`alert_move_pct: invalid type …`).
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
+| `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" on the Long search tab) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

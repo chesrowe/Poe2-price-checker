@@ -1588,6 +1588,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. Needs PoB.
+- [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
+      again from nothing; Clear on the running search asks, stops it and
+      it's gone from the tab; Cancel leaves it; with two set-ups' searches
+      running, Clear all stops and forgets both. Needs PoB.
 - [ ] (Harness, `optimizer_trees`) "Search whole passive trees" on the Long
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
@@ -1612,11 +1616,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       sceptres and other one-handed weapons in the off-hand, never
       anything but a dagger in the main hand; the setting is still there
       after a restart, and not on another build.
-- [ ] On your own character: "Survival counts" at 0 and then at 2 (goal
-      Poison DPS): at 2 the optimizer ends with more EHP and a little less
-      Poison DPS; the results still show Poison DPS itself; the slider is
-      kept for this build only; a long search started at 2 names its goal
-      "…, survival ×2.0" and is its own search beside the one at 0.
+- [ ] (Harness, `optimizer_balance`) The slider from "Full EHP" to "Full
+      DPS" starts at 75% DPS, moves, says the trade in words, and the
+      results show DPS and EHP, on top and on each change.
+- [ ] On your own character (goal: your skill rotation): the slider all
+      the way right, in the middle and all the way left: each step left
+      ends with more EHP and less DPS; the slider's place is kept for this
+      build only; a long search started with it at 50 names its goal "…
+      50%, EHP 50%" and is its own search beside one started elsewhere.
 - [ ] With a long search started from the window running, let the overlay
       update itself (or quit and start it again): the search keeps
       running (the tab says Running, `optimize --long --status` agrees).
@@ -1626,6 +1633,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tab out. Leave it overnight: the tab shows hours searched, finds
       above the optimizer's own answer, and the tally. Restart the PC,
       Continue: it goes on with the same stage and counts.
+- [ ] With a long search paused by the game, tick "Keep searching while I
+      play" on the Long search tab and go back to the game: the tab says
+      Running and its calculations rise while you play, and the game stays
+      smooth. Untick it: with the game in front it's paused again within
+      about half a minute.
 - [ ] On your own character: with a long search running, level up (or
       take a passive) and let the app import the character: about 10
       minutes later the tab's tally says the build changed, the
