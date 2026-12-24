@@ -147,6 +147,7 @@ crates/
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
     rotation/                          the skill rotation: steps, PoB's numbers per step,
+                                       a rotation as a code to send (share.rs),
                                        played out over time (play.rs: cooldowns, poison limit,
                                        Necrotic, deaths); mechanics/: one plug-in per mechanic
                                        (Darkness, traps, Impale, Plague Burst, Herald of Plague,
@@ -221,6 +222,8 @@ crates/
                                        on the built-in LuaJIT (mlua, vendored), driver.lua
                                        (adapted from PoB, MIT), native.rs and lua_utf8.lua
                                        (stand-ins for PoB's zlib and lua-utf8), Service;
+                                       rankings (Next passives) on a second helper,
+                                       so no window waits minutes for them;
                                        the Trader's ops (PoB's TradeQueryGenerator);
                                        stopped.rs: why the helper ended, in plain words;
                                        tree_search.lua: the long search's whole passive

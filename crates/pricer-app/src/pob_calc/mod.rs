@@ -22,6 +22,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -95,6 +96,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         include_str!("patches/herald_of_plague.lua"),
     ),
     ("multitrap", include_str!("patches/multitrap.lua")),
+    ("missing_life", include_str!("patches/missing_life.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -316,6 +318,9 @@ pub struct Calc {
     /// asks in [`KEEPS_SETTLED`] follow: settling takes PoB a few rounds,
     /// which each passive hovered would otherwise wait for again.
     settled: Option<Settled>,
+    /// Whether what it is working out is no longer wanted: asked between a
+    /// ranking's rotations ([`Calc::ask_playing`]), which is stopped then.
+    unwanted: Option<Box<dyn Fn() -> bool + Send>>,
 }
 
 /// The helper's asks that leave the build as it was, after which a settled
@@ -423,6 +428,7 @@ impl Calc {
             patches_off: patches_off.clone(),
             scratch: false,
             settled: None,
+            unwanted: None,
         };
         calc.answer(START_TIMEOUT)
             .context("Path of Building didn't start")?;
@@ -821,6 +827,13 @@ impl Calc {
             let v = self.answer(timeout)?;
             if v["rotation_numbers"].as_bool() != Some(true) {
                 return Ok((v, first));
+            }
+            // The build changed, or another ranking was asked for: minutes
+            // of this one may be left. The helper is in the middle of it,
+            // so it is ended; the next ask starts another.
+            if self.unwanted.as_ref().is_some_and(|u| u()) {
+                self.stop();
+                bail!("{GIVEN_UP}");
             }
             let worked = match rotating {
                 Some((rotation, played, steps)) => {
@@ -1746,6 +1759,15 @@ impl Calc {
         self.load(path)
     }
 
+    /// Forgets the build loaded and its plan, so that the next
+    /// [`Calc::load`] reads both from their files again.
+    fn forget(&mut self) {
+        self.loaded = None;
+        self.build = None;
+        self.edits = Edits::default();
+        self.settled = None;
+    }
+
     /// PoB's raw output numbers (`mainOutput`) by key for the skill `main`
     /// (`None`: the build's own main skill), with the build's facts; `all`
     /// adds every top-level number and flag. Keys PoB lacks are left out.
@@ -1935,6 +1957,30 @@ impl Job {
     /// The app's cache (the helper's folder is in it).
     fn cache_dir(&self) -> &Path {
         self.calc_dir.parent().unwrap_or(&self.calc_dir)
+    }
+
+    /// Whether it tries something on the build hundreds of times over, most
+    /// often each over a whole skill rotation: minutes for PoB.
+    fn is_ranking(&self) -> bool {
+        matches!(
+            self.trader,
+            Some(TraderAsk::Passives { .. } | TraderAsk::GemsRotation(_))
+        )
+    }
+
+    /// Whether it takes PoB more than a second or two: the jobs any quick
+    /// one goes ahead of ([`next_job`]).
+    fn is_long(&self) -> bool {
+        self.is_ranking()
+            || matches!(
+                self.trader,
+                Some(
+                    TraderAsk::Rotation(_)
+                        | TraderAsk::Query { .. }
+                        | TraderAsk::Uniques { .. }
+                        | TraderAsk::Score { .. }
+                )
+            )
     }
 
     /// The PoB this job runs on, to tell a change (the app's copy switched
@@ -2146,9 +2192,29 @@ fn read_time(path: &Path) -> Option<SystemTime> {
 /// install folder), never in a loop.
 const RETRY_AFTER: Duration = Duration::from_secs(120);
 
+/// What a ranking stopped for a newer one answers (nobody waits for it).
+const GIVEN_UP: &str = "a newer ranking took its place";
+
+/// The memory (MB) that must be left for the rankings to get a helper of
+/// their own: it takes about 1 GB, and what the game, or the long search,
+/// asks for next must still fit. With less, a ranking is done by the one
+/// helper there is, and the windows wait for it.
+const RANKING_MB: u64 = 2560;
+
+/// How long the rankings' helper is kept with nothing to do: another
+/// ranking often follows (a rotation or Rank by changed), and starting
+/// PoB takes seconds; but it holds its 1 GB beside the game.
+const RANKING_IDLE: Duration = Duration::from_secs(60);
+
 /// The helper, run on a thread of its own for the overlay: the newest job
 /// waiting is done (older ones a newer panel replaced are dropped), and
 /// each answer is sent back with its panel's id.
+///
+/// The jobs that take PoB minutes ([`Job::is_ranking`]) have a second
+/// helper, on a second thread ([`rankings`]), while there is memory for
+/// it. Every window asks here, and with one helper doing one job at a
+/// time, Ches's Character window waited 45 minutes for support gems to be
+/// ranked by a skill rotation (2026-12-24).
 pub struct Service {
     jobs: std::sync::mpsc::Sender<Job>,
     /// The loaded build has a plan (edits not saved): the import waits.
@@ -2168,6 +2234,106 @@ fn wake_all(wake: &Wake) {
     (*wake)();
 }
 
+/// What the service's thread and the rankings' share.
+#[derive(Default)]
+struct Ranking {
+    /// The last list of passives asked for: one under way is given up.
+    newest_passives: std::sync::atomic::AtomicU64,
+    /// The rankings' helper runs: its memory is already taken.
+    running: std::sync::atomic::AtomicBool,
+}
+
+/// The rankings, on a helper of their own, one at a time (a list of
+/// passives its window no longer waits for is stopped on the way). It only
+/// reads the build and its plan, from their files as they are at each job:
+/// the edits are made in the other helper, which keeps the plan's file up
+/// to date.
+fn rankings(
+    jobs: &Receiver<Job>,
+    answers: &std::sync::mpsc::Sender<(u64, Result<TraderAnswer, String>)>,
+    wake: &Wake,
+    shared: &Arc<Ranking>,
+) {
+    let mut calc: Option<Calc> = None;
+    let mut memo = Memo::default();
+    // The plan the helper has the build loaded with.
+    let mut plan: Option<String> = None;
+    let mut waiting: Vec<Job> = Vec::new();
+    loop {
+        if waiting.is_empty() {
+            match jobs.recv_timeout(RANKING_IDLE) {
+                Ok(job) => waiting.push(job),
+                Err(RecvTimeoutError::Timeout) => {
+                    calc = None;
+                    shared.running.store(false, Relaxed);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        waiting.extend(jobs.try_iter());
+        waiting = newest_of_each(waiting);
+        let job = waiting.remove(0);
+        let Some(ask) = &job.trader else { continue };
+        // A build is loaded again when its file changed (`Calc::load`), but
+        // a plan changed by the other helper only shows in the plan's file.
+        let now = plan_text(&job.calc_dir, &job.build);
+        if now != plan {
+            if let Some(c) = calc.as_mut() {
+                c.forget();
+            }
+            plan = now;
+        }
+        let start = |job: &Job| {
+            let dir = resolve(job.cache_dir())?;
+            let mut c = Calc::start(&dir, &job.calc_dir)?;
+            // Its copy of the plan is never written back.
+            c.scratch();
+            Ok(c)
+        };
+        shared.running.store(true, Relaxed);
+        if let Some(c) = calc.as_mut() {
+            c.unwanted = None;
+        }
+        let id = job.id;
+        // Only a newer list of passives replaces one: support gems being
+        // ranked are another window's.
+        let passives = matches!(ask, TraderAsk::Passives { .. });
+        let given_up = {
+            let shared = Arc::clone(shared);
+            move || passives && shared.newest_passives.load(Relaxed) != id
+        };
+        // Set once the helper is there: `run_trader` may start it.
+        let result = prepare(&mut calc, &mut memo, &job, &start).and_then(|_| {
+            if let Some(c) = calc.as_mut() {
+                c.unwanted = Some(Box::new(given_up));
+            }
+            run_trader(&mut calc, &mut memo, &job, ask, &start)
+        });
+        shared.running.store(calc.is_some(), Relaxed);
+        match &result {
+            Err(e) if e == GIVEN_UP => tracing::debug!(ask = ask.what(), "{e}"),
+            Err(e) => {
+                tracing::warn!(error = %e, ask = ask.what(), "Path of Building's calculation");
+            }
+            Ok(_) => {}
+        }
+        if answers.send((job.id, result)).is_err() {
+            return;
+        }
+        wake_all(wake);
+    }
+}
+
+/// The next of the jobs waiting: the first quick one, in the order asked,
+/// before any that takes PoB long. (Edits are quick, so what is worked out
+/// after them has them; a window whose build changed meanwhile asks again
+/// by itself.)
+fn next_job(waiting: &mut Vec<Job>) -> Job {
+    let at = waiting.iter().position(|j| !j.is_long()).unwrap_or(0);
+    waiting.remove(at)
+}
+
 impl Service {
     /// `wake` is called after each answer (to repaint the panel).
     pub fn new(wake: impl Fn() + Send + 'static) -> Service {
@@ -2177,67 +2343,91 @@ impl Service {
         let plan_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let planned = Arc::clone(&plan_open);
         let wake: Arc<Wake> = Arc::new(Mutex::new(Box::new(wake)));
+        let (rank_tx, rank_rx) = channel::<Job>();
+        let ranking = Arc::new(Ranking::default());
+        {
+            let (tx, wake, ranking) = (trader_tx.clone(), Arc::clone(&wake), Arc::clone(&ranking));
+            std::thread::Builder::new()
+                .name("pob-rank".into())
+                .spawn(move || rankings(&rank_rx, &tx, &wake, &ranking))
+                .expect("starting the pob-rank thread");
+        }
         std::thread::Builder::new()
             .name("pob-calc".into())
             .spawn(move || {
                 let mut calc: Option<Calc> = None;
                 let mut memo = Memo::default();
-                while let Ok(first) = rx.recv() {
-                    let mut waiting = vec![first];
+                let mut waiting: Vec<Job> = Vec::new();
+                loop {
+                    if waiting.is_empty() {
+                        let Ok(first) = rx.recv() else { return };
+                        waiting.push(first);
+                    }
+                    // What was asked during the last job is looked at
+                    // before the next: a quick one goes ahead.
                     waiting.extend(rx.try_iter());
-                    for job in newest_of_each(waiting) {
-                        let start = |job: &Job| {
-                            resolve(job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
-                        };
-                        // On a thread of their own: they start a PoB of
-                        // their own, and with a rotation or two take half a
-                        // minute that every other window would wait out.
-                        if let Some(TraderAsk::PlannerBuild(_) | TraderAsk::Compare(_)) =
-                            &job.trader
-                        {
-                            let (tx, wake) = (trader_tx.clone(), Arc::clone(&wake));
-                            std::thread::spawn(move || {
-                                let result = run_aside(&job).map_err(|e| format!("{e:#}"));
-                                if let Err(e) = &result {
-                                    tracing::warn!(error = %e, "a search's result");
-                                }
-                                if tx.send((job.id, result)).is_ok() {
-                                    wake_all(&wake);
-                                }
-                            });
-                            continue;
-                        }
-                        if let Some(ask) = &job.trader {
-                            let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
-                            planned.store(
-                                calc.as_ref().is_some_and(|c| c.edits().unsaved),
-                                std::sync::atomic::Ordering::Relaxed,
-                            );
+                    waiting = newest_of_each(waiting);
+                    let job = next_job(&mut waiting);
+                    let start = |job: &Job| {
+                        resolve(job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                    };
+                    // On a thread of their own: they start a PoB of
+                    // their own, and with a rotation or two take half a
+                    // minute that every other window would wait out.
+                    if let Some(TraderAsk::PlannerBuild(_) | TraderAsk::Compare(_)) = &job.trader {
+                        let (tx, wake) = (trader_tx.clone(), Arc::clone(&wake));
+                        std::thread::spawn(move || {
+                            let result = run_aside(&job).map_err(|e| format!("{e:#}"));
                             if let Err(e) = &result {
-                                tracing::warn!(error = %e, ask = ask.what(), "Path of Building's calculation");
+                                tracing::warn!(error = %e, "a search's result");
                             }
-                            if trader_tx.send((job.id, result)).is_err() {
-                                return;
+                            if tx.send((job.id, result)).is_ok() {
+                                wake_all(&wake);
                             }
-                            wake_all(&wake);
-                            continue;
-                        }
-                        let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
-                            resolve(job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
                         });
+                        continue;
+                    }
+                    // The rankings' own helper, if it runs or there is
+                    // memory for it. (By now the edits asked before this
+                    // job are done, and their plan is in its file, which
+                    // is where that helper reads it.)
+                    let job = if job.is_ranking()
+                        && (ranking.running.load(Relaxed)
+                            || crate::free_memory::left_mb().is_none_or(|mb| mb >= RANKING_MB))
+                    {
+                        if matches!(job.trader, Some(TraderAsk::Passives { .. })) {
+                            ranking.newest_passives.store(job.id, Relaxed);
+                        }
+                        match rank_tx.send(job) {
+                            Ok(()) => continue,
+                            // Its thread is gone: done here.
+                            Err(back) => back.0,
+                        }
+                    } else {
+                        job
+                    };
+                    if let Some(ask) = &job.trader {
+                        let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
+                        planned.store(calc.as_ref().is_some_and(|c| c.edits().unsaved), Relaxed);
                         if let Err(e) = &result {
-                            tracing::warn!(error = %e, "Path of Building's calculation");
+                            tracing::warn!(error = %e, ask = ask.what(), "Path of Building's calculation");
                         }
-                        planned.store(
-                            calc.as_ref().is_some_and(|c| c.edits().unsaved),
-                            std::sync::atomic::Ordering::Relaxed,
-                        );
-                        if job.item.is_some() {
-                            if tx.send((job.id, result)).is_err() {
-                                return;
-                            }
-                            wake_all(&wake);
+                        if trader_tx.send((job.id, result)).is_err() {
+                            return;
                         }
+                        wake_all(&wake);
+                        continue;
+                    }
+                    let result = run(&mut calc, &mut memo, &job, &start);
+                    if let Err(e) = &result {
+                        tracing::warn!(error = %e, "Path of Building's calculation");
+                    }
+                    planned.store(calc.as_ref().is_some_and(|c| c.edits().unsaved), Relaxed);
+                    if job.item.is_some() {
+                        if tx.send((job.id, result)).is_err() {
+                            return;
+                        }
+                        wake_all(&wake);
                     }
                 }
             })

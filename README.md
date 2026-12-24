@@ -1097,10 +1097,20 @@ each enemy by its own; a step's "Worked out with" says how many were. Against an
 enemy that never dies nothing counts as one: a boss is under 95% within a
 few hits. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
-"New rotation" starts another, the box beside the list renames it and
-"Delete rotation" drops it. The window follows the character you play,
+"New" starts another, "Rename" renames it and
+"Delete" drops it. The window follows the character you play,
 so each character has its own. The rotation picked is the one the gem
 ranking uses.
+To share one, "Copy rotation" copies it as a short code to send in any
+chat; the other person copies the message and presses "Paste rotation",
+which adds it beside their own rotations and never replaces one. A step
+whose skill their build lacks stays on its card, marked "not in your
+build", and the window names what's missing. A code that was cut short, or
+that comes from a newer version of the app, says so and adds nothing. From
+the command line, `poe2-pricer rotation --step Engage --step Cyclone
+--name Bossing --copy` prints the code (with `--step` it needs no build,
+so check the skills' spelling), and `--paste <code>` works one out
+(`--save` adds it to the build).
 From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
@@ -1215,7 +1225,12 @@ Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
 Corrupted Blood on an Ambushing hit, counted as that much more of the
 hit's damage while Ambushing (it doesn't feed the poison). And Pure
 Brutality's 30% more Physical Damage, which PoB 0.27.0 leaves out (a later
-PoB that reads it uses its own). The Configuration window lists them at the
+PoB that reads it uses its own). Defiance of Destiny's "Recover X% of Missing
+Life before being Hit by an Enemy" counts in the Effective Hit Pool: that
+share of the Life you are missing comes back before each Hit, for the first
+10 Hits that find you hurt (PoB takes every Hit as the same size, and
+without a limit small ones would never kill you). The biggest hit you can
+take from full doesn't change. The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a

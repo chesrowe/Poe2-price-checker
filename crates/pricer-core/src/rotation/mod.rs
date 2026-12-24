@@ -33,7 +33,8 @@
 //! picked.
 //!
 //! How each game mechanic is played out is in its own module under
-//! `mechanics`, joined to the play-out by one interface. Pure: no I/O.
+//! `mechanics`, joined to the play-out by one interface. A rotation as
+//! text to send to someone else is in `share`. Pure: no I/O.
 
 mod kept;
 mod lives;
@@ -42,6 +43,7 @@ mod numbers;
 mod opening;
 mod play;
 mod result;
+mod share;
 mod step;
 mod target;
 #[cfg(test)]
@@ -55,6 +57,7 @@ pub use opening::OPENING_BLOW;
 use opening::Thresholds;
 pub use play::*;
 pub use result::*;
+pub use share::CodeError;
 pub use step::*;
 use target::*;
 

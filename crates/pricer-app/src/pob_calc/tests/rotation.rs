@@ -1052,3 +1052,125 @@ fn a_copy_of_pobs_source_ranks_passives_as_having_crit_recently() {
         "the tick leaked into the build"
     );
 }
+
+/// The Character window's numbers come while Next passives are being
+/// ranked by a skill rotation, not after: the ranking takes PoB
+/// minutes, and Ches's Character window sat behind one job like it
+/// (2026-12-24). By hand, against a clone of PoB's source.
+#[test]
+#[ignore]
+fn a_copy_of_pobs_source_shows_the_character_while_passives_are_ranked() {
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = cache.path().join("b.xml");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
+        &build,
+    )
+    .unwrap();
+    let calc_dir = cache.path().join("pob-calc");
+    let skill = {
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        calc.load(&build).unwrap().skill.clone().unwrap()
+    };
+    let mut kept = pricer_core::rotation::Kept::default();
+    kept.builds.insert(
+        crate::rotation::build_key(&build),
+        pricer_core::rotation::Rotation {
+            steps: vec![pricer_core::rotation::Step::new(&skill)],
+            ..Default::default()
+        },
+    );
+    std::fs::write(
+        crate::rotation::store(cache.path()),
+        serde_json::to_string(&kept).unwrap(),
+    )
+    .unwrap();
+    let job = |id: u64, ask| Job {
+        id: TRADER | id,
+        calc_dir: calc_dir.clone(),
+        build: build.clone(),
+        item: None,
+        skill: String::new(),
+        trader: Some(ask),
+    };
+    let service = Service::new(|| {});
+    let wait = Duration::from_secs(600);
+    // The app gets PoB started as it starts itself.
+    service.ask(job(9, TraderAsk::Notes));
+    let (id, warm) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 9);
+    warm.unwrap();
+    service.ask(job(
+        1,
+        TraderAsk::Passives {
+            depth: 10,
+            rotation: true,
+            rotation_name: None,
+            small: SmallRotation::WithWay,
+        },
+    ));
+    // It is under way when the window is opened.
+    std::thread::sleep(Duration::from_secs(1));
+    service.ask(job(2, TraderAsk::Sheet));
+    let (id, sheet) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 2, "the Character window waited");
+    assert!(matches!(sheet, Ok(TraderAnswer::Sheet(_))), "{sheet:?}");
+    let (id, ranked) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 1);
+    let level = |a: Result<TraderAnswer, String>| match a.unwrap() {
+        TraderAnswer::Passives(p) => {
+            assert!(p.rotation_problem.is_none(), "{:?}", p.rotation_problem);
+            p.level
+        }
+        other => panic!("{other:?}"),
+    };
+    let before = level(ranked);
+    // A plan's edit is in the numbers of what is asked after it, in
+    // the ranking's PoB too.
+    let edit = Change::Level { level: 50 };
+    service.ask(job(3, TraderAsk::Edit(edit)));
+    let passives = |rotation| TraderAsk::Passives {
+        depth: 1,
+        rotation,
+        rotation_name: None,
+        small: SmallRotation::No,
+    };
+    service.ask(job(4, passives(true)));
+    let (id, edited) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 3);
+    edited.unwrap();
+    let (id, ranked) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 4);
+    let after = level(ranked);
+    assert_ne!(before, after, "the ranking has the plan before the edit");
+    // And the plan dropped: the build as its file has it again.
+    service.ask(job(5, TraderAsk::DropPlan));
+    service.ask(job(6, passives(false)));
+    let (id, _) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 5);
+    let (id, ranked) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 6);
+    assert_eq!(level(ranked), before);
+    // One asked for while another is worked out takes its place: the
+    // old one's answer comes at once, as given up.
+    service.ask(job(
+        7,
+        TraderAsk::Passives {
+            depth: 10,
+            rotation: true,
+            rotation_name: None,
+            small: SmallRotation::WithWay,
+        },
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    service.ask(job(8, passives(false)));
+    let (id, given_up) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 7);
+    assert!(given_up.is_err(), "the old ranking was finished");
+    let (id, ranked) = service.trader_answers.recv_timeout(wait).unwrap();
+    assert_eq!(id, TRADER | 8);
+    assert_eq!(level(ranked), before);
+}

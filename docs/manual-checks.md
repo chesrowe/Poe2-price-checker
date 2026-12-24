@@ -1116,6 +1116,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Character window (PoB's sidebar)
 
+- [ ] With the game open and Next passives ranking by a skill rotation
+      (the passive tree window says it is working), open the Character
+      window: its numbers come within a few seconds. A second
+      `poe2-pricer.exe pob-calc` runs in Task Manager meanwhile, and ends
+      about a minute after the ranking does.
 - [ ] (Harness, `sheet`) On the fixture build the window shows Level 90
       Ranger, Total Life 1,248 (PoB 0.27) and PoB's requirement warnings; a level-1
       plan shows at once, and Drop plan in the window takes it back;
@@ -1159,6 +1164,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       makes an empty "Rotation 2", Rename shows its name box and it's
       renamed, the first is picked back with its steps, Delete drops the
       other.
+- [ ] (Harness, `rotation_share`) Copy rotation and Paste rotation: one
+      pasted back beside the first, one whose skill the build lacks, and
+      codes that are cut, missing or newer.
+- [ ] Copy rotation with the real clipboard (the harness has its own):
+      the code pastes into Discord, and copied back from the sent message
+      it pastes into the app; no price window opens with the game in front.
 - [ ] Layout (2026-12-21): the result is at the top and in sight with the
       window at its usual size; each step is an indented card, its
       settings folded with a line saying what's set; clicking a card (or

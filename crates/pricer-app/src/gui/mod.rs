@@ -330,6 +330,10 @@ struct App {
     rotation_iconed: bool,
     rotation_build: crate::build_asks::Seen<app_windows::Mark>,
     rotation_window: Placed,
+    /// A harness run's own clipboard (its `clipboard` step), in place of
+    /// the PC's: a run on the user's PC mustn't replace what they copied,
+    /// nor read it. None outside one.
+    harness_clipboard: Option<String>,
     /// The Configuration window: PoB's Configuration tab for the character
     /// playing (kept in their build, or in the plan while one is open).
     pob_config: pob_config::PobConfig,
@@ -603,6 +607,7 @@ impl App {
             rotation_iconed: false,
             rotation_build: crate::build_asks::Seen::new(),
             rotation_window: Placed::default(),
+            harness_clipboard: harness.is_some().then(String::new),
             pob_config: pob_config::PobConfig::new(),
             pob_config_iconed: false,
             pob_config_build: crate::build_asks::Seen::new(),

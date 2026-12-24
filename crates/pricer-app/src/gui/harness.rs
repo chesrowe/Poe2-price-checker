@@ -74,6 +74,9 @@
 //!   {"log": "log.txt"},               // the log lines so far
 //!   {"config": {"quick_mods": false}},  // config keys changed in the running app (not on
 //!                                     // disk), checked as a config file is
+//!   {"clipboard": "some text"},       // put on the run's own clipboard, which Copy rotation
+//!                                     // and Paste rotation use (never the PC's); what's on
+//!                                     // it is the state's /clipboard
 //!   {"pob_build": "Z:/none.xml"},     // the build file or folder in use from now on
 //!   // The stand-in sites (only under harness_mock.py / harness_suite.py):
 //!   {"mock": {"faults": [{"on": "/search", "status": 429, "retry_after": 30, "times": 1}]}},
@@ -283,6 +286,9 @@ pub enum Step {
     Config(serde_json::Map<String, serde_json::Value>),
     /// Reads builds from this file or folder from now on ([`crate::pob::place`]).
     PobBuild(String),
+    /// Puts this text on the run's own clipboard (`App::harness_clipboard`),
+    /// as though the user had copied it somewhere.
+    Clipboard(String),
     /// Tells the stand-in sites how to answer from now on (only under
     /// `harness_mock.py`/`harness_suite.py`): `scenario`, `results`,
     /// `forget` (the requests seen so far) and `faults` (see `mock_sites.py`).
@@ -1827,6 +1833,10 @@ impl Harness {
                     Err(e) => self.fail(app, ctx, format!("config: {e}")),
                 }
             }
+            Step::Clipboard(text) => {
+                app.harness_clipboard = Some(text);
+                self.next("");
+            }
             Step::PobBuild(place) => {
                 crate::pob::set_place(place.clone());
                 self.next(&place);
@@ -2394,6 +2404,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
         "rotation": app.rotation.state(),
+        // The run's own clipboard, not the PC's.
+        "clipboard": app.harness_clipboard,
         "pob_config": app.pob_config.state(),
         "skills": app.skills.state(),
         "gem_icons": super::gem_icons::state(),
