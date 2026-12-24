@@ -23,6 +23,17 @@
 //! a short search couldn't be told from one cut off; Drop plan was only in
 //! other windows; the passive search's matches showed out of sight.
 //!
+//! One search or two? There used to be a "Long search" tab with the same
+//! set-up and near enough the same results. Ches (2026-12-24: "at this
+//! point they are doing the same thing basically") had it folded in: the
+//! set-up's last step asks how long to look. "Quick" is the search above
+//! (one answer, then it stops); "Keep searching" is the long search
+//! (`long`, a program of its own that runs for days). Both fill one list,
+//! "Best builds found" ([`list`]): a row each, one open at a time. Since a
+//! long search goes on for days while quick ones are run beside it, each
+//! running one keeps a strip at the top with its best and a Stop, and the
+//! list says whose results it shows ([`View`]).
+//!
 //! Two tabs (Ches, 2026-12-18: "the skill gems could be a tab and the
 //! full optimizer another"): "Optimize build" is the search above;
 //! "Support gems" is the skill gem planner (`super::gems`), which used to
@@ -42,6 +53,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::build_compare::Side;
+use pricer_core::long_search::LongState;
 use pricer_core::optimize::{
     ANY_KIND, BALANCE_START, Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL,
     RareSource, UniquePrices, WEAPON_KINDS,
@@ -165,8 +178,32 @@ pub enum Page {
     Improve,
     /// Support gems for one skill, ranked (`super::gems`).
     Supports,
-    /// The long search's finds and where it's at (`long`).
-    Long,
+}
+
+/// Whose results the list shows. A quick search and a long one of the same
+/// set-up show together whichever of the two this names ([`Optimizer::
+/// shown`]): their scores compare, so they are one list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum View {
+    /// The quick search last run in this window.
+    Quick,
+    /// A long search, by its file.
+    Long(PathBuf),
+}
+
+/// What [`View`] comes to: the quick search's result, a long search's, or
+/// both.
+struct Shown {
+    quick: bool,
+    long: Option<(PathBuf, LongState)>,
+}
+
+/// A row of the results list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RowId {
+    /// The quick search's answer.
+    Quick,
+    Find(long::FindId),
 }
 
 impl Page {
@@ -174,7 +211,6 @@ impl Page {
         match self {
             Page::Improve => "Optimize build",
             Page::Supports => "Support gems",
-            Page::Long => "Long search",
         }
     }
 
@@ -182,7 +218,6 @@ impl Page {
         match self {
             Page::Improve => "improve",
             Page::Supports => "supports",
-            Page::Long => "long",
         }
     }
 }
@@ -224,10 +259,11 @@ pub struct Optimizer {
     /// driver looks every half second, and a phase's progress line can
     /// take longer than that), so a second press isn't sent.
     skip_asked: Vec<String>,
-    /// The search last started, as asked, and its set-up in words. The
-    /// set-up is shared with the Long search tab, where it can be changed
-    /// while a search of this tab runs, so what the running search (and
-    /// its results) says it was asked can't be read off `ask`.
+    /// The search last started, as asked (without the prices: only its
+    /// set-up is looked at, each frame), and its set-up in words. The
+    /// set-up can be changed while it runs (to start a long search beside
+    /// it), so what the running search (and its results) says it was asked
+    /// can't be read off `ask`.
     run_ask: Option<OptimizeRequest>,
     run_words: Option<SetupWords>,
     /// The last search, and who it was for (the build's file, and
@@ -334,8 +370,21 @@ pub struct Optimizer {
     /// so a later change of the rotation's still shows here until this one
     /// is set. (A pack size until the pack layout, 2026-12-20.)
     layout: Option<pricer_core::pack_layout::Layout>,
-    /// The Long search tab's state.
+    /// The long searches.
     pub long: long::LongPage,
+    /// The set-up's last step: keep searching (a long search) rather than
+    /// one quick answer. Not kept between runs: it opens on Quick, which
+    /// can't leave a search running for days by a wrong click.
+    keep_searching: bool,
+    /// Whose results the list shows (none: nothing to show, so the set-up
+    /// does).
+    view: Option<View>,
+    /// The row open. Pinned to the best one when the list first shows, not
+    /// "whichever is best": a running search's new best would otherwise
+    /// swap the buttons under the pointer for another build's.
+    row: Option<RowId>,
+    /// The open row was closed: none is, until one is opened.
+    rows_closed: bool,
 }
 
 /// A rare to look for on the trade site: the game's text for one like it
@@ -419,6 +468,10 @@ impl Optimizer {
             rotation: None,
             layout: None,
             long: long::LongPage::default(),
+            keep_searching: false,
+            view: None,
+            row: None,
+            rows_closed: false,
         }
     }
 
@@ -839,7 +892,10 @@ impl Optimizer {
             Some(Ok(f)) => Some(setup_words(self, f)),
             _ => None,
         };
-        self.run_ask = Some(ask.clone());
+        self.run_ask = Some(OptimizeRequest {
+            prices: Default::default(),
+            ..ask.clone()
+        });
         Some(ask)
     }
 
@@ -1008,8 +1064,13 @@ impl Optimizer {
         self.failed = None;
         // A new search's results start whole: nothing ticked off, every tab.
         self.setup_open = false;
+        self.show(View::Quick);
+        // Its own row, even beside a long search's better finds: it's what
+        // was just asked for.
+        self.row = Some(RowId::Quick);
         self.left_out.clear();
         self.tree_left_out = false;
+        self.compare.forget_search();
         self.tab = None;
         self.rare_open = None;
         self.run_started = Some(Instant::now());
@@ -1048,10 +1109,126 @@ impl Optimizer {
             && !(self.open && self.facts.is_none() && self.problem.is_none())
     }
 
-    /// Whether the set-up shows (else the results): before any search,
-    /// and after Edit.
+    /// Whether the set-up shows (else the results): with nothing to show,
+    /// and after Edit. Not while a long search asked for is still to be
+    /// heard from: its results are what's coming.
     fn setup_open(&self) -> bool {
-        self.run.is_none() || self.setup_open
+        self.setup_open || (self.view.is_none() && !self.long.is_starting())
+    }
+
+    /// Shows a search's results, its best row open.
+    fn show(&mut self, view: View) {
+        self.setup_open = false;
+        if self.view.as_ref() != Some(&view) {
+            self.view = Some(view);
+            self.row = None;
+            self.rows_closed = false;
+        }
+    }
+
+    /// Keeps [`Optimizer::view`] on something there is: a long search just
+    /// started once it's heard from; and when what was shown is gone (a
+    /// search cleared, another build), the quick result, else a running
+    /// long search, else nothing. A stopped long search isn't shown
+    /// unasked: with the window opened anew the set-up comes first, and
+    /// the searches kept are listed under it.
+    fn sync_view(&mut self) {
+        if let Some(file) = self.long.take_heard() {
+            let setup = self.setup_open;
+            self.show(View::Long(file));
+            // The set-up being edited meanwhile stays.
+            self.setup_open = setup;
+        }
+        let there = match &self.view {
+            Some(View::Quick) => self.run.is_some(),
+            Some(View::Long(file)) => self.long.get(file).is_some(),
+            None => false,
+        };
+        if there {
+            return;
+        }
+        let next = if self.run.is_some() {
+            Some(View::Quick)
+        } else {
+            self.long.running().next().map(View::Long)
+        };
+        if next != self.view {
+            self.view = next;
+            self.row = None;
+            self.rows_closed = false;
+        }
+    }
+
+    /// Whether the quick search was of this long search's set-up (and of
+    /// the build in use): then one list holds both.
+    fn quick_is_of(&self, file: &Path, state: &LongState) -> bool {
+        let (Some(ask), Some(build), Some(cache)) =
+            (&self.run_ask, &self.run_build, &self.long.cache_dir)
+        else {
+            return false;
+        };
+        self.run.is_some()
+            && self.build_now.as_ref() == Some(build)
+            && crate::long_search::is_search(file, &state.ask, cache, build, ask)
+    }
+
+    /// The results to list.
+    fn shown(&self) -> Shown {
+        match &self.view {
+            None => Shown {
+                quick: false,
+                long: None,
+            },
+            Some(View::Quick) => Shown {
+                quick: true,
+                long: self.long.find(|f, s| self.quick_is_of(f, s)),
+            },
+            Some(View::Long(file)) => {
+                let long = self.long.get(file).cloned();
+                Shown {
+                    quick: long.as_ref().is_some_and(|(f, s)| self.quick_is_of(f, s)),
+                    long,
+                }
+            }
+        }
+    }
+
+    fn quick_row_open(&self) -> bool {
+        !self.rows_closed && self.row == Some(RowId::Quick) && self.shown().quick
+    }
+
+    /// A row's Open or Close pressed.
+    fn open_row(&mut self, id: &RowId, was_open: bool) {
+        self.rows_closed = was_open;
+        self.row = (!was_open).then(|| id.clone());
+    }
+
+    /// Asks for a long search with this set-up, and folds the set-up away.
+    fn start_long(&mut self, ask: OptimizeRequest) {
+        self.setup_open = false;
+        self.long.ask_start(ask);
+    }
+
+    /// "Find N is in your plan" is done with once that plan is saved or
+    /// dropped. Cleared on the first look that finds no plan after one was
+    /// seen (not before: the plan takes a moment to show as unsaved).
+    ///
+    /// The quick result beside it was worked out on the build without the
+    /// find. Dropped, the build is that again; saved, it isn't, and the
+    /// result mustn't go in on top (its edits don't tell the window's own
+    /// put-ins apart: [`Optimizer::plan_moved`] is for others').
+    fn sync_find_in_plan(&mut self, unsaved: bool) {
+        if !self.long.plan_done_with(unsaved) {
+            return;
+        }
+        if self.run.is_some()
+            && let (Some(cache), Some(build)) = (&self.long.cache_dir, &self.run_build)
+        {
+            let now = crate::pob_calc::build_text(&cache.join("pob-calc"), build).ok();
+            if now.as_ref() != self.run_text.as_ref().ok() {
+                self.plan_moved = true;
+            }
+        }
     }
 
     /// The window's state, for the harness.
@@ -1083,6 +1260,7 @@ impl Optimizer {
             "running": self.running(),
             "put_in": self.put_in,
             "setup_open": self.setup_open(),
+            "keep_searching": self.keep_searching,
             "rules_open": self.rules_open,
             "left_out": self.left_out,
             "tree_left_out": self.tree_left_out,
@@ -1104,6 +1282,15 @@ impl Optimizer {
         // json! with every key passed serde_json's macro recursion limit
         // (128) once the budget's currency was added, and splitting the
         // object is kinder than raising the whole crate's limit.
+        v["view"] = json!(self.view.as_ref().map(|v| match v {
+            View::Quick => "quick",
+            View::Long(_) => "long",
+        }));
+        v["row"] = json!(self.row.as_ref().map(|r| match r {
+            RowId::Quick => "quick".to_owned(),
+            RowId::Find((_, at, _)) => format!("find {at}"),
+        }));
+        v["rows_closed"] = json!(self.rows_closed);
         v["slot_budgets"] = json!(self.kept.slot_budgets);
         v["budget_currency"] = json!(self.budget_currency());
         v["skip_slots"] = json!(self.kept.skip_slots);
@@ -1403,7 +1590,16 @@ fn kind_flag<'a>(ask: &'a mut OptimizeRequest, title: &str) -> &'a mut bool {
 /// tick box with a click area over it: the area on top hid the tick box
 /// from the harness's clicks (it checks what's under the pointer).
 fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind) {
-    let (fill, line) = if *on {
+    if choice_card(ui, *on, kind, egui::Role::CheckBox) {
+        *on = !*on;
+    }
+}
+
+/// [`toggle_card`]'s card, as a tick box or (one of several) a radio
+/// button. True when clicked.
+fn choice_card(ui: &mut Ui, on: bool, kind: &Kind, role: egui::Role) -> bool {
+    let round = role == egui::Role::RadioButton;
+    let (fill, line) = if on {
         (ON_FILL, ON_EDGE)
     } else {
         (OFF_FILL, edge(ui))
@@ -1427,11 +1623,7 @@ fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind) {
     let height = pad.y * 2.0 + title.size().y + 2.0 + detail.size().y;
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let r = r.on_hover_text(kind.hover);
-    if r.clicked() {
-        *on = !*on;
-    }
-    let checked = *on;
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, kind.title));
+    r.widget_info(|| egui::WidgetInfo::selected(role, true, on, kind.title));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let line = if r.hovered() {
@@ -1453,12 +1645,14 @@ fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind) {
         );
         painter.rect(
             tick_rect,
-            2.0,
+            if round { tick / 2.0 } else { 2.0 },
             ui.visuals().extreme_bg_color,
-            egui::Stroke::new(1.0, if checked { ON_EDGE } else { MUTED }),
+            egui::Stroke::new(1.0, if on { ON_EDGE } else { MUTED }),
             egui::StrokeKind::Inside,
         );
-        if checked {
+        if on && round {
+            painter.circle_filled(tick_rect.center(), 3.5, PRICE);
+        } else if on {
             // The tick, as egui's own tick box draws it.
             let c = tick_rect.shrink(3.0);
             painter.line(
@@ -1479,6 +1673,7 @@ fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind) {
             Color32::PLACEHOLDER,
         );
     }
+    r.clicked()
 }
 
 /// "1 · What should go up?": the goal as a sentence, "Get the most [goal]
@@ -1751,8 +1946,7 @@ fn now_line(facts: &OptimizeInfo) -> Option<String> {
 }
 
 /// "2 · What may it change?": a toggle for each kind of change, two
-/// across. On the Long search tab, the one choice only that search has
-/// (whole passive trees) as well.
+/// across.
 fn change_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let list = kinds(o, facts);
     card(ui, CARD_FILL, edge(ui), |ui| {
@@ -1769,9 +1963,6 @@ fn change_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         }
         if o.ask.rares {
             rare_source(ui, o);
-        }
-        if o.page == Page::Long {
-            long::whole_trees(ui, o);
         }
     });
 }
@@ -1805,7 +1996,7 @@ fn rare_source(ui: &mut Ui, o: &mut Optimizer) {
 /// settings above the results), unfolded on a click.
 fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     // A long search has no time limit: it runs until it's stopped.
-    let timed = o.page != Page::Long;
+    let timed = !o.keep_searching;
     card(ui, CARD_FILL, edge(ui), |ui| {
         ui.horizontal(|ui| {
             heading(ui, "4 · Rules");
@@ -1901,7 +2092,7 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
             parts.push(format!("{slot}: {}", kinds_text(&kinds)));
         }
     }
-    parts.push(if o.page == Page::Long {
+    parts.push(if o.keep_searching {
         "runs until you stop it".into()
     } else if o.minutes == 0 {
         "stops when nothing more gains".into()
@@ -2446,13 +2637,9 @@ fn always(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     }
 }
 
-/// The set-up's cards: goal and slider, changes, slots, rules. Drawn on
-/// the "Optimize build" tab and, the same cards on the same settings, on
-/// the Long search tab (Ches, 2026-12-24: "a setup for it, where I can
-/// choose what all I want it to optimize like the normal one"). One set-up
-/// for both, not one each: what Ches will pay, the slots left alone and
-/// the slider are already kept once, and two copies would leave him
-/// guessing which one a search had taken.
+/// The set-up's cards. One set-up for a quick search and a long one: what
+/// Ches will pay, the slots left alone and the slider are kept once, and
+/// two copies would leave him guessing which one a search had taken.
 fn setup_cards(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     goal_card(ui, o, facts);
     ui.add_space(6.0);
@@ -2463,10 +2650,51 @@ fn setup_cards(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         ui.add_space(6.0);
     }
     rules_card(ui, o, facts);
+    ui.add_space(6.0);
+    mode_card(ui, o);
 }
 
-/// Why a search with this set-up can't start yet (none: it can), on
-/// either tab.
+/// "5 · How long should it look?": one quick answer, or a long search.
+/// Last, beside the button it changes. What only a long search has (how it
+/// shares the PC, whole passive trees) shows under it once it's picked,
+/// rather than greyed out for everyone else.
+fn mode_card(ui: &mut Ui, o: &mut Optimizer) {
+    let modes = [
+        Kind {
+            title: "Quick",
+            detail: "One good answer, usually in minutes. Then it stops.".into(),
+            hover: "Takes the change that gains most, one after another, until nothing more gains",
+        },
+        Kind {
+            title: "Keep searching",
+            detail: "Hours or days, until you stop it. Finds what only pays off together. Runs \
+                     with the app closed."
+                .into(),
+            hover: "Whole passive trees first, then the quick answer, then every unique alone, \
+                    every two together (noting pairs worth more together), threes and fours of \
+                    the most promising, then it explores, leaning towards the best found. It \
+                    runs at low priority, and picks up where it was after a stop or a restart",
+        },
+    ];
+    card(ui, CARD_FILL, edge(ui), |ui| {
+        heading(ui, "5 · How long should it look?");
+        ui.columns(2, |cols| {
+            for (i, (col, kind)) in cols.iter_mut().zip(&modes).enumerate() {
+                let long = i == 1;
+                if choice_card(col, o.keep_searching == long, kind, egui::Role::RadioButton) {
+                    o.keep_searching = long;
+                }
+            }
+        });
+        if o.keep_searching {
+            long::while_playing(ui, o);
+            long::whole_trees(ui, o);
+        }
+    });
+}
+
+/// Why a search with this set-up can't start yet (none: it can), quick or
+/// long.
 fn not_ready(o: &Optimizer) -> Option<&'static str> {
     // A slot's budget holds uniques, runes and anoints by poe.ninja's
     // prices: without them, every one would be skipped as unpriced.
@@ -2480,46 +2708,68 @@ fn not_ready(o: &Optimizer) -> Option<&'static str> {
 }
 
 /// The set-up: its cards, and the button that starts the search.
-fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
+fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, unsaved: bool, height: f32) {
     // The start button stays in sight under the cards, which scroll.
     let room = (height.min(ui.available_height()) - 52.0).max(120.0);
     egui::ScrollArea::vertical()
         .id_salt("optimizer-setup")
         .max_height(room)
         .auto_shrink([false, true])
-        .show(ui, |ui| setup_cards(ui, o, facts));
+        .show(ui, |ui| {
+            setup_cards(ui, o, facts);
+            // With results to go back to, they're listed there.
+            if o.view.is_none() {
+                long::others(ui, o, None, unsaved);
+            }
+        });
     o.ask.seconds = o.minutes * 60;
     super::look::separator(ui);
-    ui.horizontal(|ui| {
-        let start = egui::Button::new(
-            RichText::new("Find improvements")
-                .size(15.0)
-                .strong()
-                .color(Color32::from_rgb(26, 20, 8)),
-        )
-        .fill(Color32::from_rgb(201, 161, 74))
-        .min_size(egui::vec2(0.0, 32.0));
-        let why = not_ready(o);
-        let r = ui.add_enabled(why.is_none(), start);
-        let r = match why {
-            Some(w) => r.on_disabled_hover_text(w),
-            None => r.on_hover_text(
-                "Search for the changes that give the most; it goes on with this \
-                 window closed",
-            ),
-        };
-        if r.clicked() {
-            o.start = Some(o.request());
+    ui.horizontal_wrapped(|ui| {
+        if o.keep_searching {
+            long::start_button(ui, o, unsaved);
+        } else {
+            let why = if o.running() {
+                Some("A quick search is running: stop it first")
+            } else {
+                not_ready(o)
+            };
+            let r = ui.add_enabled(why.is_none(), gold_button("Find improvements"));
+            let r = match why {
+                Some(w) => r.on_disabled_hover_text(w),
+                None => r.on_hover_text(
+                    "Search for the changes that give the most; it goes on with this \
+                     window closed",
+                ),
+            };
+            if r.clicked() {
+                o.start = Some(o.request());
+            }
         }
-        if o.run.is_some() && ui.button("Back to results").clicked() {
+        if o.view.is_some() && ui.button("Back to results").clicked() {
             o.setup_open = false;
         }
         ui.label(
-            RichText::new("It keeps going if you close this window.")
-                .small()
-                .color(MUTED),
+            RichText::new(if o.keep_searching {
+                "Close the window or the app: it carries on."
+            } else {
+                "It keeps going if you close this window."
+            })
+            .small()
+            .color(MUTED),
         );
     });
+}
+
+/// The window's main button.
+fn gold_button(label: &str) -> egui::Button<'static> {
+    egui::Button::new(
+        RichText::new(label)
+            .size(15.0)
+            .strong()
+            .color(Color32::from_rgb(26, 20, 8)),
+    )
+    .fill(Color32::from_rgb(201, 161, 74))
+    .min_size(egui::vec2(0.0, 32.0))
 }
 
 /// A set-up in words: the goal with the slider's place, whose skill (or
@@ -2563,31 +2813,41 @@ fn setup_words(o: &Optimizer, facts: &OptimizeInfo) -> SetupWords {
     }
 }
 
-/// The set-up folded to one line while there are results: what was asked,
-/// and Edit (not while it runs: a running search can't change).
-fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
-    let running = o.running();
-    let words = o.run_words.clone().unwrap_or_else(|| setup_words(o, facts));
-    if folded_setup(
-        ui,
-        &words,
-        "Edit",
-        "Change what to search for, and search again",
-        running.then_some("Stop the search first"),
-    ) {
+/// The set-up of the search shown, folded to one line: what was asked, and
+/// Edit. A long search shown may have been asked something else than the
+/// set-up now (each set-up is a search of its own), so the button then says
+/// that it opens the set-up for a new one, not that search's to change.
+fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, shown: &Shown) {
+    let (words, now) = match &shown.long {
+        Some((file, state)) if !shown.quick => (
+            long::setup_words(state),
+            long::is_this_setup(o, file, state),
+        ),
+        _ => (
+            o.run_words.clone().unwrap_or_else(|| setup_words(o, facts)),
+            true,
+        ),
+    };
+    let (button, hover) = if now {
+        (
+            "Edit",
+            "Change what to search for, and search again. A search that's running keeps the \
+             set-up it was started with",
+        )
+    } else {
+        (
+            "New search",
+            "Open the set-up, for another search. This one keeps its own",
+        )
+    };
+    if folded_setup(ui, &words, button, hover) {
         o.setup_open = true;
     }
 }
 
-/// A set-up's words in a card, with the button that opens it at the right
-/// (off, saying why, with `off`). True when it was pressed.
-fn folded_setup(
-    ui: &mut Ui,
-    said: &SetupWords,
-    button: &str,
-    hover: &str,
-    off: Option<&str>,
-) -> bool {
+/// A set-up's words in a card, with the button that opens it at the
+/// right. True when it was pressed.
+fn folded_setup(ui: &mut Ui, said: &SetupWords, button: &str, hover: &str) -> bool {
     let mut pressed = false;
     card(ui, CARD_FILL, edge(ui), |ui| {
         // The words in a block of fixed width, Edit after it at the right:
@@ -2596,7 +2856,7 @@ fn folded_setup(
         // the height there is, and the window, sized by its content, grew
         // with it every frame.
         ui.horizontal(|ui| {
-            let words = (ui.available_width() - 56.0).max(100.0);
+            let words = (ui.available_width() - button_room(ui, button)).max(100.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(words, 0.0),
                 egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
@@ -2604,26 +2864,31 @@ fn folded_setup(
                     ui.set_min_width(words);
                     ui.set_max_width(words);
                     ui.label(RichText::new(&said.goal).strong());
-                    // One label, so the "·" never ends a line alone; the
-                    // skill's icon before it (none for "the main skill").
-                    match &said.skill {
-                        Some(name) => {
-                            super::gem_icons::skill_label(ui, name, said.rest.as_str());
-                        }
-                        None => {
-                            ui.label(&said.rest);
-                        }
+                    // The skill's icon before the words (none for "the main
+                    // skill"). Not skill_label: its row of its own doesn't
+                    // wrap, and a long set-up made the window half as wide
+                    // again (seen on the PC, 2026-12-24).
+                    if let Some(name) = &said.skill {
+                        let size = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+                        super::gem_icons::paint_skill(ui, name, size);
                     }
+                    ui.label(&said.rest);
                 },
             );
-            pressed = ui
-                .add_enabled(off.is_none(), egui::Button::new(button))
-                .on_hover_text(hover)
-                .on_disabled_hover_text(off.unwrap_or_default())
-                .clicked();
+            pressed = ui.button(button).on_hover_text(hover).clicked();
         });
     });
     pressed
+}
+
+/// The width a button at the right of a row takes, its gap included.
+fn button_room(ui: &Ui, label: &str) -> f32 {
+    let text = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        MUTED,
+    );
+    text.size().x + ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x + 4.0
 }
 
 /// What a phase is called on the progress line.
@@ -2797,7 +3062,12 @@ fn clock(seconds: u64) -> String {
 
 /// How the search ended, in one line at the top of its results: Ches had
 /// a short search come back and couldn't tell whether it had been cut off.
-fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo) {
+///
+/// `keep`: "Keep searching from here" is offered (no long search of this
+/// set-up yet; one there is has its own Continue), and whether it can be
+/// pressed (not with a plan open: a long search works on the build as
+/// saved).
+fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, keep: Option<bool>) {
     let (fill, line, text, colour) = match best.ending() {
         // Not green, nor "gained nothing": there was nothing to go by.
         Ending::Finished if best.tried == 0 => (
@@ -2863,130 +3133,115 @@ fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo) {
                 .small()
                 .color(MUTED),
             );
-            if ui.small_button("Search again").clicked() {
+            if ui
+                .small_button("Search again")
+                .on_hover_text("With the set-up as it is now")
+                .clicked()
+            {
                 o.start = Some(o.request());
             }
+        });
+        let Some(can) = keep else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(can, gold_button("Keep searching from here"))
+                .on_hover_text(
+                    "Start a long search with this set-up. It runs in the background, with the \
+                     app closed too, until you stop it",
+                )
+                .on_disabled_hover_text("Save or drop your plan first")
+                .clicked()
+            {
+                keep_searching_from(o, best);
+            }
+            ui.label(
+                RichText::new("Carries on for hours or days, looking for something better.")
+                    .small()
+                    .color(MUTED),
+            );
         });
     });
 }
 
-/// The goal's numbers: the value it reached, big, from where it started,
-/// then the other numbers that moved (EHP, mana...).
-fn headline(ui: &mut Ui, best: &OptimizeInfo) {
-    let goal = best.goal.as_deref().unwrap_or("damage");
-    let label = match goal {
-        "damage" => best.build.dps_label().to_owned(),
-        "defence" => "EHP".to_owned(),
-        _ => best.goal_label(goal),
+/// "Keep searching from here": a long search with the quick search's
+/// set-up. It starts by working out that same quick answer (up to an hour
+/// on a big set-up), so when this one is whole and of the build as it is,
+/// it's handed over and the search goes on from it. One cut short isn't:
+/// every find would be measured against, and built on, a half-done answer.
+fn keep_searching_from(o: &mut Optimizer, best: &OptimizeInfo) {
+    let Some(mut ask) = o.run_ask.clone() else {
+        return;
     };
-    let summary = best.summary();
-    // With the slider, EHP is half the answer: as big as the goal, not
-    // in the small print under it.
-    let ehp = best
-        .two_sides
-        .then(|| {
-            let of = |n: &Option<pricer_core::optimize::Numbers>| n.as_ref().and_then(|n| n.ehp);
-            Some((of(&best.before)?, of(&best.after)?))
-        })
-        .flatten();
-    match best.headline() {
-        Some((before, after)) => {
-            ui.horizontal_wrapped(|ui| {
-                let colour = if after >= before { RISING } else { BAD };
-                ui.label(
-                    RichText::new(pricer_core::pob::dps_number(after))
-                        .size(30.0)
-                        .strong()
-                        .color(colour),
-                );
-                ui.label(RichText::new(label).size(16.0));
-                let times = if before > 1e-12 && after / before >= 2.0 {
-                    format!(" · {:.1}×", after / before)
-                } else {
-                    best.gain_pct()
-                        .map(|p| format!(" · {p:+.1}%"))
-                        .unwrap_or_default()
-                };
-                ui.label(
-                    RichText::new(format!(
-                        "from {}{times}",
-                        pricer_core::pob::dps_number(before)
-                    ))
-                    .color(MUTED),
-                );
-            });
-            if let Some((before, after)) = ehp {
-                ui.horizontal_wrapped(|ui| {
-                    let colour = if after >= before { RISING } else { BAD };
-                    ui.label(
-                        RichText::new(pricer_core::pob::thousands(after))
-                            .size(30.0)
-                            .strong()
-                            .color(colour),
-                    );
-                    ui.label(RichText::new("EHP").size(16.0));
-                    let gain = if before > 0.0 {
-                        format!(" · {:+.1}%", (after / before - 1.0) * 100.0)
-                    } else {
-                        String::new()
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "from {}{gain}",
-                            pricer_core::pob::thousands(before)
-                        ))
-                        .color(MUTED),
-                    );
-                });
-            }
-            // The first summary line is the goal's own: shown above.
-            let skip = usize::from(!matches!(goal, "damage" | "defence"));
-            let rest: Vec<&String> = summary.iter().skip(skip).collect();
-            // "Damage 1 to 2" for the damage goal is the headline already
-            // (with both weapon sets, "Set 1: Damage ...": the headline is
-            // set 1's).
-            let rest: Vec<&str> = rest
-                .into_iter()
-                .filter(|l| {
-                    let l = l.strip_prefix("Set 1: ").unwrap_or(l);
-                    !((goal == "damage" && l.starts_with("Damage "))
-                        || ((goal == "defence" || ehp.is_some()) && l.starts_with("EHP ")))
-                })
-                .map(String::as_str)
-                .collect();
-            // Weapon set 2's numbers on a line of their own.
-            let (two, one): (Vec<&str>, Vec<&str>) =
-                rest.into_iter().partition(|l| l.starts_with("Set 2: "));
-            if !one.is_empty() {
-                ui.label(RichText::new(one.join(" · ")).small().color(MUTED));
-            }
-            if !two.is_empty() {
-                let two: Vec<&str> = two
-                    .iter()
-                    .map(|l| l.trim_start_matches("Set 2: "))
-                    .collect();
-                let skill = best.weapon_set2.as_ref().and_then(|w| w.skill.as_deref());
-                match skill {
-                    Some(skill) => {
-                        super::gem_icons::skill_label(
-                            ui,
-                            skill,
-                            RichText::new(format!("Weapon set 2 ({skill}): {}", two.join(" · ")))
-                                .color(RISING),
-                        );
-                    }
-                    None => {
-                        ui.label(
-                            RichText::new(format!("Weapon set 2: {}", two.join(" · ")))
-                                .color(RISING),
-                        );
-                    }
-                }
-            }
+    // (Kept without them.)
+    if ask.needs_prices()
+        && let Some(p) = o.priced_ok()
+    {
+        ask.prices = p.prices.clone();
+    }
+    let whole = best.ending() == Ending::Finished && best.skipped.is_empty();
+    if whole
+        && let (Some(cache), Some(build), Ok(xml)) = (&o.long.cache_dir, &o.run_build, &o.run_text)
+    {
+        let label = o.run_words.as_ref().map_or("", |w| w.goal.as_str());
+        // Not handed over, the search works it out again: slower, not wrong.
+        if let Err(e) = crate::long_search::begin_from(cache, build, &ask, xml, best, label) {
+            tracing::warn!(error = format!("{e:#}"), "the quick answer not handed on");
         }
-        None => {
-            for line in summary {
-                ui.label(RichText::new(line).color(RISING));
+    }
+    o.start_long(ask);
+}
+
+/// What moved besides the goal and EHP, which the row's head says: mana,
+/// movement speed..., weapon set 2's numbers, and the search's notes.
+fn other_numbers(ui: &mut Ui, best: &OptimizeInfo) {
+    let goal = best.goal.as_deref().unwrap_or("damage");
+    let summary = best.summary();
+    if best.headline().is_none() {
+        for line in summary {
+            ui.label(RichText::new(line).color(RISING));
+        }
+    } else {
+        // The first summary line is the goal's own: in the head.
+        let skip = usize::from(!matches!(goal, "damage" | "defence"));
+        // "Damage 1 to 2" for the damage goal is in the head too (with both
+        // weapon sets, "Set 1: Damage ...": the head's number is set 1's).
+        let rest: Vec<&str> = summary
+            .iter()
+            .skip(skip)
+            .filter(|l| {
+                let l = l.strip_prefix("Set 1: ").unwrap_or(l);
+                !((goal == "damage" && l.starts_with("Damage ")) || l.starts_with("EHP "))
+            })
+            .map(String::as_str)
+            .collect();
+        // Weapon set 2's numbers on a line of their own.
+        let (two, one): (Vec<&str>, Vec<&str>) =
+            rest.into_iter().partition(|l| l.starts_with("Set 2: "));
+        if !one.is_empty() {
+            ui.label(RichText::new(one.join(" · ")).small().color(MUTED));
+        }
+        if !two.is_empty() {
+            let two: Vec<&str> = two
+                .iter()
+                .map(|l| l.trim_start_matches("Set 2: "))
+                .collect();
+            let skill = best.weapon_set2.as_ref().and_then(|w| w.skill.as_deref());
+            match skill {
+                Some(skill) => {
+                    super::gem_icons::skill_label(
+                        ui,
+                        skill,
+                        RichText::new(format!("Weapon set 2 ({skill}): {}", two.join(" · ")))
+                            .color(RISING),
+                    );
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("Weapon set 2: {}", two.join(" · "))).color(RISING),
+                    );
+                }
             }
         }
     }
@@ -3073,6 +3328,38 @@ fn compare_ask(o: &Optimizer, best: &OptimizeInfo) -> Result<crate::pob_calc::Co
     })
 }
 
+/// The quick result is in the plan: save or drop it, right by the results
+/// (Ches couldn't find Drop plan: it was only in other windows).
+fn save_or_drop(ui: &mut Ui, o: &mut Optimizer) {
+    ui.label(
+        RichText::new("In your plan, not saved yet.")
+            .strong()
+            .color(PRICE),
+    )
+    .on_hover_text(
+        "Every window shows the build with these changes; your build's file is as it was until \
+         you save",
+    );
+    if ui
+        .button(RichText::new("Save plan").strong())
+        .on_hover_text("Write the plan into the build's file")
+        .clicked()
+    {
+        o.edits.push(TraderAsk::Save { anyway: false });
+        o.plan_done = Some("Saved in your build.");
+    }
+    if ui
+        .button("Drop plan")
+        .on_hover_text("Back to the build as its file has it")
+        .clicked()
+    {
+        o.edits.push(TraderAsk::DropPlan);
+        o.plan_done = Some("Plan dropped: your build is as its file has it.");
+        // It can go in again (with other ticks, say).
+        o.put_in = false;
+    }
+}
+
 /// Putting the results in the plan, and then saving or dropping that plan
 /// right here (Ches couldn't find Drop plan: it was only in other windows).
 fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) {
@@ -3086,35 +3373,17 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 if o.put_in && unsaved && o.editing == 0 {
-                    ui.label(
-                        RichText::new("In your plan, not saved yet.")
-                            .strong()
-                            .color(PRICE),
-                    )
-                    .on_hover_text(
-                        "Every window shows the build with these changes; your build's file \
-                         is as it was until you save",
-                    );
-                    if ui
-                        .button(RichText::new("Save plan").strong())
-                        .on_hover_text("Write the plan into the build's file")
-                        .clicked()
-                    {
-                        o.edits.push(TraderAsk::Save { anyway: false });
-                        o.plan_done = Some("Saved in your build.");
-                    }
-                    if ui
-                        .button("Drop plan")
-                        .on_hover_text("Back to the build as its file has it")
-                        .clicked()
-                    {
-                        o.edits.push(TraderAsk::DropPlan);
-                        o.plan_done = Some("Plan dropped: your build is as its file has it.");
-                        // It can go in again (with other ticks, say).
-                        o.put_in = false;
-                    }
+                    save_or_drop(ui, o);
                 } else {
-                    let can = !running && !other_build && !o.put_in && o.editing == 0 && kept > 0;
+                    // A find in the plan: this result is of the build
+                    // without it.
+                    let find_in = o.long.in_plan();
+                    let can = !running
+                        && !other_build
+                        && !find_in
+                        && !o.put_in
+                        && o.editing == 0
+                        && kept > 0;
                     let label = format!(
                         "Put {kept} change{} in plan",
                         if kept == 1 { "" } else { "s" }
@@ -3127,6 +3396,8 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
                         )
                         .on_disabled_hover_text(if running {
                             "Once the search stops"
+                        } else if find_in {
+                            "Save or drop the plan you have open first"
                         } else {
                             "Nothing ticked, or already put in"
                         })
@@ -3206,9 +3477,6 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
             "The build changed since the search started: search again.",
         );
     }
-    if let Some(e) = &o.failed {
-        ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
-    }
     if let Some(e) = &o.open_failed {
         ui.colored_label(BAD, format!("The listing's page didn't open: {e}"));
     }
@@ -3226,169 +3494,445 @@ fn nothing_found(tried: u64) -> &'static str {
     }
 }
 
-/// The results: the inventory (the game's), the tabs, and every change
-/// with what it added.
-fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
-    if let Some(Run::Done(Err(e))) = &o.run {
-        ui.colored_label(BAD, format!("The search failed: {e}"));
-        return;
+/// The results page: what was asked, how the quick search stands or ended,
+/// a stopped long search's buttons, and the list.
+fn results(
+    ui: &mut Ui,
+    o: &mut Optimizer,
+    facts: Option<&OptimizeInfo>,
+    unsaved: bool,
+    height: f32,
+) {
+    let mut shown = o.shown();
+    let none = OptimizeInfo::default();
+    // The quick result's numbers and buttons go by what PoB says of the
+    // build; a long search's are all in its file.
+    shown.quick &= facts.is_some();
+    let facts = facts.unwrap_or(&none);
+    if shown.quick || shown.long.is_some() {
+        setup_line(ui, o, facts, &shown);
     }
-    let running = o.running();
-    let Some(best) = o.best().cloned() else {
-        return;
-    };
-    if let Some(whose) = &o.run_whose {
-        ui.label(RichText::new(format!("For {whose}.")).small().color(MUTED));
+    if o.running() {
+        progress_card(ui, o);
+        if !shown.quick && ui.button("Show its results").clicked() {
+            o.show(View::Quick);
+            o.row = Some(RowId::Quick);
+        }
+    } else if shown.quick {
+        match &o.run {
+            Some(Run::Done(Err(e))) => {
+                ui.colored_label(BAD, format!("The search failed: {e}"));
+            }
+            Some(Run::Done(Ok(best))) => {
+                let best = best.clone();
+                let keep = (shown.long.is_none() && !o.long.is_starting()).then_some(!unsaved);
+                ending_banner(ui, o, &best, keep);
+            }
+            _ => {}
+        }
     }
-    if !running {
-        ending_banner(ui, o, &best);
-    } else {
-        ui.label(RichText::new("Best so far").small().strong().color(MUTED));
+    if let Some((file, state)) = &shown.long {
+        long::stopped_card(ui, o, file, state, unsaved);
     }
-    headline(ui, &best);
-    if best.moves.is_empty() {
-        ui.label(if running {
+    egui::ScrollArea::vertical()
+        .id_salt("optimizer-results")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            if shown.quick || shown.long.is_some() {
+                list(ui, o, facts, &shown, unsaved);
+            }
+            if let Some((file, state)) = &shown.long {
+                long::details(ui, o, file, state, unsaved);
+            }
+            let file = shown.long.as_ref().map(|(f, _)| f.as_path());
+            long::others(ui, o, file, unsaved);
+        });
+}
+
+/// The score a search's result ended at, on the same scale as a long
+/// search's finds of that set-up.
+fn end_score(best: &OptimizeInfo) -> f64 {
+    best.moves.last().map_or(0.0, |m| m.score_after)
+}
+
+/// The rows, best first: the quick answer once (the window's own when it
+/// has it, which can be ticked and unticked; else the one a long search
+/// worked out for itself) and the long search's finds. A tie keeps the
+/// find first: it's the one that took more looking.
+fn rows(o: &Optimizer, shown: &Shown) -> Vec<RowId> {
+    let mut all: Vec<(RowId, f64)> = Vec::new();
+    if let Some((file, state)) = &shown.long {
+        for f in &state.top {
+            all.push((RowId::Find(long::find_id(file, f)), f.score));
+        }
+    }
+    match o.best().filter(|b| shown.quick && !b.moves.is_empty()) {
+        Some(best) => all.push((RowId::Quick, end_score(best))),
+        None => {
+            if let Some((file, state)) = &shown.long
+                && let Some(seed) = state.seed.as_ref().filter(|s| !s.moves.is_empty())
+            {
+                all.push((RowId::Find(long::find_id(file, seed)), seed.score));
+            }
+        }
+    }
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.into_iter().map(|(id, _)| id).collect()
+}
+
+/// "Best builds found": a line for each, one open at a time. They were
+/// each laid out whole on the Long search tab, a screen apiece, so what
+/// told them apart (the gain, DPS, EHP) was never in sight together.
+fn list(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, shown: &Shown, unsaved: bool) {
+    let rows = rows(o, shown);
+    let quick = o.best().filter(|_| shown.quick).cloned();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Best builds found").size(16.0).strong());
+        let before = shown
+            .long
+            .as_ref()
+            .and_then(|(_, s)| {
+                let any = s.top.first().or(s.seed.as_ref());
+                s.before.clone().or_else(|| s.before_of(any?))
+            })
+            .or(quick.as_ref().and_then(|b| b.before.clone()));
+        if let Some(b) = before {
+            let ehp = b
+                .ehp
+                .map(|e| format!(" · {} EHP", pricer_core::pob::thousands(e)))
+                .unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "against your build as it is: {} DPS{ehp}",
+                    pricer_core::pob::dps_number(b.score)
+                ))
+                .small()
+                .color(MUTED),
+            );
+        }
+    });
+    let hold = shown
+        .long
+        .as_ref()
+        .and_then(|(_, state)| long::list_notes(ui, o, state, unsaved, shown.quick));
+    // A quick search with nothing to list says why there, with its notes.
+    if let Some(best) = quick.as_ref().filter(|b| b.moves.is_empty()) {
+        other_numbers(ui, best);
+        ui.label(if o.running() {
             "Nothing yet."
         } else {
             nothing_found(best.tried)
         });
+    }
+    if rows.is_empty() {
         return;
     }
-    plan_bar(ui, o, &best, facts.edits.unsaved);
-    let inventory = o.inventory(&best);
+    // The open row can go (a find a better one replaced): the best opens.
+    if !o.rows_closed && o.row.as_ref().is_none_or(|r| !rows.contains(r)) {
+        o.row = rows.first().cloned();
+    }
+    for (at, id) in rows.iter().enumerate() {
+        let open = !o.rows_closed && o.row.as_ref() == Some(id);
+        let (fill, line) = if open {
+            (ON_FILL, ON_EDGE)
+        } else {
+            (CARD_FILL, edge(ui))
+        };
+        ui.add_space(4.0);
+        card(ui, fill, line, |ui| {
+            let pressed = match (id, &quick, &shown.long) {
+                (RowId::Quick, Some(best), _) => {
+                    let head = quick_head(o, best);
+                    let pressed = row_head(ui, at + 1, &head, open, |ui| quick_tip(ui, o, best));
+                    if open {
+                        quick_body(ui, o, facts, best);
+                    }
+                    pressed
+                }
+                (RowId::Find(find), _, Some((file, state))) => {
+                    long::find_card(ui, o, file, state, find, at, open, hold.as_deref())
+                }
+                _ => false,
+            };
+            if pressed {
+                o.open_row(id, open);
+            }
+        });
+    }
+}
+
+/// A row's head: what tells it from the others.
+struct Head {
+    /// Its score over the build's, "+147.2%" (none over nothing): what the
+    /// rows are ranked by. Only shown when there's no `sides`.
+    gain: Option<String>,
+    /// What it does to DPS and to EHP, each a number of its own (Ches,
+    /// 2026-12-24: one "+28%" didn't say what it was of).
+    sides: Vec<Side>,
+    /// The build's skill rotations it lowers ("Bossing -42.1%"), once
+    /// "Compare with my build" has worked them out.
+    lowers: Vec<String>,
+    /// Where it's from, and when.
+    how: String,
+}
+
+/// "+30.7% Poison DPS  +29.4% EHP", a loss in red. `size`: the text's,
+/// the style's own when none. What was hovered, for a tooltip.
+fn side_labels(ui: &mut Ui, sides: &[Side], size: Option<f32>) -> Option<egui::Response> {
+    let mut all: Option<egui::Response> = None;
+    for (i, side) in sides.iter().enumerate() {
+        if i > 0 {
+            // A gap, not a "·": it was left alone at the end of a line
+            // when the next number went to the one below.
+            ui.add_space(6.0);
+        }
+        let mut text =
+            RichText::new(side.text())
+                .strong()
+                .color(if side.worse() { BAD } else { RISING });
+        if let Some(size) = size {
+            text = text.size(size);
+        }
+        // Whole on the next line when it doesn't fit: "+33.6%" at the end
+        // of one and "EHP" on the next isn't read as one number.
+        let r = ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+        all = Some(match all {
+            Some(a) => a | r,
+            None => r,
+        });
+    }
+    all
+}
+
+/// Draws a row's head; true when its button was pressed. `tip`: the
+/// numbers' hover.
+fn row_head(ui: &mut Ui, rank: usize, head: &Head, open: bool, tip: impl FnOnce(&mut Ui)) -> bool {
+    let label = if open { "Close" } else { "Open" };
+    let mut pressed = false;
+    // As folded_setup's: the words in a block of fixed width, the button
+    // after it (a right-to-left layout would grow the window each frame).
+    ui.horizontal(|ui| {
+        let words = (ui.available_width() - button_room(ui, label)).max(100.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(words, 0.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(words);
+                ui.set_max_width(words);
+                ui.label(RichText::new(rank.to_string()).strong().color(PRICE));
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let shown = match &head.gain {
+                            // Kept without its numbers: the score alone,
+                            // and said to be one.
+                            Some(gain) if head.sides.is_empty() => {
+                                let colour = if gain.starts_with('-') { BAD } else { RISING };
+                                let text = RichText::new(format!("{gain} score"));
+                                Some(ui.label(text.size(18.0).strong().color(colour)))
+                            }
+                            _ => side_labels(ui, &head.sides, Some(18.0)),
+                        };
+                        if let Some(shown) = shown {
+                            shown.on_hover_ui(tip);
+                        }
+                    });
+                    // What they come to, and where it's from.
+                    let mut small: Vec<String> = head
+                        .sides
+                        .iter()
+                        .map(|s| format!("{} {}", pricer_core::pob::dps_number(s.after), s.name))
+                        .collect();
+                    small.push(head.how.clone());
+                    ui.label(RichText::new(small.join(" · ")).small().color(MUTED));
+                    if !head.lowers.is_empty() {
+                        ui.colored_label(BAD, format!("Lowers {}", head.lowers.join(", ")));
+                    }
+                });
+            },
+        );
+        pressed = ui.button(label).clicked();
+    });
+    pressed
+}
+
+fn quick_head(o: &Optimizer, best: &OptimizeInfo) -> Head {
+    let goal = best.goal.as_deref().unwrap_or("damage");
+    let label = match goal {
+        "damage" => best.build.dps_label().to_owned(),
+        _ => best.goal_label(goal),
+    };
+    let sides = match (&best.before, &best.after, &o.run_ask) {
+        (Some(b), Some(a), Some(ask)) => pricer_core::build_compare::sides(&label, ask, b, a),
+        _ => Vec::new(),
+    };
+    // The score the search went by (DPS and EHP as the slider weighs
+    // them), as the finds beside it are ranked.
+    let start = best
+        .goal_start
+        .or(best.before.as_ref().map(|b| b.score))
+        .filter(|s| s.abs() > 1e-12);
+    Head {
+        gain: start.map(|s| format!("{:+.1}%", (end_score(best) / s - 1.0) * 100.0)),
+        sides,
+        lowers: o.compare.lowers(&compare::Of::Search),
+        how: if o.running() {
+            "Best so far, still searching".to_owned()
+        } else {
+            "Quick answer".to_owned()
+        },
+    }
+}
+
+/// The quick answer's numbers explained, as a find's `gain_tip`.
+fn quick_tip(ui: &mut Ui, o: &Optimizer, best: &OptimizeInfo) {
+    use pricer_core::build_compare::{score_words, short_rows};
+    ui.set_max_width(460.0);
+    let label = best.goal_label(best.goal.as_deref().unwrap_or("damage"));
+    if let Some(ask) = &o.run_ask {
+        ui.label(RichText::new(score_words(&label, ask)).color(MUTED));
+    }
+    if let (Some(b), Some(a)) = (&best.before, &best.after) {
+        ui.add_space(4.0);
+        compare::rows_table(ui, "quick-gain", &short_rows(&label, b, a));
+    }
+}
+
+/// The quick answer opened: what to do with it, the inventory (the game's),
+/// the tabs, and every change with what it added.
+fn quick_body(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, best: &OptimizeInfo) {
+    if let Some(whose) = &o.run_whose {
+        ui.label(RichText::new(format!("For {whose}.")).small().color(MUTED));
+    }
+    other_numbers(ui, best);
+    plan_bar(ui, o, best, facts.edits.unsaved);
+    let inventory = o.inventory(best);
     let items_moved = inventory.iter().any(|s| s.move_at.is_some());
     let shown: Vec<usize> = (0..best.moves.len())
         .filter(|at| !best.undone(*at))
         .collect();
-    tabs(ui, o, &best, &shown);
+    tabs(ui, o, best, &shown);
     let mut want_icons = false;
     let steps = best.step_gains();
     let sides = best.step_sides();
-    egui::ScrollArea::vertical()
-        .id_salt("optimizer-moves")
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            if o.compare.is_open(&compare::Of::Search) {
-                let ask = compare_ask(o, &best);
-                o.compare.follow(&compare::Of::Search, ask);
-                compare::show(ui, o, &compare::Of::Search, None);
-                ui.add_space(6.0);
-            }
-            let priced = o.priced_ok().cloned();
-            if items_moved && matches!(o.tab, None | Some(Group::Gear)) {
-                ui.vertical_centered(|ui| {
-                    super::inventory::show(ui, &inventory, &best.moves, priced.as_ref());
-                });
-                ui.add_space(6.0);
-            }
-            // The header, in the rows' columns.
-            ui.horizontal(|ui| {
-                let change_w = change_width(ui);
-                ui.add_space(TICK_W + 8.0);
-                let head = |t: &str| RichText::new(t).small().strong().color(MUTED);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(change_w, 14.0),
-                    egui::Layout::left_to_right(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(change_w);
-                        ui.label(head("CHANGE"));
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    egui::vec2(GAIN_W, 14.0),
-                    egui::Layout::top_down(egui::Align::Max),
-                    |ui| {
-                        ui.set_width(GAIN_W);
-                        ui.label(head(&goal_units(&best).to_uppercase()))
-                            .on_hover_text(
-                                "What each change added on top of the ones above it, so they \
-                             add up to the whole gain; the percent is of where you started",
-                            );
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    egui::vec2(PRICE_W, 14.0),
-                    egui::Layout::top_down(egui::Align::Max),
-                    |ui| {
-                        ui.set_width(PRICE_W);
-                        ui.label(head("PRICE"));
-                    },
-                );
-            });
-            for &at in &shown {
-                let m = &best.moves[at];
-                if o.tab.is_some_and(|t| t != m.group()) {
-                    continue;
-                }
-                ui.separator();
-                // The slot this change fills, if the inventory lays it
-                // out: the row's tooltip compares with what's worn there.
-                let slot = inventory.iter().find(|s| s.move_at == Some(at));
-                row(
-                    ui,
-                    o,
-                    &best,
-                    at,
-                    m,
-                    steps[at],
-                    sides[at],
-                    priced.as_ref(),
-                    slot,
-                    &mut want_icons,
-                );
-                // A rare's card, the list's whole width, under its row.
-                if o.rare_open == Some(at)
-                    && let Some(rare) = &m.rare
-                {
-                    rare_card(ui, o, rare);
-                }
-            }
-            let hidden = best.moves.len() - shown.len();
-            if hidden > 0 {
-                ui.label(
-                    RichText::new(format!(
-                        "{hidden} passive {} taken back later in the search {} not listed.",
-                        if hidden == 1 { "change" } else { "changes" },
-                        if hidden == 1 { "is" } else { "are" },
-                    ))
-                    .small()
-                    .color(MUTED),
-                )
-                .on_hover_text(
-                    "A passive refunded and then taken again on the way to another (or \
-                     taken and later refunded): the list shows only what changes in the end",
-                );
-            }
-            if let Some(p) = &priced {
-                let (cost, unpriced) = best.uniques_cost();
-                if cost > 0.0 {
-                    let more = if unpriced > 0 {
-                        format!(", {unpriced} without a price")
-                    } else {
-                        String::new()
-                    };
-                    ui.label(
-                        RichText::new(format!("The items cost about {}{more}.", p.show(cost)))
-                            .color(MUTED),
-                    );
-                }
-            }
-            if !best.lines.is_empty() {
-                ui.add_space(6.0);
-                egui::CollapsingHeader::new("All of Path of Building's numbers")
-                    .id_salt("optimizer-lines")
-                    .show(ui, |ui| {
-                        for line in &best.lines {
-                            let Some(text) = pricer_core::optimize::tidy_line(&line.text) else {
-                                continue;
-                            };
-                            let colour = if line.good { RISING } else { BAD };
-                            ui.label(RichText::new(text).color(colour));
-                        }
-                    });
-            }
+    if o.compare.is_open(&compare::Of::Search) {
+        let ask = compare_ask(o, best);
+        o.compare.follow(&compare::Of::Search, ask);
+        compare::show(ui, o, &compare::Of::Search, None);
+        ui.add_space(6.0);
+    }
+    let priced = o.priced_ok().cloned();
+    if items_moved && matches!(o.tab, None | Some(Group::Gear)) {
+        ui.vertical_centered(|ui| {
+            super::inventory::show(ui, &inventory, &best.moves, priced.as_ref());
         });
+        ui.add_space(6.0);
+    }
+    // The header, in the rows' columns.
+    ui.horizontal(|ui| {
+        let change_w = change_width(ui);
+        ui.add_space(TICK_W + 8.0);
+        let head = |t: &str| RichText::new(t).small().strong().color(MUTED);
+        ui.allocate_ui_with_layout(
+            egui::vec2(change_w, 14.0),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.set_width(change_w);
+                ui.label(head("CHANGE"));
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(GAIN_W, 14.0),
+            egui::Layout::top_down(egui::Align::Max),
+            |ui| {
+                ui.set_width(GAIN_W);
+                ui.label(head(&goal_units(best).to_uppercase()))
+                    .on_hover_text(
+                        "What each change added on top of the ones above it, so they \
+                     add up to the whole gain; the percent is of where you started",
+                    );
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(PRICE_W, 14.0),
+            egui::Layout::top_down(egui::Align::Max),
+            |ui| {
+                ui.set_width(PRICE_W);
+                ui.label(head("PRICE"));
+            },
+        );
+    });
+    for &at in &shown {
+        let m = &best.moves[at];
+        if o.tab.is_some_and(|t| t != m.group()) {
+            continue;
+        }
+        ui.separator();
+        // The slot this change fills, if the inventory lays it
+        // out: the row's tooltip compares with what's worn there.
+        let slot = inventory.iter().find(|s| s.move_at == Some(at));
+        row(
+            ui,
+            o,
+            best,
+            at,
+            m,
+            steps[at],
+            sides[at],
+            priced.as_ref(),
+            slot,
+            &mut want_icons,
+        );
+        // A rare's card, the list's whole width, under its row.
+        if o.rare_open == Some(at)
+            && let Some(rare) = &m.rare
+        {
+            rare_card(ui, o, rare);
+        }
+    }
+    let hidden = best.moves.len() - shown.len();
+    if hidden > 0 {
+        ui.label(
+            RichText::new(format!(
+                "{hidden} passive {} taken back later in the search {} not listed.",
+                if hidden == 1 { "change" } else { "changes" },
+                if hidden == 1 { "is" } else { "are" },
+            ))
+            .small()
+            .color(MUTED),
+        )
+        .on_hover_text(
+            "A passive refunded and then taken again on the way to another (or \
+             taken and later refunded): the list shows only what changes in the end",
+        );
+    }
+    if let Some(p) = &priced {
+        let (cost, unpriced) = best.uniques_cost();
+        if cost > 0.0 {
+            let more = if unpriced > 0 {
+                format!(", {unpriced} without a price")
+            } else {
+                String::new()
+            };
+            ui.label(
+                RichText::new(format!("The items cost about {}{more}.", p.show(cost))).color(MUTED),
+            );
+        }
+    }
+    if !best.lines.is_empty() {
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new("All of Path of Building's numbers")
+            .id_salt("optimizer-lines")
+            .show(ui, |ui| {
+                for line in &best.lines {
+                    let Some(text) = pricer_core::optimize::tidy_line(&line.text) else {
+                        continue;
+                    };
+                    let colour = if line.good { RISING } else { BAD };
+                    ui.label(RichText::new(text).color(colour));
+                }
+            });
+    }
     // A passive's row: the tree's layout is asked for, once, for its icon.
     if want_icons && o.asking_icons.is_none() {
         o.next += 1;
@@ -3840,7 +4384,7 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
 /// The tab strip at the window's top.
 fn page_tabs(ui: &mut Ui, o: &mut Optimizer) {
     ui.horizontal(|ui| {
-        for page in [Page::Improve, Page::Supports, Page::Long] {
+        for page in [Page::Improve, Page::Supports] {
             let mut text = RichText::new(page.label()).strong();
             if page == Page::Improve && o.running() && o.page != page {
                 // A search goes on while the other tab shows: say so on
@@ -3894,62 +4438,72 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, heigh
         supports_page(ui, o, g, height);
         return;
     }
-    if o.page == Page::Long {
-        long::page(ui, o, height);
-        return;
+    o.long.refresh(o.build_now.as_deref());
+    // The long searches' files change on their own: look again in a moment.
+    ui.ctx().request_repaint_after(long::READ_EVERY);
+    o.sync_view();
+    let facts = match &o.facts {
+        Some(Ok(f)) => Some(f.clone()),
+        _ => None,
+    };
+    let unsaved = facts.as_ref().is_some_and(|f| f.edits.unsaved);
+    o.sync_find_in_plan(unsaved);
+    long::strips(ui, o);
+    if let Some(e) = &o.failed {
+        ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
     }
     if let Some(problem) = &o.problem {
         super::no_build::show(ui, problem);
         return;
     }
-    let facts = match &o.facts {
-        None => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Path of Building is working your character out...");
-            });
-            return;
-        }
-        Some(Err(e)) => {
-            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
-            if ui.button("Try again").clicked() {
-                o.facts = None;
-                o.refresh();
-            }
-            return;
-        }
-        Some(Ok(info)) => info.clone(),
-    };
-    if let Some(whose) = &o.whose {
+    if facts.is_none() {
+        no_facts(ui, o);
+    }
+    if facts.is_some()
+        && let Some(whose) = &o.whose
+    {
         ui.label(RichText::new(format!("Path of Building's numbers for {whose}.")).color(MUTED));
     }
     if let Some(m) = &o.mismatch {
         ui.colored_label(BAD, m);
     }
-    // A plan from elsewhere (not this window's own: the plan bar has that).
-    if facts.edits.unsaved && !o.put_in {
-        if o.running() {
-            ui.colored_label(
-                BAD,
-                "Planned changes not saved; the search starts from the build with them.",
-            );
-        } else {
-            super::sheet::plan_buttons(
-                ui,
-                "Planned changes not saved; the search starts from the build with them.",
-                &mut o.edits,
-            );
+    if unsaved && !o.put_in {
+        // Another window's plan, or a find's.
+        super::sheet::plan_buttons(
+            ui,
+            "Planned changes not saved. A quick search starts from the build with them, a long \
+             one from the build as saved.",
+            &mut o.edits,
+        );
+    } else if unsaved && o.editing == 0 && (o.setup_open() || !o.quick_row_open()) {
+        // This window's own, and the row that has these buttons is shut.
+        ui.horizontal_wrapped(|ui| save_or_drop(ui, o));
+    }
+    long::find_in_plan_line(ui, o);
+    match &facts {
+        Some(f) if o.setup_open() => setup(ui, o, f, unsaved, height),
+        // The long searches can be seen to whatever PoB says.
+        None if o.setup_open() => {
+            long::others(ui, o, None, unsaved);
         }
+        _ => results(ui, o, facts.as_ref(), unsaved, height),
     }
-    if o.setup_open() {
-        setup(ui, o, &facts, height);
-        return;
+}
+
+/// Until Path of Building has worked the build out (or why it can't).
+fn no_facts(ui: &mut Ui, o: &mut Optimizer) {
+    if let Some(Err(e)) = &o.facts {
+        ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+        if ui.button("Try again").clicked() {
+            o.facts = None;
+            o.refresh();
+        }
+    } else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Path of Building is working your character out...");
+        });
     }
-    setup_line(ui, o, &facts);
-    if o.running() {
-        progress_card(ui, o);
-    }
-    results(ui, o, &facts, height);
 }
 
 #[cfg(test)]
@@ -4111,8 +4665,8 @@ mod tests {
         );
     }
 
-    /// The set-up is shared with the Long search tab and can change there
-    /// while a search runs: the running one still says what it was asked.
+    /// The set-up can change while a search runs (for a long search beside
+    /// it): the running one still says what it was asked.
     #[test]
     fn a_running_search_keeps_the_set_up_it_was_asked() {
         let mut o = Optimizer::new();
@@ -4131,6 +4685,93 @@ mod tests {
         let now = setup_words(&o, &OptimizeInfo::default());
         assert_eq!(now.goal, "DPS 100%, EHP 0%");
         assert!(!now.rest.contains("support gems"), "{}", now.rest);
+    }
+
+    fn find(score: f64, item: &str) -> pricer_core::long_search::Find {
+        serde_json::from_value(json!({
+            "stage": "pairs", "score": score, "found_at": 5,
+            "moves": [{"kind": "item", "text": item, "gain": "", "score_after": score,
+                       "change": {"kind": "alloc", "node": 1}}],
+        }))
+        .unwrap()
+    }
+
+    /// A quick search's answer and a long search's finds of the same
+    /// set-up are one list, best first, the quick answer in it once: the
+    /// window's own while it has it, the long search's else. Another
+    /// set-up's search isn't listed with them.
+    #[test]
+    fn quick_and_long_results_of_a_set_up_are_one_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = dir.path().join("b.xml");
+        std::fs::write(&build, "<PathOfBuilding2/>").unwrap();
+        let mut o = Optimizer::new();
+        o.build_now = Some(build.clone());
+        o.long.cache_dir = Some(dir.path().to_owned());
+        assert!(o.setup_open(), "nothing to show yet");
+        o.start = Some(o.request());
+        o.take_start().unwrap();
+        o.started(build.clone(), None);
+        assert!(!o.setup_open());
+        let quick = OptimizeInfo {
+            moves: find(120.0, "Gloves").moves,
+            ..OptimizeInfo::default()
+        };
+        o.event(OptimizeEvent::Done(Ok(quick)));
+
+        let asked = o.run_ask.clone().unwrap();
+        let keep = |ask: &OptimizeRequest| {
+            let file = crate::long_search::state_path(dir.path(), &build, ask);
+            let mut state = LongState::new(build.display().to_string(), "h".into(), ask.clone(), 1);
+            state.status = pricer_core::long_search::Status::Stopped;
+            state.seed = Some(find(120.0, "Gloves"));
+            state.top = vec![find(150.0, "Belt"), find(130.0, "Boots")];
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, serde_json::to_string(&state).unwrap()).unwrap();
+            file
+        };
+        let mut other = asked.clone();
+        other.gems = !other.gems;
+        let other = keep(&other);
+        o.long.refresh(Some(&build));
+        o.sync_view();
+        assert_eq!(rows(&o, &o.shown()), [RowId::Quick]);
+
+        let mut o2 = o;
+        let same = keep(&asked);
+        o2.build_now = Some(build.clone());
+        o2.long.refresh(None);
+        o2.long.refresh(Some(&build));
+        let listed = rows(&o2, &o2.shown());
+        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert_eq!(listed[2], RowId::Quick);
+        // Shown by the long search, the same list.
+        o2.show(View::Long(same.clone()));
+        assert_eq!(rows(&o2, &o2.shown()), listed);
+        // The other set-up's: its own quick answer, not the window's.
+        o2.show(View::Long(other));
+        let shown = o2.shown();
+        assert!(!shown.quick);
+        assert!(!rows(&o2, &shown).contains(&RowId::Quick));
+        assert_eq!(rows(&o2, &shown).len(), 3);
+        // What's shown is cleared: back to the quick result.
+        o2.show(View::Long(same.clone()));
+        std::fs::remove_file(&same).unwrap();
+        o2.long.refresh(None);
+        o2.long.refresh(Some(&build));
+        o2.sync_view();
+        assert_eq!(o2.view, Some(View::Quick));
+    }
+
+    /// A row stays open while better ones come in above it; closed, none
+    /// opens by itself.
+    #[test]
+    fn a_closed_row_stays_closed() {
+        let mut o = Optimizer::new();
+        o.open_row(&RowId::Quick, false);
+        assert_eq!((o.row.clone(), o.rows_closed), (Some(RowId::Quick), false));
+        o.open_row(&RowId::Quick, true);
+        assert_eq!((o.row.clone(), o.rows_closed), (None, true));
     }
 
     /// Audit (2026-12-18): a search that ended in an error dropped the

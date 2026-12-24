@@ -72,6 +72,11 @@ pub struct Find {
     /// from before 2026-12-24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<f64>,
+    /// The build's own numbers, nothing changed, as the helper tells them
+    /// with each find. [`LongState::add_find`] moves them to
+    /// [`LongState::before`]: the same for every find of a build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Numbers>,
 }
 
 impl Find {
@@ -275,7 +280,12 @@ pub struct LongState {
 }
 
 /// How long without a word before a running search counts as ended.
-pub const HEARTBEAT_STALE: u64 = 120;
+///
+/// The search says it lives every few seconds whatever its workers are at.
+/// One started before 2026-12-24 says so only between steps, and a step
+/// over whole passive trees took 223 s on Ches's PC: at two minutes the
+/// window called his running search ended and offered to start it again.
+pub const HEARTBEAT_STALE: u64 = 300;
 
 impl LongState {
     pub fn new(build: String, build_hash: String, ask: OptimizeRequest, now: u64) -> LongState {
@@ -313,6 +323,9 @@ impl LongState {
     /// measured against) and goes in the tally as its first line.
     pub fn add_find(&mut self, mut find: Find, now: u64) -> bool {
         find.found_at = now;
+        if let Some(before) = find.before.take() {
+            self.before = Some(before);
+        }
         find.start = find.start.or_else(|| self.start());
         if find.stage == "seed" {
             // Each run's seed is the same greedy answer (unless the build
@@ -406,6 +419,8 @@ impl LongState {
         let over = self.retry.len().saturating_sub(TOP);
         self.retry.drain(..over);
         self.seed = None;
+        // The old build's; the first find on the new one brings its own.
+        self.before = None;
         for w in self.workers.values_mut() {
             if let Some(c) = w.cursor.as_object_mut() {
                 c.remove("best");
@@ -450,6 +465,42 @@ impl LongState {
             .find_map(|w| w.cursor["start_score"].as_f64())
             .or_else(|| self.seed.as_ref().and_then(|f| f.start))
             .or_else(|| self.top.iter().find_map(|f| f.start))
+    }
+
+    /// The build's own numbers to hold `find` against. Searches started
+    /// from the window kept none until 2026-12-24, so theirs are worked
+    /// back from the score, which is made of them (driver.lua's `score`):
+    /// start * (goal / start)^share * (EHP / EHP before)^(1 - share). Only
+    /// the goal and EHP can be had that way; EHP not at full DPS, where the
+    /// score says nothing of it. None: not to be told (both weapon sets are
+    /// more than one goal, and a goal that started at nothing is no
+    /// measure).
+    pub fn before_of(&self, find: &Find) -> Option<Numbers> {
+        if self.before.is_some() {
+            return self.before.clone();
+        }
+        let start = find.start.or_else(|| self.start())?;
+        let after = find.after.as_ref()?;
+        let no_goal = matches!(self.ask.goal.as_str(), "defence" | "both");
+        if self.ask.weapon_sets.is_some() || no_goal || start <= 1e-3 || after.score <= 0.0 {
+            return None;
+        }
+        let share = self.ask.dps_share();
+        // The hair the helper leaves the goal at full EHP.
+        let share = match self.ask.balance {
+            Some(_) => share.max(0.002),
+            None => share,
+        };
+        let ehp = after.ehp.filter(|_| share < 0.999).and_then(|ehp| {
+            let goal_side = start * (after.score / start).powf(share);
+            let gain = (find.score / goal_side).powf(1.0 / (1.0 - share));
+            (gain.is_finite() && gain > 0.0).then(|| ehp / gain)
+        });
+        Some(Numbers {
+            score: start,
+            ehp,
+            ..Numbers::default()
+        })
     }
 
     /// A score's gain over the build as it stands ("+12.3%"). One measure
@@ -600,6 +651,7 @@ mod tests {
 
     fn find(stage: &str, score: f64, items: &[&str]) -> Find {
         Find {
+            before: None,
             combo: items
                 .iter()
                 .enumerate()
@@ -621,6 +673,46 @@ mod tests {
 
     fn state() -> LongState {
         LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 100)
+    }
+
+    /// The build's own DPS and EHP: as the helper told them, or worked back
+    /// from the score for a search that kept none (Ches's own, 2026-12-24:
+    /// its finds showed the score alone).
+    #[test]
+    fn a_find_is_held_against_the_builds_own_numbers() {
+        let ask = OptimizeRequest {
+            goal: "PoisonDPS".into(),
+            balance: Some(0.75),
+            ..OptimizeRequest::default()
+        };
+        let mut s = LongState::new("b.xml".into(), "h".into(), ask, 1);
+        let n = |score: f64, ehp: f64| Numbers {
+            score,
+            ehp: Some(ehp),
+            ..Numbers::default()
+        };
+        // Up 40% in DPS, down 10% in EHP.
+        let mut f = find(
+            "pairs",
+            1000.0 * 1.4_f64.powf(0.75) * 0.9_f64.powf(0.25),
+            &["A"],
+        );
+        f.after = Some(n(1400.0, 18_000.0));
+        f.start = Some(1000.0);
+        let before = s.before_of(&f).unwrap();
+        assert_eq!(before.score, 1000.0);
+        assert!((before.ehp.unwrap() - 20_000.0).abs() < 1e-6, "{before:?}");
+        // At full DPS the score can't say what EHP was.
+        s.ask.balance = Some(1.0);
+        assert_eq!(s.before_of(&f).unwrap().ehp, None);
+        // Told with a find: kept once, for all of them.
+        f.before = Some(n(1000.0, 20_500.0));
+        s.add_find(f.clone(), 5);
+        assert_eq!(s.top[0].before, None);
+        assert_eq!(s.before_of(&s.top[0]).unwrap().ehp, Some(20_500.0));
+        // Another build: not held against the last one's.
+        s.build_changed("h2".into(), 6);
+        assert_eq!(s.before, None);
     }
 
     /// The seed is kept apart, as the tally's first line; a find beating

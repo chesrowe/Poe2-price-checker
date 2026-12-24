@@ -1,5 +1,5 @@
 //! "Compare with my build" in the optimizer window: a search's result (the
-//! "Optimize build" tab's, or a long search's find) beside the build it was
+//! quick answer, or a long search's find) beside the build it was
 //! found on, every stat now, after and the change, and each of the build's
 //! skill rotations (`pricer_core::build_compare`).
 //!
@@ -23,7 +23,7 @@ use crate::pob_calc::{CompareAsk, TraderAnswer, TraderAsk};
 /// The result a comparison is of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Of {
-    /// The "Optimize build" tab's.
+    /// The quick search's.
     Search,
     Find(FindId),
 }
@@ -36,6 +36,28 @@ pub struct Comparison {
     /// The ask being worked out, and the job's id.
     asking: Option<(u64, CompareAsk)>,
     done: Option<(CompareAsk, Result<BuildCompare, String>)>,
+    /// The rotations each result compared so far lowers ("Bossing
+    /// -42.1%"), for its row once the comparison is closed: a find that
+    /// adds DPS can still cost a rotation nearly half of its own (Ches's
+    /// find, 2026-12-24). Only what a comparison worked out: doing it for
+    /// every row would keep another PoB busy beside the search and the
+    /// game.
+    lowered: Vec<(Of, Vec<String>)>,
+}
+
+/// The rotations the change lowers by half a percent or more (less is the
+/// rotation's own rounding, not worth a warning).
+fn lowered(c: &BuildCompare) -> Vec<String> {
+    c.rotations
+        .iter()
+        .filter_map(|r| match (&r.before, &r.after) {
+            (Ok(b), Ok(a)) if *b > 0.0 => {
+                let change = (a / b - 1.0) * 100.0;
+                (change <= -0.5).then(|| format!("{} {change:.1}%", r.name))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 impl Comparison {
@@ -55,12 +77,15 @@ impl Comparison {
         self.open = (!self.is_open(&of)).then_some((of, ask));
     }
 
-    /// The open one's result as it is now: with a tick changed on the
-    /// "Optimize build" tab it's worked out again.
+    /// The open one's result as it is now: with a tick changed in the
+    /// quick answer it's worked out again.
     pub fn follow(&mut self, of: &Of, ask: Result<CompareAsk, String>) {
         if let Some((o, now)) = &mut self.open
             && o == of
         {
+            if *now != ask {
+                self.lowered.retain(|(o, _)| o != of);
+            }
             *now = ask;
         }
     }
@@ -94,9 +119,32 @@ impl Comparison {
                 Ok(other) => Err(format!("unexpected answer {other:?}")),
                 Err(e) => Err(e.clone()),
             };
+            // Only the open one's: an answer to another ask is of a result
+            // that has changed or been closed since.
+            if let (Some((of, Ok(open))), Ok(c)) = (&self.open, &result)
+                && *open == ask
+            {
+                self.lowered.retain(|(o, _)| o != of);
+                self.lowered.push((of.clone(), lowered(c)));
+            }
             self.done = Some((ask, result));
         }
         true
+    }
+
+    /// The rotations `of` is known to lower.
+    pub fn lowers(&self, of: &Of) -> Vec<String> {
+        self.lowered
+            .iter()
+            .find(|(o, _)| o == of)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_default()
+    }
+
+    /// A new quick search: what was known of the last one's result isn't
+    /// about this one's.
+    pub fn forget_search(&mut self) {
+        self.lowered.retain(|(o, _)| *o != Of::Search);
     }
 
     fn result(&self) -> Option<&Result<BuildCompare, String>> {
@@ -324,6 +372,37 @@ mod tests {
             skill: None,
             second: None,
         }
+    }
+
+    /// A result's row goes on saying which rotations it lowers once its
+    /// comparison is closed, until the result is another.
+    #[test]
+    fn a_lowered_rotation_is_remembered() {
+        let row = |name: &str, b, a| RotationRow {
+            name: name.into(),
+            before: Ok(b),
+            after: Ok(a),
+        };
+        let compared = BuildCompare {
+            rotations: vec![
+                row("Mapping", 100.0, 120.0),
+                row("Bossing", 1000.0, 579.0),
+                row("Knives", 1000.0, 999.0),
+            ],
+            ..Default::default()
+        };
+        let mut c = Comparison::default();
+        c.toggle(Of::Search, Ok(ask("a")));
+        c.next_ask(|_| 1);
+        assert!(c.lowers(&Of::Search).is_empty(), "not known yet");
+        c.answered(1, &Ok(TraderAnswer::Compared(Box::new(compared))));
+        c.toggle(Of::Search, Ok(ask("a")));
+        assert_eq!(c.lowers(&Of::Search), ["Bossing -42.1%"]);
+        c.toggle(Of::Search, Ok(ask("a")));
+        c.follow(&Of::Search, Ok(ask("a")));
+        assert_eq!(c.lowers(&Of::Search).len(), 1, "the same result still");
+        c.follow(&Of::Search, Ok(ask("b")));
+        assert!(c.lowers(&Of::Search).is_empty(), "other ticks");
     }
 
     /// One is worked out at a time, and an answer for one closed or
