@@ -1572,7 +1572,8 @@ the game's inventory: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, each with its picture, repeats
 counted once (hover a passive for what it gives, and what the ones taken on
-the way to it give; a gem for its text); with
+the way to it give; a gem for its text; a jewel socket names the jewel to put
+in it, and shows it); with
 "Put in plan" to try it, "Show on tree", and "Send to in-game planner",
 which puts your build with the find on the game's own Build Planner list
 as `<build> (optimizer)` in one press, leaving your build and any plan

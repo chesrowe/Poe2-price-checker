@@ -1405,11 +1405,12 @@ fn find_changes(
     }
     // Rows by their words, as `counted` says them; the moves behind each
     // are kept for its picture and tooltip.
-    let mut rows: Vec<(&str, Vec<&Move>)> = Vec::new();
+    let mut rows: Vec<(std::borrow::Cow<str>, Vec<&Move>)> = Vec::new();
     for m in &others {
-        match rows.iter_mut().find(|(text, _)| *text == m.text) {
+        let words = pricer_core::optimize::words(&find.moves, m);
+        match rows.iter_mut().find(|(text, _)| *text == words) {
             Some((_, of)) => of.push(m),
-            None => rows.push((&m.text, vec![m])),
+            None => rows.push((words, vec![m])),
         }
     }
     egui::CollapsingHeader::new(
@@ -1461,6 +1462,9 @@ fn change_row(ui: &mut Ui, o: &mut Optimizer, find: &Find, text: &str, of: &[&Mo
         let icons = o.icons.as_ref()?;
         icons.notable(anoint?)
     });
+    // A socket has no art of its own: the jewel that goes in it (one of the
+    // build's own is only named, its text isn't in the find).
+    let jewel = super::socket_jewel(&find.moves, first);
     let words = if of.len() > 1 {
         format!("{text} ×{}", of.len())
     } else {
@@ -1468,9 +1472,10 @@ fn change_row(ui: &mut Ui, o: &mut Optimizer, find: &Find, text: &str, of: &[&Mo
     };
     let r = ui
         .horizontal(|ui| {
-            let picture = match (&first.change, node, o.icons.as_mut()) {
-                (_, Some(node), Some(icons)) => icons.show(ui, node, CHANGE_ICON),
-                (Change::AddGem { name, .. }, ..) => {
+            let picture = match (&jewel, &first.change, node, o.icons.as_mut()) {
+                (Some(jewel), ..) => super::super::inventory::picture(ui, jewel, CHANGE_ICON),
+                (_, _, Some(node), Some(icons)) => icons.show(ui, node, CHANGE_ICON),
+                (_, Change::AddGem { name, .. }, ..) => {
                     ui.scope(|ui| super::super::gem_icons::show(ui, name, CHANGE_ICON))
                         .response
                 }
@@ -1497,7 +1502,9 @@ fn change_row(ui: &mut Ui, o: &mut Optimizer, find: &Find, text: &str, of: &[&Mo
         // whole tree.
         r.on_hover_ui(|ui| {
             let nodes = if nodes.is_empty() { vec![node] } else { nodes };
-            icons.tip(ui, &tip_row(icons, find, of, nodes));
+            let mut row = tip_row(icons, find, of, nodes);
+            row.jewel = jewel;
+            icons.tip(ui, &row);
         });
     }
 }

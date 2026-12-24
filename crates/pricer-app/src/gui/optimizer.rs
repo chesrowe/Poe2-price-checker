@@ -4077,7 +4077,11 @@ fn row(
                         *want_icons = true;
                         match o.icons.as_mut() {
                             Some(icons) => {
-                                let r = icons.show(ui, *node, ROW_ICON);
+                                // A socket has no art: its jewel's.
+                                let r = match socket_jewel(&best.moves, m) {
+                                    Some(j) => super::inventory::picture(ui, &j, ROW_ICON),
+                                    None => icons.show(ui, *node, ROW_ICON),
+                                };
                                 r.on_hover_ui(|ui| icons.tip(ui, &passive_row(best, m, *node)));
                             }
                             None => {
@@ -4106,7 +4110,7 @@ fn row(
                             .small()
                             .color(MUTED),
                     );
-                    let text = RichText::new(&m.text);
+                    let text = RichText::new(pricer_core::optimize::words(&best.moves, m));
                     let r = ui.label(if dim { text.color(MUTED) } else { text });
                     // The item's name too shows the comparison: the
                     // picture is small to aim at.
@@ -4293,6 +4297,11 @@ pub(super) fn gem_tip(ui: &mut Ui, m: &Move) {
     }
 }
 
+/// The jewel that goes in the socket `m` allocates, to draw.
+fn socket_jewel(moves: &[Move], m: &Move) -> Option<pricer_core::inventory::Shown> {
+    pricer_core::inventory::move_item(pricer_core::optimize::jewel_for(moves, m)?)
+}
+
 /// A quick answer's passive row, for its tooltip (Ches, 2026-12-24, of a
 /// find's list: "let you hover over it to see what the passives do"; the
 /// same rows here had their icons and no tooltip). This search is the
@@ -4301,6 +4310,7 @@ fn passive_row<'a>(best: &'a OptimizeInfo, m: &Move, node: u32) -> super::tree::
     super::tree::Row {
         nodes: vec![node],
         way: m.way.clone(),
+        jewel: socket_jewel(&best.moves, m),
         untold: m.on_the_way().saturating_sub(m.way.len()),
         chosen: Some(&best.tree_chosen),
     }

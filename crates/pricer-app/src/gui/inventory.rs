@@ -605,7 +605,7 @@ fn mod_colour(kind: ModKind) -> Color32 {
 /// (the other item, and whether this is the new one), each line the other
 /// item hasn't got (by its words, not its numbers) is marked: a green
 /// "+" on the new item, a red "-" on the old.
-fn describe(ui: &mut Ui, item: &Shown, against: Option<(&Shown, bool)>) {
+pub(super) fn describe(ui: &mut Ui, item: &Shown, against: Option<(&Shown, bool)>) {
     let colour = super::look::dress(&rarity(item.rarity.as_deref())).colour;
     ui.label(RichText::new(&item.name).color(colour).strong());
     if let Some(base) = item.base.as_deref().filter(|b| *b != item.name) {
