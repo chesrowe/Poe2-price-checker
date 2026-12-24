@@ -1962,10 +1962,7 @@ impl Job {
     /// Whether it tries something on the build hundreds of times over, most
     /// often each over a whole skill rotation: minutes for PoB.
     fn is_ranking(&self) -> bool {
-        matches!(
-            self.trader,
-            Some(TraderAsk::Passives { .. } | TraderAsk::GemsRotation(_))
-        )
+        matches!(self.trader, Some(TraderAsk::Passives { .. }))
     }
 
     /// Whether it takes PoB more than a second or two: the jobs any quick
