@@ -5687,7 +5687,7 @@ function ops.optimize(req)
 				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
 					return pct_text(db, da) .. " damage"
 				end
-				return "±0"
+				return "0%"
 			end
 			return pct_text(b, a)
 		end
@@ -5702,14 +5702,14 @@ function ops.optimize(req)
 				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
 					return pct_text(db, da) .. " damage"
 				end
-				return "±0"
+				return "0%"
 			end
 			return pct_text(b, a)
 		end
 		return pct_text(W.dps2_of(before_out), W.dps2_of(after_out))
 	end
 	-- What a move gained: with both weapon sets, each set's own ("set 1
-	-- +4.2%, set 2 ±0"), so a change that serves one set at the other's
+	-- +4.2%, set 2 0%"), so a change that serves one set at the other's
 	-- cost reads as that.
 	local function gain_text(before_out, after_out)
 		local one = W.gain_one(before_out, after_out)
@@ -5717,7 +5717,7 @@ function ops.optimize(req)
 		local ehp = ""
 		if W.two_sides then
 			local b, a = W.ehp_side(before_out), W.ehp_side(after_out)
-			ehp = ", EHP " .. (math.abs(a - b) < 0.0005 * b and "±0" or pct_text(b, a))
+			ehp = ", EHP " .. (math.abs(a - b) < 0.0005 * b and "0%" or pct_text(b, a))
 		end
 		if not W.dual then return one .. ehp end
 		local b2, a2 = W.pair_of[before_out], W.pair_of[after_out]
