@@ -2407,10 +2407,12 @@ mod tests {
     fn score_of(gain: f64) -> Vec<Score> {
         vec![
             Score {
+                weight: Some(1.0 + gain / 100.0),
                 score: Some(gain),
                 ..Score::default()
             },
             Score {
+                weight: Some(1.0 + gain / 200.0),
                 score: Some(gain / 2.0),
                 ..Score::default()
             },
