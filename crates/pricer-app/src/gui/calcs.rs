@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
 use super::sheet::{breakdown_tip, coloured};
+use crate::build_asks::{About, Came, Hovers, Queue, answer_of};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Calcs";
@@ -61,12 +62,9 @@ impl Column {
 
 pub struct Calcs {
     pub open: bool,
-    info: Option<Result<CalcsInfo, String>>,
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
+    about: About<CalcsInfo>,
+    queue: Queue,
     pub problem: Option<String>,
-    stale: bool,
     skill: Option<String>,
     pub picked_skill: Option<String>,
     pub whose: Option<String>,
@@ -74,9 +72,7 @@ pub struct Calcs {
     pub column: Column,
     /// PoB's breakdowns of the cells hovered; dropped when the build
     /// changes.
-    breakdowns: HashMap<[u32; 4], Result<Breakdown, String>>,
-    asking_breakdown: Option<(u64, [u32; 4])>,
-    wanted: Option<[u32; 4]>,
+    breakdowns: Hovers<[u32; 4], Breakdown>,
     /// Save plan / Drop plan pressed, for the app to send.
     edits: Vec<TraderAsk>,
 }
@@ -90,21 +86,16 @@ impl Calcs {
     pub fn new() -> Calcs {
         Calcs {
             open: false,
-            info: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
+            about: About::new(),
+            queue: Queue::new(CALCS),
             edits: Vec::new(),
             problem: None,
-            stale: false,
             skill: None,
             picked_skill: None,
             whose: None,
             mismatch: None,
             column: Column::Offence,
-            breakdowns: HashMap::new(),
-            asking_breakdown: None,
-            wanted: None,
+            breakdowns: Hovers::new(),
         }
     }
 
@@ -117,88 +108,57 @@ impl Calcs {
     }
 
     pub fn refresh(&mut self) {
-        if self.asking.is_some() {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | CALCS | self.next;
-        self.asking = Some(id);
-        self.asks.push((id, TraderAsk::Calcs));
+        self.about.ask(&mut self.queue, TraderAsk::Calcs);
     }
 
     pub fn wants_info(&self) -> bool {
-        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed. The old
     /// numbers stay shown until the new ones come.
     pub fn build_changed(&mut self) {
-        self.breakdowns.clear();
-        self.asking_breakdown = None;
-        self.stale = self.asking.is_some();
-        if self.open {
+        self.breakdowns.forget();
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.info = None;
         }
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     fn ask_breakdown(&mut self) {
-        if self.asking_breakdown.is_some() || self.asking.is_some() {
-            return;
+        if !self.about.asking() {
+            self.breakdowns
+                .ask(&mut self.queue, |at| TraderAsk::CalcBreakdown { at: *at });
         }
-        let Some(at) = self.wanted.take() else {
-            return;
-        };
-        if self.breakdowns.contains_key(&at) {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | CALCS | self.next;
-        self.asks.push((id, TraderAsk::CalcBreakdown { at }));
-        self.asking_breakdown = Some((id, at));
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if let Some((asked, at)) = self.asking_breakdown.take() {
-            if asked == id {
-                let b = match answer {
-                    Ok(TraderAnswer::Breakdown(b)) => Ok(b),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                };
-                self.breakdowns.insert(at, b);
-                self.ask_breakdown();
+        if self.breakdowns.waits_for(id) {
+            self.breakdowns.came(answer_of!(answer, Breakdown));
+            self.ask_breakdown();
+            return;
+        }
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
                 return;
             }
-            self.asking_breakdown = Some((asked, at));
+            Came::Now => {}
         }
-        if self.asking != Some(id) {
-            return;
-        }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.open {
-                self.refresh();
-            }
-            return;
-        }
-        self.info = Some(match answer {
-            Ok(TraderAnswer::Calcs(info)) => Ok(info),
-            Ok(other) => Err(format!("unexpected answer {other:?}")),
-            Err(e) => Err(e),
-        });
+        self.about.info = Some(answer_of!(answer, Calcs));
     }
 
     pub fn settled(&self) -> bool {
-        self.asking.is_none()
-            && self.asking_breakdown.is_none()
-            && self.asks.is_empty()
-            && !(self.open && self.info.is_none() && self.problem.is_none())
+        !self.about.asking()
+            && self.breakdowns.idle()
+            && self.queue.is_empty()
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness: each box by its id, each row
@@ -207,13 +167,13 @@ impl Calcs {
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "problem": self.problem,
             "whose": self.whose,
             "mismatch": self.mismatch,
             "column": self.column.word(),
         });
-        match &self.info {
+        match &self.about.info {
             Some(Ok(info)) => {
                 let mut boxes = serde_json::Map::new();
                 for s in &info.sections {
@@ -236,6 +196,7 @@ impl Calcs {
                 v["boxes"] = Value::Object(boxes);
                 let breakdowns: serde_json::Map<String, Value> = self
                     .breakdowns
+                    .known()
                     .iter()
                     .map(|(at, b)| {
                         let key = at.iter().map(u32::to_string).collect::<Vec<_>>().join("/");
@@ -369,8 +330,8 @@ pub fn contents(ui: &mut Ui, c: &mut Calcs, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let working = c.asking.is_some();
-    let info = match &c.info {
+    let working = c.about.asking();
+    let info = match &c.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -381,7 +342,7 @@ pub fn contents(ui: &mut Ui, c: &mut Calcs, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                c.info = None;
+                c.about.info = None;
                 c.refresh();
             }
             return;
@@ -421,7 +382,7 @@ pub fn contents(ui: &mut Ui, c: &mut Calcs, height: f32) {
     super::look::separator(ui);
     let mut wanted = None;
     let group = c.column.group();
-    let breakdowns = &c.breakdowns;
+    let breakdowns = c.breakdowns.known();
     egui::ScrollArea::vertical()
         .max_height(height)
         .auto_shrink([false, true])
@@ -431,8 +392,8 @@ pub fn contents(ui: &mut Ui, c: &mut Calcs, height: f32) {
                 ui.add_space(4.0);
             }
         });
-    if wanted.is_some() {
-        c.wanted = wanted;
+    if let Some(which) = wanted {
+        c.breakdowns.hovered(which);
         c.ask_breakdown();
     }
 }

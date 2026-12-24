@@ -12,8 +12,6 @@
 //! jobs, [`Items::take_edits`] the plan's changes, and the answers come
 //! back through [`Items::answered`] and [`Items::edit_answered`].
 
-use std::collections::HashMap;
-
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::pob::{Change, NewItem};
 use pricer_core::pob_items::{
@@ -22,6 +20,7 @@ use pricer_core::pob_items::{
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
+use crate::build_asks::{About, Came, Hovers, Queue, answer_of};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Items";
@@ -96,15 +95,10 @@ fn text_key(text: &str) -> String {
 
 pub struct Items {
     pub open: bool,
-    info: Option<Result<ItemsInfo, String>>,
-    asking: Option<u64>,
-    next: u64,
-    asks: Vec<(u64, TraderAsk)>,
-    /// PoB's tooltips, by item and slot; the one being worked out, and the
-    /// last one hovered (asked next).
-    tips: HashMap<TipKey, Result<Vec<String>, String>>,
-    asking_tip: Option<(u64, TipKey)>,
-    wanted: Option<TipKey>,
+    about: About<ItemsInfo>,
+    queue: Queue,
+    /// PoB's tooltips, by item and slot.
+    tips: Hovers<TipKey, Vec<String>>,
     /// The plan's changes (and its Save, Drop, Undo, Redo), for the app to send.
     edits: Vec<TraderAsk>,
     /// Sent and not yet answered.
@@ -112,7 +106,6 @@ pub struct Items {
     /// The last change PoB refused.
     pub failed: Option<String>,
     pub problem: Option<String>,
-    stale: bool,
     skill: Option<String>,
     pub picked_skill: Option<String>,
     pub whose: Option<String>,
@@ -130,9 +123,9 @@ pub struct Items {
     db: Option<(DbQuery, Result<ItemDb, String>)>,
     asking_db: Option<(u64, DbQuery)>,
     /// PoB's tooltips for found items (by unique or base), as `tips`.
-    new_tips: HashMap<String, Result<Vec<String>, String>>,
-    asking_new_tip: Option<(u64, String)>,
-    wanted_new: Option<(String, NewItem)>,
+    new_tips: Hovers<String, Vec<String>>,
+    /// The found item hovered last, for its tooltip to be asked.
+    hovered_new: Option<NewItem>,
     /// A text box has the keyboard (the window takes it from the game
     /// while one is typed in), and whether it was given it.
     pub typing: bool,
@@ -150,18 +143,13 @@ impl Items {
     pub fn new() -> Items {
         Items {
             open: false,
-            info: None,
-            asking: None,
-            next: 0,
-            asks: Vec::new(),
-            tips: HashMap::new(),
-            asking_tip: None,
-            wanted: None,
+            about: About::new(),
+            queue: Queue::new(ITEMS),
+            tips: Hovers::new(),
             edits: Vec::new(),
             editing: 0,
             failed: None,
             problem: None,
-            stale: false,
             skill: None,
             picked_skill: None,
             whose: None,
@@ -174,9 +162,8 @@ impl Items {
             db_type: None,
             db: None,
             asking_db: None,
-            new_tips: HashMap::new(),
-            asking_new_tip: None,
-            wanted_new: None,
+            new_tips: Hovers::new(),
+            hovered_new: None,
             typing: false,
             keyboard: false,
             editor: None,
@@ -190,46 +177,45 @@ impl Items {
     pub fn configure(&mut self, config: &pricer_core::Config) {
         let skill = config.pob_skill.trim().to_owned();
         if self.skill.as_ref().is_some_and(|s| *s != skill) {
-            self.build_changed();
+            self.build_changed(false);
         }
         self.skill = Some(skill);
     }
 
     pub fn refresh(&mut self) {
-        if self.asking.is_some() {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ITEMS | self.next;
-        self.asking = Some(id);
-        self.asks.push((id, TraderAsk::Items));
+        self.about.ask(&mut self.queue, TraderAsk::Items);
     }
 
     pub fn wants_info(&self) -> bool {
-        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+        self.about.missing() && self.problem.is_none()
     }
 
     /// The build was saved, switched, or its plan changed: the slots are
     /// asked again (the old ones shown meanwhile), the tooltips forgotten.
-    pub fn build_changed(&mut self) {
-        self.stale = self.asking.is_some();
-        self.tips.clear();
-        self.new_tips.clear();
-        // Those still being worked out are of the build before: dropped
-        // too. (Items are numbered alike in every build, so another
-        // build's helmet would be shown with the old one's tooltip.)
-        self.asking_tip = None;
-        self.asking_new_tip = None;
-        if self.open {
+    /// For another build (`other_build`), the editor closes: items are
+    /// numbered alike in every build, so its Save would write the old
+    /// build's item over the new one's of that number. What was asked for
+    /// it isn't waited for either, or it would land in the next editor
+    /// opened on an item of that number. (Found 2026-12-24, moving the
+    /// windows onto `build_asks`.)
+    pub fn build_changed(&mut self, other_build: bool) {
+        if other_build {
+            self.editor = None;
+            self.asking_mods = None;
+            self.asking_add = None;
+            self.asking_runes = None;
+            self.asking_anoints = None;
+        }
+        self.tips.forget();
+        self.new_tips.forget();
+        if self.about.build_changed(self.open) {
             self.refresh();
-        } else {
-            self.info = None;
         }
     }
 
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
         self.ask_tip();
-        std::mem::take(&mut self.asks)
+        self.queue.take()
     }
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
@@ -240,31 +226,19 @@ impl Items {
     /// worked out (one at a time).
     fn ask_tip(&mut self) {
         self.ask_db();
-        if self.asking_tip.is_some() || self.asking.is_some() {
-            return;
+        if !self.about.asking() {
+            self.tips
+                .ask(&mut self.queue, |(id, slot)| TraderAsk::ItemTooltip {
+                    id: *id,
+                    slot: Some(slot.clone()),
+                });
         }
-        let Some(key) = self.wanted.take() else {
-            return;
-        };
-        if self.tips.contains_key(&key) {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ITEMS | self.next;
-        self.asks.push((
-            id,
-            TraderAsk::ItemTooltip {
-                id: key.0,
-                slot: Some(key.1.clone()),
-            },
-        ));
-        self.asking_tip = Some((id, key));
     }
 
     /// The finder's search, when it's shown and its answer isn't for the
     /// search as it is now; and a found item's tooltip last hovered.
     fn ask_db(&mut self) {
-        if self.asking.is_some() {
+        if self.about.asking() {
             return;
         }
         if let Some(ed) = &self.editor
@@ -272,29 +246,19 @@ impl Items {
             && ed.mods.is_none()
             && self.asking_mods.is_none()
         {
-            self.next += 1;
-            let id = crate::pob_calc::TRADER | ITEMS | self.next;
-            self.asks.push((
-                id,
-                TraderAsk::ItemMods {
-                    item: ed.text.trim().to_owned(),
-                },
-            ));
+            let id = self.queue.ask(TraderAsk::ItemMods {
+                item: ed.text.trim().to_owned(),
+            });
             self.asking_mods = Some((id, ed.id));
         }
         if let Some(ed) = &self.editor
             && ed.runes.is_none()
             && self.asking_runes.is_none()
         {
-            self.next += 1;
-            let id = crate::pob_calc::TRADER | ITEMS | self.next;
-            self.asks.push((
-                id,
-                TraderAsk::ItemRunes {
-                    item: ed.text.trim().to_owned(),
-                    id: Some(ed.id),
-                },
-            ));
+            let id = self.queue.ask(TraderAsk::ItemRunes {
+                item: ed.text.trim().to_owned(),
+                id: Some(ed.id),
+            });
             self.asking_runes = Some((id, ed.id));
         }
         if let Some(ed) = self.editor.as_mut()
@@ -309,14 +273,9 @@ impl Items {
             && self.asking_anoints.is_none()
         {
             ed.anoints_base = base_line(&ed.text);
-            self.next += 1;
-            let id = crate::pob_calc::TRADER | ITEMS | self.next;
-            self.asks.push((
-                id,
-                TraderAsk::ItemAnoints {
-                    item: ed.text.trim().to_owned(),
-                },
-            ));
+            let id = self.queue.ask(TraderAsk::ItemAnoints {
+                item: ed.text.trim().to_owned(),
+            });
             self.asking_anoints = Some((id, ed.id));
         }
         let query: DbQuery = (
@@ -326,31 +285,17 @@ impl Items {
         );
         let answered = self.db.as_ref().is_some_and(|(q, _)| *q == query);
         if self.db_shown && !answered && self.asking_db.is_none() {
-            self.next += 1;
-            let id = crate::pob_calc::TRADER | ITEMS | self.next;
-            self.asks.push((
-                id,
-                TraderAsk::ItemDb {
-                    kind: query.0.op().to_owned(),
-                    find: query.1.clone(),
-                    kind_of: query.2.clone(),
-                },
-            ));
+            let id = self.queue.ask(TraderAsk::ItemDb {
+                kind: query.0.op().to_owned(),
+                find: query.1.clone(),
+                kind_of: query.2.clone(),
+            });
             self.asking_db = Some((id, query));
         }
-        if self.asking_new_tip.is_some() {
-            return;
+        if let Some(item) = &self.hovered_new {
+            self.new_tips
+                .ask(&mut self.queue, |_| TraderAsk::NewItemTooltip(item.clone()));
         }
-        let Some((key, item)) = self.wanted_new.take() else {
-            return;
-        };
-        if self.new_tips.contains_key(&key) {
-            return;
-        }
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ITEMS | self.next;
-        self.asks.push((id, TraderAsk::NewItemTooltip(item)));
-        self.asking_new_tip = Some((id, key));
     }
 
     /// A change to the plan was made (or refused).
@@ -363,14 +308,9 @@ impl Items {
     /// so the runes' lines match).
     fn rewrite(&mut self) {
         let Some(ed) = &self.editor else { return };
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ITEMS | self.next;
-        self.asks.push((
-            id,
-            TraderAsk::RewriteItem {
-                item: ed.text.trim().to_owned(),
-            },
-        ));
+        let id = self.queue.ask(TraderAsk::RewriteItem {
+            item: ed.text.trim().to_owned(),
+        });
         self.asking_add = Some((id, ed.id));
     }
 
@@ -378,31 +318,21 @@ impl Items {
     /// written by PoB.
     fn anoint(&mut self, notable: Option<String>) {
         let Some(ed) = &self.editor else { return };
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ITEMS | self.next;
-        self.asks.push((
-            id,
-            TraderAsk::AnointItem {
-                item: ed.text.trim().to_owned(),
-                notable,
-            },
-        ));
+        let id = self.queue.ask(TraderAsk::AnointItem {
+            item: ed.text.trim().to_owned(),
+            notable,
+        });
         self.asking_add = Some((id, ed.id));
     }
 
     /// A mod to add to the edited item, worked out by PoB.
     fn add_mod(&mut self, source: &str, mod_id: &str) {
         let Some(ed) = &self.editor else { return };
-        self.next += 1;
-        let id = crate::pob_calc::TRADER | ITEMS | self.next;
-        self.asks.push((
-            id,
-            TraderAsk::AddItemMod {
-                item: ed.text.trim().to_owned(),
-                source: source.to_owned(),
-                id: mod_id.to_owned(),
-            },
-        ));
+        let id = self.queue.ask(TraderAsk::AddItemMod {
+            item: ed.text.trim().to_owned(),
+            source: source.to_owned(),
+            id: mod_id.to_owned(),
+        });
         self.asking_add = Some((id, ed.id));
     }
 
@@ -412,11 +342,7 @@ impl Items {
         {
             self.asking_mods = None;
             if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
-                ed.mods = Some(match answer {
-                    Ok(TraderAnswer::ItemMods(mods)) => Ok(mods),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                });
+                ed.mods = Some(answer_of!(answer, ItemMods));
             }
             return;
         }
@@ -425,11 +351,7 @@ impl Items {
         {
             self.asking_runes = None;
             if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
-                ed.runes = Some(match answer {
-                    Ok(TraderAnswer::ItemRunes(runes)) => Ok(runes),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                });
+                ed.runes = Some(answer_of!(answer, ItemRunes));
             }
             return;
         }
@@ -438,11 +360,7 @@ impl Items {
         {
             self.asking_anoints = None;
             if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
-                ed.anoints = Some(match answer {
-                    Ok(TraderAnswer::ItemAnoints(a)) => Ok(a),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                });
+                ed.anoints = Some(answer_of!(answer, ItemAnoints));
             }
             return;
         }
@@ -463,55 +381,31 @@ impl Items {
         }
         if let Some((asked, query)) = self.asking_db.take() {
             if asked == id {
-                let db = match answer {
-                    Ok(TraderAnswer::ItemDb(db)) => Ok(db),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                };
+                let db = answer_of!(answer, ItemDb);
                 self.db = Some((query, db));
                 return;
             }
             self.asking_db = Some((asked, query));
         }
-        if let Some((asked, key)) = self.asking_new_tip.take() {
-            if asked == id {
-                let tip = match answer {
-                    Ok(TraderAnswer::NewItemTooltip(lines)) => Ok(lines),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                };
-                self.new_tips.insert(key, tip);
-                return;
-            }
-            self.asking_new_tip = Some((asked, key));
-        }
-        if let Some((asked, key)) = self.asking_tip.take() {
-            if asked == id {
-                let tip = match answer {
-                    Ok(TraderAnswer::ItemTooltip(lines)) => Ok(lines),
-                    Ok(other) => Err(format!("unexpected answer {other:?}")),
-                    Err(e) => Err(e),
-                };
-                self.tips.insert(key, tip);
-                return;
-            }
-            self.asking_tip = Some((asked, key));
-        }
-        if self.asking != Some(id) {
+        if self.new_tips.waits_for(id) {
+            self.new_tips.came(answer_of!(answer, NewItemTooltip));
             return;
         }
-        self.asking = None;
-        if std::mem::take(&mut self.stale) {
-            if self.open {
-                self.refresh();
-            }
+        if self.tips.waits_for(id) {
+            self.tips.came(answer_of!(answer, ItemTooltip));
             return;
         }
-        self.info = Some(match answer {
-            Ok(TraderAnswer::Items(info)) => Ok(info),
-            Ok(other) => Err(format!("unexpected answer {other:?}")),
-            Err(e) => Err(e),
-        });
+        match self.about.came(id) {
+            Came::Another => return,
+            Came::Old => {
+                if self.open {
+                    self.refresh();
+                }
+                return;
+            }
+            Came::Now => {}
+        }
+        self.about.info = Some(answer_of!(answer, Items));
     }
 
     pub fn settled(&self) -> bool {
@@ -520,7 +414,7 @@ impl Items {
             self.db_find.trim().to_owned(),
             self.db_type.clone(),
         );
-        self.asking.is_none()
+        !self.about.asking()
             && self.asking_mods.is_none()
             && self.asking_add.is_none()
             && self.asking_runes.is_none()
@@ -531,22 +425,14 @@ impl Items {
                 .editor
                 .as_ref()
                 .is_some_and(|e| e.mods_shown && e.mods.is_none())
-            && self.asking_tip.is_none()
+            && self.tips.settled()
             && self.asking_db.is_none()
-            && self.asking_new_tip.is_none()
+            && self.new_tips.settled()
             && !(self.db_shown && self.db.as_ref().is_none_or(|(q, _)| *q != query))
-            && self
-                .wanted_new
-                .as_ref()
-                .is_none_or(|(k, _)| self.new_tips.contains_key(k))
-            && self
-                .wanted
-                .as_ref()
-                .is_none_or(|k| self.tips.contains_key(k))
-            && self.asks.is_empty()
+            && self.queue.is_empty()
             && self.edits.is_empty()
             && self.editing == 0
-            && !(self.open && self.info.is_none() && self.problem.is_none())
+            && !(self.open && self.about.info.is_none() && self.problem.is_none())
     }
 
     /// The window's state, for the harness: each slot's item ("": none),
@@ -554,14 +440,14 @@ impl Items {
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
-            "asking": self.asking.is_some(),
+            "asking": self.about.asking(),
             "editing": self.editing,
             "failed": self.failed,
             "problem": self.problem,
             "whose": self.whose,
             "mismatch": self.mismatch,
         });
-        match &self.info {
+        match &self.about.info {
             Some(Ok(info)) => {
                 let slots: serde_json::Map<String, Value> = info
                     .slots
@@ -582,6 +468,7 @@ impl Items {
         }
         let tips: serde_json::Map<String, Value> = self
             .tips
+            .known()
             .iter()
             .map(|((id, slot), tip)| {
                 let lines = match tip {
@@ -609,6 +496,7 @@ impl Items {
         };
         let new_tips: serde_json::Map<String, Value> = self
             .new_tips
+            .known()
             .iter()
             .map(|(key, tip)| {
                 let lines = match tip {
@@ -754,8 +642,8 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
         super::no_build::show(ui, problem);
         return;
     }
-    let working = it.asking.is_some() || it.editing > 0;
-    let info = match &it.info {
+    let working = it.about.asking() || it.editing > 0;
+    let info = match &it.about.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -766,7 +654,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
         Some(Err(e)) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
-                it.info = None;
+                it.about.info = None;
                 it.refresh();
             }
             return;
@@ -979,9 +867,9 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
             it.db_shown = header.body_returned.is_some();
         });
     if let Some(key) = hovered
-        && !it.tips.contains_key(&key)
+        && it.tips.get(&key).is_none()
     {
-        it.wanted = Some(key);
+        it.tips.hovered(key);
         ui.ctx().request_repaint();
     }
     if !edits.is_empty() {
@@ -1157,9 +1045,10 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             }
         });
     if let Some((key, item)) = hovered
-        && !it.new_tips.contains_key(&key)
+        && it.new_tips.get(&key).is_none()
     {
-        it.wanted_new = Some((key, item));
+        it.new_tips.hovered(key);
+        it.hovered_new = Some(item);
         ui.ctx().request_repaint();
     }
 }
@@ -1291,13 +1180,11 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             close = true;
         }
     });
-    if hovered && !it.new_tips.contains_key(&key) {
-        it.wanted_new = Some((
-            key,
-            NewItem::Text {
-                item: ed.text.trim().to_owned(),
-            },
-        ));
+    if hovered && it.new_tips.get(&key).is_none() {
+        it.new_tips.hovered(key);
+        it.hovered_new = Some(NewItem::Text {
+            item: ed.text.trim().to_owned(),
+        });
         ui.ctx().request_repaint();
     }
     if close {
@@ -1710,12 +1597,44 @@ mod tests {
     #[test]
     fn a_tooltip_asked_before_a_change_is_not_shown_after_it() {
         let mut w = Items::new();
-        w.wanted = Some((3, "Helmet".into()));
+        w.tips.hovered((3, "Helmet".into()));
         let (id, _) = w.take_asks().pop().expect("the tooltip asked for");
-        w.build_changed();
+        w.build_changed(false);
         w.answered(id, Ok(TraderAnswer::ItemTooltip(vec!["Old helmet".into()])));
-        assert!(w.tips.is_empty());
-        w.wanted = Some((3, "Helmet".into()));
+        assert!(w.tips.known().is_empty());
+        w.tips.hovered((3, "Helmet".into()));
         assert_eq!(w.take_asks().len(), 1, "asked again for the new build");
+    }
+
+    /// An item open in the editor, its text as `text`.
+    fn editing(id: u32, text: &str) -> Editor {
+        Editor {
+            id,
+            name: "Helmet".into(),
+            text: text.into(),
+            mods: None,
+            mods_shown: false,
+            source: String::new(),
+            find: String::new(),
+            runes: None,
+            anoints: None,
+            anoint_find: String::new(),
+            anoints_base: String::new(),
+        }
+    }
+
+    /// Items are numbered alike in every build, and the editor stays open
+    /// for as long as the build has an item of its number. Left open on
+    /// another build, Save wrote the old build's item over whatever has
+    /// that number there. The same build saved again (the import does so
+    /// every few minutes) keeps what is being edited.
+    #[test]
+    fn the_editor_closes_with_its_build() {
+        let mut w = Items::new();
+        w.editor = Some(editing(3, "Rarity: RARE\nOld Helmet"));
+        w.build_changed(false);
+        assert!(w.editor.is_some(), "the same build: still being edited");
+        w.build_changed(true);
+        assert!(w.editor.is_none(), "an item of another build");
     }
 }

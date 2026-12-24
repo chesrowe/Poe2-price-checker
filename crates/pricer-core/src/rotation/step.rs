@@ -153,6 +153,19 @@ pub const COMBO_MAX: u32 = 10;
 /// (PoB's BaseComboStacksDecayDelayMs too).
 pub const COMBO_SECONDS: f64 = 6.0;
 
+/// PoB's "Enemy has Parry Debuff": Parried enemies take 50% more Attack
+/// Damage (more with Parried Debuff Magnitude) and can't Evade. Unlike the
+/// other conditions a step leaves, it is kept per enemy
+/// ([`Target::parried`]): an Engage touches one or two of a pack, and the
+/// bonus is too big to give to all of them.
+pub const PARRIED: &str = "parryActive";
+/// "Is the enemy Intimidated?": 10% increased damage taken.
+pub const INTIMIDATED: &str = "conditionEnemyIntimidated";
+/// The warcry Intimidate, and how long it Intimidates (the gem's
+/// `warcry_intimidate_for_ms`).
+pub const INTIMIDATE: &str = "Intimidate";
+pub const INTIMIDATE_SECONDS: f64 = 8.0;
+
 /// The conditions a step can leave for the steps after it: PoB's setting
 /// and how the window names it.
 pub const EFFECT_CHOICES: &[(&str, &str)] = &[
@@ -160,11 +173,12 @@ pub const EFFECT_CHOICES: &[(&str, &str)] = &[
     (AMBUSHING, "Ambushing"),
     (STEALTH_BROKEN, "Stealth broken recently"),
     (OPENING_BLOW, "Opening Blow"),
+    (PARRIED, "enemy Parried"),
     ("conditionEnemyHindered", "enemy Hindered (slowed)"),
     ("conditionEnemyBlinded", "enemy Blinded"),
     ("conditionEnemyMaimed", "enemy Maimed"),
     ("conditionEnemyDazed", "enemy Dazed"),
-    ("conditionEnemyIntimidated", "enemy Intimidated"),
+    (INTIMIDATED, "enemy Intimidated"),
     ("conditionEnemyArmourBroken", "enemy Armour Broken"),
     // PoB's "Is the enemy Critically Weak" (Find Weakness: a full-life
     // hit inflicts it, so the steps after the opener can be given it; the
@@ -268,6 +282,9 @@ pub fn default_effects(skill: &str) -> Vec<Effect> {
             e(STEALTH_BROKEN, Lasts::AfterNextAttack(RECENTLY)),
         ];
     }
+    if skill == INTIMIDATE {
+        return vec![e(INTIMIDATED, Lasts::Seconds(INTIMIDATE_SECONDS))];
+    }
     Vec::new()
 }
 
@@ -320,6 +337,23 @@ pub enum TriggerKind {
     /// ([`Rotation::serpent_threshold`]); otherwise any poison on the
     /// target lures it.
     Serpent { hits: u32, threshold: bool },
+    /// A use of `by` (a warcry) Empowers the next `attacks` melee attacks
+    /// to trigger it on hit (Intimidate: "Empowering subsequent Melee
+    /// Attacks to Trigger a damaging shockwave on Hit").
+    AfterWarcry { attacks: u32 },
+    /// Another part of `by`'s own hit, `times` a use: Gladiator's
+    /// Prowess's blood explosion and Sand Disks ([`OWN_PARTS`]).
+    OnUse { what: &'static str, times: u32 },
+    /// Another part of `by`'s hit on a Parried enemy: Engage's explosion.
+    OnParried,
+    /// What `by` sends out for its first seconds when channelled from a
+    /// stance (Cyclone): one every `every` seconds (none: its own time in
+    /// PoB), each hitting `hits` times.
+    InStance {
+        what: &'static str,
+        every: Option<f64>,
+        hits: u32,
+    },
     /// An enemy that dies with Plague on it explodes (Bursting Plague's
     /// Plague Burst: "Triggered when an enemy Poisoned by a supported
     /// skill dies, dealing Physical damage around them based on the
@@ -347,6 +381,16 @@ impl TriggerKind {
             TriggerKind::Serpent { hits, threshold } => {
                 let how = if *threshold { "heavily " } else { "" };
                 format!("its serpent, lured when {by} stabs a {how}Poisoned target: {hits} hits")
+            }
+            TriggerKind::AfterWarcry { .. } => {
+                format!("triggered by the melee attacks {by} Empowers")
+            }
+            // The row starts with the skill's name: "Cyclone (its blood
+            // waves, ...)".
+            TriggerKind::OnUse { what, .. } => format!("its {what}"),
+            TriggerKind::OnParried => "its explosion, on a Parried enemy".to_owned(),
+            TriggerKind::InStance { what, .. } => {
+                format!("its {what}, for the first seconds from Blood and Sand Stance")
             }
             TriggerKind::OnDeath => {
                 format!("when an enemy dies with the Plague {by}'s poisons built up")
@@ -385,6 +429,73 @@ pub const SERPENT_PARTS: &[(&str, u32)] = &[("Viper's Bite", 2)];
 /// PoB is one hit's numbers. Not yet checked against the game.
 pub const SERPENT_HITS: u32 = 2;
 
+/// Skills that put you in Blood and Sand Stance (with a Frenzy Charge to
+/// consume, which the rotation takes them to have).
+pub const STANCE_SKILLS: &[&str] = &["Gladiator's Prowess"];
+/// A disk hits every 0.15 s for 1.2 s, 8 times if the enemy stayed in it,
+/// which is what PoB counts. But it flies off (0.6 m wide, growing), so an
+/// enemy beside you is in it for part of that. How long hasn't been
+/// measured in game: 3 is a guess on the low side.
+pub const SAND_DISK_HITS: u32 = 3;
+/// Cyclone sends out a sand disk this often, whatever the attack speed
+/// (the gem's `cyclone_sand_coating_disk_frequency_ms`; only the blood
+/// waves' rate scales with it, by the gem's text).
+pub const SAND_DISK_EVERY: f64 = 0.333;
+
+/// The parts of a skill in PoB that come with its own use, and when: PoB
+/// works one part of a skill out at a time and adds none of them up. A
+/// step of the skill itself is its first part (as [`SERPENT_PARTS`]).
+pub const OWN_PARTS: &[(&str, u32, TriggerKind)] = &[
+    ("Engage", 2, TriggerKind::OnParried),
+    // One explosion on the enemy hit; three disks thrown three ways, one
+    // of which passes through it.
+    (
+        "Gladiator's Prowess",
+        2,
+        TriggerKind::OnUse {
+            what: "blood explosion",
+            times: 1,
+        },
+    ),
+    (
+        "Gladiator's Prowess",
+        3,
+        TriggerKind::OnUse {
+            what: "sand disks",
+            times: SAND_DISK_HITS,
+        },
+    ),
+    (
+        "Cyclone",
+        2,
+        TriggerKind::InStance {
+            what: "sand disks",
+            every: Some(SAND_DISK_EVERY),
+            hits: SAND_DISK_HITS,
+        },
+    ),
+    (
+        "Cyclone",
+        3,
+        TriggerKind::InStance {
+            what: "blood waves",
+            every: None,
+            hits: 1,
+        },
+    ),
+];
+/// Skills that spin around you, hitting everything beside you. PoB gives
+/// no radius for them (their reach is the weapon's), so a new step
+/// reaches the whole pack rather than one enemy.
+pub const SPINS: &[&str] = &["Cyclone", "Gladiator's Prowess"];
+
+/// Intimidate's skill for its Empowered attacks, as PoB names it.
+pub const SHOCKWAVE: &str = "Shockwave";
+/// The attacks an Intimidate Empowers: one for each 10 Power of the enemies
+/// around (at most 50 counted). A boss has 20; a map pack of normal
+/// monsters comes to 1 or 2 as well.
+pub const SHOCKWAVE_ATTACKS: u32 = 2;
+
 /// The skills a rotation uses by themselves, by their name in PoB's list.
 pub fn trigger_of(skill: &str) -> Option<TriggerKind> {
     match skill {
@@ -394,6 +505,9 @@ pub fn trigger_of(skill: &str) -> Option<TriggerKind> {
         "Impaling Blade" => Some(TriggerKind::OnHit),
         s if s.starts_with("Cloud of Vipers") => Some(TriggerKind::InCloud {
             seconds: GAS_CLOUD_SECONDS,
+        }),
+        SHOCKWAVE => Some(TriggerKind::AfterWarcry {
+            attacks: SHOCKWAVE_ATTACKS,
         }),
         PLAGUE_BURST => Some(TriggerKind::OnDeath),
         _ => None,
@@ -507,6 +621,7 @@ impl Step {
             skill: skill.to_owned(),
             necrotic: TURNS_NECROTIC.contains(&skill),
             spread: SPREADS_NECROTIC.contains(&skill).then_some(0),
+            targets: if SPINS.contains(&skill) { 0 } else { 1 },
             effects: default_effects(skill),
             ..Step::default()
         }
