@@ -1864,6 +1864,10 @@ end
 -- coroutine) would end that coroutine quietly, and the search would go
 -- out weighted by whatever was done; so a try whose rotation fails counts
 -- 0 there and the error is kept, to be raised once PoB is done.
+--
+-- Raised once: the Trader's scores ask after each listing, and an error
+-- kept past that put every listing after a bad one down as bad too. The
+-- build's own rotation failing stays, as nothing can be measured by it.
 local function rotation_calculator(b, req)
 	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
 	if type(req.rotation_steps) ~= "table" or #req.rotation_steps == 0 then
@@ -1882,8 +1886,11 @@ local function rotation_calculator(b, req)
 		return with_rotation_dps(calcFunc(override, ...), dps(override))
 	end
 	local base = with_rotation_dps(baseOutput, dps(nil))
+	local base_err = first_err
 	return wrapped, base, function()
-		if first_err then error("the skill rotation: " .. first_err, 0) end
+		local err = first_err
+		first_err = base_err
+		if err then error("the skill rotation: " .. err, 0) end
 	end
 end
 

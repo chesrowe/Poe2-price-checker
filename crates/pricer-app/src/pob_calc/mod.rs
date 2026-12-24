@@ -3385,6 +3385,46 @@ mod tests {
     /// ways round: about half of all pairs never tried. One way round alone
     /// in the list (each slot has its own budget, and what a slot wears
     /// already isn't an option there) is tried as it is.
+    /// The Trader's scores ask, after each listing, whether the skill
+    /// rotation could be worked out with it: one that couldn't used to put
+    /// every listing after it down as bad too (found in the audit of
+    /// 2026-12-24). The function is run alone, cut out of the driver, with
+    /// stand-ins for PoB: a real listing PoB chokes on is hard to come by.
+    #[test]
+    fn one_listing_the_rotation_fails_on_spoils_no_other() {
+        let from = DRIVER.find("local function with_rotation_dps(").unwrap();
+        let to = DRIVER.find("-- PoB's weighted search for a slot, as its").unwrap();
+        let check = r#"
+            local broken = false
+            make_rotation_dps = function()
+                return function(override)
+                    if broken or (override and override.bad) then error("it broke", 0) end
+                    return 100
+                end
+            end
+            local tab = {}
+            function tab:GetMiscCalculator() return function() return {} end, {} end
+            local req = { rotation_steps = { {} } }
+            local calc, _, raise = rotation_calculator({ calcsTab = tab }, req)
+            calc({ bad = true })
+            assert(not pcall(raise), "the bad listing says why")
+            assert(calc({}).RotationDPS == 100)
+            local ok, err = pcall(raise)
+            assert(ok, "the next listing is fine, but: " .. tostring(err))
+            -- The build's own rotation failing: no listing can be scored.
+            broken = true
+            _, _, raise = rotation_calculator({ calcsTab = tab }, req)
+            assert(not pcall(raise) and not pcall(raise))
+        "#;
+        let lua = mlua::Lua::new();
+        lua.load(format!(
+            "local ROTATION_STAT = 'RotationDPS'\nlocal make_rotation_dps\n{}\n{check}",
+            &DRIVER[from..to]
+        ))
+        .exec()
+        .unwrap();
+    }
+
     #[test]
     fn the_long_search_tries_every_pair_of_rings_once() {
         let lua = mlua::Lua::new();
