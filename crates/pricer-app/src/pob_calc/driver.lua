@@ -1180,6 +1180,28 @@ local function give_sets_back(b, taken)
 	end
 end
 
+-- An item GGG sends, put on by PoB's import. A Prospero's Coin (the
+-- Assassin's Prospero's Blade lets two be worn) comes as inventory
+-- "AssassinCoins", slot 1 or 2 by its `x` (0, or left out, and 1). PoB
+-- (0.28.1) looks for "AssassinCoin1" and "AssassinCoin2", which GGG never
+-- sends, and an item it finds no slot for is dropped without a word: both
+-- slots stayed empty after every import (Ches, 2026-12-24). The slot is
+-- named to PoB here, rather than the item's inventory renamed, so this
+-- goes on working when PoB learns GGG's name, whatever it does then with
+-- its own two.
+local function import_coins(tab)
+	-- The class's own method, called through the instance for this import.
+	local raw = tab.ImportItem
+	tab.ImportItem = function(self, item, slot)
+		if not slot and item.inventoryId == "AssassinCoins" then
+			slot = "Prospero's Coin " .. (tonumber(item.x) or 0) + 1
+		end
+		return raw(self, item, slot)
+	end
+	-- Taken off again after the import: a second one would wrap the first.
+	return function() tab.ImportItem = nil end
+end
+
 -- PoB's Import tab, as its two buttons do it with their default ticks:
 -- items and skills (the old ones cleared, the weapon swap kept), then the
 -- passive tree and jewels when asked.
@@ -1227,6 +1249,7 @@ function ops.import(req)
 	local config = b.configTab
 	local config_input = config.configSets[config.activeConfigSetId].input
 	local penalty = config_input.resistancePenalty
+	local coins_done = import_coins(tab)
 	local ok, err = pcall(function()
 		-- Read on the gear the ticks were made with, before it goes.
 		local taken = sets_pob_unticked(b)
@@ -1239,6 +1262,7 @@ function ops.import(req)
 		give_sets_back(b, taken)
 	end)
 	main.OpenMessagePopup = raw_popup
+	coins_done()
 	if not ok then error(err, 0) end
 	if penalty ~= nil and config_input.resistancePenalty ~= penalty then
 		config_input.resistancePenalty = penalty

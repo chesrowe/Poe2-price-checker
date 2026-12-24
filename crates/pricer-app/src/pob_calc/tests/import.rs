@@ -368,6 +368,104 @@ fn a_copy_of_pobs_source_names_the_supports_an_import_skipped() {
     assert_eq!(sockets[0].sockets, 2, "one of the three is full");
 }
 
+/// The Prospero's Coins a character wears come into the build (Ches,
+/// 2026-12-24: "Both slots are full", and both were empty after every
+/// import). GGG sends both as inventory "AssassinCoins", told apart by
+/// `x`; PoB (0.28.1) knows only "AssassinCoin1" and "AssassinCoin2", names
+/// GGG never sends, and drops what it doesn't know without a word. The
+/// shape below is GGG's own, read from other characters on poe.ninja that
+/// day (the second slot listed first, no `x` in the first, the space
+/// before the name); the lines are those of Ches's two coins.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_imports_the_prosperos_coins_worn() {
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let path = cache.path().join("build.xml");
+    std::fs::copy(build, &path).unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let coin = |x: Option<u32>, name: &str, mods: Value, lines: [&str; 2]| {
+        let mut coin = json!({
+            "id": name, "inventoryId": "AssassinCoins", "frameType": 1, "ilvl": 78,
+            "w": 1, "h": 1, "name": "", "icon": "", "verified": false,
+            "typeLine": format!(" Prospero's Coin - {name}"), "baseType": "Prospero's Coin",
+            "rarity": "Magic", "identified": true, "corrupted": true,
+            "mods": { "explicit": mods }, "explicitMods": lines,
+            "properties": [{ "name": "[AssassinCoin|Coin]", "values": [], "displayMode": 0 }],
+        });
+        if let Some(x) = x {
+            coin["x"] = json!(x);
+        }
+        coin
+    };
+    let character = json!({
+        "id": "0", "name": "Fixture", "realm": "poe2", "class": "Assassin",
+        "league": "Standard", "level": 90, "experience": 1,
+        "equipment": [
+            coin(
+                Some(1),
+                "Weapon Mastery: Conviction",
+                json!([
+                    { "id": "AssassinCoinWeaponMasteryConviction2",
+                      "stats": { "physical_damage_is_lucky": 1 } },
+                    { "id": "AssassinCoinPrefixAilmentEffect1",
+                      "stats": { "ailment_effect_+%": 13 } },
+                ]),
+                [
+                    "13% increased [Magnitude] of [Ailment|Ailments] you inflict",
+                    "[Physical] Damage with [HitDamage|Hits] is [Lucky]",
+                ],
+            ),
+            coin(
+                None,
+                "Integrated Efficiency",
+                json!([
+                    { "id": "AssassinIntegratedEfficiency2", "stats": { "skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem": 4 } },
+                    { "id": "AssassinCoinPrefixAilmentEffect2", "stats": { "ailment_effect_+%": 14 } },
+                ]),
+                [
+                    "14% increased [Magnitude] of [Ailment|Ailments] you inflict",
+                    "Skills have 4% increased [SkillSpeed|Skill Speed] per [Connected] Green [SupportGem|Support Gem]",
+                ],
+            ),
+        ],
+        "skills": [], "passives": { "hashes": [] }, "jewels": [],
+    });
+    let imported = calc.import(&path, &character, false).unwrap();
+    let after = pricer_core::pob::read(&imported.xml).unwrap();
+    let worn: Vec<(String, String)> = after
+        .equipped()
+        .into_iter()
+        .map(|(slot, item)| (slot.to_string(), item.title()))
+        .collect();
+    let in_slot = |slot: &str| {
+        let found = worn.iter().find(|(s, _)| s == slot);
+        found.map_or("", |(_, title)| title.as_str())
+    };
+    assert!(
+        in_slot("Prospero's Coin 1").contains("Integrated Efficiency"),
+        "{worn:?}"
+    );
+    assert!(
+        in_slot("Prospero's Coin 2").contains("Conviction"),
+        "{worn:?}"
+    );
+    // Every line is kept, with the rolls it has.
+    let equipped = after.equipped();
+    let lines: Vec<&str> = equipped.iter().flat_map(|(_, i)| i.lines()).collect();
+    for line in [
+        "14% increased Magnitude of Ailments you inflict",
+        "Skills have 4% increased Skill Speed per Connected Green Support Gem",
+        "13% increased Magnitude of Ailments you inflict",
+        "Physical Damage with Hits is Lucky",
+    ] {
+        assert!(lines.contains(&line), "{line} missing: {lines:?}");
+    }
+}
+
 /// PoB's own import code, with the app's PoB copy: run by hand like
 /// the test above. The hand-written character's ring replaces the
 /// fixture build's rings, and the build names the character.
