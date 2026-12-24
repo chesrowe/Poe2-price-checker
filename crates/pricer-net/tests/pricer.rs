@@ -1370,6 +1370,20 @@ async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
             .mount(&sites.ninja)
             .await;
     }
+    for (kind, name, divines) in [
+        ("UniqueJewels", "Megalomaniac", 2),
+        ("UniqueFlasks", "Melting Maelstrom", 3),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(UNIQUES))
+            .and(query_param("type", kind))
+            .respond_with(json(format!(
+                r#"{{"core": {{"primary": "divine", "secondary": "exalted", "items": [], "rates": {{}}}},
+                    "lines": [{{"name": "{name}", "baseType": "Any", "primaryValue": {divines}}}]}}"#
+            )))
+            .mount(&sites.ninja)
+            .await;
+    }
     // The socketables, counted against a slot's budget: a rune priced
     // in divines comes in exalted; a category that fails is only missing.
     Mock::given(method("GET"))
@@ -1401,6 +1415,12 @@ async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
         "{prices:?}"
     );
     assert_eq!(prices.show(prices.prices["Mageblood"]), "300 div");
+    // Jewels and flasks too: a slot's budget leaves out what has no price,
+    // so with one no unique jewel, flask or charm was ever tried (until
+    // 2026-12-24). The charms, which this poe.ninja refuses, are only
+    // missing.
+    assert_eq!(prices.show(prices.prices["Megalomaniac"]), "2 div");
+    assert_eq!(prices.show(prices.prices["Melting Maelstrom"]), "3 div");
     // Asked again: every answer is kept.
     let again = pricer.unique_prices().await.unwrap();
     assert_eq!(again, prices);

@@ -57,6 +57,8 @@ pub struct BuildWindow {
     site: ShareSite,
     share: Option<(ShareSite, String)>,
     pub sharing: bool,
+    /// The build changed since that share was sent.
+    old_share: bool,
     link: Option<Result<String, String>>,
     open_link: Option<String>,
     /// A text box has the keyboard (the window takes it from the game
@@ -89,6 +91,7 @@ impl BuildWindow {
             site: ShareSite::PobbIn,
             share: None,
             sharing: false,
+            old_share: false,
             link: None,
             open_link: None,
             typing: false,
@@ -127,6 +130,10 @@ impl BuildWindow {
         self.stale = self.asking.is_some();
         self.code = None;
         self.link = None;
+        // The same for one still on its way: its answer isn't waited for.
+        self.asking_code = None;
+        self.share = None;
+        self.old_share = self.sharing;
         // "Sent" was the old build's (or the old plan's): sending again is
         // up to the player.
         self.planner = None;
@@ -162,7 +169,11 @@ impl BuildWindow {
     /// The share's link, or why there's none.
     pub fn shared(&mut self, link: Result<String, String>) {
         self.sharing = false;
-        self.link = Some(link);
+        // Of the build before a change: under this one's name it would be
+        // the wrong build handed out.
+        if !std::mem::take(&mut self.old_share) {
+            self.link = Some(link);
+        }
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
@@ -612,5 +623,26 @@ mod tests {
         );
         b.build_changed(false);
         assert!(b.state().get("planner").is_none());
+    }
+
+    /// A code (or a share's link) still on its way when the build changes
+    /// is the old build's: shown under the new one's name, the wrong build
+    /// would be handed out.
+    #[test]
+    fn a_code_or_link_on_its_way_goes_with_the_build() {
+        let mut b = BuildWindow::new();
+        let id = b.ask(TraderAsk::BuildCode);
+        b.asking_code = Some(id);
+        b.sharing = true;
+        b.build_changed(true);
+        b.answered(id, Ok(TraderAnswer::BuildCode("the old build".into())));
+        assert!(b.state().get("code").is_none());
+        b.shared(Ok("https://pobb.in/old".into()));
+        assert!(b.state().get("link").is_none());
+        assert!(!b.sharing);
+        // The next one is this build's.
+        b.sharing = true;
+        b.shared(Ok("https://pobb.in/new".into()));
+        assert_eq!(b.state()["link"], "https://pobb.in/new");
     }
 }

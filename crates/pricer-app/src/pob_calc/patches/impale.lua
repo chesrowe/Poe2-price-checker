@@ -17,6 +17,9 @@
 --    Impale), as PoB's own ImpaleEffect MORE, which PoB's Impale lines'
 --    increases (ImpaleEffect INC) sit beside;
 --  * impales_are_spectral (Ethereal Knives from Stealth) as a flag;
+--  * extract_up_to_X_additional_impale_stacks_on_hit (the Excision
+--    support, "remove an additional Impale on Hit"), as
+--    ImpaleExtraExtractChance, 100 for each (added 2026-12-24);
 --  * display_statset_no_hit_damage (the same: "Does not Hit, but Impales
 --    targets as though Hitting"): its hit deals nothing;
 --  * cannot_extract_impale (Blade Vortex's blades, the Impale support):
@@ -97,6 +100,10 @@ return {
 			["inflict_impale_X_times_on_hit"] = { mod("ImpaleTimesOnHit", "BASE", nil) },
 			["active_skill_impale_magnitude_+%_final"] = { mod("ImpaleEffect", "MORE", nil) },
 			["impales_are_spectral"] = { flag("SpectralImpale") },
+			["extract_up_to_X_additional_impale_stacks_on_hit"] = {
+				mod("ImpaleExtraExtractChance", "BASE", nil),
+				mult = 100,
+			},
 			["cannot_extract_impale"] = { flag("CannotExtractImpale") },
 			["display_statset_no_hit_damage"] = { flag("NoHitDamage") },
 			["projectiles_can_shotgun"] = { flag("ProjectilesCanShotgun") },

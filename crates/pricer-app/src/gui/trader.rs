@@ -1133,7 +1133,7 @@ impl Trader {
             return;
         }
         self.weapon_set = Some(set);
-        self.build_changed(true);
+        self.start_again(true);
     }
 
     /// The build changed (`other_build`: another file, not just saved):
@@ -1142,8 +1142,22 @@ impl Trader {
     /// scored against, and would be put into, a build no longer in use.
     /// (Audit: they survived the switch, and "Put in build" then put the
     /// old build's pick into the new one.)
+    ///
+    /// The weapon set and rotation picked were the old build's too: another
+    /// character starts on its own. Kept, a set the new build doesn't have
+    /// would be searched in, with no picker shown to leave it.
     pub fn build_changed(&mut self, other_build: bool) {
         if other_build {
+            self.weapon_set = None;
+            self.rotation = None;
+        }
+        self.start_again(other_build);
+    }
+
+    /// The build's facts asked again; with `forget`, what was found and
+    /// what is on its way goes first.
+    fn start_again(&mut self, forget: bool) {
+        if forget {
             self.rows.clear();
             self.pending.clear();
             self.asks.clear();
@@ -2874,6 +2888,27 @@ mod tests {
         assert!(!t.answered(stale, Ok(TraderAnswer::Query(json!({})))));
         // The new build's facts are asked for afresh.
         assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info { .. })]));
+    }
+
+    /// The weapon set and rotation picked are the old build's: another
+    /// character starts on its own.
+    #[test]
+    fn another_build_starts_on_its_own_weapon_set_and_rotation() {
+        let mut t = scored(&["Helmet"]);
+        t.open = true;
+        t.pick_weapon_set(2);
+        t.rotation = Some("Bossing".into());
+        t.take_asks();
+        t.build_changed(false);
+        assert_eq!(t.weapon_set, Some(2), "the same build saved keeps them");
+        assert!(t.rotation.is_some());
+        t.take_asks();
+        t.build_changed(true);
+        assert!(matches!(
+            t.take_asks()[..],
+            [(_, TraderAsk::Info { weapon_set: None })]
+        ));
+        assert_eq!(t.rotation, None);
     }
 
     /// Weapon set II picked (Ches, 2026-12-21: a build with other weapons

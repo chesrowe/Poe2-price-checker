@@ -787,16 +787,12 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     // carried every build so no unique pairing could win, and asked for
     // buying within each slot's budget as an option.
     ask.seconds = 0;
-    ask.currency = priced
-        .as_ref()
-        .map(|p| p.currency.clone())
-        .unwrap_or_else(|| req.config.display_currency.clone());
     // Bought rares, as the optimizer's (optimize.rs: the app's Pricer, its
     // limiter shared with all it sends, rule 4): one shop for every
     // worker, so their searches queue behind one another rather than go
     // out at once. The driver asks once a slot per run; a search the
     // limiter holds back is asked again later (driver.lua listings_for).
-    ask.trade_status = crate::trader::status_of(req.config.listing_status).to_owned();
+    crate::optimize::trade_as_set(&mut ask, priced.as_ref(), &req.config);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -1007,7 +1003,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                 tick_seconds,
                                 seed: seed
                                     .take()
-                                    .or_else(|| sh.state.seed.as_ref().and_then(LongSeed::of)),
+                                    .or_else(|| sh.state.seed.as_ref().map(LongSeed::of)),
                             }
                         };
                         let ran = (|| -> Result<()> {
@@ -1245,7 +1241,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
             let sh = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            sh.state.seed.as_ref().and_then(LongSeed::of)
+            sh.state.seed.as_ref().map(LongSeed::of)
         };
         let mut handles = Vec::new();
         let known = seed_now();
@@ -1310,14 +1306,19 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 sh.seen = None;
                 sh.rebuild.take()
             };
-            match crate::optimize::prepare(&req) {
+            match crate::optimize::prepare_with(&req, Some(&ask.prices)) {
                 Ok(Some(p)) => {
                     drop(p.calc);
                     let hash = build_hash(&req.cache_dir, &path).or(target);
                     let mut new_ask = p.ask;
                     new_ask.rares_from = ask.rares_from;
                     new_ask.seconds = 0;
+                    // As the shop was opened (it prices listings in it).
                     new_ask.currency = ask.currency.clone();
+                    // Lost with the first change of the build until
+                    // 2026-12-24: listings were then searched for as
+                    // "securable", whatever the settings say.
+                    new_ask.trade_status = ask.trade_status.clone();
                     new_ask.points = follow_points(ask.points, spare_points, p.spare_points);
                     new_ask.respec = follow_points(ask.respec, used_points, p.used_points);
                     if !new_ask.needs_prices() || p.priced.is_none() {
@@ -1383,7 +1384,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         if refresh
             && !rebuild
             && ask.needs_prices()
-            && let Ok(Some(p)) = crate::optimize::unique_prices(&req)
+            && let Ok(Some(p)) = crate::optimize::unique_prices(&req, &ask)
         {
             ask.prices = p.prices;
         }
@@ -1691,7 +1692,7 @@ mod tests {
             Some(kept.build_hash.clone()),
             build_hash(cache.path(), &build)
         );
-        assert!(LongSeed::of(kept.seed.as_ref().unwrap()).is_some());
+        assert_eq!(LongSeed::of(kept.seed.as_ref().unwrap()).changes.len(), 1);
         assert_eq!(kept.gain_text(120.0).as_deref(), Some("+20.0%"));
         assert_eq!(kept.tally.len(), 1);
         assert!(!begin(xml, &ask), "written over a search kept already");
@@ -1755,11 +1756,19 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         let text = std::fs::read_to_string(&fixture).unwrap();
         std::fs::write(&build, &text).unwrap();
-        let config = pricer_core::config::Config::default();
-        // Quick: no passives, no rares (they make a polish slow).
+        let config = pricer_core::config::Config {
+            listing_status: pricer_core::config::ListingStatus::Available,
+            ..Default::default()
+        };
+        // Quick: uniques alone (the rest makes a polish slow).
         let ask = OptimizeRequest {
+            gems: false,
             passives: false,
             rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
             ..OptimizeRequest::default()
         };
         let req = Request {
@@ -1829,12 +1838,89 @@ mod tests {
         // It goes on: a seed again on the new build, still running.
         let s = wait("a seed on the new build", &|s| s.seed.is_some());
         assert!(s.alive(now()));
+        // Bought rares are still searched for as the settings say (the
+        // status was dropped with the first build until 2026-12-24).
+        assert_eq!(s.ask.trade_status, "available");
         let (file, _) = the_search().unwrap();
         ask_stop(&file).unwrap();
         runner.join().unwrap().unwrap();
         let s = read(&file).unwrap();
         assert_eq!(s.status, Status::Stopped);
         assert_eq!(s.build_hash, second);
+    }
+
+    /// A quick answer that changes nothing still starts the other workers:
+    /// with one, the rest waited for a seed that never came, and the search
+    /// went on for days with one worker, until 2026-12-24.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn every_worker_starts_when_the_quick_answer_changes_nothing() {
+        std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::write(&build, include_str!("../../../fixtures/pob/build.xml")).unwrap();
+        // The one unique within the budget does nothing for damage: nothing
+        // to change, but combinations to try.
+        let prices = cache.path().join("prices.json");
+        std::fs::write(
+            &prices,
+            r#"{"league": "Test", "currency": "exalted", "prices": {"Candlemaker": 1.0}}"#,
+        )
+        .unwrap();
+        let req = Request {
+            config: pricer_core::config::Config::default(),
+            cache_dir: cache.path().to_owned(),
+            file: Some(build),
+            ask: OptimizeRequest {
+                gems: false,
+                passives: false,
+                rares: false,
+                anoints: false,
+                jewels: false,
+                socketables: false,
+                flasks: false,
+                budget: 10.0,
+                ..OptimizeRequest::default()
+            },
+            prices: Some(prices),
+            save_prices: None,
+            always: Vec::new(),
+            find_passive: None,
+            rotation: None,
+            pack: None,
+            layout: None,
+            ask_file: None,
+            json: false,
+        };
+        let runner = std::thread::spawn(move || {
+            run(
+                req,
+                LongRun {
+                    workers: Some(2),
+                    fresh: true,
+                    pause: false,
+                    tick_seconds: Some(1.0),
+                    ..LongRun::default()
+                },
+            )
+        });
+        let started = Instant::now();
+        let (file, s) = loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let found = states(cache.path()).into_iter().next();
+            if let Some((file, s)) = found
+                && (s.workers.len() == 2 || started.elapsed() > Duration::from_secs(60))
+            {
+                break (file, s);
+            }
+            assert!(started.elapsed() < Duration::from_secs(90), "never started");
+        };
+        ask_stop(&file).unwrap();
+        runner.join().unwrap().unwrap();
+        let seed = s.seed.expect("the quick answer");
+        assert!(seed.moves.is_empty(), "{:?}", seed.moves);
+        assert_eq!(s.workers.len(), 2, "one worker alone");
     }
 
     /// Short of memory, a worker waits for as long as it takes, longer each

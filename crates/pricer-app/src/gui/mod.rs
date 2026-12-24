@@ -3579,9 +3579,6 @@ impl App {
         }
     }
 
-    /// The Build window, while open (in the panel for a harness run):
-    /// asked again when the build is saved, switched or planned on; its
-    /// changes go to the build's plan.
     /// The build optimizer: its window while open (in the panel for a
     /// harness run), and its search, which goes on with the window
     /// closed: started, stopped, and its best so far taken in.
@@ -3838,6 +3835,9 @@ impl App {
         }
     }
 
+    /// The Build window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on; its
+    /// changes go to the build's plan.
     fn show_build(&mut self, ctx: &egui::Context) {
         let config = self.config();
         for change in self.build_win.take_sets() {
