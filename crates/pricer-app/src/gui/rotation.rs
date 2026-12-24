@@ -1507,7 +1507,10 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
              (3, 4 from gem level 10, 5 from 20), Viper's Bite's serpent (two \
              hits) when a Bite stabs a heavily Poisoned enemy, \
              Impaling Blade on its strike's hits when its cooldown is up, Cloud of \
-             Vipers biting in Pestilent Volley's gas cloud on a Poisoned target",
+             Vipers biting in Pestilent Volley's gas cloud on a Poisoned target, \
+             Engage's and Gladiator's Prowess's explosions, Cyclone's blood waves \
+             and sand disks for its first 6 s after Gladiator's Prowess, and \
+             Intimidate's shockwaves",
         )
         .changed()
     {

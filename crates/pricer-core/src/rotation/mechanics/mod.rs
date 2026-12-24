@@ -40,7 +40,8 @@
 
 use std::collections::BTreeMap;
 
-use super::play::Play;
+use super::play::Others;
+use super::play::{Play, use_time};
 use super::target::Target;
 use super::*;
 
@@ -57,7 +58,9 @@ mod plague;
 mod recently;
 mod serpent;
 mod shroud_reset;
+mod stances;
 mod traps;
+mod warcry;
 mod weapon_swap;
 mod whispers;
 
@@ -81,11 +84,12 @@ pub(super) struct Use<'n> {
     pub(super) step: usize,
     /// PoB's numbers for it under the settings it was used with.
     pub(super) numbers: &'n StepNumbers,
-    /// PoB's numbers for the enemies it reaches whose Opening Blow
-    /// differs from the main target's (none: all are alike). Only the
-    /// core's landing uses them: what a mechanic takes from a use (its
+    /// PoB's numbers for the enemies it reaches that differ from the main
+    /// target in what counts per enemy ([`super::play::Standing`]: an
+    /// Opening Blow, Parried), by that; none for those that don't. Only
+    /// the core's landing uses them: what a mechanic takes from a use (its
     /// Impales, its Glory) goes by the main target's.
-    pub(super) others: Option<&'n StepNumbers>,
+    pub(super) others: Others<'n>,
     pub(super) now: f64,
     /// It was used Ambushing.
     pub(super) ambushing: bool,
@@ -263,6 +267,12 @@ pub(super) fn build(
     }
     if on_hit::OnHit::wanted(triggered) {
         list.push(Box::new(on_hit::OnHit));
+    }
+    if let Some(s) = stances::Stances::new(triggered) {
+        list.push(Box::new(s));
+    }
+    if let Some(w) = warcry::Warcry::new(triggered) {
+        list.push(Box::new(w));
     }
     if cloud_vipers::CloudVipers::wanted(triggered) {
         list.push(Box::new(cloud_vipers::CloudVipers));
