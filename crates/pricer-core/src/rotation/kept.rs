@@ -111,6 +111,28 @@ impl Kept {
         name
     }
 
+    /// `rotation`, sent by someone else ([`Rotation::from_code`]), kept as
+    /// one more of the build's and picked; its name (another one if a
+    /// rotation here has it already). Nothing kept is ever written over: a
+    /// friend's "Bossing" must not replace your own.
+    pub fn add_pasted(&mut self, key: &str, mut rotation: Rotation) -> String {
+        let base = match rotation.name.trim() {
+            "" => FIRST_NAME.to_owned(),
+            name => name.to_owned(),
+        };
+        // A build with nothing kept has no rotation to put aside. `names`
+        // still gives it the one shown, empty, which would make the first
+        // one pasted "Rotation 2" beside an empty "Rotation".
+        if !self.builds.contains_key(key) && self.others.get(key).is_none_or(Vec::is_empty) {
+            rotation.name = base;
+            self.builds.insert(key.to_owned(), rotation.clone());
+        } else {
+            rotation.name = self.fresh_name(key, &base);
+            self.put_aside(key, rotation.clone());
+        }
+        rotation.name
+    }
+
     /// The picked rotation goes; the first of the others is picked instead
     /// (none left: nothing is kept for the build).
     pub fn remove_picked(&mut self, key: &str) {

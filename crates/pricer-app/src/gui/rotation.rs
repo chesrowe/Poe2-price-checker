@@ -7,6 +7,9 @@
 //! (`pob-calc/rotations.json`, shared with `poe2-pricer rotation`).
 //! Nothing is changed in the build.
 //!
+//! "Copy rotation" and "Paste rotation" send one to someone else's app as
+//! text ([`pricer_core::rotation::Rotation::code`]).
+//!
 //! The window asks; the app does: [`RotationWindow::take_asks`] are the
 //! helper's jobs, and their answers come back through
 //! [`RotationWindow::answered`].
@@ -85,6 +88,31 @@ pub struct RotationWindow {
     /// The name box shows (Rename clicked) in place of the picker. Before,
     /// the box sat beside the picker always, showing the same name twice.
     renaming: bool,
+    /// What Copy rotation or Paste rotation wants of the clipboard. The app
+    /// does it ([`RotationWindow::take_clip_ask`]): only it can tell the
+    /// clipboard's watcher that a write is its own.
+    clip_ask: Option<ClipAsk>,
+    /// What came of the last copy or paste, shown beside the two buttons
+    /// until the rotation is changed or another is shown.
+    note: Option<Note>,
+}
+
+/// See [`RotationWindow::take_clip_ask`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipAsk {
+    /// Put this on the clipboard, then say how it went
+    /// ([`RotationWindow::copied`]).
+    Copy(String),
+    /// Read the clipboard's text ([`RotationWindow::pasted`]).
+    Paste,
+}
+
+/// A line beside Copy rotation and Paste rotation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Note {
+    text: String,
+    /// Something went wrong: drawn as every problem is.
+    bad: bool,
 }
 
 /// When a file was last written (none: it isn't there).
@@ -117,6 +145,8 @@ impl RotationWindow {
             picked_step: None,
             open_steps: BTreeSet::new(),
             renaming: false,
+            clip_ask: None,
+            note: None,
         }
     }
 
@@ -203,6 +233,8 @@ impl RotationWindow {
         self.open_steps.clear();
         self.picked_step = None;
         self.renaming = false;
+        // So was what was copied or pasted.
+        self.note = None;
     }
 
     /// Something else's write since the last look ([`Self::set_store`]
@@ -256,7 +288,8 @@ impl RotationWindow {
     }
 
     /// Another of the build's rotations shown (`New`: a new empty one;
-    /// `Remove`: the shown one dropped), kept, and worked out.
+    /// `Remove`: the shown one dropped; `Pasted`: someone else's, added),
+    /// kept, and worked out.
     fn switch(&mut self, to: Switch) {
         // Before the switch: read after it, the file would undo it.
         self.catch_up();
@@ -275,6 +308,9 @@ impl RotationWindow {
                 self.kept.add(&key);
             }
             Switch::Remove => self.kept.remove_picked(&key),
+            Switch::Pasted(rotation) => {
+                self.kept.add_pasted(&key, rotation);
+            }
         }
         self.rotation = self.kept.builds.get(&key).cloned().unwrap_or_default();
         // Another rotation's steps: what was unfolded was this one's.
@@ -283,6 +319,50 @@ impl RotationWindow {
         self.renaming = false;
         self.info = None;
         self.edited();
+    }
+
+    /// Copy rotation: the one shown, as a code for the clipboard.
+    fn copy(&mut self) {
+        match self.rotation.code() {
+            Ok(code) => self.clip_ask = Some(ClipAsk::Copy(code)),
+            Err(e) => self.say(format!("This rotation can't be copied: {e}."), true),
+        }
+    }
+
+    /// What Copy rotation or Paste rotation wants of the clipboard, once.
+    pub fn take_clip_ask(&mut self) -> Option<ClipAsk> {
+        self.clip_ask.take()
+    }
+
+    /// How putting the code on the clipboard went.
+    pub fn copied(&mut self, done: Result<(), String>) {
+        match done {
+            Ok(()) => self.say(
+                "Copied. Send it to someone, and they press Paste rotation in their app.".into(),
+                false,
+            ),
+            Err(e) => self.say(format!("Couldn't copy the rotation: {e}"), true),
+        }
+    }
+
+    /// The clipboard's text (none: it holds none), for Paste rotation: the
+    /// rotation in it is added beside the build's others and shown, or a
+    /// line says why there is none. Nothing kept changes then.
+    pub fn pasted(&mut self, text: Option<&str>) {
+        match Rotation::from_code(text.unwrap_or_default()) {
+            Ok(rotation) => {
+                self.switch(Switch::Pasted(rotation));
+                self.say(
+                    format!("Added {:?} to this build.", self.rotation.shown_name()),
+                    false,
+                );
+            }
+            Err(e) => self.say(e.to_string(), true),
+        }
+    }
+
+    fn say(&mut self, text: String, bad: bool) {
+        self.note = Some(Note { text, bad });
     }
 
     pub fn refresh(&mut self) {
@@ -312,6 +392,8 @@ impl RotationWindow {
 
     /// The rotation was changed here: kept, and worked out again.
     fn edited(&mut self) {
+        // "Copied" would now be about an older version of it.
+        self.note = None;
         self.keep();
         self.refresh();
     }
@@ -366,11 +448,14 @@ impl RotationWindow {
             "tough": self.rotation.tough,
             "enemy": self.rotation.enemy,
             "typing": self.typing,
+            "note": self.note.as_ref().map(|n| &n.text),
+            "note_bad": self.note.as_ref().is_some_and(|n| n.bad),
         });
         match &self.info {
             Some(Ok(w)) => {
                 v["skills"] = json!(w.build.skills.iter().map(|s| &s.name).collect::<Vec<_>>());
                 v["worked_problem"] = json!(w.problem);
+                v["missing_skills"] = json!(self.rotation.missing_skills(&skill_names(w)));
                 if let Some(r) = &w.result {
                     v["dps"] = json!(r.dps);
                     v["pack_dps"] = json!(r.pack_dps);
@@ -402,6 +487,11 @@ impl RotationWindow {
         }
         v
     }
+}
+
+/// The build's skills, by name, as the steps' lists offer them.
+fn skill_names(w: &RotationWorked) -> Vec<String> {
+    w.build.skills.iter().map(|s| s.name.clone()).collect()
 }
 
 pub fn window(
@@ -573,6 +663,12 @@ fn step_card_inside(
                 }
             },
         );
+        // A rotation pasted from someone else, or a gem taken out since:
+        // the step stays as it was sent, and says why it counts for
+        // nothing, rather than going or turning into another skill.
+        if !skills.contains(&step.skill) {
+            ui.colored_label(BAD, "not in your build");
+        }
         if parts.len() > 1 {
             let now = step.part.unwrap_or(1) as usize;
             egui::ComboBox::from_id_salt(("rotation-part", i))
@@ -843,6 +939,7 @@ enum Switch {
     Pick(String),
     New,
     Remove,
+    Pasted(Rotation),
 }
 
 /// The build's rotations: which is shown, renaming it, a new one,
@@ -871,6 +968,7 @@ fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
                 let taken = names.iter().skip(1).any(|n| *n == name);
                 if !name.is_empty() && !taken && name != r.rotation.shown_name() {
                     r.rotation.name = name;
+                    r.note = None;
                     r.keep();
                 }
             }
@@ -920,6 +1018,62 @@ fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
     if let Some(s) = switch {
         r.switch(s);
     }
+    share_row(ui, r);
+}
+
+/// Copy rotation and Paste rotation, and what came of the last one. A row
+/// of their own, with the words spelled out: beside Rename, New and Delete
+/// a bare "Copy" would read as making a second one here. Paste reads the
+/// clipboard itself, with no box to paste into: the window leaves the
+/// keyboard with the game, and one press is all there is to do.
+fn share_row(ui: &mut Ui, r: &mut RotationWindow) {
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                !r.rotation.steps.is_empty(),
+                egui::Button::new("Copy rotation"),
+            )
+            .on_hover_text("Copy this rotation as text, to send to someone who has the app")
+            .on_disabled_hover_text("Add a step first")
+            .clicked()
+        {
+            r.copy();
+        }
+        if ui
+            .button("Paste rotation")
+            .on_hover_text(
+                "Add a rotation someone sent you: copy their text, then press this. \
+                 Your own rotations stay as they are",
+            )
+            .clicked()
+        {
+            r.clip_ask = Some(ClipAsk::Paste);
+        }
+        if r.clip_ask.is_some() {
+            // The app looks at it as the next frame starts.
+            ui.ctx().request_repaint();
+        }
+        if let Some(note) = &r.note {
+            let color = if note.bad { BAD } else { MUTED };
+            ui.label(RichText::new(&note.text).color(color));
+        }
+    });
+}
+
+/// Said in place of the damage when the build lacks skills the steps use:
+/// which, and what to do. Path of Building's own answer names only the
+/// first one.
+fn missing_line(ui: &mut Ui, missing: &[&str]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(BAD, "Your build doesn't have:");
+        for skill in missing {
+            super::gem_icons::skill_label(ui, skill, RichText::new(*skill).color(BAD));
+        }
+    });
+    ui.label(
+        "The damage can't be worked out without every skill. Add what's missing in the Skills \
+         window, or pick another skill on its card.",
+    );
 }
 
 pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
@@ -937,6 +1091,11 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
             return;
         }
         Some(Err(e)) => {
+            let e = e.clone();
+            // The rotations stay in reach: if it's this one that Path of
+            // Building can't work out, picking another or deleting it is
+            // the way on (without them the window was stuck on it).
+            rotations_row(ui, r);
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             if ui.button("Try again").clicked() {
                 r.info = None;
@@ -953,7 +1112,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
     if worked.build.dps.is_some() && worked.build.skills.is_empty() {
         ui.colored_label(BAD, "Path of Building lists no skills for this build.");
     }
-    let skills: Vec<String> = worked.build.skills.iter().map(|s| s.name.clone()).collect();
+    let skills = skill_names(&worked);
     let mut edited = false;
     egui::ScrollArea::vertical()
         .max_height(height)
@@ -1536,7 +1695,11 @@ fn outcome(
         );
         return;
     }
-    if let Some(p) = &w.problem {
+    let skills = skill_names(w);
+    let missing = rotation.missing_skills(&skills);
+    if !missing.is_empty() {
+        missing_line(ui, &missing);
+    } else if let Some(p) = &w.problem {
         ui.colored_label(BAD, p);
     }
     let Some(r) = &w.result else {
@@ -1964,5 +2127,53 @@ mod tests {
         w.renaming = true;
         w.set_build(Path::new("b.xml"));
         assert!(w.open_steps.is_empty() && w.picked_step.is_none() && !w.renaming);
+    }
+
+    /// Copied from one app and pasted into another: added beside the
+    /// build's own rotation of that name, which stays as it was, and shown.
+    #[test]
+    fn a_pasted_rotation_is_added_and_never_replaces_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let window = |file: &str, skill: &str| {
+            let mut w = RotationWindow::new();
+            w.set_store(dir.path().join(file));
+            w.set_build(Path::new("build.xml"));
+            w.rotation = Rotation {
+                name: "Bossing".into(),
+                steps: vec![Step::new(skill)],
+                ..Rotation::default()
+            };
+            w.edited();
+            w
+        };
+        let mut from = window("friend.json", "Cyclone");
+        from.copy();
+        let Some(ClipAsk::Copy(code)) = from.take_clip_ask() else {
+            panic!("nothing to copy: {:?}", from.note);
+        };
+        from.copied(Ok(()));
+        assert!(from.note.as_ref().is_some_and(|n| !n.bad));
+
+        let mut to = window("mine.json", "Viper Strike");
+        to.pasted(Some(&code));
+        assert_eq!(to.names(), ["Bossing 2", "Bossing"]);
+        assert_eq!(to.rotation.steps[0].skill, "Cyclone");
+        assert!(
+            to.note
+                .as_ref()
+                .is_some_and(|n| n.text.contains("Bossing 2"))
+        );
+        // Kept on disk, both of them.
+        let kept = crate::rotation::read_kept(&dir.path().join("mine.json"));
+        let key = crate::rotation::build_key(Path::new("build.xml"));
+        assert_eq!(kept.others[&key][0].steps[0].skill, "Viper Strike");
+
+        // Something else on the clipboard, or nothing: said, and nothing
+        // changes.
+        for text in [Some("Rarity: Rare"), None] {
+            to.pasted(text);
+            assert!(to.note.as_ref().is_some_and(|n| n.bad));
+            assert_eq!(to.names(), ["Bossing 2", "Bossing"]);
+        }
     }
 }

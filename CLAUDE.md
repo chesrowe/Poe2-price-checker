@@ -147,6 +147,7 @@ crates/
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
     rotation/                          the skill rotation: steps, PoB's numbers per step,
+                                       a rotation as a code to send (share.rs),
                                        played out over time (play.rs: cooldowns, poison limit,
                                        Necrotic, deaths); mechanics/: one plug-in per mechanic
                                        (Darkness, traps, Impale, Plague Burst, Herald of Plague,

@@ -335,6 +335,10 @@ struct App {
     rotation_iconed: bool,
     rotation_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     rotation_window: Placed,
+    /// A harness run's own clipboard (its `clipboard` step), in place of
+    /// the PC's: a run on the user's PC mustn't replace what they copied,
+    /// nor read it. None outside one.
+    harness_clipboard: Option<String>,
     /// The Configuration window: PoB's Configuration tab for the character
     /// playing (kept in their build, or in the plan while one is open).
     pob_config: pob_config::PobConfig,
@@ -610,6 +614,7 @@ impl App {
             rotation_iconed: false,
             rotation_build: None,
             rotation_window: Placed::default(),
+            harness_clipboard: harness.is_some().then(String::new),
             pob_config: pob_config::PobConfig::new(),
             pob_config_iconed: false,
             pob_config_build: None,
@@ -3097,6 +3102,7 @@ impl App {
     /// asked again when the build is saved, switched or planned on.
     fn show_rotation(&mut self, ctx: &egui::Context) {
         let config = self.config();
+        self.rotation_clipboard();
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));
         if !self.rotation.open {
@@ -3187,6 +3193,39 @@ impl App {
                 self.rotation_iconed = win::use_exe_icon(window);
             }
         }
+    }
+
+    /// The Skill rotation window's Copy rotation and Paste rotation.
+    fn rotation_clipboard(&mut self) {
+        match self.rotation.take_clip_ask() {
+            Some(rotation::ClipAsk::Copy(code)) => {
+                let done = self.copy_out(code);
+                self.rotation.copied(done);
+            }
+            Some(rotation::ClipAsk::Paste) => {
+                let text = match &self.harness_clipboard {
+                    Some(held) => Some(held.clone()),
+                    None => clipboard_text(),
+                };
+                self.rotation.pasted(text.as_deref());
+            }
+            None => {}
+        }
+    }
+
+    /// Puts `text` on the clipboard, told to its watcher as the app's own
+    /// write ([`ClipWatch::own_writes`]). Not egui's `copy_text`: that
+    /// writes after the frame has been drawn, when nothing can hold the
+    /// watcher off any more.
+    fn copy_out(&mut self, text: String) -> Result<(), String> {
+        if let Some(held) = &mut self.harness_clipboard {
+            *held = text;
+            return Ok(());
+        }
+        let _own = self.shared.clip.own_writes();
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(text))
+            .map_err(|e| e.to_string())
     }
 
     /// A window of the app's that leaves the keyboard with the game takes
