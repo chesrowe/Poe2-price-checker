@@ -291,6 +291,10 @@ pub struct StepNumbers {
     /// same on every step; none without the Herald.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poison_spread_on_kill: Option<f64>,
+    /// How many enemies the Herald spreads each poison to (patch 1.0.1:
+    /// 3 to 7 by the gem's level). None: PoB's data is from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poison_spread_targets: Option<f64>,
     /// The skill's own effect duration in seconds (PoB's `Duration`):
     /// how long Whispers of the Damned links the enemies it reaches.
     #[serde(default, skip_serializing_if = "Option::is_none")]

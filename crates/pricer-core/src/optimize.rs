@@ -71,9 +71,11 @@ pub fn balance_words(dps: u32, label: &str) -> String {
 /// In [`OptimizeRequest::slot_kinds`]: any kind PoB lets the slot hold.
 pub const ANY_KIND: &str = "any";
 
-/// The kinds a weapon slot can be locked to, as PoB 0.26 names its base
+/// The kinds a weapon slot can be locked to, as PoB up to 0.27 named its base
 /// types: what the window offers. One-handed weapons first (main hand or
-/// a second one), then off-hand only, then two-handed.
+/// a second one), then off-hand only, then two-handed. PoB 0.28 split
+/// Shield and Staff up; the names stay, as saved requests hold them, and
+/// the driver (`hands.type`) puts PoB's new types under them.
 pub const WEAPON_KINDS: &[&str] = &[
     "Dagger",
     "Claw",

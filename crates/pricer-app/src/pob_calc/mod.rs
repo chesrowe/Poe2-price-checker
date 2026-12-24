@@ -90,6 +90,11 @@ pub const PATCHES: &[(&str, &str)] = &[
     ),
     ("plague", include_str!("patches/plague.lua")),
     ("pure_brutality", include_str!("patches/pure_brutality.lua")),
+    (
+        "herald_of_plague",
+        include_str!("patches/herald_of_plague.lua"),
+    ),
+    ("multitrap", include_str!("patches/multitrap.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5967,7 +5972,11 @@ mod tests {
                 &[
                     "Adds 80 to 140 Physical Damage",
                     "300% increased Physical Damage",
-                    "+7 to Level of all Attack Skills",
+                    // As the worn one has: a level more costs mana, and
+                    // since PoB 0.28 (1.0.1 made the fixture's skill
+                    // cheaper) the worn one only just keeps up, so the
+                    // mana guard would refuse this one.
+                    "+6 to Level of all Attack Skills",
                 ],
             ),
             listing(
@@ -6676,6 +6685,10 @@ mod tests {
             flasks: false,
             // Rares (PR 118, on by default) left out: this test is of the rest.
             rares: false,
+            // The fixture's worn gear only just keeps up its mana since PoB
+            // 0.28 (1.0.1 made its skill cheaper), so with this on, every
+            // jewel with attack speed would be refused.
+            keep_mana: false,
             ..OptimizeRequest::default()
         };
         // No socket allocated: no jewel tried.
@@ -6888,6 +6901,8 @@ mod tests {
             passives: true,
             points: 60,
             respec: 0,
+            // (Mana: see the_optimizer_tries_jewels_and_socketables.)
+            keep_mana: false,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
@@ -8905,7 +8920,7 @@ mod tests {
             .unwrap_or("none")
     }
 
-    /// Bucklers are Shields to PoB (its bases' type), but a category of
+    /// Bucklers are Shields to PoB up to 0.27 (its bases' type), but a category of
     /// their own on the trade site: a worn buckler was searched for among
     /// the shields, where the site lists none (2026-12-24, from Ches's "I
     /// wonder if I should expand to focus' and other offhands?").
@@ -8993,6 +9008,197 @@ mod tests {
             .trade_query("Weapon 2", &options(None), None, None)
             .unwrap();
         assert_eq!(category(&q), "armour.shield");
+    }
+
+    /// A search weighs the ordinary mods of what it looks for. PoB
+    /// 0.28.0's Trader lost every one a shield can have, and most of a
+    /// quarterstaff's, when it split up its kinds (2026-12-24): a search
+    /// for a shield was made of runes alone. The app puts them back
+    /// (driver.lua, hands.restore_trade_mods), and leaves 0.27's be.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn shields_and_quarterstaves_are_searched_by_their_own_mods() {
+        // The explicit mods a search weighs, by trade id.
+        let weighed = |slot: &str, main: Option<SkillAt>, calc: &mut Calc| {
+            let options = pricer_core::trader::SearchOptions {
+                max_level: Some(90),
+                ..crate::trader::options(&pricer_core::Config::default(), None)
+            };
+            let q = calc.trade_query(slot, &options, main, None).unwrap();
+            let ids: Vec<String> = q["stats"][0]["filters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|f| f["id"].as_str())
+                .filter(|id| id.starts_with("explicit."))
+                .map(str::to_owned)
+                .collect();
+            (category(&q).to_owned(), ids)
+        };
+        // "+# to maximum Life", which each of these can have.
+        const LIFE: &str = "explicit.stat_3299347043";
+        for (worn, wanted) in [
+            (A_SHIELD, "armour.shield"),
+            (
+                "Rarity: RARE\nDoom Ward\nHardwood Targe\nImplicits: 0\n+10 to maximum Life",
+                "armour.shield",
+            ),
+            (A_BUCKLER, "armour.buckler"),
+        ] {
+            let (mut calc, _cache) = one_handed(Some(worn));
+            let (found, ids) = weighed("Weapon 2", None, &mut calc);
+            println!("{wanted}: {ids:?}");
+            assert_eq!(found, wanted);
+            assert!(ids.iter().any(|id| id == LIFE), "{wanted}: {ids:?}");
+            assert!(ids.len() > 5, "{wanted}: {ids:?}");
+        }
+        let (mut calc, _cache) = one_handed(None);
+        // For a skill used with one, or no weapon mod is worth a thing.
+        for slot in ["Weapon 1", "Weapon 1 Swap"] {
+            let item = "Rarity: RARE\nGale Song\nWrapped Quarterstaff\nImplicits: 0\nAdds 5 to 9 Physical Damage";
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: item.into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let strike = Change::AddGem {
+            group: 0,
+            name: "Falling Thunder".into(),
+            replace: None,
+        };
+        let build = calc.edit(&strike, None).unwrap().build;
+        let at = build.skill_named("Falling Thunder").unwrap();
+        let main = SkillAt {
+            group: at.group,
+            active: at.active,
+        };
+        let (found, ids) = weighed("Weapon 1", Some(main), &mut calc);
+        println!("quarterstaff: {ids:?}");
+        assert_eq!(found, "weapon.warstaff");
+        // "#% increased Attack Speed" and "Adds # to # Physical Damage"
+        // (a weapon's own).
+        for id in ["explicit.stat_210067635", "explicit.stat_1940865751"] {
+            assert!(ids.iter().any(|i| i == id), "{id}: {ids:?}");
+        }
+    }
+
+    /// The item editor's essences: the game's name for the kind
+    /// ("Warstaff", "TowerShield") is neither PoB 0.27's nor 0.28's.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn shields_and_quarterstaves_take_essences() {
+        let (mut calc, _cache) = one_handed(None);
+        for base in [
+            "Splintered Tower Shield",
+            "Hardwood Targe",
+            "Leather Buckler",
+            "Wrapped Quarterstaff",
+            "Ashen Staff",
+        ] {
+            let item = format!("Rarity: RARE\nDoom Ward\n{base}\nImplicits: 0");
+            let mods = calc.item_mods(&item).unwrap();
+            let essence = mods.sources.iter().find(|s| s.id == "ESSENCE");
+            let first = essence.map(|s| s.mods[0].id.clone());
+            let first = first.unwrap_or_else(|| panic!("{base}: no essences"));
+            calc.item_add_mod(&item, "ESSENCE", &first).unwrap();
+        }
+    }
+
+    /// Patch 1.0.1 in the rotation's numbers (PoB's data from 0.28):
+    /// Herald of Plague spreads each poison to a number of enemies, and
+    /// Multitrap deals 20% less damage and takes a cooldown use (its two
+    /// more traps land apart, so they add nothing on one enemy). On an
+    /// older PoB none of it is there, and nothing changes.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_counts_patch_1_0_1() {
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = PathBuf::from(std::env::var("POE2_PRICER_POB_DIR").unwrap());
+        let gems = std::fs::read_to_string(dir.join("src/Data/Skills/sup_dex.lua")).unwrap();
+        let since_1_0_1 = gems.contains("support_multithrow_damage_+%_final");
+        // The Herald first, with the claw (it can't be up with a trap).
+        let (mut calc, _cache) = one_handed(None);
+        for name in ["Herald of Plague", "Viper Strike"] {
+            let change = Change::AddGem {
+                group: 0,
+                name: name.into(),
+                replace: None,
+            };
+            calc.edit(&change, None).unwrap();
+        }
+        let build = calc.config(None).unwrap().build;
+        let at = build.skill_named("Viper Strike").unwrap();
+        let ask = StepAsk {
+            group: at.group,
+            active: at.active,
+            part: None,
+            variants: vec![Settings::new()],
+        };
+        let answer = calc.rotation(&[ask], None, None).unwrap();
+        let strike = &answer.steps[0].variants[0];
+        println!("{strike:?}");
+        assert!(strike.poison_spread_on_kill.is_some());
+        let most = strike.poison_spread_targets;
+        if since_1_0_1 {
+            assert!((3.0..=7.0).contains(&most.unwrap()), "{most:?}");
+        } else {
+            assert_eq!(most, None);
+        }
+        // Traps are thrown with a trap in hand.
+        for slot in ["Weapon 1", "Weapon 1 Swap"] {
+            let item =
+                "Rarity: RARE\nDoom Snare\nLead Trap\nImplicits: 0\nAdds 20 to 34 Physical Damage";
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: item.into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let add = |calc: &mut Calc, group: u32, name: &str| {
+            let change = Change::AddGem {
+                group,
+                name: name.into(),
+                replace: None,
+            };
+            calc.edit(&change, None).unwrap().build
+        };
+        let mut group = 0;
+        let mut numbers = |support: Option<&str>| {
+            let b = match support {
+                Some(name) => add(&mut calc, group, name),
+                None => add(&mut calc, 0, "Fire Trap"),
+            };
+            let at = b.skill_named("Fire Trap").unwrap();
+            group = at.group;
+            let ask = StepAsk {
+                group: at.group,
+                active: at.active,
+                part: None,
+                variants: vec![Settings::new()],
+            };
+            calc.rotation(&[ask], None, None).unwrap().steps[0].variants[0].clone()
+        };
+        let plain = numbers(None);
+        let multi = numbers(Some("Multitrap"));
+        println!("{plain:?}\n{multi:?}");
+        assert!(plain.trap);
+        let gain = multi.hit.unwrap() / plain.hit.unwrap();
+        if since_1_0_1 {
+            assert!((gain - 0.8).abs() < 0.02, "{gain}");
+            assert_eq!(
+                multi.stored_uses.unwrap_or(1.0),
+                plain.stored_uses.unwrap() - 1.0
+            );
+        } else {
+            assert!((gain - 1.0).abs() < 1e-6, "{gain}");
+        }
     }
 
     /// The Trader's uniques (Ches, 2026-12-24), on PoB's own source: the
@@ -10149,8 +10355,8 @@ mod tests {
     /// The Assassin's nodes PoB doesn't read (PoB gap scan, 2026-12-19):
     /// Elusive Shade's "Deflect all Hits while in Stealth" (deflect chance
     /// 100 once "Are you in Stealth?" is ticked) and Soul Collector's
-    /// Killstreak (its milestones: 25 more Evasion and ES, 250 Skill
-    /// Speed; the option empty counts 250).
+    /// Killstreak (its milestones: 25 more Evasion and ES, 150 Damage,
+    /// 250 Skill Speed; the option empty counts 250).
     #[test]
     #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
     fn a_copy_of_pobs_source_reads_the_assassins_deflect_and_killstreak() {
@@ -10161,7 +10367,7 @@ mod tests {
         let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         let lines = "Deflect all Hits while in Stealth\n\
                      Gain 1 Killstreak per Power of slain enemies";
-        let keys: Vec<String> = ["DeflectChance", "Evasion", "Speed"]
+        let keys: Vec<String> = ["DeflectChance", "Evasion", "Speed", "TotalDPS"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -10201,12 +10407,13 @@ mod tests {
                 num("DeflectChance"),
                 num("Evasion"),
                 num("Speed"),
+                num("TotalDPS"),
             )
         };
-        let (unread, plain_deflect, plain_evasion, plain_speed) = run(&[], "", &[]);
+        let (unread, plain_deflect, plain_evasion, plain_speed, plain_dps) = run(&[], "", &[]);
         assert_eq!(unread, 0);
         // Both lines read; out of Stealth the deflect chance is PoB's own.
-        let (unread, deflect, evasion, speed) = run(&[], lines, &[]);
+        let (unread, deflect, evasion, speed, dps) = run(&[], lines, &[]);
         assert_eq!(unread, 0);
         assert!(
             (deflect - plain_deflect).abs() < 1e-6,
@@ -10221,21 +10428,25 @@ mod tests {
             (speed / plain_speed - 1.08).abs() < 0.01,
             "{plain_speed} -> {speed}"
         );
+        // And 30% increased Damage from 150 (patch 1.0.1): more DPS than
+        // the 8% speed alone gives.
+        assert!(dps > plain_dps * 1.10, "{plain_dps} -> {dps}");
         // In Stealth: every hit deflected.
-        let (_, deflect, _, _) = run(&[], lines, &[("conditionInStealth", json!(true))]);
+        let (_, deflect, _, _, _) = run(&[], lines, &[("conditionInStealth", json!(true))]);
         assert_eq!(deflect, 100.0);
         // A streak of 30: only the first milestone.
-        let (_, _, evasion, speed) = run(&[], lines, &[("multiplierKillstreak", json!(30))]);
+        let (_, _, evasion, speed, dps) = run(&[], lines, &[("multiplierKillstreak", json!(30))]);
         assert!((evasion / plain_evasion - 1.15).abs() < 0.01);
         assert!(
             (speed - plain_speed).abs() < 1e-6,
             "{plain_speed} -> {speed}"
         );
+        assert!((dps - plain_dps).abs() < 1e-6, "{plain_dps} -> {dps}");
         // A streak of 0: nothing.
-        let (_, _, evasion, _) = run(&[], lines, &[("multiplierKillstreak", json!(0))]);
+        let (_, _, evasion, _, _) = run(&[], lines, &[("multiplierKillstreak", json!(0))]);
         assert!((evasion - plain_evasion).abs() < 1e-6);
         // The patches off: the lines unread, as PoB has them.
-        let (unread, _, _, _) = run(&["elusive_shade", "killstreak"], lines, &[]);
+        let (unread, _, _, _, _) = run(&["elusive_shade", "killstreak"], lines, &[]);
         set_patches_off(&[]);
         assert_eq!(unread, 2);
     }

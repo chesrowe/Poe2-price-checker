@@ -36,6 +36,7 @@ fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumber
         enemy_life: None,
         radius: None,
         poison_spread_on_kill: None,
+        poison_spread_targets: None,
         duration: None,
     }
 }
@@ -2889,6 +2890,36 @@ fn herald_of_plague_spreads_a_dying_enemys_poison_to_those_near_it() {
     // Too short a reach for a 1.5 m gap: as without.
     let short = run(Some(1.0));
     assert!(close(short.killed_per_second, without.killed_per_second));
+}
+
+#[test]
+fn herald_of_plague_spreads_each_poison_to_so_many_enemies() {
+    // Patch 1.0.1: "Spread to 3 enemies". A pack of six on one spot, A
+    // stabs one: with no number (PoB before 0.28) all five others get its
+    // poison as it dies; with 3 fewer do, so the pack lasts longer; with
+    // more than there are, all of them again.
+    let run = |most: Option<f64>| {
+        let mut n = numbers(1.0, 0.0, vec![poison(1.0, 100.0, 10.0, None)]);
+        n.poison_spread_on_kill = Some(1.8);
+        n.poison_spread_targets = most;
+        simulate_all(
+            &[step("A")],
+            &[one(n)],
+            1,
+            None,
+            None,
+            Layout::from_pack(6),
+            &[],
+            Some(1500.0),
+        )
+        .unwrap()
+        .kills
+        .unwrap()
+        .killed_per_second
+    };
+    let (all, three, nine) = (run(None), run(Some(3.0)), run(Some(9.0)));
+    assert!(three < all * 0.95, "{three} vs {all}");
+    assert!(close(nine, all), "{nine} vs {all}");
 }
 
 #[test]

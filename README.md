@@ -1044,8 +1044,9 @@ nearest you) ringed, and the area of the step whose card was clicked. Each step 
 using Path of Building's radius with your area modifiers counted, so
 increased Area of Effect makes a difference. Pestilent Volley's gas
 spreads the main target's strongest poison as Necrotic to the enemies
-inside its cloud, Plague Burst and Herald of Plague reach the enemies
-round the one that dies, and Whispers of the Damned links the enemies
+inside its cloud, Plague Burst reaches the enemies round the one that
+dies, Herald of Plague spreads each of its poisons to the 3 to 7 nearest
+(by the gem's level, as in patch 1.0.1), and Whispers of the Damned links the enemies
 round you and shares part of each one's poison damage with the others.
 When the main target dies, the nearest enemy left takes over. The pack's
 DPS shows beside the main target's, and hovering it shows how many
@@ -1146,7 +1147,7 @@ more damage per Darkness expended, "+N to Maximum Darkness", "per
 Darkness spent in the last 8 seconds"), lines "per Shade you have"
 (with a Shades count), and Necrotic Poison: poison that is Necrotic
 ("Poison you inflict is Necrotic", a weapon's, a skill's such as Viper's
-Bite's serpent or Cobra Lash) has no stack limit, "Are your Poisons
+Bite's serpent) has no stack limit, "Are your Poisons
 Necrotic (Viper's Bite)?" (shown with Viper's Bite) counts every skill's
 poisons as turned Necrotic, and poison re-inflicted as Necrotic on
 expiry adds the poisons it brings back (16 seconds each). Glory: a
@@ -1178,7 +1179,8 @@ Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
 no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
 Poison on targets within the cloud as though Hitting them", which PoB
-doesn't read (it showed no poison). Found by a scan of every line PoB
+doesn't read (it showed no poison). Multitrap: its "20% less Damage" (its
+extra traps land apart, so an enemy is hit by one). Found by a scan of every line PoB
 can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
 while dual wielding; Impale lines (magnitude, maximum Impales, extra
 Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
@@ -1188,8 +1190,9 @@ shows); cooldown uses for non-instant skills and traps (Expert Planning,
 Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);
 Into the Shadows' Elusive Shade (every hit Deflected while "Are you in
 Stealth?" is ticked); Soul Collector's Killstreak (a "Killstreak" option,
-empty counting 250: 15% more Evasion and Energy Shield from 25, 8% Skill
-Speed from 250, Culling Strike on Unique enemies from 1000); Jagged Edge
+empty counting 250: 15% more Evasion and Energy Shield from 25, 30%
+increased Damage from 150, 8% Skill Speed from 250, 10% Movement Speed
+from 450, Culling Strike on Unique enemies from 1000); Jagged Edge
 (each shard's added Physical damage to Melee attacks; "# of Jagged Edge
 shards", empty counting the maximum when the build can Impale, else none);
 and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
