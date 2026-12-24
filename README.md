@@ -1207,7 +1207,12 @@ Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
 Corrupted Blood on an Ambushing hit, counted as that much more of the
 hit's damage while Ambushing (it doesn't feed the poison). And Pure
 Brutality's 30% more Physical Damage, which PoB 0.27.0 leaves out (a later
-PoB that reads it uses its own). The Configuration window lists them at the
+PoB that reads it uses its own). Defiance of Destiny's "Recover X% of Missing
+Life before being Hit by an Enemy" counts in the Effective Hit Pool: that
+share of the Life you are missing comes back before each Hit, for the first
+10 Hits that find you hurt (PoB takes every Hit as the same size, and
+without a limit small ones would never kill you). The biggest hit you can
+take from full doesn't change. The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
