@@ -1535,7 +1535,8 @@ restarting never stops it. The optimizer's own answer is worked out
 once, by the first worker, and the others start from it (as does a
 search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
-set-up (goal, slots and budgets, what may change) is its own long search,
+set-up (goal, skill, slots and budgets, what may change) is its own long
+search,
 kept beside the others: going back to a set-up goes on with its search.
 To start fresh, "Start over" on a stopped search forgets what it found and
 searches its set-up again from nothing, "Clear" forgets the search (one

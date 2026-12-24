@@ -666,6 +666,12 @@ impl Optimizer {
         ask.weapon_sets = self
             .build_key()
             .and_then(|k| self.kept.weapon_sets.get(&k).cloned());
+        // The skill the numbers are of, so a long search stays that skill's
+        // (a rotation's number is the same whatever skill is picked).
+        ask.skill = match &self.facts {
+            Some(Ok(f)) if ask.goal != ROTATION_GOAL => f.build.main_name().map(str::to_owned),
+            _ => None,
+        };
         if ask.goal == ROTATION_GOAL {
             ask.rotation = self.rotation.clone();
             if let Some(r) = ask.rotation.as_mut()

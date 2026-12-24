@@ -1591,6 +1591,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       had are still listed and Continue goes on with them; Edit, move the
       slider, and the button says Start (a new search beside the old ones);
       move it back and it says Continue.
+- [ ] On your own character, goal Damage: a long search started for one
+      skill, then another skill picked in the set-up: the button says
+      Start, not Continue, and each search's card names its own skill.
 - [ ] On your own character, a long search with Passives ticked, refunds
       allowed and your skill rotation as the goal: the first finds come
       from "whole passive trees" within some minutes, measured against

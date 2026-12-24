@@ -313,19 +313,13 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     let states = o.long.states.clone();
     // The long search of the set-up as it is now (one per build and
     // set-up: another budget is another search, kept beside).
-    let this_file = match (&o.long.cache_dir, &o.build_now) {
-        (Some(cache), Some(build)) => {
-            Some(crate::long_search::state_path(cache, build, &o.request()))
-        }
-        _ => None,
-    };
-    // Weapon set 2's place in the build is filled in by the search itself,
-    // so the file of a set-up with one can't be told from here: its set-up
-    // is compared instead.
     let ask_now = o.request();
-    let is_this = |file: &PathBuf, s: &LongState| {
-        Some(file) == this_file.as_ref()
-            || (ask_now.weapon_sets.is_some() && crate::long_search::same_setup(&s.ask, &ask_now))
+    let (cache, build) = (o.long.cache_dir.clone(), o.build_now.clone());
+    let is_this = |file: &Path, s: &LongState| match (&cache, &build) {
+        (Some(cache), Some(build)) => {
+            crate::long_search::is_search(file, &s.ask, cache, build, &ask_now)
+        }
+        _ => false,
     };
     let has_goal = states.iter().any(|(p, s)| is_this(p, s));
     let running_here = states.iter().any(|(p, s)| is_this(p, s) && s.alive(now));
@@ -640,6 +634,10 @@ fn search_card(
                 ui.spinner();
             }
             ui.label(RichText::new(&state.goal_label).strong());
+            // Two searches of one goal can differ by the skill alone.
+            if let Some(skill) = &state.ask.skill {
+                super::super::gem_icons::skill_label(ui, skill, format!("for {skill}"));
+            }
             let (text, colour) = status_line(state, now, stopping, clearing);
             ui.label(RichText::new(text).color(colour));
             if alive {

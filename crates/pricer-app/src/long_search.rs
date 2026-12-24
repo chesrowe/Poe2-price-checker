@@ -74,7 +74,53 @@ pub fn dir(cache_dir: &Path) -> PathBuf {
 /// budgets, what may change; see [`plain_ask`]). Another set-up is another
 /// search, kept beside it: going back to a set-up goes on with its own
 /// search, and trying another budget for a day loses nothing.
+///
+/// A search kept from before set-ups named their skill has its file named
+/// without one. It keeps that file: it's this set-up's while it says no
+/// skill (the one that goes on with it next is written in it) or says this
+/// one.
 pub fn state_path(cache_dir: &Path, build: &Path, ask: &OptimizeRequest) -> PathBuf {
+    if ask.skill.is_some() {
+        let old = old_path(cache_dir, build, ask);
+        if read(&old).is_some_and(|s| skills_agree(&s.ask, ask)) {
+            return old;
+        }
+    }
+    named_path(cache_dir, build, ask)
+}
+
+/// Where a set-up's search was kept before set-ups named their skill.
+fn old_path(cache_dir: &Path, build: &Path, ask: &OptimizeRequest) -> PathBuf {
+    let mut ask = ask.clone();
+    ask.skill = None;
+    named_path(cache_dir, build, &ask)
+}
+
+/// Not two different skills' (one that names none may be either's).
+fn skills_agree(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
+    a.skill.is_none() || b.skill.is_none() || a.skill == b.skill
+}
+
+/// Whether the search kept in `file` is the one this set-up would go on
+/// with: [`state_path`]'s answer for a search already read, so the window
+/// needn't read files each frame. Weapon set 2's skill is filled in by the
+/// search itself, so the file of a set-up with one can't be told from
+/// here: its set-up is compared instead (the window offered to start what
+/// was already running).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_search(
+    file: &Path,
+    kept: &OptimizeRequest,
+    cache_dir: &Path,
+    build: &Path,
+    ask: &OptimizeRequest,
+) -> bool {
+    file == named_path(cache_dir, build, ask)
+        || (skills_agree(kept, ask) && file == old_path(cache_dir, build, ask))
+        || (ask.weapon_sets.is_some() && same_setup(kept, ask))
+}
+
+fn named_path(cache_dir: &Path, build: &Path, ask: &OptimizeRequest) -> PathBuf {
     let key = hash_text(&format!("{}\n{}", build.display(), plain_ask(ask)));
     dir(cache_dir).join(format!("{}.json", &key[..16]))
 }
@@ -226,9 +272,15 @@ fn plain_ask(ask: &OptimizeRequest) -> String {
     serde_json::to_string(&r).unwrap_or_default()
 }
 
-/// Two set-ups ask the same search.
+/// Two set-ups ask the same search (one that names no skill, kept from
+/// before they did, may be any skill's).
 fn same_ask(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
-    plain_ask(a) == plain_ask(b)
+    let plain = |ask: &OptimizeRequest| {
+        let mut ask = ask.clone();
+        ask.skill = None;
+        plain_ask(&ask)
+    };
+    skills_agree(a, b) && plain(a) == plain(b)
 }
 
 /// Whether a kept search's set-up is the window's, weapon set 2's skill
@@ -238,7 +290,7 @@ fn same_ask(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
 /// Only for telling them apart in the window: the files' names stay as
 /// they are, or searches already kept would be lost.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn same_setup(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
+fn same_setup(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
     let named = |ask: &OptimizeRequest| {
         let mut ask = ask.clone();
         if let Some(ws) = ask.weapon_sets.as_mut() {
@@ -1182,7 +1234,9 @@ mod tests {
             ask_file: None,
             json: false,
         };
-        let file = state_path(cache.path(), &build, &ask);
+        // The only search there: its file is named by the skill too, which
+        // the search finds in the build.
+        let the_search = || states(cache.path()).into_iter().next();
         let first = build_hash(cache.path(), &build).unwrap();
         let runner = std::thread::spawn(move || {
             run(
@@ -1201,7 +1255,7 @@ mod tests {
         let wait = |what: &str, f: &dyn Fn(&LongState) -> bool| {
             let started = Instant::now();
             loop {
-                if let Some(s) = read(&file)
+                if let Some((_, s)) = the_search()
                     && f(&s)
                 {
                     return s;
@@ -1232,6 +1286,7 @@ mod tests {
         // It goes on: a seed again on the new build, still running.
         let s = wait("a seed on the new build", &|s| s.seed.is_some());
         assert!(s.alive(now()));
+        let (file, _) = the_search().unwrap();
         ask_stop(&file).unwrap();
         runner.join().unwrap().unwrap();
         let s = read(&file).unwrap();
@@ -1362,5 +1417,43 @@ mod tests {
         kept.balance = window.balance;
         kept.weapon_sets.as_mut().unwrap().skill = "Viper Strike".into();
         assert!(!same_setup(&window, &kept));
+    }
+
+    /// The same goal for two skills is two searches: they shared one file,
+    /// so Continue mixed one's finds with the other's. A search kept from
+    /// before it said its skill keeps its file, and is the skill's that
+    /// goes on with it next.
+    #[test]
+    fn each_skill_has_its_own_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = Path::new("b.xml");
+        let of = |skill: Option<&str>| OptimizeRequest {
+            skill: skill.map(str::to_owned),
+            ..OptimizeRequest::default()
+        };
+        let path = |ask: &OptimizeRequest| state_path(dir.path(), build, ask);
+        let (viper, trap) = (of(Some("Viper Strike")), of(Some("Poison Trap")));
+        assert_ne!(path(&viper), path(&trap));
+        assert!(!same_ask(&viper, &trap));
+        // One kept from before: found by whichever skill asks first...
+        let old = path(&of(None));
+        let mut kept = LongState::new("b.xml".into(), "h".into(), of(None), 5);
+        write(&old, &kept).unwrap();
+        assert_eq!(path(&viper), old);
+        assert_eq!(path(&trap), old);
+        assert!(same_ask(&kept.ask, &viper));
+        // ...and that skill's from then on.
+        kept.ask = viper.clone();
+        write(&old, &kept).unwrap();
+        assert_eq!(path(&viper), old);
+        assert_ne!(path(&trap), old);
+        // The window tells the same without reading the file.
+        let is = |file: &Path, kept: &OptimizeRequest, ask: &OptimizeRequest| {
+            is_search(file, kept, dir.path(), build, ask)
+        };
+        assert!(is(&old, &of(None), &trap));
+        assert!(is(&old, &viper, &viper));
+        assert!(!is(&old, &viper, &trap));
+        assert!(is(&path(&trap), &trap, &trap));
     }
 }
