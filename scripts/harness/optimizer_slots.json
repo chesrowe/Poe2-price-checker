@@ -1,5 +1,5 @@
 {
-  "about": "The set-up's inventory (Ches, 2026-12-19): pick the slots the optimizer may change and each one's budget on the game's inventory. A slot clicked shows its settings; Gloves unticked reads Off and the search puts nothing in them; a budget set on the Helmet is kept and goes to the search; Up to this each and Any price set every slot at once; a weapon slot locks to kinds (Only these: Bow), any kind, or back to the kind worn. Uniques alone on the fixture build.",
+  "about": "The set-up's inventory (Ches, 2026-12-19): pick the slots the optimizer may change and each one's budget on the game's inventory. A slot clicked shows its settings; Gloves unticked reads Off (a right click on a slot does the same, and another brings it back) and the search puts nothing in them; a budget set on the Helmet is kept and goes to the search; Up to this each and Any price set every slot at once; a weapon slot locks to kinds (Only these: Bow), any kind, or back to the kind worn. Uniques alone on the fixture build.",
   "needs": [
     "pob"
   ],
@@ -18,6 +18,15 @@
     {"expect_state": {"path": "/optimizer/slot_picked", "equals": "Gloves"}},
     {"click": {"label": "Search this slot", "role": "CheckBox", "exact": true}},
     {"expect_state": {"path": "/optimizer/skip_slots/0", "equals": "Gloves"}},
+    {"right_click": {"label": "Belt", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/skip_slots/0", "equals": "Belt"}},
+    {"expect_state": {"path": "/optimizer/skip_slots/1", "equals": "Gloves"}},
+    {"expect_state": {"path": "/optimizer/slot_picked", "equals": "Gloves"}},
+    {"wait_ms": 500},
+    {"shot": "optimizer-slots-skipped.png"},
+    {"right_click": {"label": "Belt", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/skip_slots/0", "equals": "Gloves"}},
+    {"expect_state": {"path": "/optimizer/skip_slots/1", "exists": false}},
     {"click": {"label": "Helmet", "role": "Button", "exact": true}},
     {"click": {"label": "Up to", "role": "CheckBox", "exact": true}},
     {"expect_state": {"path": "/optimizer/slot_budgets/Helmet", "exists": true}},

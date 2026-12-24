@@ -1721,6 +1721,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       slots left alone and their budgets are still there.
 - [ ] (Harness, `optimizer_slots`) The set-up's inventory: a slot clicked
       shows its settings; unticked it reads "Off" and nothing goes in it;
+      a right-click on a slot does the same, and another brings it back;
       "Up to" writes its budget on it; "Up to this each" and "Any price"
       set every slot at once. Needs PoB.
 - [ ] On your own character with a Bejewelled sword (if you have one): the

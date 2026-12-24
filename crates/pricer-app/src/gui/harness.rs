@@ -51,6 +51,7 @@
 //!   {"click": "Search"},              // or {"click": {"label": "x", "nth": 1}}
 //!                                     // ("exact": true: the whole text, not a part of it)
 //!   {"click": {"role": "TextInput", "nth": 2}},  // text boxes have no label: by role
+//!   {"right_click": "Gloves"},        // the right button, aimed as a click is
 //!   {"move_to": [40, 60]}, {"click_at": [40, 60]},
 //!   {"scroll": [0, -120]},            // the wheel, where the pointer is (negative: down)
 //!   {"type": "divine"}, {"key": "Enter"}, {"key": "ctrl+a"},
@@ -266,6 +267,9 @@ pub enum Step {
     WaitMs(u64),
     Hover(Target),
     Click(Target),
+    /// The right mouse button on a widget (the optimizer's slots are left out
+    /// of the search by one), found and aimed at as [`Step::Click`]'s is.
+    RightClick(Target),
     MoveTo([f32; 2]),
     ClickAt([f32; 2]),
     Scroll([f32; 2]),
@@ -814,6 +818,7 @@ pub fn parse_script_live(text: &str) -> Result<(Vec<Step>, bool)> {
             Step::WaitFor(t)
             | Step::Hover(t)
             | Step::Click(t)
+            | Step::RightClick(t)
             | Step::Expect(t)
             | Step::ExpectGone(t) => t,
             _ => continue,
@@ -1277,6 +1282,7 @@ impl Harness {
             Step::WaitFor(_)
                 | Step::Hover(_)
                 | Step::Click(_)
+                | Step::RightClick(_)
                 | Step::Tree(_)
                 | Step::Expect(_)
                 | Step::ExpectText(_)
@@ -1481,8 +1487,16 @@ impl Harness {
                     self.next("");
                 }
             }
-            Step::Hover(target) | Step::Click(target) => {
-                let click = matches!(self.steps[self.i], Step::Click(_));
+            Step::Hover(target) | Step::Click(target) | Step::RightClick(target) => {
+                // The button pressed, none for a hover. egui names the
+                // widget clicked whatever the button, so a right click is
+                // checked to have landed as a left one is.
+                let button = match self.steps[self.i] {
+                    Step::Click(_) => Some(egui::PointerButton::Primary),
+                    Step::RightClick(_) => Some(egui::PointerButton::Secondary),
+                    _ => None,
+                };
+                let click = button.is_some();
                 if self.phase == 0 {
                     let Some(widget) = find(&self.widgets, &target).cloned() else {
                         if elapsed > FIND_TIMEOUT {
@@ -1629,9 +1643,9 @@ impl Harness {
                         }
                         return;
                     }
-                    if click {
+                    if let Some(button) = button {
                         self.before_press = Some(state(app));
-                        self.press();
+                        self.press(button);
                         self.tries += 1;
                         self.clicked = None;
                     }
@@ -2057,21 +2071,21 @@ impl Harness {
         self.pointer = at;
         self.queue.push_back(vec![egui::Event::PointerMoved(at)]);
         if click {
-            self.press();
+            self.press(egui::PointerButton::Primary);
         }
     }
 
-    /// A left click where the pointer is.
-    fn press(&mut self) {
+    /// A click of `button` where the pointer is.
+    fn press(&mut self, button: egui::PointerButton) {
         let at = self.pointer;
-        let button = |pressed| egui::Event::PointerButton {
+        let event = |pressed| egui::Event::PointerButton {
             pos: at,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        self.queue.push_back(vec![button(true)]);
-        self.queue.push_back(vec![button(false)]);
+        self.queue.push_back(vec![event(true)]);
+        self.queue.push_back(vec![event(false)]);
     }
 
     /// The run's result: `Ok` when every step passed.
@@ -2616,6 +2630,8 @@ mod tests {
         );
         assert!(parse_script(r#"[{"pob_plan": "undo_everything"}]"#).is_err());
         assert!(parse_script(r#"[{"pob_plan": {"kind": "fly"}}]"#).is_err());
+        let right = parse_script(r#"[{"right_click": "Gloves"}]"#).unwrap();
+        assert!(matches!(&right[0], Step::RightClick(t) if t.text() == Some("Gloves")));
         // A target that would match anything is refused.
         assert!(parse_script(r#"[{"click": {"lable": "Search"}}]"#).is_err());
         assert!(parse_script(r#"[{"expect": {}}]"#).is_err());
