@@ -1510,13 +1510,14 @@ ids (small passives share names: give those by id), and `--prices
 
 **Long search (leave it running for days):** the optimizer takes one
 change at a time, the one that gains most on its own, so it never finds
-two items that only pay off together. The "Long search" tab of the
-optimizer's window starts a search that does. The tab has the same set-up
-as "Optimize build" (goal, the skill rotation included, the slider from
-full EHP to full DPS, what may change, slots and their budgets, rules);
-it is one set-up for both tabs, so a change on either shows on the other.
-Once the build has a long search the set-up folds to one line above the
-searches, with "Edit". The search tries whole passive trees for your
+two items that only pay off together. Pick "Keep searching" in the last
+step of the set-up, "How long should it look?", and "Start searching" for
+a search that does; or press "Keep searching from here" on a finished
+quick search, which goes on from that answer. The set-up is the same for
+both (goal, the skill rotation included, the slider from full EHP to full
+DPS, what may change, slots and their budgets, rules). While one runs, a
+strip at the top of the window says how it is doing and its best build so
+far, with "Stop"; a quick search can be run beside it. The search tries whole passive trees for your
 build as it is first ("Search whole passive trees", on by default; see
 below), as they gain a lot quickly, then the optimizer's own answer, which with a skill
 rotation can take most of an hour, then whole trees again for that
@@ -1533,22 +1534,25 @@ those uniques), as "Rares" in the set-up says. Bought
 rares are searched once per slot and worker, a slot the site's limits
 held back again a minute later. It runs as its own program in the background, below normal
 priority, pauses while the game is in front (tick "Keep searching while
-I play" on the tab to have it go on; a running search takes the change by
+I play" under "Keep searching" to have it go on; a running search takes the change by
 itself, and unticking it pauses it again), and goes on from where it
-was when started again (Continue), even after a restart. The tab shows it
-any time: running or not, time searched, what each worker is on, the best
-ten builds found (every gain, the optimizer's own answer's too, is told
-against your build as it is; hover one for what it adds to that answer),
-each laid out on
-the game's inventory as the "Optimize build" results are: the slots a
+was when started again (Continue), even after a restart. "Best builds
+found" lists its best ten together with the quick answer of the same
+set-up, best first, a line each: what the build does to your DPS and to
+your EHP as two numbers (the DPS named for what it's of: Poison DPS, your
+rotation's; every change is against your build as it is), when it was
+found and how. Rotations it lowers are named there once "Compare with my
+build" has worked them out. "Open" shows one, laid out on
+the game's inventory: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, repeats counted once; with
 "Put in plan" to try it, "Show on tree", and "Send to in-game planner",
 which puts your build with the find on the game's own Build Planner list
 as `<build> (optimizer)` in one press, leaving your build and any plan
-alone; the search goes on meanwhile), and the tally of each find that
-beat the best before it (hover a line for its items). Hovering a find's gain says what the
-score is made of, with the main numbers now and with the find; "Compare
+alone; the search goes on meanwhile. Under the list, folded: what each
+worker is on, and each find that beat the best before it (hover a line for
+its items). Hovering a build's numbers says what the score that ranks it is
+made of, with the main numbers now and with the find; "Compare
 with my build" lists every stat of the Character window that changes (now,
 with the find, and the difference, gains green and losses red) and each of
 your skill rotations' DPS on both, for finds of any age. It's worked out
@@ -1572,7 +1576,8 @@ search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
 set-up (goal, skill, slots and budgets, what may change) is its own long
 search,
-kept beside the others: going back to a set-up goes on with its search.
+kept beside the others under "Other long searches": going back to a
+set-up goes on with its search.
 To start fresh, "Start over" on a stopped search forgets what it found and
 searches its set-up again from nothing, "Clear" forgets the search (one
 still running is stopped first), and "Clear all", shown when there are
@@ -1970,7 +1975,7 @@ key (`alert_move_pct: invalid type …`).
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_uniques` | `true` | The Trader looks for uniques that help too, ranked with the rares ("Uniques too" in its window) |
-| `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" on the Long search tab) |
+| `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" in the build optimizer) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

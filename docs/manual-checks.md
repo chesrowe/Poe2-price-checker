@@ -1590,11 +1590,21 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
-- [ ] (Harness, `optimizer_long`) The Long search tab opens on the
-      set-up (goal, DPS to EHP slider, what may change, slots, rules), the
-      same one as "Optimize build"; it starts a long search with it, folds
-      the set-up to one line with Edit, shows it running, the optimizer's own answer and
-      the best builds found, each on the game's inventory; "Put in plan"
+- [ ] (Harness, `optimizer_keep_searching`) A finished quick search offers
+      "Keep searching from here": a long search starts from its answer, and
+      the two share one list, each build a row with its DPS and EHP change
+      as two numbers. Needs PoB.
+- [ ] On your own character, with a long search running: open the
+      optimizer. The strip at the top shows its best and "Stop", its finds
+      are listed, and a quick search of another set-up runs beside it.
+- [ ] On your own character, goal Poison DPS: "Compare with my build" on a
+      find that lowers one of your rotations, then hide it: the find's row
+      says "Lowers" and which, with the percent.
+- [ ] (Harness, `optimizer_long`) "Keep searching" in the set-up's last
+      step starts a long search with it, folds
+      the set-up to one line with Edit, shows it running in the strip, and
+      the best builds found as rows, one open at a time, on the game's
+      inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. "Send to in-game planner" on a find, and in the passive
       tree window while the find is shown, writes "<build>
@@ -1614,27 +1624,27 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       checked by `a_long_search_goes_on_when_its_helper_stops`, by hand.)
 - [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
       again from nothing; Clear on the running search asks, stops it and
-      it's gone from the tab; Cancel leaves it; with two set-ups' searches
+      its set-up is back; Cancel leaves it; with two set-ups' searches
       running, Clear all stops and forgets both. Needs PoB.
-- [ ] (Harness, `optimizer_trees`) "Search whole passive trees" on the Long
-      search tab is on; with only Passives ticked the search goes to whole
+- [ ] (Harness, `optimizer_trees`) "Search whole passive trees" (with "Keep
+      searching" picked) is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
       the optimizer's own answer; unticked, it's another set-up. Needs PoB.
-- [ ] On your own character, on the Long search tab: the long searches you
-      had are still listed and Continue goes on with them; Edit, move the
-      slider, and the button says Start (a new search beside the old ones);
-      move it back and it says Continue.
+- [ ] On your own character, in the build optimizer: the long searches
+      you had, from before the two tabs became one too, are under "Other long
+      searches" with their finds, and Continue goes on with them; Edit, move
+      the slider, and the button says "Start searching" (a new search beside
+      the old ones); move it back and it says "Continue searching".
 - [ ] On your own character, goal Damage: a long search started for one
       skill, then another skill picked in the set-up: the button says
       Start, not Continue, and each search's card names its own skill.
 - [ ] On your own character, a long search with Passives ticked, refunds
       allowed and your skill rotation as the goal: the first finds come
-      from "whole passive trees" within some minutes, measured against
-      "Your build as it is"; once the optimizer's own answer is in, the
-      gains are against that, and finds it beats are gone.
+      from "whole passive trees" within some minutes; the gains are against
+      your build as it is, before and after the quick answer is in.
 - [ ] On your own character: a long search with only Passives ticked and 20
       refunds allowed: a find from "whole passive trees", put in the plan,
-      shows in the Character or Skill rotation window the number the tab
+      shows in the Character or Skill rotation window the number its row
       said, and the tree's points and refunds are within what you set.
 - [ ] With a long search's finds showing: each find's inventory lights
       the slots it changes, hovering one compares with what's worn, and
@@ -1657,25 +1667,25 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       50%, EHP 50%" and is its own search beside one started elsewhere.
 - [ ] With a long search started from the window running, let the overlay
       update itself (or quit and start it again): the search keeps
-      running (the tab says Running, `optimize --long --status` agrees).
+      running (the strip says running, `optimize --long --status` agrees).
 - [ ] On your own character: start a long search for Poison DPS over your
       skill rotation, play: the game stays smooth (it pauses while the
-      game is in front), and the tab says "Paused" then "Running" when you
-      alt-tab out. Leave it overnight: the tab shows hours searched, finds
+      game is in front), and the strip says "paused" then "running" when you
+      alt-tab out. Leave it overnight: hours searched, finds
       above the optimizer's own answer, and the tally. Restart the PC,
       Continue: it goes on with the same stage and counts.
 - [ ] With a long search paused by the game, tick "Keep searching while I
-      play" on the Long search tab and go back to the game: the tab says
-      Running and its calculations rise while you play, and the game stays
+      play" under "Keep searching" and go back to the game: the strip says
+      running and its calculations rise while you play, and the game stays
       smooth. Untick it: with the game in front it's paused again within
       about half a minute.
 - [ ] On your own character: with a long search running, level up (or
       take a passive) and let the app import the character: about 10
-      minutes later the tab's tally says the build changed, the
+      minutes later "Each new best" says the build changed, the
       optimizer's own answer is the new build's, and the search keeps
       running (no Continue needed).
 - [ ] On your own character: a long search's find put in the plan shows,
-      in the Character window, the number the tab said for it.
+      in the Character window, the number its row said.
 - [ ] (Harness, `optimizer_always`) A notable found by its words goes on
       "Passives to always have", the search takes it first, and × takes it
       off. Needs PoB.

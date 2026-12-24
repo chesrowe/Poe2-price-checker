@@ -285,6 +285,65 @@ pub fn states(cache_dir: &Path) -> Vec<(PathBuf, LongState)> {
     list
 }
 
+/// "Keep searching from here": lays down the long search of `ask` with the
+/// quick answer `best` already in it, so that when it's started it goes on
+/// from that answer instead of working it out again (an hour on Ches's full
+/// set-up). It's written as a stopped search that got that far, which
+/// [`run`] goes on with as it does any: nothing there has to know where the
+/// answer came from. `xml` is the build's text `best` is changes to,
+/// `label` the goal in words until the search names it itself.
+///
+/// False, and nothing written, when it wouldn't be right to: the set-up has
+/// a search already (its finds are never written over), the build isn't
+/// what the answer was found on, or the set-up names a second weapon set
+/// (the search fills in where that skill sits, which changes the file's
+/// name: this one would be left lying beside it).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn begin_from(
+    cache_dir: &Path,
+    build: &Path,
+    ask: &OptimizeRequest,
+    xml: &str,
+    best: &pricer_core::optimize::OptimizeInfo,
+    label: &str,
+) -> Result<bool> {
+    let file = state_path(cache_dir, build, ask);
+    let Some(last) = best.moves.last() else {
+        return Ok(false);
+    };
+    let hash = build_hash(cache_dir, build).context("can't read the build")?;
+    // (A file that's there but can't be read is an older or newer version's:
+    // left alone too.)
+    if ask.weapon_sets.is_some() || file.exists() || hash_with_plan(xml, "") != hash {
+        return Ok(false);
+    }
+    let now = now();
+    let mut state = LongState::new(build.display().to_string(), hash, ask.clone(), now);
+    state.goal_label = label.to_owned();
+    state.before = best.before.clone();
+    state.status = Status::Stopped;
+    state.add_find(
+        pricer_core::long_search::Find {
+            combo: Combo::default(),
+            stage: "seed".into(),
+            score: last.score_after,
+            worker: 0,
+            before: None,
+            tried: best.tried,
+            found_at: now,
+            after: best.after.clone(),
+            moves: best.moves.clone(),
+            tree_alloc: best.tree_alloc.clone(),
+            tree_chosen: best.tree_chosen.clone(),
+            tree_weapon_sets: best.tree_weapon_sets.clone(),
+            start: best.goal_start.or(best.before.as_ref().map(|b| b.score)),
+        },
+        now,
+    );
+    write(&file, &state)?;
+    Ok(true)
+}
+
 /// Asks a long search to stop (it stops within a tick of each worker:
 /// some seconds).
 pub fn ask_stop(state: &Path) -> Result<()> {
@@ -471,6 +530,54 @@ struct Shared {
     seen: Option<(String, Instant)>,
     rebuild: Option<String>,
     refused: Option<String>,
+}
+
+/// Says every few seconds that the search lives, until dropped. The
+/// workers say so only between steps, and one step over whole passive
+/// trees can take minutes: the window then called a running search ended,
+/// took its Stop away and offered to start it a second time (Ches's PC,
+/// 2026-12-24).
+struct Beat {
+    end: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Beat {
+    fn start(shared: &Arc<Mutex<Shared>>, every: Duration) -> Result<Beat> {
+        let end = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (ended, shared) = (Arc::clone(&end), Arc::clone(shared));
+        let thread = std::thread::Builder::new()
+            .name("long-search-beat".into())
+            .spawn(move || {
+                loop {
+                    // Parked, not asleep: Drop wakes it at once.
+                    std::thread::park_timeout(every);
+                    if ended.load(std::sync::atomic::Ordering::Acquire) {
+                        return;
+                    }
+                    let mut sh = shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    sh.state.heartbeat = now();
+                    sh.save(false);
+                }
+            })
+            .context("starting the long search's heartbeat")?;
+        Ok(Beat {
+            end,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Beat {
+    fn drop(&mut self) {
+        self.end.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
 }
 
 impl Shared {
@@ -816,6 +923,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         rebuild: None,
         refused: None,
     }));
+    let beat = Beat::start(&shared, Duration::from_secs(10))?;
     let deadline = long
         .hours
         .map(|h| Instant::now() + Duration::from_secs_f64((h * 3600.0).max(0.0)));
@@ -1286,6 +1394,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let clear = asked_to_clear(&stop);
     let asked = stop.exists() || deadline.is_some_and(|d| Instant::now() >= d);
     let _ = std::fs::remove_file(&stop);
+    // Before the state is locked (its thread locks it too) and before a
+    // cleared search's file goes, which it would write again.
+    drop(beat);
     let mut sh = shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1503,6 +1614,88 @@ fn print_state(state: &LongState, at: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search whose workers say nothing for minutes still reads as
+    /// running, and nothing is written once it has ended: a cleared
+    /// search's file would come back.
+    #[test]
+    fn a_search_says_it_lives_while_its_workers_are_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.json");
+        // Heard from last long ago, and due to be written.
+        let state = LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 5);
+        let long_ago = Instant::now()
+            .checked_sub(SAVE_EVERY)
+            .unwrap_or_else(Instant::now);
+        let shared = Arc::new(Mutex::new(Shared {
+            state,
+            file: file.clone(),
+            saved: long_ago,
+            tried_before: BTreeMap::new(),
+            counted: Instant::now(),
+            paused: 0,
+            all: 1,
+            waiting: BTreeMap::new(),
+            gave_up: 0,
+            looked: Instant::now(),
+            seen: None,
+            rebuild: None,
+            refused: None,
+        }));
+        let beat = Beat::start(&shared, Duration::from_millis(5)).unwrap();
+        let started = Instant::now();
+        while !file.exists() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(read(&file).unwrap().alive(now()));
+        drop(beat);
+        std::fs::remove_file(&file).unwrap();
+        shared.lock().unwrap().saved = long_ago;
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!file.exists());
+    }
+
+    /// "Keep searching from here": the quick answer is laid down as the
+    /// search's own, so it isn't worked out again; never over a search kept
+    /// already, nor on a build it isn't of.
+    #[test]
+    fn a_search_begins_from_the_quick_answer() {
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("b.xml");
+        let xml = "<PathOfBuilding2>\n<Build level=\"50\"/>\n</PathOfBuilding2>\n";
+        std::fs::write(&build, xml).unwrap();
+        let ask = OptimizeRequest::default();
+        let best: pricer_core::optimize::OptimizeInfo = serde_json::from_value(serde_json::json!({
+            "goal_start": 100.0,
+            "moves": [{"kind": "passive", "text": "Take it", "gain": "+20%", "score_after": 120.0,
+                       "change": {"kind": "alloc", "node": 7}}],
+            "tree_alloc": [7],
+        }))
+        .unwrap();
+        let begin = |xml: &str, ask: &OptimizeRequest| {
+            begin_from(cache.path(), &build, ask, xml, &best, "DPS").unwrap()
+        };
+        assert!(!begin("<PathOfBuilding2/>", &ask), "another build's");
+        let sets = OptimizeRequest {
+            weapon_sets: Some(Default::default()),
+            ..OptimizeRequest::default()
+        };
+        assert!(!begin(xml, &sets));
+        assert!(states(cache.path()).is_empty());
+        assert!(begin(xml, &ask));
+        let kept = read(&state_path(cache.path(), &build, &ask)).unwrap();
+        // What `run` asks of a search to go on with.
+        assert_eq!(kept.version, VERSION);
+        assert!(same_ask(&kept.ask, &ask) && !kept.alive(now()));
+        assert_eq!(
+            Some(kept.build_hash.clone()),
+            build_hash(cache.path(), &build)
+        );
+        assert!(LongSeed::of(kept.seed.as_ref().unwrap()).is_some());
+        assert_eq!(kept.gain_text(120.0).as_deref(), Some("+20.0%"));
+        assert_eq!(kept.tally.len(), 1);
+        assert!(!begin(xml, &ask), "written over a search kept already");
+    }
 
     /// One file per build and set-up: the prices (fetched each run) don't
     /// make another; a goal or a budget does.

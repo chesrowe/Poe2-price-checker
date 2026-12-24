@@ -13,6 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::long_search::{Find, LongState};
 use crate::optimize::{Numbers, OptimizeRequest, balance_words};
 use crate::pob::{dps_number, thousands};
 
@@ -232,6 +233,104 @@ fn bare_goal(label: &str) -> &str {
     }
 }
 
+/// One of the numbers a search's result is told by at a glance: DPS, EHP.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Side {
+    pub name: String,
+    pub before: f64,
+    pub after: f64,
+}
+
+impl Side {
+    /// In percent; none when the build has none of it (nothing to be a
+    /// share of).
+    pub fn change(&self) -> Option<f64> {
+        (self.before.abs() > 1e-12).then(|| (self.after / self.before - 1.0) * 100.0)
+    }
+
+    /// `+30.7% Poison DPS`; `Poison DPS 1,234` when it was nothing before.
+    pub fn text(&self) -> String {
+        match self.change() {
+            // "-0.0%" is no loss.
+            Some(c) if c.abs() < 0.05 => format!("+0.0% {}", self.name),
+            Some(c) => format!("{c:+.1}% {}", self.name),
+            None => format!("{} {}", self.name, dps_number(self.after)),
+        }
+    }
+
+    pub fn worse(&self) -> bool {
+        self.change().is_some_and(|c| c <= -0.05)
+    }
+}
+
+/// What a result does to the build's DPS and EHP, each on its own. The
+/// score ranks builds, but it's the two weighed into one, and Ches
+/// (2026-12-24) couldn't tell what its "+28%" was of: "having 2 numbers
+/// there a +x% DPS and +x% EHP would tell you more at a glance". The DPS
+/// is named for what it's of (the goal, the skill rotation): a find can
+/// add poison DPS and still lower a rotation's.
+///
+/// `label` is the goal's name, the search's weights in it or not. A goal
+/// that is no damage (life, say) comes first, with DPS and EHP after it.
+pub fn sides(label: &str, ask: &OptimizeRequest, before: &Numbers, after: &Numbers) -> Vec<Side> {
+    let mut out: Vec<Side> = Vec::new();
+    let mut add = |name: String, b: Option<f64>, a: Option<f64>| {
+        if let (Some(before), Some(after)) = (b, a) {
+            out.push(Side {
+                name,
+                before,
+                after,
+            });
+        }
+    };
+    let goal = ask.goal.as_str();
+    let bare = bare_goal(label);
+    // The goal's own number, unless it's one of the two already, or no
+    // number of its own (`both`: the two added).
+    let damage = goal == crate::optimize::ROTATION_GOAL
+        || ["damage", "dps", "dot"]
+            .iter()
+            .any(|w| goal.to_lowercase().contains(w));
+    let ehp_goal = matches!(goal, "defence" | "both" | "TotalEHP");
+    if !ehp_goal {
+        let name = match &ask.rotation {
+            Some(r) if goal == crate::optimize::ROTATION_GOAL => format!("{} DPS", r.shown_name()),
+            _ if bare == "damage" => "DPS".to_owned(),
+            _ => bare.to_owned(),
+        };
+        add(name, Some(before.score), Some(after.score));
+    }
+    if ehp_goal || !damage {
+        add("DPS".into(), before.dps, after.dps);
+    }
+    add("EHP".into(), before.ehp, after.ehp);
+    // Both weapon sets searched: the numbers above are set 1's, and the
+    // search may have paid for them with set 2's.
+    if let (Some(b), Some(a)) = (&before.set2, &after.set2) {
+        add("weapon set 2 DPS".into(), b.dps, a.dps);
+    }
+    out
+}
+
+/// [`sides`] of a long search's find.
+pub fn find_sides(state: &LongState, find: &Find) -> Vec<Side> {
+    match (state.before_of(find), &find.after) {
+        (Some(before), Some(after)) => sides(&state.goal_label, &state.ask, &before, after),
+        _ => Vec::new(),
+    }
+}
+
+/// [`sides`] of a long search's best so far. Empty when the numbers aren't
+/// known (nothing found yet, or a find from before they were kept).
+pub fn best_sides(state: &LongState) -> Vec<Side> {
+    let best = state
+        .top
+        .iter()
+        .chain(&state.seed)
+        .max_by(|a, b| a.score.total_cmp(&b.score));
+    best.map(|f| find_sides(state, f)).unwrap_or_default()
+}
+
 /// The main numbers a search kept of the build and of a find, for the
 /// tooltip: there at once, with nothing asked of PoB.
 pub fn short_rows(label: &str, before: &Numbers, after: &Numbers) -> Vec<Row> {
@@ -405,6 +504,63 @@ mod tests {
         );
         assert_eq!(bare_goal("Poison DPS, survival ×1.5"), "Poison DPS");
         assert_eq!(bare_goal("Poison DPS 75%, EHP 25%"), "Poison DPS");
+    }
+
+    /// DPS and EHP each by itself, however the score weighs them, the DPS
+    /// named for what it's of.
+    #[test]
+    fn a_result_is_told_by_its_dps_and_its_ehp() {
+        let n = |score, dps, ehp| Numbers {
+            score,
+            dps: Some(dps),
+            ehp: Some(ehp),
+            ..Default::default()
+        };
+        let ask = |goal: &str| OptimizeRequest {
+            goal: goal.into(),
+            balance: Some(0.5),
+            ..Default::default()
+        };
+        let texts = |label: &str, goal: &str, b: &Numbers, a: &Numbers| -> Vec<String> {
+            sides(label, &ask(goal), b, a)
+                .iter()
+                .map(Side::text)
+                .collect()
+        };
+        let (b, a) = (n(360_111.4, 100.0, 26_809.0), n(470_545.1, 90.0, 34_687.0));
+        let label = "Poison DPS 50%, EHP 50%";
+        assert_eq!(
+            texts(label, "PoisonDPS", &b, &a),
+            ["+30.7% Poison DPS", "+29.4% EHP"]
+        );
+        assert!(sides(label, &ask("PoisonDPS"), &a, &b)[1].worse());
+        // The goal's score is no damage number here: the skill's DPS is.
+        assert_eq!(
+            texts("damage and defence", "both", &b, &a),
+            ["-10.0% DPS", "+29.4% EHP"]
+        );
+        assert_eq!(
+            texts("Life", "Life", &b, &a),
+            ["+30.7% Life", "-10.0% DPS", "+29.4% EHP"]
+        );
+        assert_eq!(
+            texts(
+                "damage",
+                "damage",
+                &n(0.0, 0.0, 10.0),
+                &n(1234.0, 1234.0, 10.0)
+            ),
+            ["DPS 1,234", "+0.0% EHP"]
+        );
+        let mut rotation = ask(crate::optimize::ROTATION_GOAL);
+        rotation.rotation = Some(crate::rotation::Rotation {
+            name: "Bossing".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            sides("Skill rotation DPS", &rotation, &b, &a)[0].name,
+            "Bossing DPS"
+        );
     }
 
     /// The tooltip's rows come from what a search has always kept, so a

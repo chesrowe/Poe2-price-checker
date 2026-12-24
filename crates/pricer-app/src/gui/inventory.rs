@@ -279,7 +279,7 @@ fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, f
     paint_art(ui, item, rect.shrink(2.0));
     paint_sockets(ui, item, rect);
     // A move with no gain written (the long search's finds clear them:
-    // see optimizer_long::find_row) has no badge.
+    // see optimizer_long::find_body) has no badge.
     if let Some(m) = slot
         .move_at
         .and_then(|at| moves.get(at))

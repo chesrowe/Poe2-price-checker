@@ -1,5 +1,5 @@
 {
-  "about": "The long search over whole passive trees (Ches, 2026-12-23: \"a deeper passive search in the long search would be cool\"): \"Search whole passive trees\" is on the Long search tab, on by default; with only Passives ticked the search goes to whole trees first, its finds measured against the build as it is until the optimizer's own answer is in, and says how many it weighed; a find put in the plan and shown on the passive tree is sent to the in-game planner from there (Ches, 2026-12-24: that button stayed grey), the plan left alone; unticked, it's another set-up, with no long search of its own yet. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever.",
+  "about": "The long search over whole passive trees (Ches, 2026-12-23: \"a deeper passive search in the long search would be cool\"): \"Search whole passive trees\" shows with \"Keep searching\" picked, on by default; with only Passives ticked the search goes to whole trees first, its finds measured against the build as it is until the optimizer's own answer is in, and says how many it weighed; a find put in the plan and shown on the passive tree is sent to the in-game planner from there (Ches, 2026-12-24: that button stayed grey), the plan left alone; unticked, it's another set-up, with no long search of its own yet. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever.",
   "config": "window_title = \"poe2-pricer harness\"",
   "needs": [
     "pob"
@@ -15,13 +15,14 @@
     {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
     {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
     {"expect_state": {"path": "/optimizer/passives", "equals": true}},
-    {"click": {"label": "Long search", "exact": true}},
-    {"expect_state": {"path": "/optimizer/page", "equals": "long"}},
+    {"click": {"label": "Keep searching", "role": "RadioButton", "exact": true}},
     {"expect": "Search whole passive trees"},
-    {"click": {"label": "Start a long search with this set-up", "role": "Button", "exact": true}},
+    {"click": {"label": "Start searching", "role": "Button", "exact": true}},
+    {"wait_for": "What it is doing now"},
+    {"click": "What it is doing now"},
     {"wait_for": "passives (whole trees)"},
-    {"wait_for": "Your build as it is"},
-    {"wait_for": "Best builds found"},
+    {"wait_for": "against your build as it is"},
+    {"wait_for": {"label": "Put in plan", "role": "Button"}},
     {"wait_for": "worked out in full"},
     {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": true}},
     {"shot": "optimizer-trees.png"},
@@ -48,7 +49,7 @@
     {"expect_no_text": "is in your plan"},
     {"click": {"label": "Edit", "role": "Button", "exact": true}},
     {"click": {"label": "Search whole passive trees", "role": "CheckBox", "exact": true}},
-    {"wait_for": "Start a long search with this set-up"},
+    {"wait_for": "Start searching"},
     {"shot": "optimizer-trees-off.png"}
   ]
 }
