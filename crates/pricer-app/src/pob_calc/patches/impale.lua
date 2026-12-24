@@ -19,6 +19,8 @@
 --  * impales_are_spectral (Ethereal Knives from Stealth) as a flag;
 --  * display_statset_no_hit_damage (the same: "Does not Hit, but Impales
 --    targets as though Hitting"): its hit deals nothing;
+--  * cannot_extract_impale (Blade Vortex's blades, the Impale support):
+--    an attack hit that leaves the Impales on the enemy;
 --  * projectiles_can_shotgun: several of the skill's projectiles can hit
 --    one enemy, as many as the option below says (all of them unless
 --    set: at point blank, which is how a Stealth throw goes).
@@ -95,6 +97,7 @@ return {
 			["inflict_impale_X_times_on_hit"] = { mod("ImpaleTimesOnHit", "BASE", nil) },
 			["active_skill_impale_magnitude_+%_final"] = { mod("ImpaleEffect", "MORE", nil) },
 			["impales_are_spectral"] = { flag("SpectralImpale") },
+			["cannot_extract_impale"] = { flag("CannotExtractImpale") },
 			["display_statset_no_hit_damage"] = { flag("NoHitDamage") },
 			["projectiles_can_shotgun"] = { flag("ProjectilesCanShotgun") },
 		}

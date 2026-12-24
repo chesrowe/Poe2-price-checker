@@ -185,6 +185,7 @@ fn poison(per_use: f64, each_dps: f64, duration: f64, limit: Option<f64>) -> Ail
         kind: "Poison".into(),
         per_use,
         each_dps,
+        per_damage: None,
         single_dps: None,
         stacks: None,
         duration,
@@ -2385,6 +2386,73 @@ fn impale_lines_raise_the_limit_and_extract_more() {
         .unwrap();
     // One Bite a 2 s cycle extracts 1.5 Impales of 30 (was 1).
     assert!(close(k.hit_dps, 45.0 / 2.0), "{}", k.hit_dps);
+}
+
+/// An Extracted Impale's damage is part of the hit that Extracts it, so
+/// that hit's Poison grows with it (Ches, from play, 2026-12-24: a full
+/// stack of Impales, then Viper Strike, destroys a boss).
+#[test]
+fn an_extracted_impale_feeds_the_poison_of_the_hit() {
+    let knives = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 1.0,
+            magnitude: 100.0,
+            spectral: false,
+            limit: None,
+        }),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let strike = StepNumbers {
+        attack_hit: true,
+        ..numbers(
+            1.0,
+            0.0,
+            vec![AilmentNumbers {
+                per_damage: Some(0.5),
+                ..poison(1.0, 10.0, 2.0, Some(1.0))
+            }],
+        )
+    };
+    let steps = [step("Ethereal Knives"), step("Viper Strike")];
+    let r = sim(&steps, &[one(knives), one(strike)], None).unwrap();
+    // The poison lasts the 2 s cycle: 10 of its own + 0.5 x the Impale's
+    // 100. The Impale's own 100 is dealt once a cycle beside it.
+    let s = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Viper"))
+        .unwrap();
+    assert!(close(r.dps, 60.0 + 100.0 / 2.0), "{}", r.dps);
+    assert!(close(s.ailment_dps, 60.0), "{}", s.ailment_dps);
+}
+
+/// Each Impale Extracted from an enemy already Poisoned leaves a Festering
+/// Wound: 2% more from every Poison on it, for 8 s, at most 20.
+#[test]
+fn festering_wounds_make_poison_deal_more() {
+    let mut t = Target::default();
+    let n = numbers(1.0, 0.0, vec![poison(1.0, 100.0, 60.0, None)]);
+    t.inflict(&n, 0.0, 0, 0.0);
+    assert!(close(t.rates()[0], 100.0));
+    t.wound(3.0, 0.0);
+    assert!(close(t.rates()[0], 106.0));
+    t.wound(30.0, 1.0);
+    assert!(close(t.rates()[0], 140.0), "{:?}", t.wounds);
+    // The first is gone at 8 s (it made room), the rest at 9 s.
+    t.expire(8.5);
+    assert!(close(t.rates()[0], 140.0));
+    t.expire(9.0);
+    assert!(close(t.rates()[0], 100.0));
+
+    // Played out: the Extraction wounds only once the enemy is Poisoned
+    // before the hit.
+    let mut t = Target::default();
+    t.wound(5.0, 0.0);
+    t.inflict(&n, 0.0, 0, 0.0);
+    t.by_step = vec![0.0];
+    // 8 s at 110, then 2 s at 100: the wounds' end cuts the time in two.
+    t.pass(0.0, 10.0);
+    assert!(close(t.by_step[0], 8.0 * 110.0 + 2.0 * 100.0));
 }
 
 /// Spectral Impales explode for 60% on the enemy and the pack; any

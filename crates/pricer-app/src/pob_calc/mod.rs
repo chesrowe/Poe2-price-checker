@@ -8493,6 +8493,18 @@ mod tests {
         assert!(plain_s.attack_hit && s.attack_hit);
         assert_eq!(plain_s.extracts, None);
         assert_eq!(s.extracts, Some(1.5));
+        // What an Extracted Impale's damage is worth to the strike's Poison:
+        // one application over the damage PoB worked it out from. Poison is
+        // 20% of the hit a second, times the build's Poison magnitude
+        // (Viper Strike's own more is why it is past 0.2).
+        let worth = plain_s
+            .ailments
+            .iter()
+            .find(|a| a.kind == "Poison")
+            .and_then(|a| a.per_damage)
+            .expect("the Poison's worth per point of damage");
+        println!("poison a second per point of damage: {worth}");
+        assert!(worth > 0.2 && worth < 2.0, "{worth}");
         // Festering Wounds' line: more poison with Impales on the enemy.
         let poison = |n: &StepNumbers| -> f64 {
             n.ailments

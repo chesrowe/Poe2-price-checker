@@ -163,6 +163,15 @@ pub(super) trait Mechanic {
         Vec::new()
     }
 
+    /// The use's hit is landing on `targets` (their places in the pack),
+    /// its ailments not yet: damage added to the hit on each of them, in
+    /// their order, before its ailments are worked out from it (an
+    /// Extracted Impale's). Empty: none. The mechanic counts the damage
+    /// itself; the core only passes it to the ailments.
+    fn adds(&mut self, _play: &mut Play<'_>, _u: &Use<'_>, _targets: &[usize]) -> Vec<f64> {
+        Vec::new()
+    }
+
     /// The use's hit and ailments have landed on `landing.reach` enemies.
     fn landed(&mut self, _play: &mut Play<'_>, _u: &Use<'_>, _landing: &Landing) {}
 
