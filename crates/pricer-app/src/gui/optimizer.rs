@@ -743,6 +743,7 @@ impl Optimizer {
             self.build_changed();
         }
         self.skill = Some(skill);
+        self.long.while_playing = config.long_search_while_playing;
     }
 
     pub fn refresh(&mut self) {
