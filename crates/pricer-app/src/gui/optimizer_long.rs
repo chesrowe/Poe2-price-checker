@@ -549,6 +549,26 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
                 state.measure().map_or("", |m| m.name())
             ));
         }
+        // With EHP weighed in, the number above is the two blended: what
+        // the find does to each is said beside it.
+        if state.ask.dps_share() < 1.0
+            && let (Some(b), Some(a)) = (&state.before, &find.after)
+        {
+            let part = |name: &str, b: f64, a: f64| {
+                let gain = if b > 0.0 {
+                    format!(" ({:+.1}%)", (a / b - 1.0) * 100.0)
+                } else {
+                    String::new()
+                };
+                format!("{name} {}{gain}", pricer_core::pob::thousands(a))
+            };
+            let mut parts = vec![part("DPS", b.score, a.score)];
+            if let (Some(b), Some(a)) = (b.ehp, a.ehp) {
+                parts.push(part("EHP", b, a));
+            }
+            ui.label(parts.join(" · "))
+                .on_hover_text("Against your build as it was. The number before it weighs the two as your slider was set.");
+        }
         ui.label(RichText::new(stage_label(&find.stage)).small().color(MUTED));
         let info = find.info();
         let busy = o.editing > 0 || !o.edits.is_empty();

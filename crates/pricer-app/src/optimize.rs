@@ -278,13 +278,9 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
             sets.skill
         );
     }
-    // The survival weight is part of what's scored: it goes in the name
+    // The DPS to EHP balance is part of what's scored: it goes in the name
     // the long search's finds are shown under.
-    let goal_label = pricer_core::optimize::survival_label(
-        &facts.goal_label(&ask.goal),
-        &ask.goal,
-        ask.survival,
-    );
+    let goal_label = pricer_core::optimize::balance_label(&facts.goal_label(&ask.goal), &ask);
     let before = facts.before.clone();
     Ok(Some(Prepared {
         path,
