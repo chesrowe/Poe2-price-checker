@@ -1355,6 +1355,98 @@ local function jewel_kinds(b, slot)
 	return kinds
 end
 
+-- The kinds of item a hand can hold, by the trade site's categories: one
+-- search looks in one category, so each kind is a search of its own.
+-- PoB's base types, except where the site splits one in two: a buckler is
+-- a Shield to PoB, a quarterstaff a Staff. PoB's Trader searches only the
+-- kind worn, and by its type, so a worn buckler was looked for among the
+-- shields, and nobody with a shield was ever shown a focus (Ches,
+-- 2026-12-24: "I wonder if I should expand to focus' and other
+-- offhands?"). `held` ones are held, not attacked with. In the order the
+-- window lists them.
+-- (One table rather than locals: this file is near LuaJIT's limit of 200.)
+local hands = {
+	order = { "Shield", "Buckler", "Focus", "Sceptre", "Quiver", "Dagger", "Claw", "One Hand Sword", "One Hand Axe",
+		"One Hand Mace", "Spear", "Flail", "Wand", "Bow", "Crossbow", "Staff", "Quarterstaff", "Two Hand Sword",
+		"Two Hand Axe", "Two Hand Mace", "Talisman", "Trap" },
+	held = { Shield = true, Buckler = true, Focus = true, Sceptre = true, Quiver = true },
+}
+function hands.kind(base)
+	if not base then return nil end
+	if base.type == "Shield" and base.tags and base.tags.buckler then return "Buckler" end
+	if base.type == "Staff" and base.subType == "Warstaff" then return "Quarterstaff" end
+	return base.type
+end
+-- PoB's base type for a kind.
+function hands.type(kind)
+	return kind == "Buckler" and "Shield" or kind == "Quarterstaff" and "Staff" or kind
+end
+-- Blank items of `kind`: of each sort of it (armour, evasion...), the best
+-- base wearable at `level` (none wearable: the least demanding).
+function hands.blanks(kind, level)
+	local best = {}
+	for _, list in pairs(data.itemBaseLists) do
+		for _, entry in ipairs(list) do
+			local base = entry.base
+			local tags = base.tags or {}
+			if hands.kind(base) == kind and not tags.not_for_sale and not tags.demigods then
+				local sort = base.subType or ""
+				local req = base.req and tonumber(base.req.level) or 0
+				local had = best[sort]
+				local better = not had
+				if had then
+					local fits, had_fits = req <= level, had.req <= level
+					if fits ~= had_fits then
+						better = fits
+					elseif req ~= had.req then
+						better = fits == (req > had.req)
+					else
+						-- The same pick every time, whatever order `pairs` has.
+						better = entry.name < had.name
+					end
+				end
+				if better then best[sort] = { name = entry.name, req = req } end
+			end
+		end
+	end
+	local out = {}
+	for _, sort in pairs(best) do
+		local item = new_item("Rarity: RARE\nStat Tester\n" .. sort.name)
+		if item and item.base then out[#out + 1] = item end
+	end
+	table.sort(out, function(x, y) return x.baseName < y.baseName end)
+	return out
+end
+-- The kinds a hand's slot can hold beside what's in the other hand, as
+-- PoB has it (nothing beside a crossbow, a quiver beside a bow).
+function hands.kinds(b, slot)
+	local out = setmetatable({}, { __jsontype = "array" })
+	if not slot.slotName:match("^Weapon %d") or slot.parentSlot then return out end
+	for _, kind in ipairs(hands.order) do
+		local blank = hands.blanks(kind, 100)[1]
+		if blank and b.itemsTab:IsItemValidForSlot(blank, slot.slotName) then out[#out + 1] = kind end
+	end
+	return out
+end
+-- What the Trader offers for an off-hand: the kinds it can hold, the one
+-- it does (empty: the first), and those "every kind" looks through. Only
+-- the held kinds are in that: a second weapon is another way to play, and
+-- all ten or so would spend the trade site's searches in one press. Not
+-- for the main hand: its kind is what the build's skills are used with.
+function hands.info(b, slot)
+	if not slot.slotName:match("^Weapon 2") then return nil end
+	local kinds = hands.kinds(b, slot)
+	if #kinds == 0 then return nil end
+	local worn = b.itemsTab.items[slot.selItemId]
+	local own = worn and hands.kind(worn.base)
+	local every, known = setmetatable({}, { __jsontype = "array" }), false
+	for _, kind in ipairs(kinds) do
+		if hands.held[kind] then every[#every + 1] = kind end
+		known = known or kind == own
+	end
+	return { kinds = kinds, worn = known and own or kinds[1], every = every }
+end
+
 -- The name of the notable nearest a socket: every socket on the tree is
 -- just "Jewel Socket" to PoB, and a number alone doesn't say which one it
 -- is to someone looking at the tree in game.
@@ -1386,6 +1478,7 @@ local function trader_info(b)
 			rarity = worn and worn.rarity or nil,
 			corrupted = worn and worn.corrupted and true or false,
 			text = worn and worn.raw or nil,
+			hand = hands.info(b, slot),
 		}
 	end
 	for _, name in ipairs(TRADER_SLOTS) do
@@ -1571,8 +1664,9 @@ end
 -- weights, corrupted, mirrored, augments, max_price..., and for a jewel
 -- slot `jewel`, the kind to look for). Shared by the Trader's op below and
 -- the optimizer's bought rares, so both send the search PoB's own Trader
--- would.
-local function weighted_query(b, slot, req)
+-- would. This one is for the kind of item worn; weighted_query, below, for
+-- a hand's other kinds too.
+local function worn_kind_query(b, slot, req)
 	local gen = trade_generator(b)
 	-- A jewel slot's kind: PoB asks for it in its popup ("Jewel Type"),
 	-- and errors without one.
@@ -1671,6 +1765,63 @@ local function weighted_query(b, slot, req)
 		error(made.err, 0)
 	end
 	return made.query
+end
+
+-- The same for any kind a hand can hold (`req.kind`, one of hands.order;
+-- none: the kind worn, or for an empty off-hand the first it can hold,
+-- where PoB would weigh a wand's mods on a jewel).
+local function weighted_query(b, slot, req)
+	if not slot.slotName:match("^Weapon %d") or slot.parentSlot then return worn_kind_query(b, slot, req) end
+	local items = b.itemsTab.items
+	local worn = items[slot.selItemId]
+	local own = worn and hands.kind(worn.base)
+	local kind = req.kind or own
+	if not kind and slot.slotName:match("^Weapon 2") then
+		kind = hands.kinds(b, slot)[1]
+		if not kind then error("nothing can be held there beside the main hand's weapon", 0) end
+	end
+	local query
+	if not kind or kind == own then
+		query = worn_kind_query(b, slot, req)
+	else
+		-- PoB takes the category, the mods to weigh and the base to weigh
+		-- them on from the item in the slot. So it is given a stand-in slot
+		-- holding a blank item of the kind; its calculations go by the
+		-- slot's name, so they are made in the real one. The base matters
+		-- ("80% increased Energy Shield" is worth nothing on one without
+		-- any): of the kind's sorts, the one that does most for the build.
+		local calc, base = b.calcsTab:GetMiscCalculator()
+		local weigh = trade_generator(b).WeightedRatioOutputs
+		local weights = stat_weights(req.weights, req.rotating)
+		local blank, most
+		for _, item in ipairs(hands.blanks(kind, tonumber(req.max_level) or 100)) do
+			if b.itemsTab:IsItemValidForSlot(item, slot.slotName) then
+				local w = weigh(base, calc({ repSlotName = slot.slotName, repItem = item }), weights)
+				if not most or w > most then blank, most = item, w end
+			end
+		end
+		if not blank then error("a " .. tostring(kind) .. " can't be held there", 0) end
+		local id = 2000000
+		while items[id] do id = id + 1 end
+		items[id] = blank
+		local ok, made = pcall(worn_kind_query, b, { slotName = slot.slotName, selItemId = id }, req)
+		items[id] = nil
+		if not ok then error(made, 0) end
+		query = made
+		-- The least weight a listing must have: half of what the worn item
+		-- is worth over a blank of this kind, PoB's rule (its "small
+		-- upgrades" start) with the worn item in place of the blank the
+		-- slot stood in with, which is worth nothing and would let every
+		-- listing through.
+		local group = query.stats and query.stats[1]
+		if group and group.value then
+			group.value.min = math.max(0, (weigh(base, base, weights) - most) * 1000 * 0.5)
+		end
+	end
+	-- PoB has bucklers as shields; the site keeps them apart.
+	local filters = query.filters and query.filters.type_filters and query.filters.type_filters.filters
+	if kind == "Buckler" and filters and filters.category then filters.category.option = "armour.buckler" end
+	return query
 end
 
 -- The rotation's DPS put in an output PoB's Trader reads: a table of its
@@ -7087,18 +7238,108 @@ function ops.optimize(req)
 		-- damage and the rotation: PoB's own default (Full DPS, EHP at half).
 		return {}
 	end
+	-- The kinds to search the trade site for in a slot: one search each, as
+	-- the site has a category for each. `false`: the kind worn, whatever
+	-- the slot. A weapon slot whose kinds are set (slot_kinds) looks for
+	-- those: until 2026-12-24 the worn kind was searched for whatever was
+	-- set, so "Any kind" found no focus for a shield's place, and an
+	-- off-hand locked to focuses threw out every shield it had asked for.
+	-- "Any" is held to TRADE_KINDS_MOST searches a slot (the site allows
+	-- few a minute): the kind worn, then the likeliest, by what a blank
+	-- one of each scores in the build.
+	long_fns.trade_kinds_most = 5
+	function long_fns.trade_kinds(slot)
+		local name = slot.slotName
+		local asked = kinds_for(name)
+		if not asked then
+			-- An empty off-hand nothing can go in (beside a crossbow).
+			if name:match("^Weapon 2") and slot.selItemId == 0 and #hands.kinds(b, slot) == 0 then return {} end
+			return { false }
+		end
+		local worn = itemsTab.items[slot.selItemId]
+		local own = worn and hands.kind(worn.base)
+		local list = {}
+		for _, kind in ipairs(hands.kinds(b, slot)) do
+			if asked == "any" or asked[hands.type(kind)] then list[#list + 1] = kind end
+		end
+		if asked ~= "any" or #list <= long_fns.trade_kinds_most then
+			-- The kind worn first, if it's among them.
+			for i, kind in ipairs(list) do
+				if kind == own then table.insert(list, 1, table.remove(list, i)) break end
+			end
+			return list
+		end
+		local worth = {}
+		for _, kind in ipairs(list) do
+			worth[kind] = -math.huge
+			for _, blank in ipairs(hands.blanks(kind, not allow_higher and character or 100)) do
+				local out = kind ~= own and calc({ repSlotName = name, repItem = blank })
+				if out then worth[kind] = math.max(worth[kind], score(out)) end
+			end
+			if kind == own then worth[kind] = math.huge end
+		end
+		table.sort(list, function(x, y)
+			if worth[x] ~= worth[y] then return worth[x] > worth[y] end
+			return x < y
+		end)
+		local left = {}
+		while #list > long_fns.trade_kinds_most do table.insert(left, 1, table.remove(list)) end
+		notes[#notes + 1] = string.format("%s: the trade site was searched for %s only, the likeliest kinds. Not for: %s.",
+			name, table.concat(list, ", "), table.concat(left, ", "))
+		return list
+	end
+	-- slot name -> the kinds held back, to ask again (long search).
+	long_fns.trade_held = {}
+	-- The listings to try in a slot, of every kind it may take.
 	function long_fns.listings_for(slot)
 		local name = slot.slotName
 		local had = trade_listings[name]
-		-- A slot held back in a long search (`retry_at` below) is asked
-		-- again once its wait is over; anything else stands for the run.
-		if had == false and long_fns.trade_retry[name] and os.clock() >= long_fns.trade_retry[name] then
-			had, long_fns.trade_retry[name] = nil, nil
+		local kinds
+		-- Kinds held back in a long search (`trade_retry`) are asked again
+		-- once their wait is over; anything else stands for the run.
+		if had ~= nil and long_fns.trade_retry[name] and os.clock() >= long_fns.trade_retry[name] then
+			kinds = long_fns.trade_held[name]
+			long_fns.trade_retry[name], long_fns.trade_held[name] = nil, nil
+		elseif had ~= nil then
+			return had or nil
 		end
-		if had ~= nil then return had or nil end
-		if trade_off then return nil end
+		if trade_off then return had or nil end
 		-- Searched once, whatever comes of it (a failure isn't retried).
-		trade_listings[name] = false
+		trade_listings[name] = had or false
+		kinds = kinds or long_fns.trade_kinds(slot)
+		local list, answered = had or {}, had and true or false
+		for i, kind in ipairs(kinds) do
+			local more, held = long_fns.listings_of(slot, kind)
+			if more then
+				answered = true
+				for _, l in ipairs(more) do list[#list + 1] = l end
+			elseif held then
+				-- A long search has all the time there is: the other kinds
+				-- wait too rather than ask a limiter that has just refused,
+				-- and are asked for together a minute later. One that ends
+				-- by itself has only this go, and weighing the next kind
+				-- may take long enough for the site to allow it.
+				if long_req then
+					local wait = {}
+					for j = i, #kinds do wait[#wait + 1] = kinds[j] end
+					long_fns.trade_held[name] = wait
+					break
+				end
+			end
+			if trade_off then break end
+		end
+		if not answered then return nil end
+		trade_listings[name] = list
+		if #list == 0 then
+			notes[#notes + 1] = string.format("%s: the trade site had no listing to try.", name)
+		end
+		return list
+	end
+	-- One search: a slot's listings of one kind (`false`: the kind worn).
+	-- nil when none came, and then whether it was only held back.
+	function long_fns.listings_of(slot, kind)
+		local name = slot.slotName
+		local what = kind and name .. " (" .. kind .. ")" or name
 		local status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status
 			or "securable"
 		-- Only what the character can wear now (PoB's Trader's "Max Level"),
@@ -7109,10 +7350,10 @@ function ops.optimize(req)
 		local level_cap = not allow_higher and character or nil
 		local ok, query = pcall(weighted_query, b, slot, {
 			status = status, weights = long_fns.trade_weights(), corrupted = true, augments = "Copy Current",
-			max_level = level_cap,
+			max_level = level_cap, kind = kind or nil,
 		})
 		if not ok then
-			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", name, tostring(query))
+			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", what, tostring(query))
 			return nil
 		end
 		-- The app searches and fetches; this waits on stdin for its answer
@@ -7127,7 +7368,7 @@ function ops.optimize(req)
 			if type(got) == "table" and got.again then
 				-- Only this search was held back (the app pacing itself
 				-- under the site's limits): the next slot may still go.
-				notes[#notes + 1] = string.format("%s: no rare bought (%s).", name, why)
+				notes[#notes + 1] = string.format("%s: no rare bought (%s).", what, why)
 				-- A long search runs for days: a slot held back once would
 				-- otherwise never get its rares. It is asked again after a
 				-- minute of this helper's CPU time (the long search's own
@@ -7135,6 +7376,7 @@ function ops.optimize(req)
 				-- limiter, which refuses rather than waits, sees at most one
 				-- search a minute per slot and worker from this.
 				if long_req then long_fns.trade_retry[name] = os.clock() + 60 end
+				return nil, true
 			else
 				-- Anything else (not signed in, a challenge page, the site
 				-- down) would refuse every slot alike: ask no more.
@@ -7149,9 +7391,6 @@ function ops.optimize(req)
 			local made, item = pcall(new_item, b, { source = "text", item = l.text })
 			local listed = tonumber(l.price)
 			local price = listed
-			-- The search is of the worn item's kind (PoB's Trader's); a
-			-- slot locked to other kinds (slot_kinds) leaves those out.
-			-- (No kinds set: kind_ok holds, the search being of the kind worn.)
 			-- The site's level filter reads the listing as it is; the
 			-- listing as PoB reads it is checked too (a requirement the
 			-- site's filter misses, say a socketed rune's own).
@@ -7195,10 +7434,6 @@ function ops.optimize(req)
 					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = price, title = l.title,
 				}
 			end
-		end
-		trade_listings[name] = list
-		if #list == 0 then
-			notes[#notes + 1] = string.format("%s: the trade site had no listing to try.", name)
 		end
 		return list
 	end

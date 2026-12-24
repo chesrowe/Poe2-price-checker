@@ -7823,6 +7823,7 @@ mod tests {
             weapon_set: Some(2),
             rotation: None,
             jewel: None,
+            kind: None,
         };
         let query = calc
             .trade_query("Weapon 1 Swap", &options, None, None)
@@ -7832,6 +7833,212 @@ mod tests {
         let again = calc.trader(None, None).unwrap();
         assert_eq!(slots(&again), slots(&one));
         assert_eq!(again.weapon_set, one.weapon_set);
+    }
+
+    /// The fixture with a claw in its main hand and `off_hand` (an item's
+    /// text; none: empty) beside it: a build that can hold a shield, a
+    /// buckler, a focus or a sceptre, which the fixture's crossbow can't.
+    fn one_handed(off_hand: Option<&str>) -> (Calc, tempfile::TempDir) {
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        let knife =
+            "Rarity: RARE\nGale Bite\nGlass Shank\nImplicits: 0\n40% increased Attack Speed";
+        // In both weapon sets: the fixture's skills need its crossbow, and
+        // the search follows them to whichever set still holds one.
+        for (slot, item) in [
+            ("Weapon 1", Some(knife)),
+            ("Weapon 2", off_hand),
+            ("Weapon 1 Swap", Some(knife)),
+            ("Weapon 2 Swap", off_hand),
+        ] {
+            let Some(item) = item else { continue };
+            calc.edit(
+                &Change::AddItem {
+                    item: NewItem::Text { item: item.into() },
+                    wear: true,
+                    slot: Some(slot.into()),
+                    active: false,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        (calc, cache)
+    }
+
+    const A_SHIELD: &str = "Rarity: RARE\nDoom Ward\nSplintered Tower Shield\nImplicits: 0\n+60 to maximum Life\n+20% to Fire Resistance";
+    const A_BUCKLER: &str =
+        "Rarity: RARE\nGale Guard\nLeather Buckler\nImplicits: 0\n+60 to maximum Life";
+
+    /// The trade site's category a weighted search looks in.
+    fn category(query: &Value) -> &str {
+        query
+            .pointer("/filters/type_filters/filters/category/option")
+            .and_then(Value::as_str)
+            .unwrap_or("none")
+    }
+
+    /// Bucklers are Shields to PoB (its bases' type), but a category of
+    /// their own on the trade site: a worn buckler was searched for among
+    /// the shields, where the site lists none (2026-12-24, from Ches's "I
+    /// wonder if I should expand to focus' and other offhands?").
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_worn_buckler_is_searched_among_the_bucklers() {
+        let options = crate::trader::options(&pricer_core::Config::default(), None);
+        for (worn, wanted) in [(A_SHIELD, "armour.shield"), (A_BUCKLER, "armour.buckler")] {
+            let (mut calc, _cache) = one_handed(Some(worn));
+            let query = calc.trade_query("Weapon 2", &options, None, None).unwrap();
+            assert_eq!(category(&query), wanted);
+        }
+    }
+
+    /// The off-hand's other kinds: which it can hold, a search for each in
+    /// its own category with mods that kind has, and a listing scored there.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn an_off_hand_is_searched_for_other_kinds() {
+        let options = |kind: Option<&str>| pricer_core::trader::SearchOptions {
+            kind: kind.map(str::to_owned),
+            max_level: Some(90),
+            ..crate::trader::options(&pricer_core::Config::default(), None)
+        };
+        let (mut calc, _cache) = one_handed(Some(A_SHIELD));
+        let info = calc.trader(None, None).unwrap();
+        let hand = |info: &TraderInfo, slot: &str| {
+            info.slots
+                .iter()
+                .find(|s| s.slot == slot)
+                .and_then(|s| s.hand.clone())
+        };
+        let held = hand(&info, "Weapon 2").expect("an off-hand");
+        assert_eq!(held.worn, "Shield");
+        assert_eq!(held.every, ["Shield", "Buckler", "Focus", "Sceptre"]);
+        assert!(held.kinds.iter().any(|k| k == "Dagger"), "{held:?}");
+        assert!(!held.kinds.iter().any(|k| k == "Quiver"), "{held:?}");
+        // The main hand keeps to the kind the build's skills use.
+        assert_eq!(hand(&info, "Weapon 1"), None);
+        let before = calc.build_code().unwrap();
+        let mut mods = |kind| -> (String, f64, Vec<String>) {
+            let q = calc
+                .trade_query("Weapon 2", &options(kind), None, None)
+                .unwrap();
+            let ids = q["stats"][0]["filters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect();
+            (
+                category(&q).to_owned(),
+                pricer_core::trader::min_weight(&q),
+                ids,
+            )
+        };
+        let (worn, _, _) = mods(None);
+        assert_eq!(worn, "armour.shield");
+        assert_eq!(mods(Some("Buckler")).0, "armour.buckler");
+        let (focus, min, ids) = mods(Some("Focus"));
+        assert_eq!(focus, "armour.focus");
+        assert!(ids.len() > 3, "{ids:?}");
+        // Something has to be beaten: the worn shield's 60 life and block.
+        assert!(min > 0.0, "{min}");
+        assert_eq!(mods(Some("Sceptre")).0, "weapon.sceptre");
+        // The stand-in item isn't left in the build.
+        assert_eq!(calc.build_code().unwrap(), before);
+        let err = calc
+            .trade_query("Weapon 2", &options(Some("Quiver")), None, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("Quiver"), "{err}");
+        let focus = "Rarity: RARE\nMind Song\nTwig Focus\nImplicits: 0\n+90 to maximum Life";
+        let scores = calc
+            .trade_score("Weapon 2", &[focus.into()], &options(None), None, None)
+            .unwrap();
+        assert!(
+            scores[0].error.is_none() && scores[0].score.is_some(),
+            "{scores:?}"
+        );
+        // Nothing worn: the first kind it can hold, not a wand's mods.
+        let (mut calc, _cache) = one_handed(None);
+        let info = calc.trader(None, None).unwrap();
+        assert_eq!(hand(&info, "Weapon 2").unwrap().worn, "Shield");
+        let q = calc
+            .trade_query("Weapon 2", &options(None), None, None)
+            .unwrap();
+        assert_eq!(category(&q), "armour.shield");
+    }
+
+    /// The optimizer told the off-hand may be any kind buys from more than
+    /// the kind worn: its search was of the worn kind alone, so "Any kind"
+    /// found no focus and no buckler, and a slot locked to a focus with a
+    /// shield worn threw every listing away.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn the_optimizer_buys_the_kinds_a_weapon_slot_may_take() {
+        use pricer_core::optimize::{ANY_KIND, OptimizeRequest, RareSource};
+        let skip = [
+            "Helmet",
+            "Body Armour",
+            "Gloves",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Ring 3",
+            "Belt",
+            "Weapon 1",
+            "Jewels",
+        ];
+        let asked_for = |kinds: &[&str]| -> Vec<String> {
+            let (mut calc, _cache) = one_handed(Some(A_SHIELD));
+            let ask = OptimizeRequest {
+                goal: "TotalEHP".into(),
+                gems: false,
+                items: false,
+                passives: false,
+                anoints: false,
+                jewels: false,
+                socketables: false,
+                flasks: false,
+                rares: true,
+                rares_from: RareSource::Trade,
+                skip_slots: skip.iter().map(|s| (*s).to_owned()).collect(),
+                slot_kinds: [(
+                    "Weapon 2".to_owned(),
+                    kinds.iter().map(|k| (*k).to_owned()).collect(),
+                )]
+                .into(),
+                ..OptimizeRequest::default()
+            };
+            let mut seen = Vec::new();
+            let mut search = |q: &Value, _: Option<f64>| {
+                seen.push(category(q).to_owned());
+                Ok(RareListings::default())
+            };
+            let info = calc
+                .optimize_with(&ask, None, &mut |_| {}, Some(&mut search))
+                .unwrap();
+            eprintln!("{kinds:?}: {seen:?} {:?}", info.notes);
+            seen
+        };
+        // The kind worn: one search, as ever.
+        assert_eq!(asked_for(&[]), ["armour.shield"]);
+        assert_eq!(asked_for(&["Focus"]), ["armour.focus"]);
+        // PoB's Shield is two of the site's categories.
+        assert_eq!(asked_for(&["Shield"]), ["armour.shield", "armour.buckler"]);
+        let any = asked_for(&[ANY_KIND]);
+        assert_eq!(any[0], "armour.shield", "the kind worn first");
+        for wanted in ["armour.buckler", "armour.focus"] {
+            assert!(any.iter().any(|c| c == wanted), "{any:?}");
+        }
+        // The trade site's limits: never every kind there is.
+        assert!(any.len() <= 5, "{any:?}");
     }
 
     /// The Trader's jewel sockets (Ches, 2026-12-23), on PoB's own source:
@@ -7889,6 +8096,7 @@ mod tests {
             weapon_set: None,
             rotation: None,
             jewel: Some(kind),
+            kind: None,
         };
         let mods = |q: &Value| -> Vec<String> {
             q["stats"][0]["filters"]
@@ -8125,6 +8333,7 @@ mod tests {
             weapon_set: None,
             rotation: None,
             jewel: None,
+            kind: None,
         };
         // No rotation: refused, saying where to make one.
         let e = calc

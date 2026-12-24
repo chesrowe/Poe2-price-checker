@@ -1393,7 +1393,9 @@ much?" (your gear on the game's inventory: click a slot, then untick
 anything bought for it may cost; the main hand and off-hand also say what
 kinds of item they may take: the kind worn (as before), any kind the
 other hand allows, or only those ticked, e.g. daggers only in the main
-hand and any off-hand, kept for each build; "Every slot" sets one budget on all of
+hand and any off-hand, kept for each build (rares bought on the trade
+site are one search a kind, so "Any kind" asks for the five likeliest and
+says which it left out); "Every slot" sets one budget on all of
 them, or takes them off; the jewel sockets have a button of their own
 below), and the Rules folded to one line (unfold them for the passives,
 what must not drop and the time). Press "Find improvements": the search runs on a Path of
@@ -1645,7 +1647,14 @@ the passive tree window numbers them the same), and so are the jewel
 sockets in an item you wear. Pick the kind of jewel to look for beside
 one: Regular, Time-Lost, or one of the uniques whose mods differ from one
 to the next (Megalomaniac, Heart of the Well, Against the Darkness, Pale
-Sovereign's Demand). A listing picked in one row isn't the first pick of
+Sovereign's Demand). An off-hand has a kind to pick too, from what fits
+beside your weapon: Shield, Buckler, Focus, Sceptre or a second weapon
+(the trade site keeps each in a category of its own). It starts on the
+kind you wear; "Every kind" searches shields, bucklers, focuses and
+sceptres one after the other (up to three searches each, about the same
+number of listings altogether) and ranks what they find together. If the
+site holds one back, the row says which kinds weren't searched.
+A listing picked in one row isn't the first pick of
 another, so two sockets start on two jewels. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
@@ -1672,7 +1681,8 @@ character's build and that sign-in. `poe2-pricer trader` does the same from the 
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
 the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
-rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel).
+rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel, `--slot "Weapon 2" --kind Focus`
+for a focus).
 
 ### Campaign tracker and the game's log
 
