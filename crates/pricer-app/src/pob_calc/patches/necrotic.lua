@@ -5,7 +5,8 @@
 -- the maximum number of Poisons that can affect a target: any number of
 -- Necrotic Poisons can affect a target at the same time. PoB (PoE2) reads
 -- none of its lines and its skills' stat (poisons_you_inflict_can_stack_
--- infintely: Viper's Bite's serpent, Cobra Lash...) does nothing there.
+-- infintely: Viper's Bite's serpent, and Cobra Lash until patch 1.0.1 took
+-- it off that gem) does nothing there.
 -- Here, Poison that is Necrotic has no stack limit (each poison counts,
 -- at its average roll); Viper's Bite, which turns the target's poisons
 -- Necrotic, has an option for it; and Poison re-inflicted as Necrotic on

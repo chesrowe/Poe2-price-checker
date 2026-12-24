@@ -1298,16 +1298,6 @@ end
 -- after them would be a global nil inside them.
 local make_rotation_dps
 
-local generator = nil
-local function trade_generator(b)
-	if not generator then
-		generator = new_object("TradeQueryGenerator", { itemsTab = b.itemsTab })
-	end
-	-- A build loaded since has its own items tab.
-	generator.queryTab = { itemsTab = b.itemsTab }
-	generator.itemsTab = b.itemsTab
-	return generator
-end
 
 -- The Trader's own stat beside PoB's power stats: the DPS of the build's
 -- skill rotation (the Skill rotation window's), played out by the app for
@@ -1378,8 +1368,15 @@ end
 
 -- The kinds of item a hand can hold, by the trade site's categories: one
 -- search looks in one category, so each kind is a search of its own.
--- PoB's base types, except where the site splits one in two: a buckler is
--- a Shield to PoB, a quarterstaff a Staff. PoB's Trader searches only the
+-- PoB's base types as they were up to 0.27, except where the site splits
+-- one in two: a buckler was a Shield to PoB, a quarterstaff a Staff. PoB
+-- 0.28 (2026-12-24) gave each a type of its own ("Buckler",
+-- "Quarterstaff") and split the other shields into "Targe", "Tower
+-- Shield" and "Crest Shield", which are still one category on the site.
+-- The app updates its PoB by itself, and people get there at different
+-- times, so the kinds here are the app's own, the same on both: nothing
+-- outside this table may compare a base's type with one of these names.
+-- PoB's Trader searches only the
 -- kind worn, and by its type, so a worn buckler was looked for among the
 -- shields, and nobody with a shield was ever shown a focus (Ches,
 -- 2026-12-24: "I wonder if I should expand to focus' and other
@@ -1391,14 +1388,19 @@ local hands = {
 		"One Hand Mace", "Spear", "Flail", "Wand", "Bow", "Crossbow", "Staff", "Quarterstaff", "Two Hand Sword",
 		"Two Hand Axe", "Two Hand Mace", "Talisman", "Trap" },
 	held = { Shield = true, Buckler = true, Focus = true, Sceptre = true, Quiver = true },
+	-- PoB 0.28's shields that are the site's "Shield".
+	shields = { ["Targe"] = true, ["Tower Shield"] = true, ["Crest Shield"] = true },
 }
 function hands.kind(base)
 	if not base then return nil end
 	if base.type == "Shield" and base.tags and base.tags.buckler then return "Buckler" end
 	if base.type == "Staff" and base.subType == "Warstaff" then return "Quarterstaff" end
+	if hands.shields[base.type] then return "Shield" end
 	return base.type
 end
--- PoB's base type for a kind.
+-- The wider kind the optimizer's picker offers it under (WEAPON_KINDS in
+-- pricer-core's optimize.rs: PoB's types before 0.28, kept because saved
+-- requests and long searches name them).
 function hands.type(kind)
 	return kind == "Buckler" and "Shield" or kind == "Quarterstaff" and "Staff" or kind
 end
@@ -1466,6 +1468,96 @@ function hands.info(b, slot)
 		known = known or kind == own
 	end
 	return { kinds = kinds, worn = known and own or kinds[1], every = every }
+end
+
+-- PoB 0.28.0's Trader knows next to nothing of what shields and
+-- quarterstaves can roll. Its table of mods by kind (Data/QueryMods.lua)
+-- is made from the names of PoB's base lists, and when 0.28 renamed the
+-- shields' lists to "Targe: Armour/Evasion" and the like, and the
+-- quarterstaves' to "Quarterstaff", the maker kept looking for "Targe"
+-- and "Staff: Warstaff". It found no bases, so every ordinary mod of a
+-- shield (54 in 0.27) and most of a quarterstaff's went missing, leaving
+-- the runes': a search for a shield with life weighed no life.
+--
+-- Put back here from the same data PoB's maker reads (the mods and the
+-- bases' tags), through PoB's own ProcessMod, which turns a mod into its
+-- trade stat and range. It widens a range it already has, so doing this
+-- on a PoB that has fixed its table changes nothing. PoB up to 0.27 has
+-- its table right, and is left alone.
+function hands.restore_trade_mods(gen)
+	-- PoB's names for the kinds, and the bases whose mods each gets. The
+	-- three shields share theirs: one search looks for all of them.
+	local shields = { "Targe", "TowerShield", "CrestShield", "Shield" }
+	local lost = { Shield = shields, Buckler = { "Buckler" }, Quarterstaff = { "Quarterstaff" } }
+	local split = false
+	local tags, implicits = {}, {}
+	for _, base in pairs(data.itemBases) do
+		split = split or hands.shields[base.type] or false
+		local kind = hands.kind(base)
+		if lost[kind] and not base.hidden then
+			tags[kind], implicits[kind] = tags[kind] or {}, implicits[kind] or {}
+			-- Bases with the same tags roll the same mods: each set once.
+			local names = {}
+			for tag in pairs(base.tags or {}) do names[#names + 1] = tag end
+			table.sort(names)
+			tags[kind][table.concat(names, ",")] = base.tags
+			for line in (base.implicit or ""):gmatch("[^\n]+") do
+				if not line:find("Grants Skill:", 1, true) then implicits[kind][line] = true end
+			end
+		end
+	end
+	if not split then return end
+	-- The first of a mod's keys the base has decides, as in the game.
+	local function rolls(mod, sets)
+		for _, set in pairs(sets) do
+			for i, key in ipairs(mod.weightKey or {}) do
+				if set[key] then
+					if (mod.weightVal[i] or 0) > 0 then return true end
+					break
+				end
+			end
+		end
+		return false
+	end
+	for kind, categories in pairs(lost) do
+		local into = {}
+		for _, category in ipairs(categories) do into[category] = true end
+		for _, group in ipairs({ "Item", "Desecrated", "Bloodmarked", "Corruption" }) do
+			for _, mod in pairs(data.itemMods[group] or {}) do
+				if mod.tradeHashes and rolls(mod, tags[kind] or {}) then gen:ProcessMod(mod, nil, into) end
+			end
+		end
+		for _, mod in pairs(data.itemMods.Exclusive or {}) do
+			if mod.tradeHashes and mod[1] and (implicits[kind] or {})[mod[1]] then
+				-- A copy: PoB's mod keeps its own type.
+				local implicit = {}
+				for k, v in pairs(mod) do implicit[k] = v end
+				implicit.type = "Implicit"
+				gen:ProcessMod(implicit, nil, into)
+			end
+		end
+	end
+	-- Runes for any armour are listed under "Shield" alone.
+	for _, entry in pairs(gen.modData.Rune or {}) do
+		if entry.Shield then
+			for _, category in ipairs({ "Targe", "TowerShield", "CrestShield", "Buckler" }) do
+				entry[category] = entry[category] or entry.Shield
+			end
+		end
+	end
+end
+
+-- PoB's TradeQueryGenerator, made once (it reads its table of mods).
+local generator = nil
+local function trade_generator(b)
+	if not generator then
+		generator = new_object("TradeQueryGenerator", { itemsTab = b.itemsTab })
+		hands.restore_trade_mods(generator)
+	end
+	-- A build loaded since has its own items tab.
+	generator.queryTab = { itemsTab = b.itemsTab }
+	generator.itemsTab = b.itemsTab
+	return generator
 end
 
 -- The name of the notable nearest a socket: every socket on the tree is
@@ -1839,9 +1931,13 @@ local function weighted_query(b, slot, req)
 			group.value.min = math.max(0, (weigh(base, base, weights) - most) * 1000 * 0.5)
 		end
 	end
-	-- PoB has bucklers as shields; the site keeps them apart.
+	-- The site has two categories for shields. PoB up to 0.27 looks for a
+	-- buckler among the others; 0.28 looks for a targe among the focuses
+	-- ("armour.focus", its slip) and for tower and crest shields in
+	-- categories of their own, which nobody here has seen the site answer.
 	local filters = query.filters and query.filters.type_filters and query.filters.type_filters.filters
-	if kind == "Buckler" and filters and filters.category then filters.category.option = "armour.buckler" end
+	local category = kind == "Buckler" and "armour.buckler" or kind == "Shield" and "armour.shield"
+	if category and filters and filters.category then filters.category.option = category end
 	return query
 end
 
@@ -4096,6 +4192,26 @@ function ops.new_item_tooltip(req)
 	return { ok = true, lines = lines }
 end
 
+-- The mod an essence puts on an item. PoB's essences name the kinds as the
+-- game does ("Warstaff", "TowerShield", "Buckler"), its bases don't:
+-- up to 0.27 every shield was "Shield", so PoB offered none an essence;
+-- 0.28 has "Tower Shield" with a space, and lost the quarterstaves'
+-- ("Warstaff") too.
+function hands.essence_mod(essence, item)
+	local mods, base = essence.mods or {}, item.base or {}
+	local tags = base.tags or {}
+	local kind = hands.kind(base)
+	local name = item.type
+	if kind == "Quarterstaff" then
+		name = "Warstaff"
+	elseif kind == "Buckler" then
+		name = "Buckler"
+	elseif kind == "Shield" then
+		name = tags.targe and "Targe" or tags.crest and "CrestShield" or "TowerShield"
+	end
+	return mods[name]
+end
+
 -- The mods PoB's "Add modifier..." offers for an item (from its text),
 -- by source as its popup lists them: Prefix, Suffix (not on a crafted
 -- item), Essence, Desecrated, Rune-Influenced. Each with its id within
@@ -4137,9 +4253,8 @@ local function item_mod_sources(b, item)
 	end
 	do
 		local list = {}
-		local itemType = (item.type == "Staff" and item.base.subType) or item.type
 		for name, essence in pairs((b.data or data).essences or {}) do
-			local modId = essence.mods and essence.mods[itemType]
+			local modId = hands.essence_mod(essence, item)
 			local mod = modId and (affixes[modId] or data.itemMods.Exclusive[modId])
 			if mod then
 				list[#list + 1] = mod_entry(name, mod, essence.name .. "   [" .. table.concat(mod, "/") .. "] (" .. (mod.type or "Suffix") .. ")")
@@ -4413,8 +4528,7 @@ function ops.item_add_mod(req)
 		mod = (item.affixes or {})[tostring(req.id)]
 	elseif source == "ESSENCE" then
 		local essence = ((b.data or data).essences or {})[tostring(req.id)]
-		local itemType = (item.type == "Staff" and item.base.subType) or item.type
-		local modId = essence and essence.mods and essence.mods[itemType]
+		local modId = essence and hands.essence_mod(essence, item)
 		mod = modId and ((item.affixes or {})[modId] or data.itemMods.Exclusive[modId])
 	elseif source == "DESECRATED" then
 		mod = ((b.data or data).itemMods.Desecrated or {})[tostring(req.id)]
@@ -6461,9 +6575,13 @@ function ops.optimize(req)
 		if not name:match("^Weapon") then return true end
 		local kinds = kinds_for(name)
 		if kinds == "any" then return true end
-		if kinds then return base ~= nil and kinds[base.type] == true end
+		-- By the picker's kinds, not PoB's types: PoB 0.28 has no "Shield"
+		-- type, so a hand locked to shields would have taken none, and a
+		-- worn targe would have ruled out every tower shield.
+		local kind = base and hands.type(hands.kind(base))
+		if kinds then return kind ~= nil and kinds[kind] == true end
 		if not worn_base then return true end
-		return base ~= nil and worn_base.type == base.type
+		return kind ~= nil and hands.type(hands.kind(worn_base)) == kind
 	end
 	local function weapon_kind_ok(name, worn, item)
 		return kind_ok(name, worn and worn.base, item.base)
@@ -10559,7 +10677,18 @@ rotation_numbers_of = function(env, out)
 	-- (15: 1.5 m). PoB never uses the mod; the rotation plays it out on a
 	-- pack whose enemies die. The build's, the same on every step.
 	local prolif = env.player.modDB and env.player.modDB:Sum("BASE", nil, "PoisonProlifRange")
-	if prolif and prolif > 0 then facts.poison_spread_on_kill = prolif / 10 end
+	if prolif and prolif > 0 then
+		facts.poison_spread_on_kill = prolif / 10
+		-- To how many of them, since patch 1.0.1 (patches/herald_of_plague.lua;
+		-- 0: PoB's data is older, and the rotation spreads to all).
+		-- The Herald's own: Contagion has the same stat for its spreading.
+		for _, row in ipairs(env.player.modDB:Tabulate("BASE", nil, "PoisonProlifTargets")) do
+			local source = tostring(row.mod and row.mod.source)
+			if source:find("HeraldOfPlague", 1, true) and num(row.value) then
+				facts.poison_spread_targets = math.max(facts.poison_spread_targets or 0, row.value)
+			end
+		end
+	end
 	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
 	-- the rotation keeps Shroud's Stealth past it.
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
@@ -11034,6 +11163,9 @@ function ops.rotation(req)
 					-- The trap's area is what it sets off (Poison Trap's
 					-- cloud, Shrapnel Trap's shards), not the throw's.
 					got.radius = set_off.radius
+					-- Multitrap's extra traps aren't counted: since patch 1.0.1
+					-- traps thrown together land well apart
+					-- (patches/multitrap.lua), so an enemy gets one.
 					got.trap = true
 					got.keeps_stealth = true
 				end

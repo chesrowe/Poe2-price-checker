@@ -8,19 +8,25 @@
 --     25   15% more Evasion Rating and Energy Shield
 --     60   20 Reaper's Touch
 --     100  5 Life on your Opening Blow
---     150  enemies around you are Haunted
+--     150  30% increased Damage (new in 1.0.1)
+--     200  enemies in your Presence are Haunted for 4 s (150 before 1.0.1)
 --     250  8% increased Skill Speed
---     400  Intimidate on kill
+--     350  Intimidate on kill (400 before 1.0.1)
+--     450  10% increased Movement Speed (new in 1.0.1)
 --     600  +5% crit chance a second, up to 40%, lost on a crit
 --     800  a lower Opening Blow threshold
 --     1000 Culling Strike against Unique enemies
+-- Patch 1.0.1 (2026-12-23) took away hidden bonuses to Damage and
+-- Movement Speed (never counted here) and added the 150 and 450 ones "to
+-- partially compensate"; the streak is now kept with the instance.
 -- PoB-PoE2 0.26 reads the node's line only in part and drops it, so the
 -- node counts nothing (found by the PoB gap scan, in Ches's "Poison Shadow
 -- batch").
 --
 -- Here: a "Killstreak" option (the streak reached in this area), and the
--- three milestones a calculation can follow: 25 (more Evasion and ES), 250
--- (Skill Speed) and 1000 (Culling Strike against a Unique enemy: a boss).
+-- milestones a calculation can follow: 25 (more Evasion and ES), 150
+-- (Damage), 250 (Skill Speed), 450 (Movement Speed) and 1000 (Culling
+-- Strike against a Unique enemy: a boss).
 -- Left empty it counts 250: a map cleared at a normal pace passes it well
 -- before the map's boss (Power: normal 1, magic 2, rare 5), and an empty
 -- option scoring 0 would make the optimizer throw the node away. 1000 is
@@ -50,7 +56,7 @@ local function at(n) return { type = "MultiplierThreshold", var = "Killstreak", 
 return {
 	name = "killstreak",
 	label = "Killstreak (Soul Collector)",
-	about = "Soul Collector's Killstreak milestones: 25 (15% more Evasion and ES), 250 (8% Skill Speed), 1000 (Culling Strike on Unique enemies). Option \"Killstreak\"; empty counts 250, doubled by Killjoy and by Grip of Kulemak.",
+	about = "Soul Collector's Killstreak milestones: 25 (15% more Evasion and ES), 150 (30% increased Damage), 250 (8% Skill Speed), 450 (10% Movement Speed), 1000 (Culling Strike on Unique enemies). Option \"Killstreak\"; empty counts 250, doubled by Killjoy and by Grip of Kulemak.",
 	-- PoB reading this line itself means it handles it: the patch stands aside.
 	pob_reads = "Gain 1 Killstreak per Power of slain enemies",
 	lines = {
@@ -60,9 +66,11 @@ return {
 				-- item's own (local) lines, not as a global stat.
 				P.mod("Evasion", "MORE", 15, at(25)),
 				P.mod("EnergyShield", "MORE", 15, at(25)),
+				P.mod("Damage", "INC", 30, at(150)),
 				P.mod("Speed", "INC", 8, at(250)),
 				P.mod("WarcrySpeed", "INC", 8, at(250)),
 				P.mod("TotemPlacementSpeed", "INC", 8, at(250)),
+				P.mod("MovementSpeed", "INC", 10, at(450)),
 				P.mod("CanCull", "FLAG", true, at(1000),
 					{ type = "ActorCondition", actor = "enemy", var = "Unique" }),
 			}
@@ -77,7 +85,7 @@ return {
 	config = {
 		{ after = "conditionInStealth", var = "multiplierKillstreak", type = "countAllowZero",
 			label = "Killstreak:", ifMult = "Killstreak",
-			tooltip = "Your Killstreak in this area (Soul Collector).\nMilestones counted: 25 (15% more Evasion and Energy Shield), 250 (8% increased Skill Speed), 1000 (Culling Strike against Unique enemies).\nEmpty: 250, a map cleared at a normal pace (500 with Killjoy or Grip of Kulemak, 1000 with both).\n(Added by poe2-pricer: Path of Building doesn't model Killstreak yet.)",
+			tooltip = "Your Killstreak in this area (Soul Collector).\nMilestones counted: 25 (15% more Evasion and Energy Shield), 150 (30% increased Damage), 250 (8% increased Skill Speed), 450 (10% increased Movement Speed), 1000 (Culling Strike against Unique enemies).\nEmpty: 250, a map cleared at a normal pace (500 with Killjoy or Grip of Kulemak, 1000 with both).\n(Added by poe2-pricer: Path of Building doesn't model Killstreak yet.)",
 			apply = function(val, modList, enemyModList)
 				modList:NewMod("Multiplier:Killstreak", "BASE", val, "Config")
 				modList:NewMod("Condition:KillstreakSet", "FLAG", true, "Config")
