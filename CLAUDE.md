@@ -234,6 +234,8 @@ crates/
                                        patches/*.lua: lines PoB doesn't read yet
                                        (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
                                        once PoB reads them (`pob_patches_off`)
+    gem_sockets.rs                     each build's skill gems' support sockets, noted by the
+                                       import for the optimizer (cache pob-calc/gem-sockets.json)
     planner.rs                         the build (plan included) sent to the game's
                                        Documents\...\BuildPlanner folder; `planner`
     trader.rs                          `trader`: the Trader from the command line
@@ -255,7 +257,7 @@ crates/
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
-                                       window (gems.rs: its support gems; gem_icons.rs: gems'
+                                       window (gem_icons.rs: gems'
                                        pictures, from the game's tables, and every skill's icon
                                        and enemy debuff's symbol wherever one is named:
                                        skill_label, debuff_label, Search::skill_row); items.rs:

@@ -469,6 +469,7 @@ mod tests {
                 slot: Some(slot.into()),
                 active: false,
             },
+            skill: None,
             gain: "+5%".into(),
             sides: None,
             score_after: 0.0,
@@ -590,6 +591,7 @@ mod tests {
                 item: "Rarity: RARE\nDoom Crown\nHunter Hood\nSockets: S\nRune: Desert Rune\n"
                     .into(),
             },
+            skill: None,
             gain: "+2%".into(),
             sides: None,
             score_after: 0.0,

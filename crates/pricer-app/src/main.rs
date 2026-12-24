@@ -15,6 +15,7 @@ mod free_memory;
 mod game_data;
 mod game_log;
 mod game_ui;
+mod gem_sockets;
 mod gems;
 #[cfg(windows)]
 mod gui;
@@ -458,10 +459,9 @@ enum Command {
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
         /// What to rank by: damage, both, defence, or one of Path of
-        /// Building's stats (PoisonDPS, BleedDPS...); default: the
-        /// config's gems_rank.
-        #[arg(long)]
-        by: Option<String>,
+        /// Building's stats (PoisonDPS, BleedDPS...).
+        #[arg(long, default_value = "damage")]
+        by: String,
         /// The skill to plan for, by name (default: the config's
         /// pob_skill, else the build's main skill).
         #[arg(long)]
@@ -1465,12 +1465,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if let Some(skill) = skill {
                 config.pob_skill = skill;
             }
-            let word = by.unwrap_or_else(|| config.gems_rank.clone());
-            let by = if word.trim().is_empty() {
-                pricer_core::passives::RankBy::Damage
-            } else {
-                pricer_core::passives::RankBy::parse(&word)
-            };
+            let by = pricer_core::passives::RankBy::parse(&by);
             gems::run(gems::Request {
                 config,
                 cache_dir: paths.cache_dir.clone(),

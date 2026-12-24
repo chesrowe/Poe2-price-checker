@@ -145,9 +145,6 @@ pub struct Config {
     /// empty, or a name the build doesn't have, = the one picked in the
     /// Skill rotation window. Picked there, beside Rank by.
     pub passives_rotation: String,
-    /// What the build optimizer's Support gems tab ranks by: `damage`, `both`, `defence`
-    /// or one of Path of Building's stats; empty = damage. Picked there.
-    pub gems_rank: String,
     /// Hotkeys that open and close each of the app's windows (as the menu
     /// button's rows do) while the game or one of the app's windows is in
     /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
@@ -285,7 +282,6 @@ impl Default for Config {
             settings_hotkey: String::new(),
             passives_rank: String::new(),
             passives_rotation: String::new(),
-            gems_rank: String::new(),
             campaign_hide_done: false,
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
@@ -326,8 +322,9 @@ const RETIRED: &[&str] = &[
     "market_y",
     "campaign_x",
     "campaign_y",
-    // The Support gems window, once beside the Skills window's groups and
-    // now the build optimizer's Support gems tab.
+    // The Support gems window, then a tab of the build optimizer's, which
+    // Ches had taken out (2026-12-24): the optimizer tries the gems itself.
+    "gems_rank",
     "gems_hotkey",
     "gems_window_x",
     "gems_window_y",
@@ -555,10 +552,6 @@ const KEYS: &[(&str, &str)] = &[
     (
         "passives_rotation",
         "the skill rotation Next passives ranks by, by name (pick it there); empty = the Skill rotation window's",
-    ),
-    (
-        "gems_rank",
-        "what the build optimizer's Support gems tab ranks by (pick it there); empty = damage",
     ),
     (
         "campaign_hide_done",
@@ -1022,7 +1015,6 @@ mod tests {
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             passives_rotation: "Bossing".into(),
-            gems_rank: "BleedDPS".into(),
             campaign_hide_done: true,
             trader_weights: "Life:1".into(),
             trader_listings: 40,

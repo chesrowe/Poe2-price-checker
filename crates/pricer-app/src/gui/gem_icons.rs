@@ -1,5 +1,5 @@
-//! Gems' pictures beside their names in the PoB windows (Skills, its
-//! support list, the optimizer's results): the game's own art
+//! Gems' pictures beside their names in the PoB windows (Skills,
+//! the optimizer's results): the game's own art
 //! (`pricer_core::items::gem_art`), extracted into the cache by the
 //! worker the first time a window shows the gem. Other items' pictures
 //! (the optimizer's inventory: gear, runes) come the same way
