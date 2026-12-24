@@ -58,6 +58,9 @@ pub(super) struct Target {
     /// Its Impales, the strongest first. They're taken as lasting until
     /// Extracted: the game's text gives Impale no duration of its own.
     pub(super) impales: Vec<Impale>,
+    /// Its Festering Wounds, as (when they run out, how many: averages
+    /// make fractions), the soonest to run out first.
+    pub(super) wounds: Vec<(f64, f64)>,
     pub(super) limits: BTreeMap<String, f64>,
     /// Damage dealt, by source step and by ailment name.
     pub(super) by_step: Vec<f64>,
@@ -184,7 +187,11 @@ impl Target {
     /// Counting every poison of the kind let Cloud of Vipers' rare 373/s
     /// poison count as a second roll of Viper Strike's 11,445/s one on
     /// Ches's build (Atsak's Sight read +31% on packs, about +2% real).
+    ///
+    /// Festering Wounds make every Poison on the enemy deal more, those
+    /// already there too: they are on the enemy, not on the hit.
     pub(super) fn rates(&self) -> Vec<f64> {
+        let wounded = 1.0 + WOUND_POISON * self.wounds.iter().map(|w| w.1).sum::<f64>();
         let mut overlap: BTreeMap<(&str, usize), f64> = BTreeMap::new();
         for i in self.on.iter().filter(|i| !i.necrotic) {
             *overlap.entry((i.kind.as_str(), i.source)).or_insert(0.0) += i.weight;
@@ -192,15 +199,16 @@ impl Target {
         self.on
             .iter()
             .map(|i| {
+                let more = if i.kind == "Poison" { wounded } else { 1.0 };
                 if i.necrotic {
-                    return i.single_dps;
+                    return i.single_dps * more;
                 }
                 let limit = self.limits.get(&i.kind).copied().unwrap_or(f64::INFINITY);
                 let n = overlap
                     .get(&(i.kind.as_str(), i.source))
                     .copied()
                     .unwrap_or(0.0);
-                strongest_of(i, n, limit, limit)
+                strongest_of(i, n, limit, limit) * more
             })
             .collect()
     }
@@ -229,6 +237,17 @@ impl Target {
             .zip(rates)
             .filter(|((i, _), _)| i.kind == "Poison")
             .map(|((i, s), r)| s * r * (i.ends - now).max(0.0))
+            .sum()
+    }
+
+    /// How many Poisons are on it, as an average: every one, Necrotic or
+    /// not, those past the limit too ("the more Poisons are on the target"
+    /// asks what is on it, not what deals damage).
+    pub(super) fn poisons(&self) -> f64 {
+        self.on
+            .iter()
+            .filter(|i| i.kind == "Poison")
+            .map(|i| i.weight)
             .sum()
     }
 
@@ -261,6 +280,7 @@ impl Target {
     /// Ailments that have run out by `now` go, some coming back as
     /// Necrotic (from when each ran out).
     pub(super) fn expire(&mut self, now: f64) {
+        self.wounds.retain(|w| w.0 > now + 1e-12);
         let mut back = Vec::new();
         self.on.retain(|i| {
             if i.ends > now + 1e-12 {
@@ -300,6 +320,8 @@ impl Target {
                 .on
                 .iter()
                 .map(|i| i.ends)
+                // The rates change as a Festering Wound runs out.
+                .chain(self.wounds.iter().map(|w| w.0))
                 .filter(|&e| e > now && e < until)
                 .fold(until, f64::min);
             let share = self.counted();
@@ -383,7 +405,22 @@ impl Target {
     /// A use's ailments land on the target at `now`: the chance that at
     /// least one did (each ailment's average per use taken as its chance,
     /// so 1 for a use that surely lands one), and how many Poisons did.
-    pub(super) fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> Inflicted {
+    ///
+    /// `added` is damage the hit had on top of PoB's number for it: the
+    /// Impales it Extracted ("its Damage is added directly to the
+    /// pre-mitigation Damage of the Attack Hit"). Poison is worked out from
+    /// the hit's pre-mitigation Physical and Chaos damage, so it grows by
+    /// the same share. Until 2026-12-24 only the hit itself was given the
+    /// Impale's damage, which hid nearly all of what Impales are worth to a
+    /// poison build: Ches saw in play that a full stack of them, then Viper
+    /// Strike, destroys a boss, where the rotation called it a loss.
+    pub(super) fn inflict(
+        &mut self,
+        numbers: &StepNumbers,
+        added: f64,
+        source: usize,
+        now: f64,
+    ) -> Inflicted {
         self.expire(now);
         let mut missed = 1.0;
         let mut poisons = 0.0;
@@ -418,11 +455,14 @@ impl Target {
                 a.duration
             };
             if weight > 1e-9 {
+                // The added damage doesn't roll (it is stored), so it moves
+                // both numbers by the same amount.
+                let more = a.per_damage.unwrap_or(0.0).max(0.0) * added.max(0.0);
                 self.on.push(Instance {
                     kind: a.kind.clone(),
                     weight,
-                    each_dps: a.each_dps,
-                    single_dps: a.single_dps.filter(|d| *d > 0.0).unwrap_or(a.each_dps),
+                    each_dps: a.each_dps + more,
+                    single_dps: a.single_dps.filter(|d| *d > 0.0).unwrap_or(a.each_dps) + more,
                     pob_stacks: a.stacks.unwrap_or(0.0),
                     duration,
                     ends: now + duration,
@@ -486,6 +526,26 @@ impl Target {
         }
         self.impales.retain(|i| i.weight > 1e-12);
         out
+    }
+
+    /// `count` Festering Wounds land on it; past the limit
+    /// ([`WOUND_LIMIT`]) the ones soonest to run out make room.
+    pub(super) fn wound(&mut self, count: f64, now: f64) {
+        if count <= 1e-12 {
+            return;
+        }
+        self.expire(now);
+        // Every wound lasts as long, so the newest runs out last and the
+        // list stays in order.
+        self.wounds
+            .push((now + WOUND_SECONDS, count.min(WOUND_LIMIT)));
+        let mut over = self.wounds.iter().map(|w| w.1).sum::<f64>() - WOUND_LIMIT;
+        for w in &mut self.wounds {
+            let gone = w.1.min(over.max(0.0));
+            w.1 -= gone;
+            over -= gone;
+        }
+        self.wounds.retain(|w| w.1 > 1e-12);
     }
 
     /// The target's regular poisons become Necrotic, refreshed. Returns

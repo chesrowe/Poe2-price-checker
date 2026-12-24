@@ -523,6 +523,19 @@ impl<'a> Play<'a> {
         let mut on = self.active();
         on.extend(lately.iter().copied());
         let mut settings = step.settings_with(&on, poisoned);
+        // The Poisons on the main target before this use lands its own (a
+        // hit can't count the poison it is about to inflict), unless the
+        // step was given a number by hand. By the settings' own "enemy
+        // Poisoned", which the step may have fixed whatever was played out.
+        // Another enemy of the pack may have fewer: every enemy a use
+        // reaches takes the main target's, as it does "enemy Poisoned".
+        if !step.settings.contains_key(POISONS_ON_ENEMY) {
+            let told = settings.get(ENEMY_POISONED) == Some(&serde_json::Value::Bool(true));
+            settings.insert(
+                POISONS_ON_ENEMY.into(),
+                poisons_told(self.enemies[0].poisons(), told).into(),
+            );
+        }
         self.each(|m, play| m.settings(play, i, now, &lately, &mut settings));
         // An Opening Blow by the main target's life, unless the step or
         // an earlier one says it is one ("then Opening Blow": set by hand
@@ -636,7 +649,15 @@ impl<'a> Play<'a> {
         let mut heavy = 0.0;
         let mut main_chance = 0.0;
         let mut poisons = 0.0;
-        for &k in &targets {
+        // Damage the mechanics add to the hit on each enemy, before its
+        // ailments, which it raises (the Impales it Extracts).
+        let mut added = vec![0.0; targets.len()];
+        self.each(|m, play| {
+            for (sum, more) in added.iter_mut().zip(m.adds(play, u, &targets)) {
+                *sum += more;
+            }
+        });
+        for (&k, &added) in targets.iter().zip(&added) {
             let e = &mut self.enemies[k];
             // An enemy that died earlier in this use (its own hit, a
             // burst) takes nothing more.
@@ -645,7 +666,7 @@ impl<'a> Play<'a> {
             }
             let n = numbers_for(e.id);
             e.take_hit_by(hit_of(n), now, Some(i));
-            let inflicted = e.inflict(n, i, now);
+            let inflicted = e.inflict(n, added, i, now);
             poisons += inflicted.poisons;
             if k == 0 {
                 main_chance = inflicted.chance;

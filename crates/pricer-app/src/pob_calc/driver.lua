@@ -2789,6 +2789,112 @@ local function has_breakdown(breakdown, key)
 		or data.modList and #data.modList > 0) and true or false
 end
 
+-- The Character window's own stat, "Elemental DPS": the part of the
+-- skill's damage per second that is Fire, Cold or Lightning. PoB's sidebar
+-- has no such line (Ches asked for one, for a friend, 2026-12-24); the key
+-- can't be one of PoB's, whose stats have no dot after "Pricer".
+local ELEMENTAL_KEY = "Pricer.ElementalDPS"
+local ELEMENTS = { "Fire", "Cold", "Lightning" }
+
+-- An actor's elemental damage per second from PoB's output, by where it
+-- comes from; nil when it deals none. `actor`: "player" or "minion". What it counts, and why:
+--   * hits: PoB's "Hit DPS" split by damage type. PoB keeps each type's
+--     average only for a non-critical and a critical hit apart, so both are
+--     weighed by the crit chance, as its own AverageHit is. Enemy
+--     resistances are in these averages already. The *share* of the hit is
+--     taken and applied to TotalDPS, rather than multiplying up again, so
+--     that hit chance, speed and quantity stay PoB's.
+--   * ignite and burning ground: Fire damage over time, as PoB counts them
+--     in its Total DoT DPS. An ailment turned to another type goes by
+--     that type: "Ignite you inflict deals Chaos Damage" isn't counted.
+--   * the skill's own damage over time, its elemental part.
+-- Poison, bleeding, impale and culling aren't elemental, so aren't in it.
+-- Always per second, also for a skill PoB shows by its average hit.
+local function elemental_dps(b, actor)
+	local env = b.calcsTab.mainEnv and b.calcsTab.mainEnv[actor]
+	local out = env and env.output
+	if type(out) ~= "table" then return nil end
+	local skill = env.mainSkill
+	local function has(flag)
+		return skill and skill.skillModList and skill.skillModList:Flag(skill.skillCfg, flag)
+	end
+	local function num(v) return type(v) == "number" and v == v and v or 0 end
+	-- Attacks are worked out per hand (dual wielding: both), each with its
+	-- own damage and crit chance; anything else on the output itself.
+	local hands = {}
+	for _, hand in ipairs({ "MainHand", "OffHand" }) do
+		local h = out[hand]
+		if type(h) == "table" and num(h.TotalDPS) > 0 then hands[#hands + 1] = h end
+	end
+	if #hands == 0 then hands[1] = out end
+	local dealt, by_type = 0, { Fire = 0, Cold = 0, Lightning = 0 }
+	for _, h in ipairs(hands) do
+		local crit = num(h.CritChance) / 100
+		local dps, average = num(h.TotalDPS), num(h.AverageHit)
+		if dps > 0 and average > 0 then
+			dealt = dealt + dps
+			for _, t in ipairs(ELEMENTS) do
+				local hit = num(h[t .. "HitAverage"]) * (1 - crit) + num(h[t .. "CritAverage"]) * crit
+				by_type[t] = by_type[t] + dps * hit / average
+			end
+		end
+	end
+	-- Both hands' numbers are added up or averaged by PoB, depending on the
+	-- skill: scaled to its total, either comes out right. Corrupted Blood
+	-- (the app's patch) is put on that total but has no element.
+	local total = num(out.TotalDPS) - num(out.CorruptedBloodFromHits)
+	local scale = dealt > 0 and total / dealt or 0
+	local parts, hits = {}, 0
+	for _, t in ipairs(ELEMENTS) do
+		by_type[t] = by_type[t] * scale
+		hits = hits + by_type[t]
+	end
+	if hits > 0 then parts[#parts + 1] = { name = "hits", value = hits } end
+	local dots = 0
+	local function dot(name, value)
+		-- Less than the sidebar can show (a hit with next to no Fire
+		-- ignites now and then): "+ ignite 0.0" would only be noise.
+		if value >= 0.05 then
+			parts[#parts + 1] = { name = name, value = value }
+			dots = dots + value
+		end
+	end
+	-- (The order PoB asks these flags in: to Chaos wins.)
+	if not has("IgniteToChaos") then dot("ignite", num(out.TotalIgniteDPS or out.IgniteDPS)) end
+	-- "Bleeding you inflict deals Fire Damage instead of Physical Damage".
+	if has("BleedToFire") and not has("BleedToChaos") then
+		dot("bleeding as fire", num(out.TotalBleedDPS or out.BleedDPS))
+	end
+	dot("burning ground", num(out.BurningGroundDPS))
+	-- TotalDot is 0 for a skill whose own damage over time is burning
+	-- ground, so that isn't counted twice.
+	local elemental, every = 0, 0
+	for _, t in ipairs({ "Physical", "Lightning", "Cold", "Fire", "Chaos" }) do
+		local v = num(out[t .. "Dot"])
+		every = every + v
+		if by_type[t] then elemental = elemental + v end
+	end
+	if every > 0 then dot("damage over time", num(out.TotalDot) * elemental / every) end
+	local sum = hits + dots
+	if sum <= 0 then return nil end
+	return { total = sum, all_hits = num(out.TotalDPS), by_type = by_type, parts = parts }
+end
+
+-- A damage number as the sidebar writes its own.
+local function dps_text(v)
+	-- In brackets: formatNumSep also returns gsub's count.
+	return (formatNumSep(string.format("%.1f", v)))
+end
+
+-- The stats the elemental line goes under: the last of these PoB lists, so
+-- that it follows the numbers it's made of (Hit DPS, Ignite DPS...), or for
+-- a skill shown by its average hit, that hit's.
+local ELEMENTAL_AFTER = {
+	AverageHit = true, AverageDamage = true, CritMultiplier = true, HitChance = true,
+	TotalDPS = true, TotalDot = true, IgniteDPS = true, IgniteDamage = true,
+	BurningGroundDPS = true,
+}
+
 -- The sidebar's rows, each with the breakdown behind it: the sidebar's
 -- own, or for a stat the sidebar names none for (the offence lines of
 -- many skills), the Calcs tab's for it, by the stat's name or the main
@@ -2807,8 +2913,9 @@ local function sidebar_rows(b)
 	for _, row in ipairs(b.controls.statBox.list or {}) do
 		local key = type(row.breakdown) == "string" and row.breakdown or nil
 		local actor = row.actorName or "player"
-		if not key and row[2] and row.actorName then
-			local stat = stats[actor .. "|" .. StripEscapes(tostring(row[1]))]
+		local stat = row[2] and row.actorName
+			and stats[actor .. "|" .. StripEscapes(tostring(row[1]))] or nil
+		if not key and stat then
 			local env = b.calcsTab.calcsEnv and b.calcsTab.calcsEnv[actor]
 			local breakdown = env and env.breakdown
 			if stat and has_breakdown(breakdown, stat) then
@@ -2817,7 +2924,7 @@ local function sidebar_rows(b)
 				key = "MainHand." .. stat
 			end
 		end
-		rows[#rows + 1] = { row = row, key = key, actor = actor }
+		rows[#rows + 1] = { row = row, key = key, actor = actor, stat = stat }
 	end
 	return rows
 end
@@ -2830,7 +2937,13 @@ function ops.stats(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local lines = setmetatable({}, { __jsontype = "array" })
-	for _, r in ipairs(sidebar_rows(b)) do
+	local rows = sidebar_rows(b)
+	-- Where each actor's elemental line goes: after which row.
+	local elemental_at = {}
+	for i, r in ipairs(rows) do
+		if r.stat and ELEMENTAL_AFTER[r.stat] then elemental_at[r.actor] = i end
+	end
+	for i, r in ipairs(rows) do
 		local row = r.row
 		if row[1] then
 			lines[#lines + 1] = {
@@ -2842,6 +2955,27 @@ function ops.stats(req)
 			}
 		elseif #lines > 0 and not lines[#lines].gap then
 			lines[#lines + 1] = { gap = true }
+		end
+		if elemental_at[r.actor] == i then
+			local e = elemental_dps(b, r.actor)
+			if e then
+				lines[#lines + 1] = {
+					label = "^7Elemental DPS:",
+					value = "^7" .. dps_text(e.total),
+					breakdown = ELEMENTAL_KEY,
+					actor = r.actor,
+				}
+				-- What the number counts, under it.
+				local counted = {}
+				for _, p in ipairs(e.parts) do
+					counted[#counted + 1] = #e.parts > 1 and p.name .. " " .. dps_text(p.value) or p.name
+				end
+				lines[#lines + 1] = {
+					label = #counted > 1 and table.concat(counted, " + ") or counted[1] .. " only",
+					centred = true,
+					actor = r.actor,
+				}
+			end
 		end
 	end
 	local warnings = setmetatable({}, { __jsontype = "array" })
@@ -2945,6 +3079,43 @@ local function breakdown_sections(control)
 	return sections
 end
 
+-- The elemental line's breakdown, in the shape of PoB's: each element's
+-- part of the hits, the damage over time, and what is and isn't counted.
+local function elemental_breakdown(b, actor)
+	local e = elemental_dps(b, actor)
+	if not e then error("the skill deals no elemental damage", 0) end
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, t in ipairs(ELEMENTS) do
+		local v = e.by_type[t]
+		if v > 0 then
+			lines[#lines + 1] = string.format("%s%s ^8(%s hits, %.0f%% of Hit DPS)",
+				colorCodes[t:upper()], dps_text(v), t, v / e.all_hits * 100)
+		end
+	end
+	for _, p in ipairs(e.parts) do
+		if p.name ~= "hits" then
+			lines[#lines + 1] = string.format("%s ^8(%s)", dps_text(p.value), p.name)
+		end
+	end
+	lines[#lines + 1] = "= " .. dps_text(e.total)
+	local about = setmetatable({
+		"^8Fire, Cold and Lightning damage per second, after the enemy's resistances.",
+		"^8Counts hits, ignite, burning ground and the skill's own damage over time.",
+		"^8Not poison, impale, culling or (unless made Fire) bleeding.",
+	}, { __jsontype = "array" })
+	return {
+		ok = true,
+		key = ELEMENTAL_KEY,
+		actor = actor,
+		label = "^7Elemental DPS:",
+		value = "^7" .. dps_text(e.total),
+		sections = setmetatable({
+			{ kind = "text", lines = lines },
+			{ kind = "text", lines = about },
+		}, { __jsontype = "array" }),
+	}
+end
+
 -- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
 -- from its Calcs tab): text lines (formulas) and tables (the modifiers
 -- and their sources, gear slots, damage types), as PoB's
@@ -2953,6 +3124,8 @@ function ops.breakdown(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local actor = req.actor or "player"
+	-- The app's own line: PoB has no breakdown of it.
+	if req.key == ELEMENTAL_KEY then return elemental_breakdown(b, actor) end
 	local line
 	for _, r in ipairs(sidebar_rows(b)) do
 		if r.key == req.key and r.actor == actor then
@@ -4454,6 +4627,10 @@ local function outcome(b, calcBase, output, base_stat, minion, power, base_stats
 	}
 end
 
+-- The rotation's settings PoB is listened to for (set with the skill
+-- rotation's scorer, below; ops.gems asks it about a gem).
+local heard
+
 -- The skill gem planner: the main skill's socket group, what each of its
 -- supports adds (the build worked out with it turned off), and each
 -- support gem that can support the skill, tried in each support's place
@@ -4602,6 +4779,7 @@ function ops.gems(req)
 					-- Tier 0 and not Lineage: retired in 1.0 (Bleed, Poison
 					-- I to III...), no longer engraved from Uncut Support Gems.
 					retired = (tonumber(gemData.Tier) == 0 and not ge.isLineage) and true or false,
+					by_rotation = heard.gem_asks(ge),
 					description = ge.description,
 					tries = tries,
 				}
@@ -4756,8 +4934,9 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- The rotation asks for most steps under several settings few builds have
 -- a line for: twice when its enemies die, as an Opening Blow and not
 -- (rotation/opening.rs), and under each count of Poisons inflicted
--- recently it is used with (rotation/mechanics/recently.rs; Escalating
--- Toxins alone asks). Working every step out under each for the rest would
+-- recently, of Poisons on the enemy and of Combo it is used with
+-- (rotation/mechanics/recently.rs, play.rs, mechanics/combo.rs; Escalating
+-- Toxins, Arakaali's Lust and Culmination ask). Working every step out under each for the rest would
 -- make a passive's tooltip and each of the optimizer's tries many times
 -- slower for the same numbers. So PoB's own look-ups are listened to: a
 -- variant worked out without PoB once asking for such a setting has the
@@ -4766,11 +4945,13 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- lines, holds for whatever can bring one (a passive being tried, an
 -- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local heard = {
+heard = {
 	-- The settings listened for, by the name PoB's modifiers look up.
 	setting = {
 		OpeningBlow = "conditionOpeningBlow",
 		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+		PoisonStacks = "multiplierPoisonOnEnemy",
+		ComboStacks = "multiplierCombo",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -4791,11 +4972,56 @@ function heard.listen()
 				class[name] = function(self, var, cfg, no_mod)
 					local setting = heard.setting[var]
 					if setting then heard.asked[setting] = true end
-					return look_up(self, var, cfg, no_mod)
+					local got = look_up(self, var, cfg, no_mod)
+					-- The Poisons on the enemy (heard.tell), once: a store
+					-- adds its parent's look-up, asked with no_mod.
+					if var == "PoisonStacks" and heard.poisons and not no_mod and name == "GetMultiplier" then
+						local a = self.actor
+						if a and a.enemy and a.enemy == a.player then return got + heard.poisons end
+					end
+					return got
 				end
 			end
 		end
 	end
+end
+
+-- What goes in the Configuration for a rotation's setting `var`: its
+-- `value`, but for the Poisons on the enemy. PoB reads that option twice:
+-- as the count its modifiers ask for (Arakaali's Lust), which is what the
+-- rotation means, and as "ailment stacks config override", how many Poisons
+-- the skill itself keeps up (CalcOffence's configStacks). The rotation
+-- takes each use's own Poisons back out of that, so telling PoB of 5 on the
+-- enemy through the option would make a use that lands one land however
+-- many hold 5 up (found 2026-12-24, the day it was first told). So the
+-- option is kept empty (the build's own number too) and the count is
+-- answered where modifiers look it up, on the enemy only: "for each Poison
+-- on you" asks the player's store by the same name.
+function heard.tell(var, value)
+	if var ~= "multiplierPoisonOnEnemy" then return value end
+	heard.poisons = tonumber(value)
+	return 0
+end
+
+-- Whether a gem's own stats ask for one of those settings (Arakaali's
+-- Lust the Poisons on the enemy, Culmination the Combo): PoB's own numbers,
+-- worked out with none, then show no gain from it, and only the rotation
+-- can judge it. Read from the gem's stats as PoB maps them, not heard while
+-- it is tried: a passive that asks for the same would be heard too.
+function heard.gem_asks(granted)
+	for _, set in ipairs(granted.statSets or {}) do
+		local names = {}
+		for _, stat in ipairs(set.constantStats or {}) do names[#names + 1] = stat[1] end
+		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
+		for _, name in ipairs(names) do
+			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				for _, tag in ipairs(type(m) == "table" and m or {}) do
+					if type(tag) == "table" and heard.setting[tag.var] then return true end
+				end
+			end
+		end
+	end
+	return false
 end
 
 -- The numbers of a variant already worked out (`done`: each its settings,
@@ -4876,7 +5102,7 @@ make_rotation_dps = function(b, rot_steps)
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
 							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
+							rot_input[var] = heard.tell(var, value)
 							changed = true
 						end
 					end
@@ -4914,6 +5140,7 @@ make_rotation_dps = function(b, rot_steps)
 							ailments = setmetatable({}, { __jsontype = "array" }) }
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
+					heard.poisons = nil
 					if changed then tab:BuildModList() end
 					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
@@ -4924,6 +5151,7 @@ make_rotation_dps = function(b, rot_steps)
 		end)
 		quiet_hooks.extra_ailments = nil
 		quiet_hooks.glory_speed = nil
+		heard.poisons = nil
 		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
 		if not ok then error(err, 0) end
 		reply({ ok = true, rotation_numbers = true, steps = answers })
@@ -9851,6 +10079,14 @@ rotation_numbers_of = function(env, out)
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- Combo: Culmination's (it brings its own maximum) is built and
+	-- expended by the rotation; a skill that needs a set Combo to be used
+	-- (Tempest Bell, a Combo Finisher) isn't played out, and keeps the
+	-- Configuration's (rotation.rs StepNumbers::own_combo).
+	if skill.skillTypes and SkillType.ComboStacking and skill.skillTypes[SkillType.ComboStacking]
+		and (num(skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ComboStacksMax")) or 0) == 0 then
+		facts.own_combo = true
+	end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
 	-- Recently" (Pursuit) on the steps after it.
 	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
@@ -9919,8 +10155,27 @@ rotation_numbers_of = function(env, out)
 				if unmitigated and unmitigated > 0 then
 					single = unmitigated / dur * (num(out[kind .. "EffMult"]) or 1)
 				end
+				-- What each point of the hit's damage is worth to one
+				-- Poison: the Impales the rotation has the hit Extract add
+				-- to its pre-mitigation damage, and so to its Poison
+				-- (rotation/target.rs inflict). The one application over
+				-- the damage PoB worked it out from: the hit's average
+				-- Physical and Chaos (crits counted, before mitigation:
+				-- PoB's StoredCombinedAvg), and any other type a line lets
+				-- Poison.
+				local per_damage
+				if kind == "Poison" and single then
+					local from = 0
+					for _, t in ipairs({ "Physical", "Chaos", "Lightning", "Cold", "Fire" }) do
+						if t == "Physical" or t == "Chaos" or mods:Flag(cfg, t .. "CanPoison") or mods:Flag(cfg, "CanPoison") then
+							from = from + (num(out[t .. "StoredCombinedAvg"]) or 0)
+						end
+					end
+					if from > 0 then per_damage = single / from end
+				end
 				facts.ailments[#facts.ailments + 1] = {
 					kind = kind,
+					per_damage = per_damage,
 					per_use = per_use,
 					each_dps = dps / math.min(stacks, max),
 					single_dps = single,
@@ -10035,7 +10290,12 @@ rotation_numbers_of = function(env, out)
 				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
-			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit]
+			-- Blade Vortex's blades and the like: attack hits whose own
+			-- stats say they "cannot Extract Impale". (Viper's Bite's
+			-- serpent has no such stat, so its two hits do Extract: read
+			-- from the game's data, not yet checked in play.)
+			and not mods:Flag(cfg, "CannotExtractImpale") then
 			facts.attack_hit = true
 			-- "N% Surpassing chance to extract an additional Impale": each
 			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
@@ -10227,7 +10487,7 @@ function ops.rotation(req)
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
 						was[var] = { value = input[var] }
-						input[var] = value
+						input[var] = heard.tell(var, value)
 					elseif value ~= false then
 						-- Only a setting that would turn something on is worth
 						-- telling the user about: the rotation sends every
@@ -10293,6 +10553,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
+				heard.poisons = nil
 				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
@@ -10303,6 +10564,7 @@ function ops.rotation(req)
 	end)
 	quiet_hooks.extra_ailments = nil
 	quiet_hooks.glory_speed = nil
+	heard.poisons = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do

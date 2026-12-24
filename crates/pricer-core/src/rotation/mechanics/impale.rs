@@ -9,34 +9,46 @@ use super::*;
 pub(super) struct Impale;
 
 impl Mechanic for Impale {
-    /// A use on `landing.targets`: it leaves its Impales
-    /// on each, or, an attack hit that can't Impale, Extracts one from
-    /// each (or [`StepNumbers::extracts`], when lines add more: "Hits that
-    /// can inflict Impale cannot Extract it"). One hit a use: a dual
-    /// wielding strike's second hand isn't counted. An Extracted Impale's
-    /// stored damage is dealt to its enemy, and is counted to the step
-    /// that Impaled (what the Impale is worth is that skill's), as hit
-    /// damage: it is added to the Extracting hit. A Spectral one explodes
-    /// for 60% of it on that enemy and every other one in reach of 1.5 m;
-    /// on a Poisoned enemy every Extraction erupts for 20% the same way.
-    /// The stored damage is "unscalable" and counted as it is:
-    /// the enemy's armour and resistances aren't taken off.
+    /// A use that Impales leaves its Impales on each enemy it reached.
     fn landed(&mut self, play: &mut Play<'_>, u: &Use<'_>, landing: &Landing) {
-        let (n, now) = (u.numbers, u.now);
-        if let Some(imp) = &n.impales {
+        if let Some(imp) = &u.numbers.impales {
             for &k in &landing.targets {
                 play.enemies[k].impale(imp, u.step);
             }
-            return;
         }
-        if !n.attack_hit {
-            return;
+    }
+
+    /// An attack hit that can't Impale Extracts one Impale from each enemy
+    /// it hits (or [`StepNumbers::extracts`], when lines add more: "Hits
+    /// that can inflict Impale cannot Extract it"). One hit a use: a dual
+    /// wielding strike's second hand isn't counted. An Extracted Impale's
+    /// stored damage is dealt to its enemy, and is counted to the step
+    /// that Impaled (what the Impale is worth is that skill's), as hit
+    /// damage. It is part of the Extracting hit, so it is also what this
+    /// hook answers: that hit's poison is worked out with it
+    /// ([`Target::inflict`]; that poison is counted to the hitting step).
+    /// A Spectral one explodes for 60% of it on that enemy and every other
+    /// one in reach of 1.5 m; on an enemy already Poisoned every Extraction
+    /// erupts for 20% the same way, and leaves a Festering Wound on each
+    /// enemy the eruption hits ([`Target::wound`]). Those two are secondary
+    /// damage, not the hit's, so they add nothing to its poison.
+    /// The stored damage is "unscalable" and counted as it is:
+    /// the enemy's armour and resistances aren't taken off.
+    fn adds(&mut self, play: &mut Play<'_>, u: &Use<'_>, targets: &[usize]) -> Vec<f64> {
+        let (n, now) = (u.numbers, u.now);
+        if n.impales.is_some() || !n.attack_hit {
+            return Vec::new();
         }
-        for &k in &landing.targets {
+        let mut added = Vec::with_capacity(targets.len());
+        for &k in targets {
+            let mut to_hit = 0.0;
+            // Asked before this use's own poison lands: the hit Extracts,
+            // and only then Poisons.
             let poisoned = play.enemies[k].poisoned(now);
             let around = play.enemies[k].at;
             for got in play.enemies[k].extract(n.extracts.unwrap_or(1.0)) {
                 let own = got.magnitude * got.weight;
+                to_hit += own;
                 let mut splash = 0.0;
                 if got.spectral {
                     splash += SPECTRAL_EXPLOSION * own;
@@ -63,9 +75,14 @@ impl Mechanic for Impale {
                 play.enemies[k].take_hit(own, now);
                 for j in splashed {
                     play.enemies[j].take_hit(splash, now);
+                    if poisoned {
+                        play.enemies[j].wound(got.weight, now);
+                    }
                 }
             }
+            added.push(to_hit);
         }
+        added
     }
 }
 
