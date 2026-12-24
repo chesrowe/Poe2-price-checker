@@ -1771,6 +1771,141 @@ fn the_optimizer_keeps_socketables_to_their_limits() {
     }
 }
 
+/// A socket-bound rune ("cannot be removed, replaced or extracted by any
+/// means" in the game: Astrid's Creativity and others) is never replaced,
+/// not on an item worn and not on a listing that comes with one. The
+/// optimizer tried every rune in every socket, whatever sat there (Ches
+/// met the rule in the game on 2026-12-24, on a dagger with Astrid's
+/// Creativity). The other socket still gets its rune, and what the Items
+/// window is told says which ones are bound.
+#[test]
+#[ignore]
+fn the_optimizer_leaves_socket_bound_runes_alone() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::{Change, NewItem};
+    use pricer_core::pob_items::{set_sockets, sockets};
+    use pricer_core::trade::FetchResult;
+    const BOUND: &str = "Astrid's Creativity";
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    calc.load(&build).unwrap();
+    // What each move leaves in the crossbow's sockets.
+    let crossbow = |moves: &[pricer_core::optimize::Move]| -> Vec<Vec<String>> {
+        moves
+            .iter()
+            .filter_map(|m| match &m.change {
+                Change::EditItem {
+                    item,
+                    slot: Some(slot),
+                    ..
+                }
+                | Change::AddItem {
+                    item: NewItem::Text { item },
+                    slot: Some(slot),
+                    ..
+                } if slot == "Weapon 1" => Some(sockets(item)),
+                _ => None,
+            })
+            .collect()
+    };
+    // A listing with the bound rune, its second socket empty: bought,
+    // then socketed. PoB tells which rune it is by its line.
+    let bow: FetchResult = serde_json::from_value(json!({
+        "id": "bow",
+        "listing": {
+            "account": { "name": "seller" },
+            "price": { "amount": 40.0, "currency": "exalted", "type": "~price" },
+        },
+        "item": {
+            "name": "Listing bow", "typeLine": "Elegant Crossbow",
+            "baseType": "Elegant Crossbow", "rarity": "Rare", "ilvl": 80,
+            "identified": true, "sockets": [{"group": 0}, {"group": 1}],
+            "runeMods": ["Can have 1 additional Crafted Modifier"],
+            "explicitMods": ["Adds 80 to 140 Physical Damage",
+                             "300% increased Physical Damage"],
+        },
+    }))
+    .unwrap();
+    let mut search = |_: &Value, _: Option<f64>| {
+        Ok(RareListings {
+            listings: vec![(bow.clone(), Some(40.0))],
+            url: "https://example.invalid/search".into(),
+        })
+    };
+    let ask = OptimizeRequest {
+        gems: false,
+        items: false,
+        anoints: false,
+        passives: false,
+        jewels: false,
+        socketables: true,
+        flasks: false,
+        rares: true,
+        ..OptimizeRequest::default()
+    };
+    let info = calc
+        .optimize_with(&ask, None, &mut |_| {}, Some(&mut search))
+        .unwrap();
+    let bought = crossbow(&info.moves);
+    println!("bought: {bought:?}");
+
+    // The worn crossbow with it in the first socket, the second empty.
+    let items = calc.items(None).unwrap();
+    let id = items
+        .slots
+        .iter()
+        .find(|s| s.slot == "Weapon 1")
+        .and_then(|s| s.item.as_ref())
+        .unwrap()
+        .id;
+    let raw = &items.items.iter().find(|i| i.id == id).unwrap().raw;
+    let with = calc
+        .item_text(&set_sockets(raw, &[BOUND.into(), "None".into()]))
+        .unwrap();
+    assert_eq!(sockets(&with), [BOUND, "None"]);
+    calc.edit(
+        &Change::EditItem {
+            id,
+            item: with.clone(),
+            slot: None,
+        },
+        None,
+    )
+    .unwrap();
+    let info = calc
+        .optimize(
+            &OptimizeRequest {
+                rares: false,
+                ..ask.clone()
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+    let worn = crossbow(&info.moves);
+    println!("worn: {worn:?}");
+
+    for (what, now) in [("bought", &bought), ("worn", &worn)] {
+        assert!(
+            !now.is_empty(),
+            "the {what} crossbow's other socket is used"
+        );
+        for runes in now {
+            assert_eq!(runes[0], BOUND, "the {what} crossbow: {runes:?}");
+        }
+        assert_ne!(now.last().unwrap()[1], "None", "the {what} crossbow");
+    }
+
+    let runes = calc.item_runes(&with, Some(id)).unwrap().runes;
+    let bound = |name: &str| runes.iter().find(|r| r.name == name).unwrap().bound;
+    assert!(bound(BOUND));
+    assert!(!bound("Greater Iron Rune"));
+}
+
 /// Jewels' "Limited to" reported with the tree's jewels, on PoB's own
 /// source, so the tree window's socket picker can grey one out past
 /// its limit (Ches, 2026-12-19): Timeless jewels share "Historic",
@@ -2125,6 +2260,12 @@ fn crafted_rares_keep_to_the_level_and_the_sockets() {
     let out = calc.optimize(&ask, None, &mut |_| {}).unwrap();
     let mut seen = 0;
     for m in &out.moves {
+        // A rune put in the worn crossbow is an item added too (it's worn in
+        // both weapon sets, so set 1 gets a copy of its own): the build's
+        // item, which asks for level 78 as it is, not one the search made.
+        if m.kind != "rare" {
+            continue;
+        }
         let Change::AddItem {
             item: NewItem::Text { item },
             slot: Some(slot),

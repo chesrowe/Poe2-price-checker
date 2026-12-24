@@ -1294,7 +1294,9 @@ desecrated and rune-influenced mods for the item, found by words; Add puts
 one into the text. A unique with variants gets PoB's variant lists (one per
 pick PoB keeps: a second variant, each group's, its version), and the item's
 sockets (as many as its base can have, + and -) each pick a rune, soul
-core or idol from PoB's list for that item. An amulet gets "Anoint": what
+core or idol from PoB's list for that item; one the item had that is
+socket-bound in the game (Astrid's Creativity, say) is named in red when you
+take it out, as the game never lets it go. An amulet gets "Anoint": what
 it's anointed with ("Remove anoint" takes it off), and every notable an anoint
 can give, with its three Distilled Emotions, found by words in its name,
 lines or emotions; pick one to write PoB's "Allocates" line in. PoB's 1.0
@@ -1416,7 +1418,8 @@ the socket where they give most; with passives ticked too, every socket
 your points can reach is tried, the socket and the way to it bought with
 the jewel when that beats spending the points on passives, so a radius
 jewel ends up where the passives around it are worth most), socketables (every rune, soul core and
-idol PoB allows, in the sockets your gear has; none in a Bejewelled
+idol PoB allows, in the sockets your gear has, a socket-bound one already
+there left alone; none in a Bejewelled
 sword's, which are jewel sockets), flasks and charms (PoB's
 unique ones in their slots, as many charms as your belt allows, each counted
 as kept up: its slot ticked active, as PoB's own tick does, since PoB

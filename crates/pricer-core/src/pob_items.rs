@@ -327,6 +327,26 @@ pub struct Rune {
     /// How many of `limit_key` the build's other worn items hold.
     #[serde(default)]
     pub elsewhere: Option<u32>,
+    /// "Socket-bound" in the game: once in a socket it can't be removed,
+    /// replaced or extracted by any means.
+    #[serde(default)]
+    pub bound: bool,
+}
+
+impl ItemRunes {
+    /// The socket-bound runes of an item (`had`, each socket's rune) that
+    /// aren't in their sockets any more after an edit (`now`): what the
+    /// game would never let come out. Told, not refused: a plan may try
+    /// the same item without it (another copy of it, bought or made).
+    pub fn bound_taken_out<'a>(&self, had: &'a [String], now: &[String]) -> Vec<&'a str> {
+        had.iter()
+            .enumerate()
+            .filter(|(i, name)| {
+                now.get(*i) != Some(*name) && self.runes.iter().any(|r| r.bound && r.name == **name)
+            })
+            .map(|(_, name)| name.as_str())
+            .collect()
+    }
 }
 
 /// A line of an item's text (as PoB writes it) with a roll range, such
@@ -830,6 +850,36 @@ mod socket_tests {
         assert_eq!(choices[0].picked_name(), "Pre 0.5.0");
         let now = set_variant_choice(idol, VariantKey::Version, 2);
         assert!(now.contains("Selected Version: 2\n"), "{now}");
+    }
+
+    /// Socket-bound runes the game wouldn't let come out are named when
+    /// an edit replaces them or drops their socket, others never.
+    #[test]
+    fn a_socket_bound_rune_taken_out_is_named() {
+        let runes = ItemRunes {
+            runes: vec![
+                Rune {
+                    name: "Astrid's Creativity".into(),
+                    bound: true,
+                    ..Rune::default()
+                },
+                Rune {
+                    name: "Desert Rune".into(),
+                    ..Rune::default()
+                },
+            ],
+            socket_limit: 2,
+        };
+        let list = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let had = list(&["Desert Rune", "Astrid's Creativity"]);
+        let out = |now: &[&str]| runes.bound_taken_out(&had, &list(now)).len();
+        assert_eq!(out(&["Desert Rune", "Astrid's Creativity"]), 0);
+        assert_eq!(out(&["None", "Astrid's Creativity"]), 0);
+        assert_eq!(
+            runes.bound_taken_out(&had, &list(&["Desert Rune", "None"])),
+            ["Astrid's Creativity"]
+        );
+        assert_eq!(out(&["Desert Rune"]), 1, "its socket taken away");
     }
 
     #[test]

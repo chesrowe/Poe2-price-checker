@@ -4349,6 +4349,28 @@ local function augment_limit(name)
 	return mod.limitId or name, mod.limit
 end
 
+-- Whether a socketable is socket-bound: in the game it "cannot be removed,
+-- replaced or extracted by any means" once in a socket (Ches met it on
+-- 2026-12-24, on a dagger with Astrid's Creativity). Read from PoB's data
+-- by name, not with ItemsTab:IsSocketBoundRune, which only finds a rune on
+-- its list for the item as it is: one it doesn't offer (a corrupted item's)
+-- would read as free to replace. Any slot's entry will do, as its limit.
+local function socket_bound(name)
+	for _, mod in pairs((data.itemMods.Runes or {})[name or "None"] or {}) do
+		if mod.isSocketBound then return true end
+	end
+	return false
+end
+
+-- An item's sockets that hold a socket-bound rune (index -> true).
+local function bound_sockets(item)
+	local bound = {}
+	for at = 1, (item and item.itemSocketCount or 0) do
+		if socket_bound(item.runes[at]) then bound[at] = true end
+	end
+	return bound
+end
+
 -- How many socketables of each limit (augment_limit's key) the build's
 -- worn items hold: the slots in use (not the weapon swap set PoB isn't
 -- counting, nor a hidden slot), as PoB counts them, and the runes the
@@ -4377,7 +4399,8 @@ local function augments_worn(b, except_id)
 end
 
 -- What can go in the item's sockets, as PoB's rune lists offer it (each
--- rune, soul core or idol: name, label, lines, and its limit, if any:
+-- rune, soul core or idol: name, label, lines, whether it is
+-- socket-bound, and its limit, if any:
 -- what it counts against, how many, how many the build's other worn
 -- items hold already), and how many sockets its base can have. `id`, if
 -- given, is the build's item being edited: its own sockets aren't
@@ -4401,6 +4424,7 @@ function ops.item_runes(req)
 				limit = limit,
 				limit_key = key,
 				elsewhere = key and (worn[key] or 0) or nil,
+				bound = socket_bound(rune.name),
 			}
 		end
 	end
@@ -7411,6 +7435,7 @@ function ops.optimize(req)
 		-- (A bought item with a rune put in is still that listing.)
 		local was = itemsTab.items[slot.selItemId or 0]
 		item.poe2_listing = was and was.poe2_listing
+		item.poe2_bound = was and was.poe2_bound
 		local id = 1000000 + #moves + 1
 		while itemsTab.items[id] do id = id + 1 end
 		item.id = id
@@ -7549,6 +7574,16 @@ function ops.optimize(req)
 	-- each socket the build's own items have, as PoB's rune lists set them
 	-- (sockets holding the same thing are tried once). The best one at a
 	-- time, while one gains.
+	-- The sockets that can't be touched: those with a socket-bound rune on
+	-- the item as it really is, the build's own item or the listing bought
+	-- (`poe2_bound`, noted when it was). One this search put in, or copied
+	-- onto a listing, isn't in the game yet, so a better one may still
+	-- take its place.
+	local function fixed_sockets(slot, worn)
+		if worn.poe2_bound then return worn.poe2_bound end
+		local origin = own_item(slot)
+		return origin and bound_sockets(itemsTab.items[origin]) or {}
+	end
 	local function socketed(worn, at, name)
 		local item = new("Item"):Item(worn:BuildRaw())
 		item.id = worn.id
@@ -7609,9 +7644,10 @@ function ops.optimize(req)
 					valid[worn.name] = runes
 				end
 				local tried_with = {}
+				local fixed = fixed_sockets(slot, worn)
 				for at = 1, worn.itemSocketCount do
 					local now = worn.runes[at] or "None"
-					if not tried_with[now] then
+					if not fixed[at] and not tried_with[now] then
 						tried_with[now] = true
 						for _, name in ipairs(runes) do
 							if time_up() then break end
@@ -8206,6 +8242,9 @@ function ops.optimize(req)
 				-- a fresh copy, so the listing as it comes stays at hand:
 				-- when the two together are over the slot's budget, or what's
 				-- copied can't be priced under one, the listing is tried bare.
+				-- (PoB leaves the listing's own socket-bound runes where they
+				-- are when it copies: those sockets stay as they are for good.)
+				local bound = bound_sockets(item)
 				if itemsTab.CopyAnointsAndAugments and not bejewelled(item) then
 					local worn = itemsTab.items[slots_saved[name] or slot.selItemId or 0]
 					local fresh_ok, fresh = pcall(new_item, b, { source = "text", item = l.text })
@@ -8231,6 +8270,7 @@ function ops.optimize(req)
 				end
 				list[#list + 1] = {
 					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = price, title = l.title,
+					bound = bound,
 				}
 			end
 		end
@@ -8306,6 +8346,7 @@ function ops.optimize(req)
 			temp_items[id] = true
 			slot.selItemId = id
 			item.poe2_listing = l.id
+			item.poe2_bound = l.bound
 			record("rare", string.format("Buy %s for %s", l.title or item.name or "a rare", name),
 				{ kind = "add_item", source = "text", item = item:BuildRaw(), wear = true, slot = name }, best.out)
 			moves[#moves].trade_ref = l.ref
@@ -10661,6 +10702,11 @@ function ops.optimize(req)
 				if worn then
 					local result = type(m.listing) == "table" and m.listing.result
 					worn.poe2_listing = type(result) == "table" and result.id or nil
+					-- Whether its socket-bound runes came with it or were
+					-- copied on isn't kept with a find: taken as its own, as
+					-- a rune left in place costs little and one that can't
+					-- come out makes the find impossible.
+					if type(result) == "table" then worn.poe2_bound = bound_sockets(worn) end
 				end
 			end
 			local out = calc({})
