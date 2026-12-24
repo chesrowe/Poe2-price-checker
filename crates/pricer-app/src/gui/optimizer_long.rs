@@ -639,7 +639,15 @@ fn search_card(
                 super::super::gem_icons::skill_label(ui, skill, format!("for {skill}"));
             }
             let (text, colour) = status_line(state, now, stopping, clearing);
-            ui.label(RichText::new(text).color(colour));
+            // Whole on the next line when it doesn't fit after the skill:
+            // "Stopped 0m / 00s ago" was broken over two (seen on the PC,
+            // 2026-12-24). A failure's error is long, so that one wraps.
+            let label = egui::Label::new(RichText::new(text).color(colour));
+            ui.add(if state.status == Status::Failed {
+                label
+            } else {
+                label.extend()
+            });
             if alive {
                 if ui
                     .add_enabled(!stopping, egui::Button::new("Stop"))
