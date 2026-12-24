@@ -223,6 +223,8 @@ crates/
                                        tree_search.lua: the long search's whole passive
                                        trees (pure: guesses and proposes trees; driver.lua's
                                        deep_* has PoB work them out);
+                                       tests/: its tests, a file per subject (most need a clone
+                                       of PoB and are `--ignored`);
                                        patches/*.lua: lines PoB doesn't read yet
                                        (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
                                        once PoB reads them (`pob_patches_off`)
@@ -242,7 +244,9 @@ crates/
                                        own rotation) side by side, on a scratch copy; for agents
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market window; sheet.rs: the Character window
+                                       the Market window; app_windows.rs: what each window
+                                       asks for and does with an answer, called every frame;
+                                       placed.rs: windows kept where they were left; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gems.rs: its support gems; gem_icons.rs: gems'
