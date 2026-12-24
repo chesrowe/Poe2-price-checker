@@ -2238,8 +2238,8 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
         ui.label(
             RichText::new(
                 "Right-click a slot to skip it, and again to search it. Click one to set the \
-                 most anything bought for it may cost: a unique, runes or an anoint (by poe.ninja's prices), or a rare \
-                 from the trade site.",
+                 most anything bought for it may cost: a unique, runes or an \
+                 anoint (by poe.ninja's prices), or a rare from the trade site.",
             )
             .small()
             .color(MUTED),
