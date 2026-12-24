@@ -1563,7 +1563,7 @@ async fn a_kalguuran_gem_is_one_search_and_one_fetch_then_on_the_tab() {
         .unwrap();
     let price = price.unwrap();
     assert_eq!((league.as_str(), price.listings), ("Standard", 40));
-    assert!((price.exalted.unwrap() - 5.0).abs() < 1e-9, "{price:?}");
+    assert!((price.exalted.unwrap() - 4.0).abs() < 1e-9, "{price:?}");
 
     let mut scan = Scan::default();
     scan.record("Standard", &league, "Fragments Of The Past", price);

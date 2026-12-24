@@ -20,7 +20,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::items;
-use crate::loot_filter::exceptional::trimmed_mean;
 use crate::market::{Board, Row};
 use crate::ninja::ExchangeOverview;
 use crate::price::{Rates, exchange_price};
@@ -42,9 +41,8 @@ pub const FILE: &str = "kalguuran_gems.json";
 pub const PAUSE: Duration = Duration::from_secs(30);
 /// A price is looked up again once this old, while the tab is in use
 /// ([`IN_USE_FOR`]). A new league's or patch's gems crash within hours:
-/// Scouring Flame still stood at 4 divines 17 hours after that was the
-/// price, with a thousand on sale for 4 chaos (Ches, 2026-12-24, the day
-/// after patch 1.0.1).
+/// Scouring Flame's stood for 17 hours while its listings went from 67 to a
+/// thousand (2026-12-24, the day after patch 1.0.1).
 pub const REFRESH_IN_USE: Duration = Duration::from_secs(3 * 3600);
 /// How long after the tab was last on screen it counts as in use: enough to
 /// go over every gem once at a gem a minute, after a short look at it.
@@ -54,8 +52,14 @@ pub const REFRESH: Duration = Duration::from_secs(24 * 3600);
 /// Prices are kept fresh for this long after the tab was last open. Someone
 /// who never opens it costs the trade site nothing.
 pub const WANTED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
-/// Fewer listings than this and the price is shown as unsure.
-const FEW: u64 = 5;
+/// Fewer listings than this and the price is shown as unsure: these gems
+/// are listed by the hundred, so few left means the cheap ones sell at once
+/// and what is left asks too much (Scouring Flame had 67 when it was priced
+/// far too high; the next fewest of the thirty that day was 147).
+const FEW: u64 = 100;
+/// How prices are worked out, raised when [`price`] changes: prices kept
+/// from another way are dropped, and so looked up again.
+const METHOD: u32 = 1;
 
 /// One gem's price, as the trade site had it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +71,9 @@ pub struct GemPrice {
     pub listings: u64,
     /// When it was looked up, Unix seconds.
     pub at: u64,
+    /// The next cheapest asked over three times as much: it may be a slip.
+    #[serde(default)]
+    pub alone: bool,
 }
 
 /// The prices looked up so far, kept between runs.
@@ -80,6 +87,9 @@ pub struct Scan {
     #[serde(default)]
     pub setting: String,
     pub prices: BTreeMap<String, GemPrice>,
+    /// The [`METHOD`] the prices were worked out by.
+    #[serde(default)]
+    pub method: u32,
     /// When the tab was last open, Unix seconds.
     #[serde(default)]
     pub opened: Option<u64>,
@@ -87,9 +97,14 @@ pub struct Scan {
 
 impl Scan {
     /// Reads the kept file; one that doesn't read is an empty scan (the
-    /// prices are only looked up again).
+    /// prices are only looked up again), and so do prices worked out another
+    /// way.
     pub fn from_json(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
+        let mut scan: Self = serde_json::from_str(json).unwrap_or_default();
+        if scan.method != METHOD {
+            scan.prices.clear();
+        }
+        scan
     }
 
     /// Whether the prices should be kept fresh: the tab was open lately.
@@ -141,6 +156,7 @@ impl Scan {
             league.clone_into(&mut self.league);
         }
         setting.clone_into(&mut self.setting);
+        self.method = METHOD;
         self.prices.insert(name.to_owned(), price);
     }
 }
@@ -195,23 +211,32 @@ pub fn search_request(name: &str) -> serde_json::Value {
     })
 }
 
-/// The price from a search's cheapest listings: their mean without the
-/// lowest one or two and any far dearer ones, as the loot filter's scan
-/// works it out.
+/// The price from a search's cheapest listings: the cheapest of them.
+///
+/// Every copy of a gem is the same and these are instant buyouts, so nobody
+/// pays more while the cheapest stands. (Ches's rule for the estimate too:
+/// if it's buyable cheaper, yours isn't worth more.) It was the loot
+/// filter's trimmed mean until 2026-12-24, which throws the two cheapest
+/// away as slips: with the cheap copies selling as fast as they were
+/// listed, Scouring Flame came out at 100 chaos while it sold for a few.
+/// A cheapest far below the next may still be a slip, so it is marked
+/// ([`GemPrice::alone`]), not left out.
 pub fn price(listings: &[FetchResult], total: u64, rates: &Rates, at: u64) -> GemPrice {
     let one = rates.to_primary(1.0, "exalted").filter(|v| *v > 0.0);
-    let values: Vec<f64> = listings
+    let mut values: Vec<f64> = listings
         .iter()
         .filter_map(|l| {
             let p = l.listing.price.as_ref()?;
             Some(rates.to_primary(p.amount, &p.currency)? / one?).filter(|v| *v > 0.0)
         })
         .collect();
-    let (mean, used) = trimmed_mean(&values);
+    // Not trusted to come sorted: the site ranks currencies by its own rates.
+    values.sort_by(f64::total_cmp);
     GemPrice {
-        exalted: (used > 0).then_some(mean),
+        exalted: values.first().copied(),
         listings: total,
         at,
+        alone: values.get(1).is_some_and(|next| *next > 3.0 * values[0]),
     }
 }
 
@@ -275,7 +300,7 @@ pub fn board(
                 change: None,
                 sparkline: None,
                 volume: None,
-                thin: kept.listings < FEW,
+                thin: kept.listings < FEW || kept.alone,
                 base: None,
                 looked_up: Some(kept.at),
             },
@@ -307,6 +332,7 @@ mod tests {
             exalted,
             listings,
             at,
+            alone: false,
         }
     }
 
@@ -367,8 +393,51 @@ mod tests {
         assert_eq!(scan.prices.len(), 1);
     }
 
-    /// Scouring Flame as Ches found it (2026-12-24): priced at 4 divines
-    /// the evening of the patch, still shown so 17 hours later.
+    fn listing(amount: f64, currency: &str) -> FetchResult {
+        serde_json::from_str(&format!(
+            r#"{{"id":"x","listing":{{"account":{{"name":"A"}},
+                "price":{{"type":"~price","amount":{amount},"currency":"{currency}"}}}},
+                "item":{{}}}}"#
+        ))
+        .unwrap()
+    }
+
+    /// Scouring Flame, 2026-12-23: kept at a mean of 99.75 chaos (worked
+    /// back from the kept price and that hour's rates: eight listings of 98
+    /// to 100) while Ches sold three for a few chaos. The two cheapest of
+    /// the ten were thrown away as slips; their prices here are a guess.
+    #[test]
+    fn the_cheapest_listing_is_the_price_not_the_dear_ones_behind_it() {
+        let rates = rates();
+        let mut found = vec![listing(4.0, "chaos"), listing(5.0, "chaos")];
+        found.push(listing(98.0, "chaos"));
+        found.extend((0..7).map(|_| listing(100.0, "chaos")));
+        let kept = price(&found, 67, &rates, 1);
+        let chaos = rates.to_primary(kept.exalted.unwrap(), "exalted").unwrap()
+            / rates.to_primary(1.0, "chaos").unwrap();
+        assert!((chaos - 4.0).abs() < 1e-9, "{chaos} chaos");
+        assert!(!kept.alone, "the next asks 5");
+        // One alone far below the rest is still the price, but marked.
+        found.remove(1);
+        assert!(price(&found, 670, &rates, 1).alone);
+        assert_eq!(price(&[], 0, &rates, 1).exalted, None);
+    }
+
+    /// The wrong prices already kept on Ches's PC go with the update.
+    #[test]
+    fn prices_worked_out_the_old_way_are_dropped() {
+        let old = r#"{"league":"L","setting":"","prices":{"Scouring Flame":
+            {"exalted":1213.4,"listings":67,"at":1798070122}},"opened":1798131849}"#;
+        let mut scan = Scan::from_json(old);
+        assert!(scan.prices.is_empty());
+        assert_eq!(scan.opened, Some(1_798_131_849), "still in use");
+        scan.record("", "L", "Skyfall", priced(Some(1.0), 900, 1));
+        let kept = serde_json::to_string(&scan).unwrap();
+        assert_eq!(Scan::from_json(&kept), scan);
+    }
+
+    /// Scouring Flame as Ches found it (2026-12-24): the wrong price from
+    /// the evening of the patch, still shown 17 hours later.
     #[test]
     fn a_dear_price_hours_old_is_looked_up_first_once_the_tab_is_used() {
         let mut scan = Scan::default();
@@ -402,7 +471,7 @@ mod tests {
     #[test]
     fn the_board_is_dearest_first_and_says_what_is_missing() {
         let mut scan = Scan::default();
-        scan.record("", "L", "Skyfall", priced(Some(5.0), 40, 1));
+        scan.record("", "L", "Skyfall", priced(Some(5.0), 400, 1));
         scan.record("", "L", "Runic Infusion", priced(Some(30.0), 2, 1));
         scan.record("", "L", "Leylines", priced(None, 0, 1));
         let ninja = overview(

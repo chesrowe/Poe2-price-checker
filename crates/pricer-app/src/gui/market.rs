@@ -1298,7 +1298,7 @@ fn rewards_header(ui: &mut Ui, quote: &MarketQuote, rewards: &runeshape::Status,
     ui.label(RichText::new(text).small().color(MUTED))
         .on_hover_text(
             "A reward of several (\"3x Chaos Orb\") is priced whole. A gem is what the \
-             cheapest instant buyouts ask, at any gem level, without the very lowest, \
+             cheapest instant buyout asks, at any gem level, \
              looked up again while you use this tab once three hours \
              old, the dearest first. Random uniques and random \
              currency aren't listed: they have no one price.",
@@ -1433,7 +1433,7 @@ fn board_grid(
                 }
                 if r.thin {
                     let why = if gem {
-                        "Few on sale or rarely traded: the price may be off"
+                        "Few on sale, or the next one asks far more: the price may be off"
                     } else {
                         "Rarely traded lately on poe.ninja: the price may be off"
                     };

@@ -212,6 +212,7 @@ mod tests {
             exalted: Some(3.0),
             listings: 9,
             at: unix_now(),
+            alone: false,
         };
         Ok(("L".into(), Some(price)))
     }
@@ -242,6 +243,7 @@ mod tests {
                 exalted: Some(3.0),
                 listings: 9,
                 at: unix_now() - 5 * 3600,
+                alone: false,
             };
             s.scan.record("", "L", &name, price);
         }

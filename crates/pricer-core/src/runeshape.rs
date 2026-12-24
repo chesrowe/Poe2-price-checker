@@ -352,6 +352,7 @@ mod tests {
                 exalted: Some(3.0),
                 listings: 9,
                 at: 1,
+                alone: false,
             };
             scan.record("", "L", name, price);
         }
