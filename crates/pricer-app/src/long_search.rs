@@ -100,10 +100,79 @@ pub fn hash_text(text: &str) -> String {
 pub fn build_hash(cache_dir: &Path, path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let plan = crate::pob_calc::plan_text(&cache_dir.join("pob-calc"), path).unwrap_or_default();
-    Some(hash_text(&format!(
+    Some(hash_with_plan(&text, &plan))
+}
+
+/// [`build_hash`] of the build's file alone, whatever plan is open on it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn saved_hash(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(hash_with_plan(&text, ""))
+}
+
+fn hash_with_plan(text: &str, plan: &str) -> String {
+    hash_text(&format!(
         "{}\n{plan}",
-        pricer_core::long_search::build_fingerprint(&text)
-    )))
+        pricer_core::long_search::build_fingerprint(text)
+    ))
+}
+
+/// The build a search's finds are changes to, as text: the build's file, or
+/// the plan open on it, whichever the search (`hash`, its
+/// [`LongState::build_hash`]) ran on. None: the build has changed since.
+///
+/// Both are looked at because a plan alone doesn't make the finds old:
+/// putting a find in the plan gives the build another hash, and the tab
+/// then said the build had changed and held back the find just put in.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn found_on(cache_dir: &Path, path: &Path, hash: &str) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    if hash_with_plan(&text, "") == hash {
+        return Some(text);
+    }
+    let plan = crate::pob_calc::plan_text(&cache_dir.join("pob-calc"), path)?;
+    (hash_with_plan(&text, &plan) == hash).then_some(plan)
+}
+
+/// A find of the search that ran on the build `hash`, to send to the
+/// in-game planner: all of its changes on the build it was found on. When
+/// that build is gone (levelled, other gear), only its passives, on the
+/// build as it is now: they are what the tree shows, while its gem and item
+/// changes name places in the old build and could land on the wrong ones.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn find_to_send(
+    cache_dir: &Path,
+    path: &Path,
+    hash: &str,
+    find: &pricer_core::long_search::Find,
+) -> Result<crate::pob_calc::PlannerBuild> {
+    let name = crate::pob_calc::optimizer_planner_name(Some(path));
+    if let Some(xml) = found_on(cache_dir, path, hash) {
+        return Ok(crate::pob_calc::PlannerBuild {
+            name,
+            xml,
+            changes: find.info().changes(),
+            note: None,
+        });
+    }
+    anyhow::ensure!(
+        !find.tree_alloc.is_empty(),
+        "your build changed since this was found, and it has no passives to send"
+    );
+    Ok(crate::pob_calc::PlannerBuild {
+        name,
+        xml: crate::pob_calc::build_text(&cache_dir.join("pob-calc"), path)?,
+        changes: vec![pricer_core::pob::Change::SetTree {
+            nodes: find.tree_alloc.clone(),
+            chosen: find.tree_chosen.clone(),
+            weapon_sets: find.tree_weapon_sets.clone(),
+        }],
+        note: Some(
+            "Only its passives: your build changed since this was found, so the gear and \
+             skills are the ones you have now."
+                .into(),
+        ),
+    })
 }
 
 pub fn now() -> u64 {
@@ -1219,6 +1288,60 @@ mod tests {
         let s = read(&file).unwrap();
         assert_eq!(s.status, Status::Stopped);
         assert_eq!(s.build_hash, second);
+    }
+
+    /// A find is sent whole from the build it was found on, whether it's
+    /// in the plan by now or not; once that build is gone, its passives
+    /// alone, on today's.
+    #[test]
+    fn a_find_is_sent_from_the_build_it_was_found_on() {
+        use pricer_core::{long_search::Find, pob::Change};
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("A.xml");
+        let saved = include_str!("../../../fixtures/pob/build.xml");
+        std::fs::write(&build, saved).unwrap();
+        let find: Find = serde_json::from_str(
+            r#"{"combo":{},"stage":"jewelry","score":12.5,"worker":0,"after":{"score":12.5},
+                "moves":[{"kind":"passive","text":"Allocate X","change":{"kind":"alloc","node":2},
+                          "gain":"","score_after":1},
+                         {"kind":"item","text":"No gloves",
+                          "change":{"kind":"unequip","slot":"Gloves"},"gain":"","score_after":2}],
+                "tried":40,"tree_alloc":[1,2],"tree_chosen":{}}"#,
+        )
+        .unwrap();
+        let hash = build_hash(cache.path(), &build).unwrap();
+        let whole = find_to_send(cache.path(), &build, &hash, &find).unwrap();
+        assert_eq!(whole.name, "A (optimizer)");
+        assert_eq!(whole.xml, saved);
+        assert_eq!(whole.changes, find.info().changes());
+        assert_eq!(whole.note, None);
+
+        // Put in the plan: another hash, but the same find to send, from
+        // the build under the plan (else its changes would go in twice).
+        let plan = crate::pob_calc::plan_file(&cache.path().join("pob-calc"), &build);
+        std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        std::fs::write(&plan, "the plan").unwrap();
+        let planned = build_hash(cache.path(), &build).unwrap();
+        assert_ne!(planned, hash);
+        let again = find_to_send(cache.path(), &build, &hash, &find).unwrap();
+        assert_eq!(again, whole);
+        // One the search found on the plan stands on the plan.
+        let on_plan = find_to_send(cache.path(), &build, &planned, &find).unwrap();
+        assert_eq!((on_plan.xml.as_str(), on_plan.note), ("the plan", None));
+
+        // The build changed: its passives only, on the build as it is.
+        std::fs::remove_file(&plan).unwrap();
+        let levelled = saved.replace("level=\"90\"", "level=\"91\"");
+        std::fs::write(&build, &levelled).unwrap();
+        let old = find_to_send(cache.path(), &build, &hash, &find).unwrap();
+        assert_eq!(old.xml, levelled);
+        assert!(matches!(&old.changes[..], [Change::SetTree { nodes, .. }] if *nodes == [1, 2]));
+        assert!(old.note.unwrap().starts_with("Only its passives"));
+        let bare = Find {
+            tree_alloc: Vec::new(),
+            ..find
+        };
+        assert!(find_to_send(cache.path(), &build, &hash, &bare).is_err());
     }
 
     /// The prices (fetched each run) don't make another search; a budget

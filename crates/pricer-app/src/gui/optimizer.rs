@@ -224,6 +224,9 @@ pub struct Optimizer {
     pub run: Option<Run>,
     pub run_build: Option<PathBuf>,
     pub run_whose: Option<String>,
+    /// That build's text (its plan included) when the search started: what
+    /// its changes are to, for "Show on tree" to send in game.
+    run_text: Result<String, String>,
     /// The build in use now (from the app).
     pub build_now: Option<PathBuf>,
     /// The build whose weapon set 2 settings are in `ask` (they're read
@@ -357,6 +360,7 @@ impl Optimizer {
             run: None,
             run_build: None,
             run_whose: None,
+            run_text: Err("no search yet".into()),
             build_now: None,
             weapon_sets_for: None,
             edits: Vec::new(),
@@ -733,6 +737,14 @@ impl Optimizer {
         self.long.while_playing = config.long_search_while_playing;
     }
 
+    /// Asks PoB something outside the plan's edits; its id.
+    fn ask(&mut self, ask: TraderAsk) -> u64 {
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | OPTIMIZER | self.next;
+        self.asks.push((id, ask));
+        id
+    }
+
     pub fn refresh(&mut self) {
         if self.asking_gear.is_none() {
             self.next += 1;
@@ -815,6 +827,9 @@ impl Optimizer {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.long.find_sent(id, &answer) {
+            return;
+        }
         if self.asking_icons == Some(id) {
             self.asking_icons = None;
             match answer {
@@ -928,6 +943,9 @@ impl Optimizer {
             best: None,
             stopping: false,
         });
+        let calc_dir = self.long.cache_dir.as_deref().map(|c| c.join("pob-calc"));
+        self.run_text = crate::pob_calc::build_text(&calc_dir.unwrap_or_default(), &build)
+            .map_err(|e| format!("{e:#}"));
         self.run_build = Some(build);
         self.run_whose = whose;
         self.run_gear = self.gear.clone();
@@ -970,6 +988,7 @@ impl Optimizer {
             && self.start.is_none()
             && self.edits.is_empty()
             && self.editing == 0
+            && !self.long.sending()
             && !self.running()
             && !(self.open && self.facts.is_none() && self.problem.is_none())
     }
@@ -2859,7 +2878,7 @@ fn planner_button(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, busy: boo
         .on_hover_text("Take this build's optimizer plan off the game's Build Planner list")
         .clicked()
     {
-        let name = optimizer_planner_name(o);
+        let name = crate::pob_calc::optimizer_planner_name(o.build_now.as_deref());
         o.planner = Some(match crate::planner::remove(&name, None) {
             Ok(true) => Ok(format!("Removed {name} from the in-game planner.")),
             Ok(false) => Ok(format!("{name} wasn't in the in-game planner.")),
@@ -2876,22 +2895,12 @@ fn planner_button(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, busy: boo
         o.plan_done = None;
     }
     o.edits.push(TraderAsk::Planner {
-        name: Some(optimizer_planner_name(o)),
+        name: Some(crate::pob_calc::optimizer_planner_name(
+            o.build_now.as_deref(),
+        )),
     });
     o.sending_planner = true;
     o.planner = None;
-}
-
-/// The name the optimizer's build goes by in the game's list (and its
-/// file's): "<build> (optimizer)", beside the build's own.
-fn optimizer_planner_name(o: &Optimizer) -> String {
-    let stem = o
-        .build_now
-        .as_deref()
-        .and_then(|p| p.file_stem())
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Build".to_owned());
-    format!("{stem} (optimizer)")
 }
 
 /// Putting the results in the plan, and then saving or dropping that plan
@@ -2984,6 +2993,14 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
                             best.goal_label(best.goal.as_deref().unwrap_or("damage"))
                         ),
                         fitted: false,
+                        // The ticks left out stay out of the gear and
+                        // skills; the tree goes whole, as it's shown.
+                        send: o.run_text.clone().map(|xml| crate::pob_calc::PlannerBuild {
+                            name: crate::pob_calc::optimizer_planner_name(o.run_build.as_deref()),
+                            xml,
+                            changes: best.changes_kept(&o.left_out, true),
+                            note: None,
+                        }),
                     });
                 }
                 planner_button(ui, o, best, running || other_build);

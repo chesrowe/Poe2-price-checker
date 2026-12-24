@@ -1576,7 +1576,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       with the set-up, shows it running, the optimizer's own answer and
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
-      is offered. Needs PoB.
+      is offered. "Send to in-game planner" on a find, and in the passive
+      tree window while the find is shown, writes "<build>
+      (optimizer).build" with a plan open or not. Needs PoB.
+- [ ] In game, on your own character: "Send to in-game planner" on a long
+      search's find; "<build> (optimizer)" in the game's Build Planner has
+      the passives "Show on tree" rings in green, and the find's items.
 - [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
       again from nothing; Clear on the running search asks, stops it and
       it's gone from the tab; Cancel leaves it; with two set-ups' searches

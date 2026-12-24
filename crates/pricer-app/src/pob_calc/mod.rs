@@ -1882,7 +1882,7 @@ impl Job {
 /// PoB's settings folder `calc_dir` (never beside the build): written at
 /// each edit, read back whenever the build is loaded, removed when the
 /// plan is saved or dropped.
-fn plan_file(calc_dir: &Path, path: &Path) -> PathBuf {
+pub(crate) fn plan_file(calc_dir: &Path, path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let key = pricer_net::account::character_hash(&path.to_string_lossy());
     calc_dir.join("plans").join(format!("{key}.xml"))
@@ -1893,6 +1893,79 @@ fn plan_file(calc_dir: &Path, path: &Path) -> PathBuf {
 /// helper loads it with the build.
 pub fn plan_text(calc_dir: &Path, path: &Path) -> Option<String> {
     std::fs::read_to_string(plan_file(calc_dir, path)).ok()
+}
+
+/// The build at `path` as every window shows it: its plan if one is kept,
+/// else its file.
+pub fn build_text(calc_dir: &Path, path: &Path) -> Result<String> {
+    match plan_text(calc_dir, path) {
+        Some(plan) => Ok(plan),
+        None => {
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+        }
+    }
+}
+
+/// The name a search's build goes by in the game's Build Planner list (and
+/// its file's): "<build> (optimizer)", beside the build's own, which a find
+/// not in the plan must never replace. One name for every result of the
+/// build: the next one sent takes its place, so the game's list doesn't
+/// fill up with old finds.
+pub fn optimizer_planner_name(build: Option<&Path>) -> String {
+    let stem = build
+        .and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Build".to_owned());
+    format!("{stem} (optimizer)")
+}
+
+/// A search's result to send to the in-game planner without touching the
+/// build or its plan: a build's text and the changes the search made to it.
+///
+/// It carries the text the search worked from, taken when the result was
+/// shown, rather than using the build loaded: by the time Send is pressed
+/// the result may be in the plan already (its changes would go in twice),
+/// another plan may be open, or another character be played. So whatever
+/// state the windows are in, what's sent is what was shown (Ches,
+/// 2026-12-24: put in the plan and shown on the tree, a long search's find
+/// had its Send button greyed out for good).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannerBuild {
+    /// The name in the game's list.
+    pub name: String,
+    /// The build the changes were found on, as PoB wrote it.
+    pub xml: String,
+    pub changes: Vec<Change>,
+    /// Said with "Sent ...": what isn't in it.
+    pub note: Option<String>,
+}
+
+impl PlannerBuild {
+    /// Makes it with `helper`, a PoB of its own, and writes the file (to
+    /// `out`, or the game's folder). Nothing is written if a change is
+    /// refused: part of a find would pass for all of it.
+    ///
+    /// The overlay's own helper isn't used: loading another text there
+    /// would lose the plan's undo steps. A second PoB takes a few seconds
+    /// to start, only when Send is pressed.
+    pub fn send(&self, mut helper: Calc, out: Option<&Path>) -> Result<crate::planner::Sent> {
+        // Else each change would keep a plan for the scratch file.
+        helper.scratch();
+        let dir = tempfile::Builder::new()
+            .prefix("poe2-pricer-planner-")
+            .tempdir()
+            .context("making a scratch folder")?;
+        let copy = dir.path().join("build.xml");
+        std::fs::write(&copy, &self.xml).with_context(|| format!("writing {}", copy.display()))?;
+        helper.load(&copy)?;
+        for change in &self.changes {
+            helper.edit(change, None)?;
+        }
+        let made = helper.planner(Some(&self.name))?;
+        let mut sent = crate::planner::write(&made, out)?;
+        sent.note = self.note.clone();
+        Ok(sent)
+    }
 }
 
 /// Whether the build at `path` has a plan kept in `calc_dir`.
@@ -2255,6 +2328,9 @@ fn run_trader(
         TraderAsk::Planner { name } => c
             .planner(name.as_deref())
             .and_then(|made| crate::planner::write(&made, None))
+            .map(TraderAnswer::Planner),
+        TraderAsk::PlannerBuild(result) => start(job)
+            .and_then(|helper| result.send(helper, None))
             .map(TraderAnswer::Planner),
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
         TraderAsk::TreeAlloc => c.tree_alloc(main).map(|mut t| {
@@ -2660,6 +2736,9 @@ pub enum TraderAsk {
     Planner {
         name: Option<String>,
     },
+    /// A search's result written there; the build and its plan stay as
+    /// they are.
+    PlannerBuild(Box<PlannerBuild>),
     /// PoB's passive tree: every node and link.
     Tree,
     /// What the build allocates.
@@ -2719,7 +2798,10 @@ impl TraderAsk {
             | TraderAsk::ItemAnoints { .. }
             | TraderAsk::AnointItem { .. }
             | TraderAsk::AddItemMod { .. } => "Items",
-            TraderAsk::Notes | TraderAsk::BuildCode | TraderAsk::Planner { .. } => "Build",
+            TraderAsk::Notes
+            | TraderAsk::BuildCode
+            | TraderAsk::Planner { .. }
+            | TraderAsk::PlannerBuild(_) => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
                 "Passive tree"
             }
@@ -10663,6 +10745,90 @@ mod tests {
         assert_eq!(pricer_core::sheet::plain(&tip.lines[0]), "Gloom Spark");
         calc.edit(&Change::Unequip { slot }, None).unwrap();
         assert_eq!(calc.tree_alloc(None).unwrap().sockets[&socket].jewel, None);
+    }
+
+    /// A search's result sent to the in-game planner is the build it was
+    /// found on with its changes, under a name of its own; the build and
+    /// the plan open on it stay as they are, undo steps too.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_sends_a_find_beside_the_plan() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let games = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        // The find's tree: a passive and the way to it, taken in a plan
+        // and then dropped.
+        let alloc = |node| Change::Alloc {
+            node,
+            attribute: None,
+            weapon_set: None,
+        };
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        calc.edit(&alloc(55), None).unwrap();
+        let shown = calc.tree_alloc(None).unwrap();
+        assert!(shown.alloc.len() > 1);
+        calc.drop_plan().unwrap();
+        // Another plan is open meanwhile.
+        calc.edit(&Change::Level { level: 50 }, None).unwrap();
+
+        let result = PlannerBuild {
+            name: optimizer_planner_name(Some(&a)),
+            xml: std::fs::read_to_string(&a).unwrap(),
+            changes: vec![
+                Change::SetTree {
+                    nodes: shown.alloc.clone(),
+                    chosen: Default::default(),
+                    weapon_sets: None,
+                },
+                Change::Unequip {
+                    slot: "Gloves".into(),
+                },
+            ],
+            note: Some("A note.".into()),
+        };
+        let helper = Calc::start(&pob, cache.path()).unwrap();
+        let sent = result.send(helper, Some(games.path())).unwrap();
+        assert_eq!(sent.path.file_name().unwrap(), "A (optimizer).build");
+        assert!(sent.line().ends_with("A note."), "{}", sent.line());
+        let made: pricer_core::planner::Build =
+            serde_json::from_str(&std::fs::read_to_string(&sent.path).unwrap()).unwrap();
+        assert_eq!(made.name, "A (optimizer)");
+        assert_eq!(made.passives.len(), shown.alloc.len());
+        assert!(
+            made.inventory_slots
+                .iter()
+                .any(|s| s.inventory_id == "Weapon1")
+        );
+        assert!(
+            !made
+                .inventory_slots
+                .iter()
+                .any(|s| s.inventory_id == "Gloves1")
+        );
+
+        // The plan is as it was, and only it is kept.
+        assert_eq!(calc.tree_alloc(None).unwrap().alloc.len(), 0);
+        assert_eq!((calc.edits().undo, calc.edits().unsaved), (1, true));
+        let plans = std::fs::read_dir(cache.path().join("plans")).unwrap();
+        assert_eq!(plans.count(), 2, "one plan and what it stands on");
+
+        // A change PoB refuses: nothing half done is written.
+        std::fs::remove_file(&sent.path).unwrap();
+        let mut bad = result.clone();
+        bad.changes.push(Change::Unequip {
+            slot: "Gloves".into(),
+        });
+        let helper = Calc::start(&pob, cache.path()).unwrap();
+        assert!(bad.send(helper, Some(games.path())).is_err());
+        assert_eq!(std::fs::read_dir(games.path()).unwrap().count(), 0);
     }
 
     /// The in-game planner's file, made by PoB's own data: game ids for the
