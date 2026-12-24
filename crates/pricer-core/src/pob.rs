@@ -1069,7 +1069,7 @@ impl CalcSlot {
     /// The damage change in percent, when PoB gave both numbers.
     pub fn dps_change_pct(&self) -> Option<f64> {
         let (before, after) = (self.dps_before?, self.dps_after?);
-        (before > 0.0).then(|| (after / before - 1.0) * 100.0)
+        (before > 0.0).then_some((after / before - 1.0) * 100.0)
     }
 
     /// PoB's lines worth a glance beside the DPS: life and effective HP.
