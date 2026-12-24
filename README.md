@@ -460,7 +460,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer and support gems (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -906,7 +906,7 @@ an import) isn't written over unless `--anyway`. Changes not saved are the
 build's **plan**: kept (in the cache's `pob-calc\plans`) until saved or
 dropped (`--drop`), through a switch to another character's build and back,
 and through a restart. PoB's numbers everywhere in the app (the price
-panel, the Character window, Next passives, Support gems, the Trader) include the plan, and the
+panel, the Character window, Next passives, the optimizer, the Trader) include the plan, and the
 price panel says so under the build's gear, with **Save plan** and **Drop
 plan**. While a build has a plan, the automatic import leaves it alone
 ("Import now" still imports into the file; saving the plan after that is
@@ -1069,7 +1069,7 @@ number for mapping. A kill takes whole uses of a skill, so at any one life
 a little more damage does nothing or saves a whole use: every number is
 averaged over enemies with half to one and a half times that life, and so
 are the scores of everything ranked by the rotation (Next passives, the
-tree's Power and tooltips, support gems, the optimizer, the Trader). An
+tree's Power and tooltips, the optimizer, the Trader). An
 enemy too tough to die within half an hour of play is played at its own
 life alone. With it on, "The boss is tougher" (on Boss + adds; "One
 enemy (a rare) is tougher" on other layouts) gives the enemy nearest you
@@ -1146,7 +1146,7 @@ combat", "For effective DPS": is the enemy poisoned, bleeding, blinded,
 shocked...), with PoB's tooltips. Tick a box, pick from a list or change
 a number and it is saved to your character's build at once (each
 character keeps their own), and every PoB number in the app (price
-checks, Character, Calcs, Next passives, Support gems, the Trader)
+checks, Character, Calcs, Next passives, the optimizer, the Trader)
 follows it. While a plan is open, the change joins the plan instead and
 goes with it when you save or drop it. Options set away from PoB's
 default show in blue with a Reset button; "Find" narrows the list.
@@ -1251,22 +1251,17 @@ remove a group. "Weapon sets" picks the sets a skill is used in ("Set 1",
 "Set 2"); a box is greyed out where that set's weapon can't use the skill,
 and a skill not on every set says so on its row ("Set 2"). Importing your
 character keeps what you pick. Each change is a plan: every PoB number in the app
-(price checks, Character, Calcs, support gems...) shows it at once, until
+(price checks, Character, Calcs...) shows it at once, until
 you "Save plan" into the build or "Drop plan"; Undo and Redo step
-through it. The gems of a group an item gives can't be changed. "Compare
-supports" on an open group opens the build optimizer's Support gems tab
-for that group's skill (below). Each gem shows
+through it. The gems of a group an item gives can't be changed. Which
+supports to use is the build optimizer's to answer (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
-item pictures are); the support list and the optimizer's results show
+item pictures are); the optimizer's results show
 them too. "Damage" is the picked skill's own (PoB's Full DPS only while
 that skill's group counts in Full DPS). An attack PoB shows by its average
 hit (Viper Strike) is told per second instead: its hit DPS plus its poison,
-bleeding and ignite DPS, so attack speed counts (here, in Next passives and
-in the optimizer). When your Skill rotation uses the skill picked, "Rank by" also
-offers "Skill rotation DPS": the 30 gems that add most to the skill itself
-are each worked out again over the whole rotation (your supports now
-too, turned off one at a time), so a gem is judged by what it does for
-the rotation (`poe2-pricer gems --by RotationDPS`). Optional hotkey:
+bleeding and ignite DPS, so attack speed counts (in Next passives and
+in the optimizer). Optional hotkey:
 `skills_hotkey`.
 
 **Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
@@ -1358,9 +1353,8 @@ every build the app sent off the game's list at any time (only files the app
 wrote: a poe.ninja export there stays). Nothing of the game's is read or
 changed. Optional hotkey: `build_hotkey`.
 
-**Build optimizer:** "Build optimizer and support gems (PoB)" in the menu
-button's list or the tray opens a window with two tabs: "Optimize build"
-(this) and "Support gems" (the skill gem planner, below). "Optimize build"
+**Build optimizer:** "Build optimizer (PoB)" in the menu
+button's list or the tray opens a window that
 lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, or any
 stat PoB counts (Poison DPS, Bleed DPS, Armour...;
@@ -1377,7 +1371,11 @@ words under it say the trade ("1% more DPS counts as much as 3% more
 EHP", where it starts); its right end is whatever you picked, the skill
 rotation too, and its place is kept for each build. Tick what
 may change: the skill's support gems (each support's place tried with
-every support gem that can support it), uniques (every unique in PoB's
+every support gem that can support it, and the skill gem's empty support
+sockets filled; with the skill rotation as the goal, on every skill the
+rotation uses, each row naming its skill; how many sockets each skill gem
+has comes with your character's import, and until one, or on a build you
+made by hand, only the supports there are swapped), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
 (bought on the trade site by default: for each slot, Path of Building's
 own weighted search for your goal, as the Trader's "Find best" makes it,
@@ -1651,33 +1649,6 @@ adds nothing itself, however good the small ones on the way to it are. The game'
 key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs your
 character's build.
-
-**Support gems (the skill gem planner):** the build optimizer's second
-tab (or "Compare supports" on a group in the Skills window): how each
-support gem would change one skill, by Path of Building's own calculation
-on your PoB build. "Supports for" picks the skill (any group's; it
-doesn't change the skill the rest of the app's numbers are for), the main
-skill at first. Where a search ranks the whole build over minutes, this
-ranks one skill's supports in seconds. It lists your skill's supports now
-(the one that adds the least marked: the first to swap out), then every
-support gem that can support the skill, best first, each tried in place
-of each of your supports and in a socket of its own: put "where each does
-best" or pick a support to replace (or a new socket). A gem of the same
-family as one of yours (Brutality I and II) is only tried in its place.
-Rank by damage (the default), damage and EHP, defence, or any stat PoB
-counts that some gem changes (Poison DPS, Bleed DPS...; kept in
-`gems_rank`). Gems above your level, Lineage supports another of your
-skills has (a Lineage support goes in one skill only; other supports can
-be in several), retired gems no longer obtainable in 1.0 (Bleed I to IV,
-Poison I to III...; Path of Building still knows them) and gems that only
-lose are hidden unless ticked. Hover a row for its tags, where else it was tried, and
-PoB's full comparison. Trying gems changes nothing; "Put in" on a row
-puts that gem where it was tried (in place of a support, or added to the
-group) as a plan, like any change in the Skills window; Save plan and
-Drop plan show at the tab's top. A skill an item grants can be ranked but
-nothing put in (PoB doesn't let its gems be changed).
-`poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
-`--all`). Needs your character's build.
 
 **Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
 in the menu button's list or the tray's menu opens a window
@@ -1998,7 +1969,6 @@ key (`alert_move_pct: invalid type …`).
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
-| `gems_rank` | `""` | What the build optimizer's Support gems tab ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |

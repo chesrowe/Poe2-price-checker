@@ -36,6 +36,9 @@
       "expect_text": "Get the most"
     },
     {
+      "expect_gone": "Optimize build"
+    },
+    {
       "expect_state": {
         "path": "/optimizer/rules_open",
         "equals": false

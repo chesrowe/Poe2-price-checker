@@ -145,6 +145,70 @@ fn the_optimizer_over_both_weapon_sets() {
     assert_eq!(calc.tree_alloc(None).unwrap().weapon_sets, sets);
 }
 
+/// Empty support sockets are filled, on every skill of the rotation, up
+/// to what each skill gem has; the edits make the numbers the search
+/// said. With the sockets not known (a build never imported), nothing
+/// is put in a skill that has no supports, as before.
+#[test]
+#[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+fn the_optimizer_fills_empty_support_sockets_on_a_rotations_skills() {
+    use pricer_core::account::GemSockets;
+    use pricer_core::optimize::{OptimizeRequest, ROTATION_GOAL};
+    use pricer_core::pob::Change;
+    use pricer_core::rotation::{Rotation, Step};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let cache = tempfile::tempdir().unwrap();
+    let build = cache.path().join("build.xml");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    std::fs::copy(fixture, &build).unwrap();
+    let mut calc = Calc::start(&find(&dir).unwrap(), &cache.path().join("pob-calc")).unwrap();
+    calc.load(&build).unwrap();
+    let rotation = Rotation {
+        steps: ["Fragmentation Rounds", "High Velocity Rounds"]
+            .map(|s| Step::parse(s).unwrap())
+            .to_vec(),
+        ..Rotation::default()
+    };
+    let mut ask = OptimizeRequest {
+        goal: ROTATION_GOAL.into(),
+        rotation: Some(rotation.clone()),
+        ..OptimizeRequest::default()
+    };
+    (ask.items, ask.rares, ask.jewels, ask.flasks) = (false, false, false, false);
+    (ask.anoints, ask.socketables, ask.passives) = (false, false, false);
+    let none = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    assert!(none.moves.is_empty(), "{:#?}", none.moves);
+
+    let sockets = [("Fragmentation Rounds", 2), ("High Velocity Rounds", 1)];
+    let known = sockets.map(|(name, sockets)| GemSockets {
+        name: name.into(),
+        sockets,
+    });
+    crate::gem_sockets::keep(cache.path(), &build, known.to_vec()).unwrap();
+    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    for m in &info.moves {
+        println!("{} on {:?}: {}", m.text, m.skill, m.gain);
+        assert!(matches!(m.change, Change::AddGem { replace: None, .. }));
+    }
+    // Each skill's, and never more than its gem holds (the first gem
+    // picked for Fragmentation Rounds leaves nothing a second adds).
+    for (name, n) in sockets {
+        let on = info
+            .moves
+            .iter()
+            .filter(|m| m.skill.as_deref() == Some(name));
+        assert!((1..=n as usize).contains(&on.count()), "{name}");
+    }
+    for change in info.changes() {
+        calc.edit(&change, None).unwrap();
+    }
+    let now = calc.build.clone().unwrap();
+    let worked = calc.work_rotation(&now, &rotation, None).unwrap();
+    let (made, said) = (worked.result.unwrap().dps, info.headline().unwrap().1);
+    assert!((made - said).abs() < 1e-3 * said, "{made} vs {said}");
+}
+
 /// PoB's own source (a clone of its repository, `POE2_PRICER_POB_DIR`)
 /// run by the built-in LuaJIT, on any system: run by hand (`cargo
 /// build`, then `--ignored`).

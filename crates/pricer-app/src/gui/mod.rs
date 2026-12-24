@@ -20,7 +20,6 @@ mod craft;
 mod dropdown;
 mod gem_icons;
 mod gem_scan;
-mod gems;
 mod harness;
 mod inventory;
 mod items;
@@ -315,12 +314,6 @@ struct App {
     trader_window: Placed,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    /// The support gems (the skill gem planner), the build optimizer's
-    /// Support gems tab: PoB's numbers for each support gem on a group's
-    /// skill.
-    gems: gems::Gems,
-    /// The build its list is of: its file and when it was saved.
-    gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     /// The Character window: PoB's sidebar for the character playing.
     sheet: sheet::Sheet,
     sheet_iconed: bool,
@@ -602,8 +595,6 @@ impl App {
             trader_iconed: false,
             trader_window: Placed::default(),
             trader_build: None,
-            gems: gems::Gems::new(),
-            gems_build: None,
             sheet: sheet::Sheet::new(),
             sheet_iconed: false,
             sheet_build: crate::build_asks::Seen::new(),
@@ -1773,12 +1764,7 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            optimizer::contents(
-                                ui,
-                                &mut self.optimizer,
-                                &mut self.gems,
-                                CRAFT_PANEL_HEIGHT,
-                            );
+                            optimizer::contents(ui, &mut self.optimizer, CRAFT_PANEL_HEIGHT);
                             self.optimizer.typing = ui.ctx().text_edit_focused();
                             return None;
                         }
@@ -2615,8 +2601,6 @@ impl eframe::App for App {
                 self.rotation.answered(id, answer);
             } else if id & sheet::SHEET != 0 {
                 self.sheet.answered(id, answer);
-            } else if id & gems::GEMS != 0 {
-                self.gems.answered(id, answer);
             } else {
                 self.trader.answered(id, answer);
             }
@@ -2712,7 +2696,7 @@ impl eframe::App for App {
                     Content::Items => self.items.settled(),
                     Content::Tree => self.pob_tree.settled(),
                     Content::Build => self.build_win.settled(),
-                    Content::Optimizer => self.optimizer.settled() && self.gems.settled(),
+                    Content::Optimizer => self.optimizer.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -2739,7 +2723,6 @@ impl eframe::App for App {
         self.show_campaign(&ctx);
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
-        self.show_gems();
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
         self.show_rotation(&ctx);
@@ -3729,7 +3712,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let items = MenuItem::new("Items (PoB)", true, None);
     let pob_tree = MenuItem::new("Passive tree and next passives (PoB)", true, None);
     let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
-    let optimizer = MenuItem::new("Build optimizer and support gems (PoB)", true, None);
+    let optimizer = MenuItem::new("Build optimizer (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);

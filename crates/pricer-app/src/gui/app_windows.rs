@@ -504,7 +504,6 @@ impl App {
         self.rotation.build_changed();
         self.pob_config.build_changed(false);
         self.skills.build_changed(false);
-        self.gems.build_changed();
         self.items.build_changed(false);
         self.pob_tree.build_changed();
         self.build_win.build_changed(false);
@@ -953,12 +952,7 @@ impl App {
         if !self.optimizer.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = optimizer::window(
-            ctx,
-            &mut self.optimizer,
-            &mut self.gems,
-            &mut self.optimizer_window.fold,
-        );
+        let hold = optimizer::window(ctx, &mut self.optimizer, &mut self.optimizer_window.fold);
         self.optimizer_window.follow_fold(optimizer::WINDOW_TITLE);
         let saved = [
             config.optimizer_window_x,
@@ -1154,76 +1148,6 @@ impl App {
             });
             if !self.pob_tree_iconed {
                 self.pob_tree_iconed = win::use_exe_icon(window);
-            }
-        }
-    }
-
-    /// The support gems, while the build optimizer shows its Support gems
-    /// tab: asked again when the build is saved. Drawn by the optimizer.
-    pub(super) fn show_gems(&mut self) {
-        let config = self.config();
-        // The Skills window's "Compare supports": the optimizer opens on
-        // its Support gems tab, for that group.
-        if let Some(group) = self.skills.take_compare() {
-            self.optimizer.open = true;
-            self.optimizer_window.fold.open_out();
-            self.optimizer.page = optimizer::Page::Supports;
-            self.gems.set_group(Some(group));
-            // A preview or harness run shows one window, in the panel:
-            // the optimizer takes the Skills window's place there.
-            if let Some(open) = self.open.as_mut()
-                && matches!(open.content, Content::Skills)
-            {
-                open.content = Content::Optimizer;
-            }
-        }
-        self.gems.configure(&config);
-        if let Some(rank) = self.gems.take_keep() {
-            self.change_config("what Support gems ranks by", |c| {
-                c.gems_rank = rank.clone();
-            });
-        }
-        self.gems.open = self.optimizer.open && self.optimizer.page == optimizer::Page::Supports;
-        if self.gems.open {
-            let build = self.pob.current(&crate::pob::place());
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(_), Some(path)) => {
-                    self.gems.problem = None;
-                    let now = Some((path, self.pob.saved()));
-                    if self.gems_build != now {
-                        let first = self.gems_build.is_none();
-                        self.gems_build = now;
-                        if !first {
-                            self.gems.build_changed();
-                        }
-                    }
-                    if self.gems.wants_info() {
-                        self.gems.refresh();
-                    }
-                }
-                _ => self.gems.problem = Some(self.no_build()),
-            }
-        }
-        let asks = self.gems.take_asks();
-        if !asks.is_empty() {
-            match self.gems_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.gems.answered(id, Err("no build yet".into()));
-                    }
-                }
             }
         }
     }

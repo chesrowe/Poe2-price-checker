@@ -346,7 +346,7 @@ fn a_copy_of_pobs_source_edits_skills_as_its_tab_does() {
     let info = calc.skills(None).unwrap();
     assert_eq!(info.groups[0].gems[1].name, "Brutality I");
     assert!(info.groups[0].gems[1].support);
-    // In its place, as the support gems list's "Put in" does.
+    // In its place, as an optimizer's gem swap does.
     calc.edit(
         &Change::AddGem {
             group: 1,

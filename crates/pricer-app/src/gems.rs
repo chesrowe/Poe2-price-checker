@@ -1,5 +1,5 @@
-//! `poe2-pricer gems`: the skill gem planner, as the Support gems window
-//! shows it: the main skill's supports and what each adds, then each
+//! `poe2-pricer gems`: the skill gem planner (for agents: the app's own
+//! windows leave this to the build optimizer): the main skill's supports and what each adds, then each
 //! support gem that can support it, by what Path of Building says it would
 //! change, best first.
 

@@ -115,7 +115,7 @@ fn audit_culmination_counts_the_combo_the_rotation_builds() {
     );
 }
 
-/// The Support gems window's "Skill rotation DPS" ranking works out
+/// The gem planner's "Skill rotation DPS" ranking works out
 /// only the 12 gems `damage_promise` shortlists. Every gem's every
 /// place worked out over the same rotation: the best of them all must
 /// be among those the window ranks.
@@ -333,7 +333,7 @@ fn audit_the_optimizers_passives_make_what_it_says() {
     );
 }
 
-/// The Support gems window says how each gem changes the group's own
+/// The gem planner says how each gem changes the group's own
 /// skill. Once another skill is "included in Full DPS" (PoB's Skills
 /// tab), the planner tells Viper Strike's gems by the build's Full DPS,
 /// which Viper Strike isn't part of: every gem reads +0% and its

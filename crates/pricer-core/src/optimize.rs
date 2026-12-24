@@ -813,6 +813,10 @@ pub struct Move {
     pub text: String,
     /// The edit that makes it.
     pub change: Change,
+    /// A support gem's: the skill it goes on, when the search tried more
+    /// than one skill's supports (a rotation's skills, weapon set 2's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
     /// What it gained toward the goal (`+4.2%`); a refund loses.
     pub gain: String,
     /// Where the build stands after it on the slider's two sides (none:
@@ -1596,6 +1600,7 @@ mod tests {
             kind: "passive".into(),
             text: String::new(),
             change,
+            skill: None,
             gain: String::new(),
             score_after: 0.0,
             sides: None,
@@ -2065,6 +2070,7 @@ mod tests {
                     attribute: None,
                     weapon_set: Some(1),
                 },
+                skill: None,
                 gain: "set 1 +20.0%, set 2 0%".into(),
                 score_after: 0.0,
                 sides: None,

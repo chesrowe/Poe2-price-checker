@@ -711,10 +711,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                         &mut c.pob_tree_hotkey,
                     ),
                     ("Build (PoB)", &mut c.build_hotkey),
-                    (
-                        "Build optimizer and support gems (PoB)",
-                        &mut c.optimizer_hotkey,
-                    ),
+                    ("Build optimizer (PoB)", &mut c.optimizer_hotkey),
                     ("Trade for items (PoB)", &mut c.trader_hotkey),
                     ("Crafting simulator", &mut c.craft_hotkey),
                     ("Settings", &mut c.settings_hotkey),

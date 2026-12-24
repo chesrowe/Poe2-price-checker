@@ -607,7 +607,11 @@ fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
             ),
             None => price,
         };
-        println!("  {:<12} {:<50} {}{price}", m.kind_label(), m.text, m.gain);
+        let text = match &m.skill {
+            Some(skill) => format!("{} (on {skill})", m.text),
+            None => m.text.clone(),
+        };
+        println!("  {:<12} {text:<50} {}{price}", m.kind_label(), m.gain);
         if let Some(b) = &m.listing {
             println!("  {:<12} found by {}", "", b.url);
         }

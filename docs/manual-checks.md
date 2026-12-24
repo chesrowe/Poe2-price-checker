@@ -1241,8 +1241,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       count enemy by enemy, and that Lethal Venom's re-inflicted ones,
       turned ones (Viper's Bite) and spread ones (gas clouds, Herald of
       Plague) don't.
-- [ ] Poisons on the enemy and Combo (2026-12-24): the Support gems list
-      for Viper's Bite, ranked by "Skill rotation DPS", gives Arakaali's
+- [ ] Poisons on the enemy and Combo (2026-12-24): `poe2-pricer gems`
+      for Viper's Bite, `--by RotationDPS`, gives Arakaali's
       Lust a large gain on a rotation that keeps several Poisons on the
       enemy, and Culmination II a gain with Viper Strikes between the
       Bites (both were nothing). Not checked against the game: that
@@ -1790,23 +1790,22 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       have in them, and hovering a lit slot names the unique, its price
       and what it replaces.
 
-### Support gems (the skill gem planner)
+### The optimizer's support gems
 
-- [ ] (Harness, `gems`) The build optimizer's Support gems tab lists
-      support gems for the fixture build's main skill, every one tried once
-      Losses too is ticked; "Put in" makes the build's plan and Drop plan
-      shows. Needs PoB.
-- [ ] (Harness, `skills_compare_supports`) The Skills window has no
-      support list of its own; "Compare supports" opens the optimizer on
-      its Support gems tab for that group. Needs PoB.
-- [ ] In game, Build optimizer and support gems, Support gems tab: pick
-      another skill in "Supports for"; the list is worked out again for
-      that group's skill, and the price panel's numbers stay on your main
-      skill. "Compare supports" in the Skills window on another group does
-      the same from there. "Put in" on a
-      gem shown "in place of" a support swaps it (the support is gone from
-      the group), one shown "in a new socket" adds it; the DPS beside the
-      skill moves as the row said; Undo takes it back.
+- [ ] After a character import, `pob-calc\gem-sockets.json` in the cache
+      gives each skill gem as many sockets as the game's Skills panel shows
+      support sockets for it (full and empty).
+- [ ] With "Skill rotation DPS" as the goal, Support gems rows name the
+      skill each goes on, with its icon; a skill with an empty support
+      socket gets a gem "in an empty socket", one with none only swaps.
+- [ ] (By hand, `the_optimizer_fills_empty_support_sockets_on_a_rotations_skills`)
+      The same on the fixture build, never more gems than sockets, and the
+      edits make the DPS the search said.
+
+### The skill gem planner (`poe2-pricer gems`)
+
+- [ ] (Harness, `optimizer`, `skills`) The build optimizer has no tabs, and
+      a group in the Skills window no "Compare supports".
 - [ ] (By hand, `the_installed_pob_plans_support_gems`) PoB says what the
       fixture skill's Brutality I adds, tries Brutality's family only in
       its place, and keeps nothing.

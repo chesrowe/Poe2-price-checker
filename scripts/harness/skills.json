@@ -12,6 +12,7 @@
     {"expect_state": {"path": "/skills/groups/0/gems/1", "exists": false}},
     {"expect_text": "Expand all"},
     {"expect_no_text": "Socket groups"},
+    {"expect_gone": "Compare supports"},
     {"shot": "skills.png"},
     {"click": {"role": "TextInput", "nth": 0}},
     {"type": "brutality i"},

@@ -272,6 +272,10 @@ pub struct Imported {
     /// Any message PoB would have shown (unrecognised gems).
     #[serde(default)]
     pub messages: Vec<String>,
+    /// Those messages' lines after the first: the gems PoB doesn't know,
+    /// by name, which it left out of the build.
+    #[serde(default)]
+    pub skipped: Vec<String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -1562,6 +1566,11 @@ impl Calc {
         let mut listings: Vec<pricer_core::optimize::Bought> = Vec::new();
         let mut request = serde_json::to_value(ask).context("the optimizer's request")?;
         request["op"] = json!("optimize");
+        // Not a part of `ask`: a long search's file is named by its set-up,
+        // and a socket added to a gem would start another search.
+        if let Some((build, _)) = &self.loaded {
+            request["gem_sockets"] = json!(crate::gem_sockets::of(&self.calc_dir, build));
+        }
         if let Some(at) = main {
             request["main"] = json!(at);
         }
@@ -1953,10 +1962,7 @@ impl Job {
     /// Whether it tries something on the build hundreds of times over, most
     /// often each over a whole skill rotation: minutes for PoB.
     fn is_ranking(&self) -> bool {
-        matches!(
-            self.trader,
-            Some(TraderAsk::Passives { .. } | TraderAsk::GemsRotation(_))
-        )
+        matches!(self.trader, Some(TraderAsk::Passives { .. }))
     }
 
     /// Whether it takes PoB more than a second or two: the jobs any quick
@@ -2651,20 +2657,6 @@ fn run_trader(
             }
             answer.map(TraderAnswer::Passives)
         }
-        TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
-        TraderAsk::GemsRotation(info) => {
-            // The build's kept skill rotation (the Skill rotation window's).
-            let kept = crate::rotation::read_kept(&crate::rotation::store(job.cache_dir()));
-            let mut info = (**info).clone();
-            if let Some(rotation) = kept
-                .builds
-                .get(&crate::rotation::build_key(&job.build))
-                .filter(|r| !r.steps.is_empty())
-            {
-                c.rotate_gems(&mut info, main, &build, rotation);
-            }
-            Ok(TraderAnswer::Gems(info))
-        }
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Rotation(rotation) => c
@@ -3106,14 +3098,6 @@ pub enum TraderAsk {
         /// them, or the tree glows by it).
         small: SmallRotation,
     },
-    /// The skill gem planner's numbers (the Skills window's support
-    /// gems), for `group`'s skill (from 1), or the main skill.
-    Gems {
-        group: Option<u32>,
-    },
-    /// The skill gem planner's answer, its gems worked out again over the
-    /// build's kept skill rotation (`Calc::rotate_gems`).
-    GemsRotation(Box<GemsInfo>),
     /// PoB's sidebar (the Character window's).
     Sheet,
     /// PoB's Calcs tab (the Calcs window's).
@@ -3224,7 +3208,6 @@ impl TraderAsk {
     pub fn what(&self) -> &'static str {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
-            TraderAsk::Gems { .. } | TraderAsk::GemsRotation(_) => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Rotation(_) => "Skill rotation",
@@ -3266,7 +3249,6 @@ pub enum TraderAnswer {
     Uniques(Vec<UniquePick>),
     Scores(Vec<Score>),
     Passives(PassivesInfo),
-    Gems(GemsInfo),
     Sheet(SheetInfo),
     Breakdown(Breakdown),
     Calcs(CalcsInfo),

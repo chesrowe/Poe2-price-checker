@@ -29,7 +29,6 @@
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
-//!   "gems",                           // the Skills window (its support gems), in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "rotation",                       // the Skill rotation window, in the panel
@@ -231,8 +230,6 @@ pub enum Step {
     /// The passive tree window closed, the menu's list in its place: what
     /// it goes on working out is seen from there.
     CloseTree,
-    /// The build optimizer on its Support gems tab, drawn in the panel.
-    Gems,
     /// The Character window, drawn in the panel.
     Sheet,
     /// The Calcs window, drawn in the panel.
@@ -1328,15 +1325,6 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
-            // The support gems are the build optimizer's second tab.
-            Step::Gems => {
-                app.optimizer.open = true;
-                app.optimizer.page = super::optimizer::Page::Supports;
-                app.gems.open = true;
-                app.open = Some(Open::new(0, None, Content::Optimizer, self.anchor()));
-                self.stale = AFTER_INPUT_FRAMES;
-                self.next("");
-            }
             Step::Sheet => {
                 app.sheet.open = true;
                 app.open = Some(Open::new(0, None, Content::Sheet, self.anchor()));
@@ -2230,7 +2218,7 @@ fn ready(app: &App) -> bool {
         Content::Items => app.items.settled(),
         Content::Tree => app.pob_tree.settled(),
         Content::Build => app.build_win.settled(),
-        Content::Optimizer => app.optimizer.settled() && app.gems.settled(),
+        Content::Optimizer => app.optimizer.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -2427,7 +2415,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "news": r.news,
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
-        "gems": app.gems.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
         "rotation": app.rotation.state(),

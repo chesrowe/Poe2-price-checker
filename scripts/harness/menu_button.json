@@ -19,7 +19,7 @@
     {"expect_state": {"path": "/menu/8/label", "equals": "Items (PoB)"}},
     {"expect_state": {"path": "/menu/9/label", "equals": "Passive tree and next passives (PoB)"}},
     {"expect_state": {"path": "/menu/10/label", "equals": "Build (PoB)"}},
-    {"expect_state": {"path": "/menu/11/label", "equals": "Build optimizer and support gems (PoB)"}},
+    {"expect_state": {"path": "/menu/11/label", "equals": "Build optimizer (PoB)"}},
     {"shot": "menu.png"},
     {"click": {"label": "Market at a glance", "role": "Button"}},
     {"wait": "ready"},
