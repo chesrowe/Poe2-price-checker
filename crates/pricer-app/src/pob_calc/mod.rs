@@ -6418,13 +6418,14 @@ mod tests {
         assert_eq!(put_in.moves.len(), searched.moves.len());
     }
 
-    /// The survival weight (Ches, 2026-12-19): turned up, the search
-    /// ends with at least as much EHP as with the goal alone, and the
-    /// numbers it shows are still the goal's own. Run as the tests below.
+    /// The DPS to EHP slider (Ches, 2026-12-24): full DPS ends with the
+    /// most damage, full EHP with the most EHP, the middle between them on
+    /// both; the numbers shown are damage's and EHP's own, and the moves'
+    /// two sides end where the build does. Run as the tests below.
     #[test]
     #[ignore]
-    fn survival_weighs_ehp_in() {
-        use pricer_core::optimize::OptimizeRequest;
+    fn the_balance_trades_damage_for_ehp() {
+        use pricer_core::optimize::{OptimizeInfo, OptimizeRequest};
         let dir = std::env::var("POE2_PRICER_POB_DIR")
             .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
         let pob = find(&dir).unwrap();
@@ -6433,39 +6434,50 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         calc.load(&fixture).unwrap();
         // Uniques alone: quick, and they move both damage and EHP.
-        let plain = OptimizeRequest {
-            gems: false,
-            passives: false,
-            rares: false,
-            anoints: false,
-            jewels: false,
-            socketables: false,
-            flasks: false,
-            keep: 0.0,
-            ..OptimizeRequest::default()
+        let mut at = |share: f64| -> OptimizeInfo {
+            let ask = OptimizeRequest {
+                gems: false,
+                passives: false,
+                rares: false,
+                anoints: false,
+                jewels: false,
+                socketables: false,
+                flasks: false,
+                keep: 0.0,
+                // Free to drop: held, this bare build has so little to
+                // spend that the steps stop early wherever the slider is,
+                // and the trade doesn't show.
+                keep_resists: false,
+                balance: Some(share),
+                ..OptimizeRequest::default()
+            };
+            calc.optimize(&ask, None, &mut |_| {}).unwrap()
         };
-        let tanky = OptimizeRequest {
-            survival: 3.0,
-            ..plain.clone()
+        let both = |o: &OptimizeInfo| {
+            let n = o.after.as_ref().unwrap();
+            (n.dps.unwrap(), n.ehp.unwrap())
         };
-        let a = calc.optimize(&plain, None, &mut |_| {}).unwrap();
-        let b = calc.optimize(&tanky, None, &mut |_| {}).unwrap();
-        let ehp =
-            |o: &pricer_core::optimize::OptimizeInfo| o.after.as_ref().and_then(|n| n.ehp).unwrap();
-        let score = |o: &pricer_core::optimize::OptimizeInfo| o.after.as_ref().unwrap().score;
+        let (dps, half, ehp) = (at(1.0), at(0.5), at(0.0));
         println!(
-            "plain: score {} ehp {}; survival 3: score {} ehp {}",
-            score(&a),
-            ehp(&a),
-            score(&b),
-            ehp(&b)
+            "dps {:?} half {:?} ehp {:?}",
+            both(&dps),
+            both(&half),
+            both(&ehp)
         );
-        assert!(ehp(&b) >= ehp(&a) * 0.999, "{} < {}", ehp(&b), ehp(&a));
-        // The goal's own value: the plain search's is the most of it.
-        assert!(score(&b) <= score(&a) * 1.001);
-        // Shown as the goal (damage): the dps number.
-        let dps = b.after.as_ref().unwrap().dps.unwrap_or(score(&b));
-        assert!((score(&b) - dps).abs() <= dps.abs() * 1e-6 + 1.0);
+        assert!(both(&dps).0 >= both(&half).0 * 0.999 && both(&half).0 >= both(&ehp).0 * 0.999);
+        assert!(both(&dps).1 <= both(&half).1 * 1.001 && both(&half).1 <= both(&ehp).1 * 1.001);
+        // A real trade, not three times the same answer.
+        assert!(both(&dps).0 > both(&ehp).0 * 1.1 && both(&ehp).1 > both(&dps).1 * 1.1);
+        // Every move says what it did to both sides, adding up.
+        let before = half.before.as_ref().unwrap();
+        let last = half.moves.last().unwrap().sides.unwrap();
+        assert!((last.goal - both(&half).0 / before.dps.unwrap()).abs() < 1e-6);
+        assert!((last.ehp - both(&half).1 / before.ehp.unwrap()).abs() < 1e-6);
+        assert!(
+            half.moves[0].gain.contains("EHP "),
+            "{}",
+            half.moves[0].gain
+        );
     }
 
     /// A weapon slot locked to kinds (Ches, 2026-12-19: main hand

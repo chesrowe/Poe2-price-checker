@@ -1605,11 +1605,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       sceptres and other one-handed weapons in the off-hand, never
       anything but a dagger in the main hand; the setting is still there
       after a restart, and not on another build.
-- [ ] On your own character: "Survival counts" at 0 and then at 2 (goal
-      Poison DPS): at 2 the optimizer ends with more EHP and a little less
-      Poison DPS; the results still show Poison DPS itself; the slider is
-      kept for this build only; a long search started at 2 names its goal
-      "…, survival ×2.0" and is its own search beside the one at 0.
+- [ ] (Harness, `optimizer_balance`) The slider from "Full EHP" to "Full
+      DPS" starts at 75% DPS, moves, says the trade in words, and the
+      results show DPS and EHP, on top and on each change.
+- [ ] On your own character (goal: your skill rotation): the slider all
+      the way right, in the middle and all the way left: each step left
+      ends with more EHP and less DPS; the slider's place is kept for this
+      build only; a long search started with it at 50 names its goal "…
+      50%, EHP 50%" and is its own search beside one started elsewhere.
 - [ ] With a long search started from the window running, let the overlay
       update itself (or quit and start it again): the search keeps
       running (the tab says Running, `optimize --long --status` agrees).

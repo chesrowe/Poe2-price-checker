@@ -551,6 +551,7 @@ mod tests {
             text: text.into(),
             change: Change::Dealloc { node: 1 },
             gain: "+1%".into(),
+            sides: None,
             score_after: 0.0,
             price: None,
             net: None,
