@@ -1301,7 +1301,11 @@ impl App {
         // The Kalguuran gems: the next one due is looked up, and the tab is
         // made again when a price came (no request: its poe.ninja answers
         // are kept an hour).
-        if let Some(gem) = self.gem_scan.next(self.market.uses_gems(), &config.league) {
+        if let Some(gem) = self.gem_scan.next(
+            self.market.shows_gems(),
+            self.market.uses_gems(),
+            &config.league,
+        ) {
             self.worker
                 .price_gem(gem, config.league.clone(), self.gem_scan.pause);
         }

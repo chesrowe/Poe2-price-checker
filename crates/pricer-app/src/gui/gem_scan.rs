@@ -39,6 +39,9 @@ pub struct GemScan {
     skip: HashMap<String, Instant>,
     /// A price came since the Market's tab was last made.
     changed: bool,
+    /// When the tab was last on screen, this run: prices are looked up
+    /// again sooner for a while after ([`kalguuran::IN_USE_FOR`]).
+    seen: Option<Instant>,
 }
 
 fn unix_now() -> u64 {
@@ -67,18 +70,23 @@ impl GemScan {
             failures: 0,
             skip: HashMap::new(),
             changed: false,
+            seen: None,
         }
     }
 
-    /// The gem to look up now, if any (marked as asked for). `shown`: the
-    /// tab is open, or holds a favourite. `setting`: the config's league.
-    pub fn next(&mut self, shown: bool, setting: &str) -> Option<String> {
+    /// The gem to look up now, if any (marked as asked for). `on_screen`:
+    /// the tab is open. `used`: it is, or one of its gems is a favourite.
+    /// `setting`: the config's league.
+    pub fn next(&mut self, on_screen: bool, used: bool, setting: &str) -> Option<String> {
         if !self.may_scan {
             return None;
         }
         let now = unix_now();
         // Written at most hourly while the tab stays open.
-        if shown && self.scan.opened.is_none_or(|at| at + 3600 <= now) {
+        if on_screen {
+            self.seen = Some(Instant::now());
+        }
+        if used && self.scan.opened.is_none_or(|at| at + 3600 <= now) {
             self.scan.opened = Some(now);
             self.save();
         }
@@ -88,9 +96,17 @@ impl GemScan {
         }
         let at = Instant::now();
         self.skip.retain(|_, until| *until > at);
+        let in_use = self
+            .seen
+            .is_some_and(|t| t.elapsed() < kalguuran::IN_USE_FOR);
+        let refresh = if in_use {
+            kalguuran::REFRESH_IN_USE
+        } else {
+            kalguuran::REFRESH
+        };
         let gem = self
             .scan
-            .next(setting, now, |name| self.skip.contains_key(name))?;
+            .next(setting, refresh, now, |name| self.skip.contains_key(name))?;
         self.asking = true;
         Some(gem)
     }
@@ -204,27 +220,48 @@ mod tests {
     fn gems_are_priced_one_at_a_time_and_kept_between_runs() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = scan(dir.path());
-        assert_eq!(s.next(false, ""), None, "the tab was never open");
-        let first = s.next(true, "").unwrap();
-        assert_eq!(s.next(true, ""), None, "one at a time");
+        assert_eq!(s.next(false, false, ""), None, "the tab was never open");
+        let first = s.next(true, true, "").unwrap();
+        assert_eq!(s.next(true, true, ""), None, "one at a time");
         s.answered(&first, "", found());
         assert!(s.take_changed() && !s.take_changed());
         // The next start carries on, with the tab closed.
-        let second = scan(dir.path()).next(false, "").unwrap();
+        let second = scan(dir.path()).next(false, false, "").unwrap();
         assert_ne!(first, second);
+    }
+
+    /// Closing the tab doesn't stop the going over of old prices at once: a
+    /// short look at it is enough.
+    #[test]
+    fn prices_hours_old_are_looked_up_again_once_the_tab_is_on_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = scan(dir.path());
+        s.scan.opened = Some(unix_now());
+        for name in kalguuran::names() {
+            let price = GemPrice {
+                exalted: Some(3.0),
+                listings: 9,
+                at: unix_now() - 5 * 3600,
+            };
+            s.scan.record("", "L", &name, price);
+        }
+        assert_eq!(s.next(false, true, ""), None, "only starred: once a day");
+        let first = s.next(true, true, "").unwrap();
+        s.answered(&first, "", found());
+        assert!(s.next(false, false, "").is_some_and(|n| n != first));
     }
 
     #[test]
     fn a_rate_limit_waits_and_a_refused_gem_is_passed_over() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = scan(dir.path());
-        let first = s.next(true, "").unwrap();
+        let first = s.next(true, true, "").unwrap();
         s.answered(&first, "", Err(NetError::NotReady("no".into())));
-        let second = s.next(true, "").unwrap();
+        let second = s.next(true, true, "").unwrap();
         assert_ne!(first, second);
         let retry_in = Duration::from_secs(600);
         s.answered(&second, "", Err(NetError::RateLimited { retry_in }));
-        assert_eq!(s.next(true, ""), None);
+        assert_eq!(s.next(true, true, ""), None);
         assert!(s.wake().unwrap() > Duration::from_secs(590));
     }
 }

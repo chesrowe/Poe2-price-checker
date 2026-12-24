@@ -40,7 +40,16 @@ pub const FILE: &str = "kalguuran_gems.json";
 /// limits GGG doesn't publish (2026-12-19); it leaves nearly all of the
 /// quota to price checks.
 pub const PAUSE: Duration = Duration::from_secs(30);
-/// A price is looked up again once this old.
+/// A price is looked up again once this old, while the tab is in use
+/// ([`IN_USE_FOR`]). A new league's or patch's gems crash within hours:
+/// Scouring Flame still stood at 4 divines 17 hours after that was the
+/// price, with a thousand on sale for 4 chaos (Ches, 2026-12-24, the day
+/// after patch 1.0.1).
+pub const REFRESH_IN_USE: Duration = Duration::from_secs(3 * 3600);
+/// How long after the tab was last on screen it counts as in use: enough to
+/// go over every gem once at a gem a minute, after a short look at it.
+pub const IN_USE_FOR: Duration = Duration::from_secs(3600);
+/// A price is looked up again once this old, the tab not in use.
 pub const REFRESH: Duration = Duration::from_secs(24 * 3600);
 /// Prices are kept fresh for this long after the tab was last open. Someone
 /// who never opens it costs the trade site nothing.
@@ -90,22 +99,38 @@ impl Scan {
     }
 
     /// The gem to price next, with the `league` setting as `setting`: one
-    /// never priced, else the one priced longest ago if that is
-    /// [`REFRESH`] or more. Those `skip` names are left for now (the last
-    /// try failed, or poe.ninja lists them).
-    pub fn next(&self, setting: &str, now: u64, skip: impl Fn(&str) -> bool) -> Option<String> {
-        let at = |name: &str| {
+    /// never priced, else the dearest of those priced `refresh`
+    /// ([`REFRESH`], [`REFRESH_IN_USE`]) or longer ago: the top of the list
+    /// is what's acted on, and what a crash leaves most wrong. (The others
+    /// still get their turn: a gem just priced isn't due.) Those `skip`
+    /// names are left for now (the last try failed, or poe.ninja lists
+    /// them).
+    pub fn next(
+        &self,
+        setting: &str,
+        refresh: Duration,
+        now: u64,
+        skip: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let kept = |name: &str| {
             (self.setting == setting)
-                .then(|| self.prices.get(name).map(|p| p.at))
+                .then(|| self.prices.get(name))
                 .flatten()
         };
         names()
             .into_iter()
             .filter(|n| !skip(n))
-            .map(|n| (at(&n), n))
-            .filter(|(at, _)| at.is_none_or(|at| now.saturating_sub(at) >= REFRESH.as_secs()))
-            // `None` (never priced) sorts before any time.
-            .min()
+            .map(|n| (kept(&n), n))
+            .filter(|(p, _)| p.is_none_or(|p| now.saturating_sub(p.at) >= refresh.as_secs()))
+            .min_by(|(a, _), (b, _)| {
+                let worth = |p: &GemPrice| p.exalted.unwrap_or(0.0);
+                // Never priced first, then the dearest, then the oldest.
+                a.is_some().cmp(&b.is_some()).then_with(|| {
+                    a.zip(*b).map_or(std::cmp::Ordering::Equal, |(a, b)| {
+                        worth(b).total_cmp(&worth(a)).then(a.at.cmp(&b.at))
+                    })
+                })
+            })
             .map(|(_, n)| n)
     }
 
@@ -252,6 +277,7 @@ pub fn board(
                 volume: None,
                 thin: kept.listings < FEW,
                 base: None,
+                looked_up: Some(kept.at),
             },
         ));
     }
@@ -314,31 +340,54 @@ mod tests {
     }
 
     #[test]
-    fn the_unpriced_come_first_then_the_oldest_once_a_day() {
+    fn the_unpriced_come_first_then_the_dearest_and_oldest_once_a_day() {
         let mut scan = Scan::default();
         let all = names();
         let now = 10 * DAY;
-        assert_eq!(scan.next("", now, |_| false).as_ref(), all.first());
+        assert_eq!(scan.next("", REFRESH, now, |_| false).as_ref(), all.first());
         for (i, n) in all.iter().enumerate() {
             scan.record("", "L", n, priced(Some(1.0), 9, now - i as u64));
         }
-        assert_eq!(scan.next("", now, |_| false), None, "all fresh");
+        assert_eq!(scan.next("", REFRESH, now, |_| false), None, "all fresh");
         let oldest = all.last().unwrap();
         assert_eq!(
-            scan.next("", now + DAY, |_| false).as_ref(),
+            scan.next("", REFRESH, now + DAY, |_| false).as_ref(),
             Some(oldest),
             "the oldest"
         );
         assert_ne!(
-            scan.next("", now + DAY, |n| n == oldest).as_ref(),
+            scan.next("", REFRESH, now + DAY, |n| n == oldest).as_ref(),
             Some(oldest),
             "skipped"
         );
         // Another league picked in Settings: all due, and the first price
         // of it drops the old league's.
-        assert!(scan.next("Standard", now, |_| false).is_some());
+        assert!(scan.next("Standard", REFRESH, now, |_| false).is_some());
         scan.record("Standard", "Standard", &all[0], priced(None, 0, now));
         assert_eq!(scan.prices.len(), 1);
+    }
+
+    /// Scouring Flame as Ches found it (2026-12-24): priced at 4 divines
+    /// the evening of the patch, still shown so 17 hours later.
+    #[test]
+    fn a_dear_price_hours_old_is_looked_up_first_once_the_tab_is_used() {
+        let mut scan = Scan::default();
+        let priced_at = 10 * DAY;
+        for n in names() {
+            scan.record("", "L", &n, priced(Some(1.0), 900, priced_at - 60));
+        }
+        let flame = priced(Some(1213.4), 67, priced_at);
+        scan.record("", "L", "Scouring Flame", flame);
+        let now = priced_at + 17 * 3600;
+        assert_eq!(scan.next("", REFRESH, now, |_| false), None, "left a day");
+        assert_eq!(
+            scan.next("", REFRESH_IN_USE, now, |_| false).as_deref(),
+            Some("Scouring Flame")
+        );
+        // Looked up: the others' turn, though they are cheaper.
+        scan.record("", "L", "Scouring Flame", priced(Some(50.0), 1080, now));
+        let next = scan.next("", REFRESH_IN_USE, now, |_| false);
+        assert!(next.is_some_and(|n| n != "Scouring Flame"));
     }
 
     #[test]

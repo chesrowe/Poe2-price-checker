@@ -122,6 +122,10 @@ pub struct Row {
     /// converter and the search leave the copy out.
     #[serde(skip)]
     pub base: Option<String>,
+    /// When a Kalguuran gem's price was looked up on the trade site, Unix
+    /// seconds: each has its own age, where poe.ninja's rows share one.
+    #[serde(skip)]
+    pub looked_up: Option<u64>,
 }
 
 /// A category's items, dearest first.
@@ -182,6 +186,7 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
                 volume: l.volume_primary_value.map(show),
                 thin: crate::price::thin_traded(l.volume_primary_value, l.primary_value).is_some(),
                 base: None,
+                looked_up: None,
             })
         })
         .collect();
