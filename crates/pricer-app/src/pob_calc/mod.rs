@@ -45,6 +45,11 @@ mod native;
 
 /// The driver run with LuaJIT.
 pub const DRIVER: &str = include_str!("driver.lua");
+/// The long search's search over whole passive trees, the part that needs
+/// no PoB: a module of its own (the driver's global `POE2_PRICER_TREES`),
+/// so it's tested on small made-up trees without PoB, and adds nothing to
+/// `ops.optimize`, which is near Lua's limit of 200 locals.
+pub const TREE_SEARCH: &str = include_str!("tree_search.lua");
 
 /// The app's patches to PoB (`patches/*.lua`): mod lines and options PoB
 /// doesn't have yet, each used only where PoB's own reading fails. Name,
@@ -176,10 +181,20 @@ pub fn host(dir: &Path) -> Result<()> {
     native::install(&lua).map_err(|e| anyhow!("the native helpers: {e}"))?;
     install_patches(&lua).map_err(|e| anyhow!("the patches: {e}"))?;
     install_anoints(&lua).map_err(|e| anyhow!("the anoints: {e}"))?;
+    install_tree_search(&lua).map_err(|e| anyhow!("the tree search: {e}"))?;
     lua.load(DRIVER)
         .set_name("=poe2-pricer-driver")
         .exec()
         .map_err(|e| anyhow!("the driver stopped: {e}"))
+}
+
+/// [`TREE_SEARCH`]'s functions, as the driver's global.
+fn install_tree_search(lua: &mlua::Lua) -> mlua::Result<()> {
+    let module: mlua::Table = lua
+        .load(TREE_SEARCH)
+        .set_name("=poe2-pricer-trees")
+        .eval()?;
+    lua.globals().set("POE2_PRICER_TREES", module)
 }
 
 /// The patches, and the names of those turned off (from the environment
@@ -2959,12 +2974,178 @@ mod tests {
             .set_name("=poe2-pricer-driver")
             .into_function()
             .unwrap_or_else(|e| panic!("the driver doesn't compile: {e}"));
+        lua.load(TREE_SEARCH)
+            .set_name("=poe2-pricer-trees")
+            .into_function()
+            .unwrap_or_else(|e| panic!("the tree search doesn't compile: {e}"));
         for (name, source) in PATCHES {
             lua.load(*source)
                 .set_name(format!("={name}"))
                 .into_function()
                 .unwrap_or_else(|e| panic!("patch {name} doesn't compile: {e}"));
         }
+    }
+
+    /// A made-up tree for [`TREE_SEARCH`], and what's asked of it. The
+    /// class starts at 1; the build has 2, 3 and 4 (a way out ending in 4,
+    /// worth little). Off 2: a bare way of seven (11 to 17) to a rich
+    /// passive, 18, past the optimizer's own reach. Off 1: 21, then 22;
+    /// neither worth anything alone, much together. 31, off 4, is a
+    /// keystone.
+    const SMALL_TREE: &str = r#"
+        local M = ...
+        local joined = {
+            {1, 2}, {2, 3}, {3, 4}, {2, 11}, {11, 12}, {12, 13}, {13, 14}, {14, 15}, {15, 16},
+            {16, 17}, {17, 18}, {1, 21}, {21, 22}, {4, 31},
+        }
+        local links = {}
+        for _, j in ipairs(joined) do
+            for i = 1, 2 do
+                links[j[i]] = links[j[i]] or {}
+                table.insert(links[j[i]], j[3 - i])
+            end
+        end
+        local seed = 1
+        function searcher(o)
+            local g = {
+                links = links, global = { [31] = true }, named = { [4] = true, [18] = true, [22] = true },
+                flex = {}, roots = { 1 }, start = { [2] = 0, [3] = 0, [4] = 0 }, fixed = {}, free = {},
+                points = 0, respec = 0, modes = { 0 }, cap = 24,
+                rand = function()
+                    seed = (seed * 48271) % 2147483647
+                    return (seed - 1) / 2147483646
+                end,
+            }
+            for k, v in pairs(o) do g[k] = v end
+            return M.new(g)
+        end
+        function measured(o)
+            local m = {
+                base = { [2] = 0, [3] = 0, [4] = 0 },
+                worth = { [0] = { [4] = 0.01, [18] = 0.5 }, {}, {} }, pairs = {}, moves = {}, slack = {},
+            }
+            for k, v in pairs(o) do m[k] = v end
+            return m
+        end
+        function ids(tree)
+            local l = {}
+            for id, set in pairs(tree) do l[#l + 1] = set == 0 and tostring(id) or id .. "/" .. set end
+            table.sort(l)
+            return table.concat(l, " ")
+        end
+    "#;
+
+    fn small_tree(check: &str) {
+        let lua = mlua::Lua::new();
+        let module: mlua::Table = lua.load(TREE_SEARCH).eval().unwrap();
+        lua.load(SMALL_TREE).call::<()>(module).unwrap();
+        lua.load(check)
+            .exec()
+            .unwrap_or_else(|e| panic!("{check}\n{e}"));
+    }
+
+    /// What the optimizer's own passive search can't do: give up what the
+    /// build has for something eight passives away.
+    #[test]
+    fn the_tree_search_gives_up_a_branch_for_one_further_off() {
+        small_tree(
+            r#"
+            local s = searcher({ points = 6, respec = 2 })
+            local list = s:propose(measured({}), { [2] = 0, [3] = 0, [4] = 0 }, 300, 5)
+            assert(ids(list[1].tree) == "11 12 13 14 15 16 17 18 2", ids(list[1].tree))
+            assert(s:valid(list[1].tree))
+            -- One refund fewer doesn't reach it, and the search knows.
+            local short = searcher({ points = 6, respec = 1 })
+            for _, e in ipairs(short:propose(measured({}), { [2] = 0, [3] = 0, [4] = 0 }, 300, 5)) do
+                assert(not e.tree[18] and short:valid(e.tree), ids(e.tree))
+            end
+        "#,
+        );
+    }
+
+    /// Two passives worth nothing alone, much together, are found as a
+    /// pair; without the pair known they aren't taken.
+    #[test]
+    fn the_tree_search_takes_passives_that_pay_off_together() {
+        small_tree(
+            r#"
+            local start = { [2] = 0, [3] = 0, [4] = 0 }
+            local s = searcher({ points = 2 })
+            local list = s:propose(measured({ pairs = { { a = 21, b = 22, extra = 0.3 } } }), start, 300, 5)
+            assert(ids(list[1].tree) == "2 21 22 3 4", ids(list[1].tree))
+            assert(math.abs(list[1].guess - 0.3) < 1e-9, list[1].guess)
+            assert(ids(searcher({ points = 2 }):propose(measured({}), start, 300, 5)[1].tree) == "2 3 4")
+        "#,
+        );
+    }
+
+    /// The rules a tree must keep: a passive that must stay is never torn
+    /// out, nor the way to it; no more points or refunds than allowed; a
+    /// shared passive never hangs from a weapon set's; a keystone is never
+    /// one set's; the two sets' passives share points.
+    #[test]
+    fn the_tree_search_keeps_the_games_rules() {
+        small_tree(
+            r#"
+            local s = searcher({ points = 6, respec = 3, fixed = { [4] = true } })
+            assert(s:without({ [2] = 0, [3] = 0, [4] = 0 }, 3) == nil)
+            for _, e in ipairs(s:propose(measured({}), { [2] = 0, [3] = 0, [4] = 0 }, 300, 5)) do
+                assert(e.tree[4] and e.tree[3] and e.tree[2], ids(e.tree))
+            end
+            local function refused(o, tree)
+                assert(not searcher(o):valid(tree), ids(tree))
+            end
+            local all = { points = 9, respec = 9, modes = { 0, 1, 2 } }
+            refused(all, { [3] = 0, [4] = 0 })
+            refused({ points = 0 }, { [2] = 0, [3] = 0, [4] = 0, [11] = 0 })
+            refused({ points = 0 }, { [2] = 0, [3] = 0 })
+            refused(all, { [2] = 0, [3] = 1, [4] = 0 })
+            refused(all, { [2] = 0, [3] = 1, [4] = 2 })
+            refused(all, { [2] = 0, [3] = 0, [4] = 0, [31] = 1 })
+            refused({ points = 9, respec = 9, cap = 1 }, { [2] = 0, [3] = 1, [4] = 1 })
+            local both = searcher(all)
+            assert(both:valid({ [2] = 0, [3] = 1, [4] = 1, [11] = 2 }))
+            assert(both:used({ [2] = 0, [3] = 1, [4] = 1, [11] = 2 }) == 3)
+        "#,
+        );
+    }
+
+    /// A tree that breaks a guard by the sums is guessed worse, not put
+    /// first; and what PoB says of the trees tried brings an overshooting
+    /// worth down.
+    #[test]
+    fn the_tree_search_heeds_the_guards_and_learns_from_misses() {
+        small_tree(
+            r#"
+            local start = { [2] = 0, [3] = 0, [4] = 0 }
+            local far = { [2] = 0, [3] = 0, [4] = 0 }
+            for id = 11, 18 do far[id] = 0 end
+            local s = searcher({ points = 8 })
+            local m = measured({ slack = { 0 }, moves = { [18] = { -2 } } })
+            assert(s:guess(m, far) < 0, s:guess(m, far))
+            m = measured({ slack = { 3 }, moves = { [18] = { -2 } } })
+            assert(math.abs(s:guess(m, far) - 0.5) < 1e-9)
+            -- PoB made it 10%, not 50%.
+            s:learn(m, { { tree = far, gain = 0.1, slack = { 1 } } })
+            assert(math.abs(s:guess(m, far) - 0.1) < 0.05, s:guess(m, far))
+        "#,
+        );
+    }
+
+    /// The rows a tree is told in: what's refunded, then each step to a
+    /// passive worth naming with what's picked up on the way.
+    #[test]
+    fn a_searched_tree_is_told_in_steps() {
+        small_tree(
+            r#"
+            local tree = { [2] = 0, [21] = 0, [22] = 0 }
+            for id = 11, 18 do tree[id] = 0 end
+            local refunds, rows = searcher({ points = 8, respec = 2 }):rows(tree)
+            assert(table.concat(refunds, " ") == "3 4")
+            assert(#rows == 2 and rows[1].id == 22 and #rows[1].ids == 2, #rows)
+            assert(rows[2].id == 18 and #rows[2].ids == 8)
+        "#,
+        );
     }
 
     /// A plan kept from an earlier run holds the due import back, though
@@ -4271,6 +4452,216 @@ mod tests {
         );
     }
 
+    /// The deeper passive search (Ches, 2026-12-23) on the fixture (it has
+    /// no passives yet). With 10 points: at least as good as the greedy's
+    /// answer it starts from, never past the points, and its tree, put in
+    /// as the plan does, gives the damage it said. On that tree, for EHP
+    /// with 4 swaps and no points: never past the swaps, and the passive
+    /// always wanted stays. Resumed from its last checkpoint, it has the
+    /// trees it had.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn the_long_search_searches_whole_passive_trees() {
+        use pricer_core::long_search::{Find, LongAsk, LongSeed};
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        // Every find, and the last checkpoint, once a tree has been
+        // searched around after the seed (or time's up).
+        let after_seed = |c: &Value| {
+            c["trees"]["sig"]
+                .as_str()
+                .is_some_and(|s| !s.starts_with("first/"))
+        };
+        let run = |calc: &mut Calc, ask: &OptimizeRequest, long: &LongAsk| {
+            let mut finds: Vec<Find> = Vec::new();
+            let mut last = Value::Null;
+            // The checkpoint with the first trees done, the seed not.
+            let mut first_over = None;
+            let started = std::time::Instant::now();
+            calc.optimize_long_test(ask, None, long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) => {
+                    println!("{} {} {:?}", f.stage, f.score, started.elapsed());
+                    finds.push(*f);
+                    true
+                }
+                LongEvent::Tick { cursor, .. } => {
+                    if !after_seed(&cursor) && cursor["trees"]["over"] == true {
+                        first_over = Some(cursor.clone());
+                    }
+                    last = cursor;
+                    (finds.len() < 2
+                        || !after_seed(&last)
+                        || last["trees"]["round"].as_u64() < Some(1))
+                        && started.elapsed() < Duration::from_secs(300)
+                }
+            })
+            .unwrap();
+            (finds, last, first_over)
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let before = calc.load(&build).unwrap().clone();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 10,
+            respec: 0,
+            ..OptimizeRequest::default()
+        };
+        let (finds, last, first_over) = run(&mut calc, &ask, &long);
+        // Trees come first, while the optimizer's own answer (the seed)
+        // isn't in yet: with a skill rotation that can take most of an hour.
+        assert_eq!(finds[0].stage, "trees");
+        let seed = finds.iter().find(|f| f.stage == "seed").expect("a seed");
+        let start = last["start_score"].as_f64().unwrap();
+        assert!(finds[0].score > start, "{} vs {start}", finds[0].score);
+        let best = finds
+            .iter()
+            .filter(|f| f.stage == "trees")
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+            .unwrap();
+        assert!(best.score > seed.score, "no better tree: {last}");
+        // Each tree told before the seed beats the one before it.
+        let told = |fs: &[Find]| -> Vec<f64> {
+            fs.iter()
+                .take_while(|f| f.stage == "trees")
+                .map(|f| f.score)
+                .collect()
+        };
+        assert!(told(&finds).is_sorted(), "{:?}", told(&finds));
+        assert!(best.tree_alloc.len() <= 10, "{:?}", best.tree_alloc);
+        // The rows end at the find's score, and name every passive taken.
+        let last_row = best.moves.last().unwrap().score_after;
+        assert!((last_row - best.score).abs() < 1e-6 * best.score.abs());
+        // Left as it was; then the find put in: PoB has what it said.
+        assert_eq!(calc.optimize_facts(None).unwrap().build.dps, before.dps);
+        let mut put_in = None;
+        for c in best.info().changes() {
+            put_in = Some(calc.edit(&c, None).unwrap());
+        }
+        let planned = put_in.unwrap().build.dps.unwrap();
+        let said = best.after.as_ref().unwrap().dps.unwrap();
+        assert!((planned - said).abs() < 1e-6 * said, "{planned} vs {said}");
+
+        // Swaps, on the tree just put in.
+        let had = best.tree_alloc.clone();
+        let always = had[0];
+        let swaps = OptimizeRequest {
+            goal: "defence".into(),
+            points: 0,
+            respec: 4,
+            keep: 0.0,
+            always: vec![always],
+            ..ask.clone()
+        };
+        let (swapped, ..) = run(&mut calc, &swaps, &long);
+        assert!(told(&swapped).is_sorted(), "{:?}", told(&swapped));
+        for f in &swapped {
+            let refunded = had.iter().filter(|id| !f.tree_alloc.contains(id)).count();
+            let rows = f
+                .moves
+                .iter()
+                .filter(|m| matches!(m.change, pricer_core::pob::Change::Dealloc { .. }))
+                .count();
+            assert!(refunded <= 4, "{refunded} refunded");
+            assert_eq!(rows, refunded, "{:#?}", f.moves);
+            assert!(f.tree_alloc.len() <= had.len());
+            assert!(f.tree_alloc.contains(&always));
+        }
+        // Each of them put in the build: PoB has the numbers it said.
+        for f in &swapped {
+            let changes = f.info().changes();
+            let mut ehp = None;
+            for c in &changes {
+                ehp = calc.edit(c, None).unwrap().build.ehp;
+            }
+            // The tree search's own quick calculations once left out the
+            // attribute passives on the way, and so did the optimizer's
+            // answer (1,161.6 where PoB has 1,179.9).
+            let (said, has) = (f.after.as_ref().unwrap().ehp.unwrap(), ehp.unwrap());
+            assert!(
+                (said - has).abs() < 1e-6 * has,
+                "{}: {said} vs {has}",
+                f.stage
+            );
+            for _ in &changes {
+                calc.undo(None).unwrap();
+            }
+        }
+        drop(calc);
+
+        // Resumed (in a cache of its own: the first has the plan above).
+        let cache2 = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache2.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let again = LongAsk {
+            resume: Some(last.clone()),
+            seed: LongSeed::of(seed),
+            ..long.clone()
+        };
+        // The seed is what it would be with no trees searched before it:
+        // the build is put back, or it wouldn't measure what they gain.
+        // Its search stops at the first tick after it.
+        let seed_of = |calc: &mut Calc, ask: &OptimizeRequest, long: &LongAsk| {
+            let mut stages = Vec::new();
+            let mut found = None;
+            calc.optimize_long_test(ask, None, long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) => {
+                    stages.push(f.stage.clone());
+                    if f.stage == "seed" {
+                        found = Some(f.score);
+                    }
+                    true
+                }
+                LongEvent::Tick { .. } => found.is_none(),
+            })
+            .unwrap();
+            (found.unwrap(), stages)
+        };
+        let plain = OptimizeRequest {
+            deep_passives: false,
+            ..ask.clone()
+        };
+        let (alone, _) = seed_of(&mut calc, &plain, &long);
+        assert!((alone - seed.score).abs() < 1e-9 * alone.abs());
+        // Stopped after the first trees but before the seed was in: they
+        // aren't searched again, the seed comes straight away.
+        let early = first_over.expect("a tick between the first trees and the seed's end");
+        let resumed = LongAsk {
+            resume: Some(early),
+            ..long.clone()
+        };
+        let (_, stages) = seed_of(&mut calc, &ask, &resumed);
+        assert_eq!(stages[0], "seed");
+
+        let mut first = None;
+        calc.optimize_long_test(&ask, None, &again, &mut |_| {}, &mut |e| match e {
+            LongEvent::Tick { cursor, .. } if cursor["doing"] == "trees" => {
+                first = Some(cursor);
+                false
+            }
+            _ => true,
+        })
+        .unwrap();
+        let first = first.expect("back at the trees");
+        assert_eq!(first["trees"]["pool"], last["trees"]["pool"]);
+        assert!(first["trees"]["round"].as_u64() >= Some(1), "{first}");
+    }
+
     /// The long search's smarter stages (Ches, 2026-12-20: "more
     /// intelligent, not just brute forcing every combination"): every
     /// unique alone, every pair (noting those worth more together), then
@@ -5504,6 +5895,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: empty,
+                slot: None,
             },
             None,
         )
@@ -5744,6 +6136,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: empty,
+                slot: None,
             },
             None,
         )
@@ -6025,13 +6418,14 @@ mod tests {
         assert_eq!(put_in.moves.len(), searched.moves.len());
     }
 
-    /// The survival weight (Ches, 2026-12-19): turned up, the search
-    /// ends with at least as much EHP as with the goal alone, and the
-    /// numbers it shows are still the goal's own. Run as the tests below.
+    /// The DPS to EHP slider (Ches, 2026-12-24): full DPS ends with the
+    /// most damage, full EHP with the most EHP, the middle between them on
+    /// both; the numbers shown are damage's and EHP's own, and the moves'
+    /// two sides end where the build does. Run as the tests below.
     #[test]
     #[ignore]
-    fn survival_weighs_ehp_in() {
-        use pricer_core::optimize::OptimizeRequest;
+    fn the_balance_trades_damage_for_ehp() {
+        use pricer_core::optimize::{OptimizeInfo, OptimizeRequest};
         let dir = std::env::var("POE2_PRICER_POB_DIR")
             .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
         let pob = find(&dir).unwrap();
@@ -6040,39 +6434,50 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         calc.load(&fixture).unwrap();
         // Uniques alone: quick, and they move both damage and EHP.
-        let plain = OptimizeRequest {
-            gems: false,
-            passives: false,
-            rares: false,
-            anoints: false,
-            jewels: false,
-            socketables: false,
-            flasks: false,
-            keep: 0.0,
-            ..OptimizeRequest::default()
+        let mut at = |share: f64| -> OptimizeInfo {
+            let ask = OptimizeRequest {
+                gems: false,
+                passives: false,
+                rares: false,
+                anoints: false,
+                jewels: false,
+                socketables: false,
+                flasks: false,
+                keep: 0.0,
+                // Free to drop: held, this bare build has so little to
+                // spend that the steps stop early wherever the slider is,
+                // and the trade doesn't show.
+                keep_resists: false,
+                balance: Some(share),
+                ..OptimizeRequest::default()
+            };
+            calc.optimize(&ask, None, &mut |_| {}).unwrap()
         };
-        let tanky = OptimizeRequest {
-            survival: 3.0,
-            ..plain.clone()
+        let both = |o: &OptimizeInfo| {
+            let n = o.after.as_ref().unwrap();
+            (n.dps.unwrap(), n.ehp.unwrap())
         };
-        let a = calc.optimize(&plain, None, &mut |_| {}).unwrap();
-        let b = calc.optimize(&tanky, None, &mut |_| {}).unwrap();
-        let ehp =
-            |o: &pricer_core::optimize::OptimizeInfo| o.after.as_ref().and_then(|n| n.ehp).unwrap();
-        let score = |o: &pricer_core::optimize::OptimizeInfo| o.after.as_ref().unwrap().score;
+        let (dps, half, ehp) = (at(1.0), at(0.5), at(0.0));
         println!(
-            "plain: score {} ehp {}; survival 3: score {} ehp {}",
-            score(&a),
-            ehp(&a),
-            score(&b),
-            ehp(&b)
+            "dps {:?} half {:?} ehp {:?}",
+            both(&dps),
+            both(&half),
+            both(&ehp)
         );
-        assert!(ehp(&b) >= ehp(&a) * 0.999, "{} < {}", ehp(&b), ehp(&a));
-        // The goal's own value: the plain search's is the most of it.
-        assert!(score(&b) <= score(&a) * 1.001);
-        // Shown as the goal (damage): the dps number.
-        let dps = b.after.as_ref().unwrap().dps.unwrap_or(score(&b));
-        assert!((score(&b) - dps).abs() <= dps.abs() * 1e-6 + 1.0);
+        assert!(both(&dps).0 >= both(&half).0 * 0.999 && both(&half).0 >= both(&ehp).0 * 0.999);
+        assert!(both(&dps).1 <= both(&half).1 * 1.001 && both(&half).1 <= both(&ehp).1 * 1.001);
+        // A real trade, not three times the same answer.
+        assert!(both(&dps).0 > both(&ehp).0 * 1.1 && both(&ehp).1 > both(&dps).1 * 1.1);
+        // Every move says what it did to both sides, adding up.
+        let before = half.before.as_ref().unwrap();
+        let last = half.moves.last().unwrap().sides.unwrap();
+        assert!((last.goal - both(&half).0 / before.dps.unwrap()).abs() < 1e-6);
+        assert!((last.ehp - both(&half).1 / before.ehp.unwrap()).abs() < 1e-6);
+        assert!(
+            half.moves[0].gain.contains("EHP "),
+            "{}",
+            half.moves[0].gain
+        );
     }
 
     /// A weapon slot locked to kinds (Ches, 2026-12-19: main hand
@@ -9377,6 +9782,167 @@ mod tests {
         assert!((got - after).abs() <= 1e-6 * after, "{got} vs {after}");
     }
 
+    /// Arakaali's Lust was worth nothing to a rotation: PoB's "# of Poisons
+    /// on enemy" stayed at none (Ches, 2026-12-24, told to drop it). Now
+    /// PoB is told the rotation's own count, and the gem suggestions work
+    /// the support out over the rotation though PoB's own numbers show no
+    /// gain from it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_counts_poisons_on_the_enemy() {
+        use pricer_core::gems::{GemPlace, ROTATION_SHORTLIST};
+        use pricer_core::rotation::{POISONS_ON_ENEMY, Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            ..Rotation::default()
+        };
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "Poison".into(),
+                    enabled: true,
+                    text: "300% chance to Poison on Hit\nTargets can be affected by +9 of your Poisons at the same time\n200% increased Poison Duration".into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let main = b.skill_named("High Velocity Rounds");
+        let mut info = calc.gems(main, None).unwrap();
+        let lust = info
+            .candidates
+            .iter()
+            .position(|c| c.name == "Arakaali's Lust")
+            .expect("Arakaali's Lust supports any skill that hits");
+        let place = GemPlace {
+            group: info.group.unwrap(),
+            target: info.new_socket.unwrap(),
+            gem: "Arakaali's Lust".into(),
+        };
+        let mut hit_under = |with: Option<&GemPlace>| {
+            let w = calc.work_rotation_with(&b, &rotation, main, with).unwrap();
+            let a = &w.numbers[0];
+            let hits: std::collections::BTreeMap<i64, f64> = a
+                .asked
+                .iter()
+                .zip(&a.variants)
+                .map(|(s, n)| (s[POISONS_ON_ENEMY].as_i64().unwrap(), n.hit.unwrap()))
+                .collect();
+            // What a use lands is its own, whatever is on the enemy: PoB
+            // takes the same option for the Poisons the skill keeps up.
+            let landed: Vec<f64> = a
+                .variants
+                .iter()
+                .flat_map(|n| &n.ailments)
+                .filter(|a| a.kind == "Poison")
+                .map(|a| a.per_use)
+                .collect();
+            assert_eq!(landed.len(), a.variants.len());
+            assert!(landed.iter().all(|p| *p == landed[0]), "{landed:?}");
+            (w.result.unwrap().dps, hits)
+        };
+        let (before, plain) = hit_under(None);
+        assert!(
+            plain.len() > 1 && plain.values().all(|h| *h == plain[&0]),
+            "{plain:?}"
+        );
+        let (after, more) = hit_under(Some(&place));
+        println!("{before} -> {after}: {more:?}");
+        for (count, hit) in &more {
+            let want = more[&0] * (1.0 + 0.08 * (*count).min(5) as f64);
+            // A little over: the enemy's armour takes less from a bigger hit.
+            assert!(
+                *hit >= 0.995 * want && *hit <= 1.08 * want,
+                "{count}: {hit} vs {want}"
+            );
+        }
+        assert!(after > 1.3 * before, "{after} vs {before}");
+        // The passives' and the optimizer's quicker path counts them too.
+        let passives = calc
+            .passives_with(1, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        let got = passives.rotation_base.unwrap();
+        assert!((got - before).abs() <= 1e-6 * before, "{got} vs {before}");
+        assert!(
+            info.rotation_shortlist(ROTATION_SHORTLIST)
+                .iter()
+                .any(|(c, _)| *c == lust)
+        );
+        calc.rotate_gems(&mut info, main, &b, &rotation);
+        let best = info.candidates[lust]
+            .tries
+            .iter()
+            .filter_map(|t| t.outcome.stats_after.get(pricer_core::gems::ROTATION_DPS))
+            .fold(0.0, |a: f64, b| a.max(*b));
+        assert!(best > 1.3 * before, "{best} vs {before}");
+    }
+
+    /// Culmination II over a rotation of Viper Strike and Viper's Bite, on
+    /// a copy of a real build: worth nothing until the rotation counted
+    /// Combo, 4% more damage for each Viper Strike before the Bite now.
+    #[test]
+    #[ignore]
+    fn audit_culmination_counts_the_combo_the_rotation_builds() {
+        use pricer_core::gems::GemPlace;
+        use pricer_core::rotation::COMBO;
+        let (mut calc, b, _keep) = audit_calc();
+        let bite = b.skill_named("Viper's Bite").unwrap();
+        let info = calc.gems(Some(bite), Some(bite.group)).unwrap();
+        let rotation = audit_rotation(&["Viper Strike+x4", "Viper's Bite"]);
+        let mut hits = |gem: &str| {
+            let place = GemPlace {
+                group: bite.group,
+                target: info.new_socket.unwrap(),
+                gem: gem.into(),
+            };
+            let w = calc
+                .work_rotation_with(&b, &rotation, Some(bite), Some(&place))
+                .unwrap();
+            let a = &w.numbers[1];
+            println!("{gem}: {:?}", w.result.map(|r| r.dps));
+            a.asked
+                .iter()
+                .zip(&a.variants)
+                .map(|(s, n)| {
+                    let mut rest = s.clone();
+                    let combo = rest.remove(COMBO).unwrap().as_i64().unwrap();
+                    (combo, rest, n.hit.unwrap())
+                })
+                .collect::<Vec<_>>()
+        };
+        let got = hits("Culmination II");
+        // The same enemy with and without the Combo (one not Poisoned takes
+        // another hit altogether).
+        let mut asked_both_ways = 0;
+        for (combo, rest, hit) in got.iter().filter(|(c, ..)| *c > 0) {
+            assert_eq!(*combo, 4);
+            for (_, _, none) in got.iter().filter(|(c, r, _)| *c == 0 && r == rest) {
+                asked_both_ways += 1;
+                // Not 1.16 exactly: armour takes less from a bigger hit.
+                assert!((hit / none - 1.16).abs() < 0.02, "{hit} vs {none}");
+            }
+        }
+        // The first round asks with none, the play-out then with 4; the
+        // Poisons on the enemy may differ between the two.
+        let most = |some: bool| {
+            got.iter()
+                .filter(|(c, ..)| (*c > 0) == some)
+                .map(|(.., h)| *h)
+                .fold(0.0, f64::max)
+        };
+        assert!(
+            asked_both_ways > 0 || (most(true) / most(false) - 1.16).abs() < 0.02,
+            "{got:?}"
+        );
+    }
+
     /// (Ches, 2026-12-21) Next passives said "the rotation deals no
     /// damage" for his "Mapping" rotation, which the Skill rotation window
     /// works out fine: its enemies die, at PoB's normal monster's life (no
@@ -9958,6 +10524,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: "Rarity: RARE\nHarness Grip\nCultist Gauntlets\n+40 to maximum Life".into(),
+                slot: None,
             },
             None,
         )
@@ -9971,6 +10538,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: "nothing like an item".into(),
+                slot: None,
             },
             None,
         );
@@ -10025,6 +10593,7 @@ mod tests {
             &Change::EditItem {
                 id: 11,
                 item: socketed,
+                slot: None,
             },
             None,
         )

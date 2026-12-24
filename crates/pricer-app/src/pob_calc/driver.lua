@@ -4454,6 +4454,10 @@ local function outcome(b, calcBase, output, base_stat, minion, power, base_stats
 	}
 end
 
+-- The rotation's settings PoB is listened to for (set with the skill
+-- rotation's scorer, below; ops.gems asks it about a gem).
+local heard
+
 -- The skill gem planner: the main skill's socket group, what each of its
 -- supports adds (the build worked out with it turned off), and each
 -- support gem that can support the skill, tried in each support's place
@@ -4602,6 +4606,7 @@ function ops.gems(req)
 					-- Tier 0 and not Lineage: retired in 1.0 (Bleed, Poison
 					-- I to III...), no longer engraved from Uncut Support Gems.
 					retired = (tonumber(gemData.Tier) == 0 and not ge.isLineage) and true or false,
+					by_rotation = heard.gem_asks(ge),
 					description = ge.description,
 					tries = tries,
 				}
@@ -4756,8 +4761,9 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- The rotation asks for most steps under several settings few builds have
 -- a line for: twice when its enemies die, as an Opening Blow and not
 -- (rotation/opening.rs), and under each count of Poisons inflicted
--- recently it is used with (rotation/mechanics/recently.rs; Escalating
--- Toxins alone asks). Working every step out under each for the rest would
+-- recently, of Poisons on the enemy and of Combo it is used with
+-- (rotation/mechanics/recently.rs, play.rs, mechanics/combo.rs; Escalating
+-- Toxins, Arakaali's Lust and Culmination ask). Working every step out under each for the rest would
 -- make a passive's tooltip and each of the optimizer's tries many times
 -- slower for the same numbers. So PoB's own look-ups are listened to: a
 -- variant worked out without PoB once asking for such a setting has the
@@ -4766,11 +4772,13 @@ local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, 
 -- lines, holds for whatever can bring one (a passive being tried, an
 -- item, a gem).
 -- One table, not locals of their own: Lua allows a chunk 200 locals.
-local heard = {
+heard = {
 	-- The settings listened for, by the name PoB's modifiers look up.
 	setting = {
 		OpeningBlow = "conditionOpeningBlow",
 		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
+		PoisonStacks = "multiplierPoisonOnEnemy",
+		ComboStacks = "multiplierCombo",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -4791,11 +4799,56 @@ function heard.listen()
 				class[name] = function(self, var, cfg, no_mod)
 					local setting = heard.setting[var]
 					if setting then heard.asked[setting] = true end
-					return look_up(self, var, cfg, no_mod)
+					local got = look_up(self, var, cfg, no_mod)
+					-- The Poisons on the enemy (heard.tell), once: a store
+					-- adds its parent's look-up, asked with no_mod.
+					if var == "PoisonStacks" and heard.poisons and not no_mod and name == "GetMultiplier" then
+						local a = self.actor
+						if a and a.enemy and a.enemy == a.player then return got + heard.poisons end
+					end
+					return got
 				end
 			end
 		end
 	end
+end
+
+-- What goes in the Configuration for a rotation's setting `var`: its
+-- `value`, but for the Poisons on the enemy. PoB reads that option twice:
+-- as the count its modifiers ask for (Arakaali's Lust), which is what the
+-- rotation means, and as "ailment stacks config override", how many Poisons
+-- the skill itself keeps up (CalcOffence's configStacks). The rotation
+-- takes each use's own Poisons back out of that, so telling PoB of 5 on the
+-- enemy through the option would make a use that lands one land however
+-- many hold 5 up (found 2026-12-24, the day it was first told). So the
+-- option is kept empty (the build's own number too) and the count is
+-- answered where modifiers look it up, on the enemy only: "for each Poison
+-- on you" asks the player's store by the same name.
+function heard.tell(var, value)
+	if var ~= "multiplierPoisonOnEnemy" then return value end
+	heard.poisons = tonumber(value)
+	return 0
+end
+
+-- Whether a gem's own stats ask for one of those settings (Arakaali's
+-- Lust the Poisons on the enemy, Culmination the Combo): PoB's own numbers,
+-- worked out with none, then show no gain from it, and only the rotation
+-- can judge it. Read from the gem's stats as PoB maps them, not heard while
+-- it is tried: a passive that asks for the same would be heard too.
+function heard.gem_asks(granted)
+	for _, set in ipairs(granted.statSets or {}) do
+		local names = {}
+		for _, stat in ipairs(set.constantStats or {}) do names[#names + 1] = stat[1] end
+		for _, stat in ipairs(set.stats or {}) do names[#names + 1] = stat end
+		for _, name in ipairs(names) do
+			for _, m in ipairs((set.statMap or {})[name] or {}) do
+				for _, tag in ipairs(type(m) == "table" and m or {}) do
+					if type(tag) == "table" and heard.setting[tag.var] then return true end
+				end
+			end
+		end
+	end
+	return false
 end
 
 -- The numbers of a variant already worked out (`done`: each its settings,
@@ -4876,7 +4929,7 @@ make_rotation_dps = function(b, rot_steps)
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
 							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
+							rot_input[var] = heard.tell(var, value)
 							changed = true
 						end
 					end
@@ -4914,6 +4967,7 @@ make_rotation_dps = function(b, rot_steps)
 							ailments = setmetatable({}, { __jsontype = "array" }) }
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
+					heard.poisons = nil
 					if changed then tab:BuildModList() end
 					done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = variants[v] }
 					::next_variant::
@@ -4924,6 +4978,7 @@ make_rotation_dps = function(b, rot_steps)
 		end)
 		quiet_hooks.extra_ailments = nil
 		quiet_hooks.glory_speed = nil
+		heard.poisons = nil
 		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
 		if not ok then error(err, 0) end
 		reply({ ok = true, rotation_numbers = true, steps = answers })
@@ -5229,9 +5284,35 @@ function ops.optimize(req)
 		end
 		return v
 	end
-	return allowed, shortfall
+	-- How far a build is from each guard, one number each in units of
+	-- about "a little" (0 or more: kept), always in the same order, the
+	-- attributes first. The deeper passive search adds up what each
+	-- passive does to these, to guess whether a tree of many changes
+	-- would still pass before PoB works it out (tree_search.lua).
+	local function slacks(output)
+		local v = {}
+		for _, a in ipairs(OPT_ATTRS) do
+			v[#v + 1] = ((tonumber(output[a]) or 0) - (tonumber(output["Req" .. a]) or 0) + short0[a]) / 10
+		end
+		for _, r in ipairs(OPT_RESISTS) do
+			v[#v + 1] = keep_resists and ((tonumber(output[r]) or 0) - resist0[r] + 0.5) / 5 or 0
+		end
+		v[#v + 1] = keep_speed and speed0
+			and ((tonumber(output.EffectiveMovementSpeedMod) or speed0) - speed0) * 50 or 0
+		local secs = keep_mana and mana_seconds(output)
+		v[#v + 1] = secs and mana_seconds0 and (secs - mana_seconds0 + 0.05) or (secs and -1) or 0
+		local held = 0
+		if keep > 0 and goal_of == "defence" and dps0 > 0 then
+			held = (dps_fn(output) / dps0 - keep) * 50
+		elseif keep > 0 and goal_of ~= "defence" and goal_of ~= "both" and ehp0 > 0 then
+			held = (ehp_of(output) / ehp0 - keep) * 50
+		end
+		v[#v + 1] = held
+		return v
 	end
-	W.allowed_one, W.shortfall_one = W.guard_for(calcBase, goal, dps_of)
+	return allowed, shortfall, slacks
+	end
+	W.allowed_one, W.shortfall_one, W.slacks_one = W.guard_for(calcBase, goal, dps_of)
 	-- Set 2's guards: set below, once set 2's start is known.
 	W.allowed_two, W.shortfall_two = nil, nil
 	-- Weapon set 2's calculation of each output set 1's is (see `calc`).
@@ -5313,12 +5394,12 @@ function ops.optimize(req)
 			if not (req.items or req.rares) then
 				error("Weapon set 2 deals no damage as it stands"
 					.. (weapon and "" or " (it has no weapon)")
-					.. ": tick Uniques or Rares so the search can find it one, or put one in it in Path of Building", 0)
+					.. ": tick Uniques or Rares so the search can find it one, or put one in it in the Items window", 0)
 			end
 			W.set2_empty = not weapon
 		end
 		W.pair_of[calcBase] = W.base2
-		W.allowed_two, W.shortfall_two = W.guard_for(W.base2, W.goal2, W.dps2_of)
+		W.allowed_two, W.shortfall_two, W.slacks_two = W.guard_for(W.base2, W.goal2, W.dps2_of)
 	end
 	local function allowed(output)
 		local ok, why = W.allowed_one(output)
@@ -5513,13 +5594,16 @@ function ops.optimize(req)
 		-- Only tries the guards allow get the rotation worked out: each is
 		-- a calculation per step and setting (10 or more for a real
 		-- rotation), and one the guards refuse is never taken anyway.
+		-- (W.unguarded: the deeper passive search asks what one passive is
+		-- worth whether or not it alone breaks a guard; another passive
+		-- may make up for it.)
 		-- It's done here, inside calc, because the gem search puts its
 		-- gem back right after calling calc: later would see the old gem.
 		-- A passive for weapon set 2 alone can't move set 1's numbers, but
 		-- it does move a rotation step locked to set 2: then the rotation
 		-- is worked out again for it.
 		if ok and type(output) == "table" and rot_steps
-			and not (W.dual and only == 2 and not W.sets_used[2]) and allowed(output) then
+			and not (W.dual and only == 2 and not W.sets_used[2]) and (W.unguarded or allowed(output)) then
 			local ok_rot, dps = pcall(rotation_dps, o1)
 			if ok_rot then rot_of[output] = dps end
 		end
@@ -5546,27 +5630,81 @@ function ops.optimize(req)
 		-- number in set 1, not as raw DPS that would drown set 1.
 		W.norm2 = (v2 > 0 and v2) or (W.dps2_0 > 0 and W.dps2_0) or W.norm1
 	end
-	-- The survival weight (req.survival, Ches 2026-12-19: damage first
-	-- now, tankier toward level 100): the score times (EHP / EHP now) to
-	-- that power, so 1 makes 1% more EHP worth 1% more of the goal. A
-	-- product, not a sum: it needs no common unit, and a gain in either is
-	-- measured against where the build is. Not for the goals that hold
-	-- EHP already. (A field of W: ops.optimize is near LuaJIT's 200
-	-- locals.)
-	W.survival = math.max(0, math.min(5, tonumber(req.survival) or 0))
-	if goal == "defence" or goal == "both" or ehp0 <= 0 then W.survival = 0 end
-	function W.survive(s, output)
-		if W.survival == 0 or s <= 0 or s == -math.huge then return s end
-		local e = ehp_of(output)
-		if not e or e <= 0 then return -math.huge end
-		return s * (e / ehp0) ^ W.survival
-	end
-	local function score(output)
+	-- The goal's side of a try, before EHP is weighed in: the goal's value,
+	-- or with both weapon sets the two sets' gains added.
+	function W.goal_side(output)
 		local s1 = W.score_one(output)
-		if not W.dual then return W.survive(s1, output) end
+		if not W.dual then return s1 end
 		local o2 = W.pair_of[output]
 		if not o2 then return -math.huge end
-		return W.survive(W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2, output)
+		return W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2
+	end
+	-- EHP against the build's at the start (1: the same). With both weapon
+	-- sets, each set's own, by the sets' weights: you're hit in either (a
+	-- shield in set 2 protects only there). Capped: PoB says math.huge for
+	-- an EHP nothing gets through, and an infinite score would end the
+	-- search at the first such change.
+	function W.ehp_side(output)
+		local function ratio(out, base)
+			local e0 = ehp_of(base)
+			return e0 > 0 and math.min(ehp_of(out) / e0, 1e6) or 1
+		end
+		local e = ratio(output, calcBase)
+		local o2 = W.dual and W.pair_of[output]
+		if o2 then e = W.w1 * e + (1 - W.w1) * ratio(o2, W.base2) end
+		return e
+	end
+	-- The DPS to EHP slider (req.balance, Ches 2026-12-24: "all the way
+	-- right for full DPS and all the way left for full EHP"): the goal's
+	-- share, 1 to 0. The score is goal^share * EHP^(1 - share), each
+	-- against where the build started: at 0.75, 1% more DPS counts as much
+	-- as 3% more EHP. A product, not a sum: it needs no common unit, and
+	-- a sum would let one side run away (triple the damage would pay for
+	-- losing nearly all the EHP). Not for the "defence" and "both" goals,
+	-- which only searches kept from before the slider still ask for.
+	-- `survival` is what came before it (goal * EHP^k), also only in kept
+	-- searches: the same order of tries as a share of 1 / (1 + k).
+	-- (Fields of W: ops.optimize is near LuaJIT's 200 locals.)
+	W.share = tonumber(req.balance) or 1 / (1 + math.max(0, tonumber(req.survival) or 0))
+	-- At full EHP the goal still counts by a hair (0.002: ten times the
+	-- damage is worth half a percent of EHP), so of two changes with the
+	-- same EHP the one that hurts damage less is taken. Measured on a copy
+	-- of Ches's build: full EHP ended at 1,973 EHP and +7% Poison DPS with
+	-- it, 1,792 and -10% without. Full DPS has no such hair: it gained no
+	-- damage there, and on the test build it filled slots early with items
+	-- worth nothing to damage, which ended at 279 DPS instead of 482.
+	if req.balance then W.share = math.max(0.002, W.share) end
+	W.share = math.max(0, math.min(1, W.share))
+	if goal == "defence" or goal == "both" or ehp0 <= 0 then W.share = 1 end
+	-- Whether moves say what they did to EHP beside the goal: always with
+	-- the slider (at full DPS too: what the damage cost is the thing to
+	-- know there), not for a kept search of the goal alone.
+	W.two_sides = req.balance ~= nil and goal ~= "defence" and goal ~= "both" and ehp0 > 0 or W.share < 1
+	W.goal_start = W.goal_side(calcBase)
+	-- What the goal is measured against: its start, or 1 when it starts at
+	-- nothing (a stat the build has none of; only its tie-break's hair).
+	W.goal_norm = W.goal_start > 1e-3 and W.goal_start < math.huge and W.goal_start or 1
+	local function score(output)
+		local s = W.goal_side(output)
+		-- -huge: a try the guards refused (no rotation worked out) or one
+		-- PoB couldn't tell, whatever its EHP.
+		if W.share >= 1 or s == -math.huge then return s end
+		local e = W.ehp_side(output)
+		if e <= 0 then return -math.huge end
+		-- Times goal_norm, so a score still reads in the goal's units. The
+		-- goal's ratio has a floor just over nothing: a build whose goal is
+		-- 0 would score 0 whatever its EHP, and full EHP find nothing.
+		return W.goal_norm * math.max(s / W.goal_norm, 1e-9) ^ W.share * e ^ (1 - W.share)
+	end
+	-- Where the build stands on both sides of the slider after a move, for
+	-- its row in the window ("DPS -3%, EHP +12%"): the goal and EHP, each
+	-- against the start. Nil where the goal starts at nothing
+	-- (no share of that to give) or W.two_sides is off.
+	function W.sides(output)
+		if not W.two_sides or W.goal_start <= 1e-3 then return nil end
+		local s = W.goal_side(output)
+		if s == -math.huge then return nil end
+		return { goal = s / W.goal_start, ehp = W.ehp_side(output) }
 	end
 	current = calcBase
 	local current_score = score(calcBase)
@@ -5604,7 +5742,7 @@ function ops.optimize(req)
 				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
 					return pct_text(db, da) .. " damage"
 				end
-				return "±0"
+				return "0%"
 			end
 			return pct_text(b, a)
 		end
@@ -5619,21 +5757,27 @@ function ops.optimize(req)
 				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
 					return pct_text(db, da) .. " damage"
 				end
-				return "±0"
+				return "0%"
 			end
 			return pct_text(b, a)
 		end
 		return pct_text(W.dps2_of(before_out), W.dps2_of(after_out))
 	end
 	-- What a move gained: with both weapon sets, each set's own ("set 1
-	-- +4.2%, set 2 ±0"), so a change that serves one set at the other's
+	-- +4.2%, set 2 0%"), so a change that serves one set at the other's
 	-- cost reads as that.
 	local function gain_text(before_out, after_out)
 		local one = W.gain_one(before_out, after_out)
-		if not W.dual then return one end
+		-- A change may be taken for its EHP alone, so that is said too.
+		local ehp = ""
+		if W.two_sides then
+			local b, a = W.ehp_side(before_out), W.ehp_side(after_out)
+			ehp = ", EHP " .. (math.abs(a - b) < 0.0005 * b and "0%" or pct_text(b, a))
+		end
+		if not W.dual then return one .. ehp end
 		local b2, a2 = W.pair_of[before_out], W.pair_of[after_out]
 		local two = (b2 and a2) and W.gain_two(b2, a2) or "?"
-		return "set 1 " .. one .. ", set 2 " .. two
+		return "set 1 " .. one .. ", set 2 " .. two .. ehp
 	end
 	function W.numbers_of(output, raw_fn, score_fn, dps_fn, stat)
 		local o = {
@@ -5669,6 +5813,7 @@ function ops.optimize(req)
 		if quiet_progress then return end
 		reply({
 			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
+			two_sides = W.two_sides, goal_start = W.goal_start,
 			moves = moves, tried = tried, seconds = os.clock() - started,
 			phase = phase, round = round, skipped = skipped_list,
 		})
@@ -5721,7 +5866,7 @@ function ops.optimize(req)
 		moves[#moves + 1] = {
 			kind = kind, text = text, change = change,
 			gain = gain_text(current, output),
-			score_after = s,
+			score_after = s, sides = W.sides(output),
 			lines = W.item_lines(change, current, output),
 		}
 		move_from[moves[#moves]] = current
@@ -6464,7 +6609,7 @@ function ops.optimize(req)
 			c.source, c.name, c.item = "text", nil, item:BuildRaw()
 			put_in.text = put_in.text .. added
 			put_in.gain = gain_text(move_from[put_in] or current, output)
-			put_in.score_after = score(output)
+			put_in.score_after, put_in.sides = score(output), W.sides(output)
 			put_in.lines = W.item_lines(c, move_from[put_in] or current, output)
 			current, current_score = output, score(output)
 			committed()
@@ -7050,6 +7195,16 @@ function ops.optimize(req)
 	local slot_listing = {}    -- slot name -> the listing it wears
 	-- What the search is weighted by: the goal, as PoB's Trader weighs.
 	function long_fns.trade_weights()
+		-- The slider's shares are the weights: PoB adds up each stat's
+		-- ratio to the build's times its weight. (A kept search from
+		-- before the slider goes on searching as it did.)
+		if req.balance and goal ~= "defence" and goal ~= "both" then
+			local list = {}
+			local share = math.max(0, math.min(1, tonumber(req.balance) or 1))
+			if share > 0 then list[1] = { stat = entry and goal or "FullDPS", weight = share } end
+			if share < 1 then list[#list + 1] = { stat = "TotalEHP", weight = 1 - share } end
+			return list
+		end
 		if goal == "defence" then return { { stat = "TotalEHP", weight = 1 } } end
 		if goal == "both" then
 			return { { stat = "FullDPS", weight = 1 }, { stat = "TotalEHP", weight = 1 } }
@@ -7419,7 +7574,7 @@ function ops.optimize(req)
 				local output = calc({ addNodes = add, removeNodes = remove })
 				if not output then error("no output", 0) end
 				m.gain = gain_text(prev, output)
-				m.score_after = score(output)
+				m.score_after, m.sides = score(output), W.sides(output)
 				prev = output
 			end
 			-- Each row's worth in the plan: the batch as kept, with the row
@@ -7642,6 +7797,17 @@ function ops.optimize(req)
 				spec.allocMode = was_mode
 				if not best.alloc then break end
 				tree_changed = true
+				-- The try counted an attribute passive on the way as
+				-- nothing (PoB gives it its attribute once it's taken):
+				-- worked out again as taken, or the next change tried would
+				-- be credited with it, and the answer said too little.
+				for _, p in ipairs(best_new) do
+					if p.isAttribute and not best_spot then
+						local taken = calc({})
+						if taken and allowed(taken) then best_out = taken end
+						break
+					end
+				end
 				if best_spot then
 					-- The socket (and the way) as a passive row of its own, the
 					-- socket empty (what a plan replays: alloc, then the jewel),
@@ -7741,6 +7907,7 @@ function ops.optimize(req)
 								kind = "respec", text = "Refund " .. (r.node.dn or "?") .. " (to make room)",
 								change = { kind = "dealloc", node = tonumber(r.node.id) or r.node.id },
 								gain = gain_text(current, r.output), score_after = score(r.output),
+								sides = W.sides(r.output),
 							}
 							current, current_score = r.output, score(r.output)
 						end
@@ -7799,6 +7966,7 @@ function ops.optimize(req)
 					kind = "respec", text = "Refund " .. (node.dn or "?") .. W.set_note(mode),
 					change = { kind = "dealloc", node = tonumber(node.id) or node.id },
 					gain = gain_text(current, output), score_after = score(output),
+					sides = W.sides(output),
 				}
 				W.refund_mode[moves[#moves]] = mode
 				current, current_score = output, score(output)
@@ -7864,8 +8032,15 @@ function ops.optimize(req)
 	-- scales the converted kind). Every combination of every slot is far
 	-- too many (some 30 uniques a slot over ten slots is 30^10 builds),
 	-- so the long search goes in stages, each resumable:
+	--   first    whole passive trees for the build as it stands
+	--            (long_fns.trees_first), before anything else: with a skill
+	--            rotation the seed alone took more than 24 minutes on
+	--            Ches's build, with nothing to show meanwhile, while whole
+	--            trees beat it on another build in under half its time.
 	--   seed     the greedy search, as above: the starting point, and the
 	--            answer every find is measured against.
+	--   trees    whole passive trees for the seed's items (deep_trees),
+	--            and again for each combination that becomes the best.
 	--   jewelry  every combination of unique rings, amulet and belt (each
 	--            slot also "as the seed has it"): a few hundred thousand
 	--            calculations at most, done in full.
@@ -7916,7 +8091,7 @@ function ops.optimize(req)
 	L.rng = 12345 + worker * 7919
 	local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
 	if resumed then
-		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig", "synergy" }) do
+		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig", "synergy", "plain", "trees", "start_score" }) do
 			if resumed[k] ~= nil then L[k] = resumed[k] end
 		end
 	end
@@ -7950,7 +8125,10 @@ function ops.optimize(req)
 			stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
 			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
 			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
-			synergy = L.synergy,
+			synergy = L.synergy, plain = L.plain, trees = L.trees,
+			-- The build as it stands: what the finds before the seed are
+			-- shown against.
+			start_score = L.start_score,
 		}
 	end
 	-- time_up's hook: every `tick_every` CPU seconds, where it stands
@@ -8123,13 +8301,19 @@ function ops.optimize(req)
 		end
 	end
 	function long_fns.near_best(s)
-		return L.best == nil or s >= L.best - 0.02 * math.abs(L.best)
+		-- Against the best without the deeper passive search: a try is
+		-- polished by the greedy, and the seed's items with a searched
+		-- tree could be out of reach of every combination's greedy one,
+		-- though its own deeper search would pass it.
+		local best = L.plain or L.best
+		return best == nil or s >= best - 0.02 * math.abs(best)
 	end
 	-- A polished try reported to the app if it's among this worker's ten
 	-- best (the app keeps the overall ten, distinct, and the tally).
 	local function report(combo, stage, s)
 		local tops = L.tops
-		if #tops >= 10 and s <= tops[#tops] then return end
+		-- (The seed always: the app measures every find against it.)
+		if stage ~= "seed" and #tops >= 10 and s <= tops[#tops] then return end
 		tops[#tops + 1] = s
 		table.sort(tops, function(x, y) return x > y end)
 		if #tops > 10 then tops[#tops] = nil end
@@ -8139,7 +8323,7 @@ function ops.optimize(req)
 			find = {
 				combo = copy_combo(combo), stage = stage, score = s, worker = worker,
 				after = numbers(current), moves = moves, tried = tried,
-				tree_alloc = tree.alloc, tree_chosen = tree.chosen,
+				tree_alloc = tree.alloc, tree_chosen = tree.chosen, tree_weapon_sets = tree.weapon_sets,
 			},
 		})
 	end
@@ -8165,6 +8349,13 @@ function ops.optimize(req)
 		if s and not stopped then
 			if L.best == nil or s > L.best then L.best, L.best_combo = s, copy_combo(combo) end
 			report(combo, stage, s)
+			-- The best combination so far (by the greedy's passives): its
+			-- own tree searched too. Only then, as it takes minutes.
+			local lead = L.plain == nil or s > L.plain + 1e-9 * math.max(1, math.abs(L.plain))
+			if lead then L.plain = s end
+			if lead and long_fns.deep_on() then
+				long_fns.deep_trees({ combo = combo, stage = stage, rounds = 3 })
+			end
 		end
 		long_fns.load_state(seed_state)
 		return s
@@ -8488,13 +8679,889 @@ function ops.optimize(req)
 		end
 		return list
 	end
+	-- ===== Whole passive trees (the deeper passive search) =====
+	-- Ches (2026-12-23) asked whether the optimizer tries different paths
+	-- through the passives; it didn't (see passive_phase), and he wanted a
+	-- deeper search in the long search. tree_search.lua says how trees are
+	-- picked; this is the part that works them out with PoB:
+	--   1. around one tree, what every passive in reach is worth, alone
+	--      (one calculation each; passives alike share one), and which
+	--      only pay off together (long_fns.deep_pairs);
+	--   2. tens of thousands of whole trees guessed from that, without PoB;
+	--   3. the best few dozen worked out by PoB in full, guards and all;
+	--   4. the best of those join a small pool of different trees, and the
+	--      best not yet searched around is next, until none is left.
+	-- A pool, not only the best: the best tree's neighbourhood may be a
+	-- dead end where the third best's isn't.
+	-- Runs before the seed, on the build as it stands, after it, on its
+	-- items, and again on each combination of uniques that becomes the
+	-- best.
+	long_fns.DEEP = { POOL = 6, STEPS = 5000, GUESS_SECONDS = 8, LOTS = 5, LOT = 10, ROUNDS = 12,
+		-- Rounds before the seed (trees_first): the first few find most of the
+		-- gain; the seed and the other workers, who wait for it, come next.
+		FIRST_ROUNDS = 4 }
+	-- What the search counts, for the window ("12,300 trees weighed").
+	function long_fns.deep_on()
+		return req.passives and req.deep_passives ~= false and long_req ~= nil
+			and ((tonumber(req.points) or 0) > 0 or (tonumber(req.respec) or 0) > 0)
+	end
+	-- The tree as tree_search.lua takes it. Built once per search from
+	-- PoB's spec: which passives there are and how they join doesn't
+	-- change while it runs (a socket the greedy bought is fixed, below).
+	function long_fns.deep_graph()
+		local links, global, named, flex, fixed, free, roots = {}, {}, {}, {}, {}, {}, {}
+		local start, now = {}, {}
+		local sets = tree_saved.weaponSets or {}
+		for _, id in ipairs(tree_saved.hashList) do
+			local node = spec.nodes[id]
+			if node and not node.ascendancyName and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+				start[id] = tonumber(sets[id]) or 0
+			end
+		end
+		local function unlocked(node)
+			for _, id in ipairs(node.unlockConstraint and node.unlockConstraint.nodes or {}) do
+				if not (spec.nodes[id] and spec.nodes[id].alloc) then return false end
+			end
+			return true
+		end
+		-- What a tree may take: what `spend` may, plus what its paths go
+		-- through (attribute passives and empty sockets).
+		local function takes(node)
+			return (PASSIVE_KINDS[node.type] or node.type == "Socket") and not is_quest_reward(node)
+				and not node.isOnlyWeaponSet and not node.isMultipleChoice and not node.isMultipleChoiceOption
+				and not node.isMultipleChoiceVariant and not node.containJewelSocket
+				and unlocked(node)
+				and (not node.variantRequirement
+					or (node.variantRequirement.effectId and spec:IsNodeVariantVisible(node)))
+		end
+		local inside = {}
+		for id, node in pairs(spec.nodes) do
+			if not node.ascendancyName and node.type ~= "Mastery" and node.type ~= "AscendClassStart" then
+				if node.type == "ClassStart" then
+					if node.alloc then roots[#roots + 1] = id inside[id] = node end
+				elseif node.alloc or start[id] or takes(node) then
+					inside[id] = node
+					if node.alloc then now[id] = tonumber(node.allocMode) or 0 end
+					if node.type == "Keystone" or node.type == "Socket" or node.containJewelSocket then
+						global[id] = true
+					end
+					if node.type ~= "Normal" then named[id] = true end
+					if node.isAttribute then flex[id] = true end
+					if node.isFreeAllocate ~= nil then free[id], fixed[id] = true, true end
+					-- Never refunded: what the greedy never refunds. A
+					-- socket holds a jewel (the greedy's own finds among
+					-- them), a wanted passive is Ches's to keep.
+					if node.alloc and (wanted[node] or node.type == "Socket" or not takes(node)) then
+						fixed[id] = true
+					end
+				end
+			end
+		end
+		for id, node in pairs(inside) do
+			local list = {}
+			for _, o in ipairs(node.linked or {}) do
+				if inside[o.id] == o then list[#list + 1] = o.id end
+			end
+			table.sort(list)
+			links[id] = list
+		end
+		table.sort(roots)
+		-- Weapon sets: as the greedy (W.modes_for), new passives go to one
+		-- set only when both are searched; the build's own may come back.
+		local modes, back = { 0 }, {}
+		local has = {}
+		for _, m in pairs(start) do has[m] = true end
+		for m = 1, 2 do
+			if W.dual or has[m] then modes[#modes + 1] = m end
+			if not W.dual then back[m] = true end
+		end
+		return {
+			links = links, global = global, named = named, flex = flex, fixed = fixed, free = free,
+			roots = roots, start = start, now = now, modes = modes, back = back, cap = W.ws_cap,
+			points = math.max(0, math.floor(tonumber(req.points) or 0)),
+			respec = math.max(0, math.floor(tonumber(req.respec) or 0)),
+			rand = rand,
+		}
+	end
+	-- An attribute passive made to give attribute `index` (PoB's order),
+	-- or put back as the tree has it (nil).
+	function long_fns.deep_attribute(id, index)
+		if index then
+			spec:SwitchAttributeNode(id, index)
+			-- PoB only notes the pick there, and puts it in the node when
+			-- it next rebuilds the tree: a calculation with the node added
+			-- (deep_score, deep_measure) counted it as nothing, and a tree
+			-- with two of them came out 1.5% under what it is.
+			local own = spec.hashOverrides[id]
+			if own then spec:ReplaceNode(spec.nodes[id], own) end
+		else
+			spec.hashOverrides[id] = nil
+			spec:ReplaceNode(spec.nodes[id], spec.tree.nodes[id])
+		end
+	end
+	-- A pool entry: a tree, the jewels in the sockets it buys (socket's
+	-- passive -> which jewel: long_fns.deep_jewels) and the attribute each
+	-- attribute passive it buys gives. All plain data: it's in the
+	-- checkpoint (deep_write), to go on from after a restart.
+	function long_fns.deep_write(e)
+		local ids = {}
+		for id, m in pairs(e.tree) do ids[#ids + 1] = m == 0 and tostring(id) or (id .. ":" .. m) end
+		table.sort(ids)
+		local jewels, attrs = new_combo(), new_combo()
+		for id, key in pairs(e.jewels) do jewels[tostring(id)] = key end
+		for id, i in pairs(e.attrs) do attrs[tostring(id)] = i end
+		return { tree = table.concat(ids, ","), jewels = jewels, attrs = attrs, score = e.score, done = e.done or false }
+	end
+	function long_fns.deep_read(w)
+		local e = { tree = {}, jewels = {}, attrs = {}, score = tonumber(w.score), done = w.done and true or false }
+		for part in tostring(w.tree or ""):gmatch("[^,]+") do
+			local id, m = part:match("^(%d+):?(%d*)$")
+			if id then e.tree[tonumber(id)] = tonumber(m) or 0 end
+		end
+		for id, key in pairs(type(w.jewels) == "table" and w.jewels or {}) do e.jewels[tonumber(id) or 0] = key end
+		for id, i in pairs(type(w.attrs) == "table" and w.attrs or {}) do e.attrs[tonumber(id) or 0] = tonumber(i) end
+		return e
+	end
+	-- The jewels a bought socket may hold, by a name that means the same
+	-- in the next run: a unique's, or the id of one of the build's own.
+	-- Not one that would be moved out of another socket: a tree's worth
+	-- would then hang on what that socket loses; jewel_phase moves those.
+	function long_fns.deep_jewels()
+		local by_key = {}
+		if not req.jewels then return by_key end
+		for _, cand in ipairs(jewel_candidates()) do
+			if cand.u then by_key["u:" .. cand.u.name] = cand
+			elseif not cand.from then by_key["own:" .. tostring(cand.item.id)] = cand end
+		end
+		return by_key
+	end
+	-- `f` run with an entry's jewels in their sockets, put back after.
+	function long_fns.deep_with_jewels(jewels, by_key, f)
+		local undo = {}
+		for id, key in pairs(jewels) do
+			local cand, slot = by_key[key], long_fns.deep_slot[id]
+			if cand and slot then
+				if slots_saved[slot.slotName] == nil then slots_saved[slot.slotName] = slot.selItemId or 0 end
+				undo[#undo + 1] = { slot = slot, id = slot.selItemId }
+				slot.selItemId = cand.u and long_fns.raw_id(cand.u) or cand.item.id
+			end
+		end
+		local r = f()
+		for _, u in ipairs(undo) do u.slot.selItemId = u.id end
+		return r
+	end
+	-- Whether an allocated passive is one a tree lists (deep_graph's).
+	function long_fns.deep_ours(node)
+		return not node.ascendancyName and node.type ~= "ClassStart" and node.type ~= "AscendClassStart"
+			and node.type ~= "Mastery"
+	end
+	-- The build's tree made an entry's, in PoB's spec (its jewels too),
+	-- and the search's standing worked out on it. False if PoB can't, or
+	-- drops one of its passives (it checks how they join itself).
+	function long_fns.deep_put(e, by_key)
+		for id, node in pairs(spec.allocNodes) do
+			if long_fns.deep_ours(node) and e.tree[id] == nil then
+				if node.isAttribute then long_fns.deep_attribute(id, nil) end
+				spec:DeallocSingleNode(node)
+			end
+		end
+		for id, m in pairs(e.tree) do
+			local node = spec.nodes[id]
+			if not node.alloc then
+				node.alloc = true
+				spec.allocNodes[id] = node
+				if node.isAttribute then
+					-- One of the build's own come back: with its own pick.
+					local own = tree_saved.hashOverrides[id]
+					local index = e.attrs[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
+					long_fns.deep_attribute(id, (index and index > 0 and index) or spec.attributeIndex or 1)
+				end
+			end
+			node.allocMode = m
+		end
+		spec:BuildAllDependsAndPaths()
+		tree_changed = true
+		for id in pairs(e.tree) do
+			if not spec.allocNodes[id] then return false end
+		end
+		for id, key in pairs(e.jewels) do
+			local cand, slot = by_key[key], long_fns.deep_slot[id]
+			if not cand or not slot then return false end
+			if slots_saved[slot.slotName] == nil then slots_saved[slot.slotName] = slot.selItemId or 0 end
+			slot.selItemId = cand.u and long_fns.raw_id(cand.u) or cand.item.id
+		end
+		local out = calc({})
+		if not out then return false end
+		current, current_score = out, score(out)
+		return true
+	end
+	function long_fns.finite(v)
+		return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+	end
+	-- One calculation with passives added and taken out: how much the
+	-- score moved, as a share of where it stands, and how far each guard
+	-- moved. Guards aside (W.unguarded): see calc.
+	function long_fns.deep_try(add, remove, only)
+		W.unguarded = true
+		local out = calc({ addNodes = add, removeNodes = remove }, only)
+		W.unguarded = false
+		if not out then return nil end
+		local s = score(out)
+		if not long_fns.finite(s) then return nil end
+		return (s - current_score) / math.max(math.abs(current_score), 1e-9), long_fns.deep_slack(out), out
+	end
+	function long_fns.deep_slack(out)
+		local v = W.slacks_one(out)
+		if W.dual then
+			for _, x in ipairs(W.slacks_two(W.pair_of[out])) do v[#v + 1] = x end
+		end
+		return v
+	end
+	-- What each passive in reach is worth around the tree PoB holds (an
+	-- entry just put in). `skip` (from the first tree measured): passives
+	-- that did nothing there aren't measured again around the next (most
+	-- of the tree is other builds' passives), so later rounds are quick.
+	function long_fns.deep_measure(ts, e, by_key, skip)
+		local m = {
+			base = e.tree, worth = { [0] = {}, {}, {} }, pairs = {}, once = {}, moves = {},
+			slack = long_fns.deep_slack(current), flex_n = #OPT_ATTRS, flex_by = 0.5, jewel = {},
+			nothing = {},
+		}
+		local function note(id, mode, gain, slack, sign)
+			m.worth[mode][id] = gain
+			local mv
+			for i, s in ipairs(slack) do
+				local d = (s - m.slack[i]) * sign
+				if math.abs(d) > 1e-9 then mv = mv or {} mv[i] = d end
+			end
+			if mode == 0 or not m.moves[id] then m.moves[id] = mv end
+			return math.abs(gain) > 1e-7 or mv ~= nil
+		end
+		-- What the tree has: what's lost without each.
+		for id, mode in pairs(e.tree) do
+			if time_up() then return nil end
+			local node = spec.nodes[id]
+			if not ts.fixed[id] and (node.modKey or "") ~= "" then
+				local gain, slack = long_fns.deep_try(nil, { [node] = true }, W.dual and mode ~= 0 and mode or nil)
+				if gain then note(id, mode, -gain, slack, -1) end
+			end
+		end
+		-- An attribute passive gives what's picked: the pick that does
+		-- most counts for all of them.
+		m.attribute = spec.attributeIndex or 1
+		-- What's in reach. Passives alike (the same mods) do the same, so
+		-- one calculation is enough for all of them; but a radius jewel's
+		-- reach makes two alike differ, so those near one are on their own.
+		local seen = {}
+		local attr_worth, attr_move
+		local ids = {}
+		for id in pairs(ts:in_reach(e.tree)) do ids[#ids + 1] = id end
+		table.sort(ids)
+		for _, id in ipairs(ids) do
+			local node = spec.nodes[id]
+			if time_up() then return nil end
+			if node.isAttribute then
+				if not attr_worth then
+					attr_worth = 0
+					for i = 1, #OPT_ATTRS do
+						long_fns.deep_attribute(id, i)
+						local gain, slack = long_fns.deep_try({ [node] = true }, nil)
+						if gain and gain > attr_worth then attr_worth, m.attribute = gain, i end
+						if gain then
+							attr_move = math.max(attr_move or 0, slack[i] - m.slack[i])
+						end
+					end
+					long_fns.deep_attribute(id, nil)
+					if attr_move and attr_move > 0 then m.flex_by = attr_move end
+				end
+				m.worth[0][id] = attr_worth
+			elseif node.type == "Socket" then
+				local slot = long_fns.deep_slot[id]
+				if slot and (slot.selItemId or 0) == 0 and not (skip and skip[id]) then
+					local best, best_key
+					for key, cand in pairs(by_key) do
+						if itemsTab:IsItemValidForSlot(cand.item, slot.slotName) then
+							W.unguarded = true
+							local out = try_jewel(slot, cand, { [node] = true })
+							W.unguarded = false
+							local s = out and score(out)
+							if s and long_fns.finite(s) and allowed(out) and (not best or s > best) then
+								best, best_key = s, key
+							end
+						end
+						if time_up() then return nil end
+					end
+					local gain = best and (best - current_score) / math.max(math.abs(current_score), 1e-9)
+					if gain and gain > 1e-7 then
+						m.worth[0][id], m.once[id], m.jewel[id] = gain, best_key, best_key
+					else
+						m.nothing[id] = true
+					end
+				end
+			elseif (node.modKey or "") ~= "" and not (skip and skip[id]) then
+				local near = next(node.conqueredBy or {}) ~= nil or long_fns.deep_near_jewel(node)
+				local key = near and id or (node.modKey .. "|" .. node.type)
+				local same = seen[key]
+				if not same then
+					same = { any = false }
+					for _, mode in ipairs(ts.g.modes) do
+						if (mode == 0 or not ts.g.global[id]) and (not ts.g.back[mode] or ts.g.start[id] == mode) then
+							node.allocMode = mode
+							local gain, slack = long_fns.deep_try({ [node] = true }, nil, W.dual and mode ~= 0 and mode or nil)
+							node.allocMode = 0
+							if gain then same[mode] = { gain, slack } end
+						end
+					end
+					-- One of the build's set passives, torn out: only it
+					-- can come back to its set.
+					if ts.g.start[id] == nil then seen[key] = same end
+				end
+				local any = false
+				for mode, r in pairs(same) do
+					if type(mode) == "number" and note(id, mode, r[1], r[2], 1) then any = true end
+				end
+				if not any then m.nothing[id] = true end
+			end
+		end
+		return m
+	end
+	-- Whether a radius jewel the tree wears reaches a passive.
+	function long_fns.deep_near_jewel(node)
+		for _, slot in pairs(long_fns.deep_slot) do
+			local item = itemsTab.items[slot.selItemId or 0]
+			local socket = item and item.jewelRadiusIndex and spec.nodes[slot.nodeId]
+			local at = socket and socket.nodesInRadius and socket.nodesInRadius[item.jewelRadiusIndex]
+			if at and at[node.id] then return true end
+		end
+		return false
+	end
+	-- Passives worth nothing alone that pay off with another (more damage
+	-- for each poison needs a second poison allowed): the greedy never
+	-- takes the first of two. Trying every two is far too many (300
+	-- passives make 45,000 pairs), so they're looked for as a group: with
+	-- every passive that helps at all allocated at once, does taking out
+	-- a handful that do nothing alone lose anything? If so, which of the
+	-- handful; and for each of those, halving the rest finds its partner
+	-- in about 20 calculations.
+	function long_fns.deep_pairs(ts, m)
+		local all, idle = {}, {}
+		for _, id in ipairs(m.ids_nothing) do
+			local node = spec.nodes[id]
+			-- (Keystones take as much as they give: a tree with every one
+			-- of them says nothing.)
+			if node.type == "Notable" or node.type == "Normal" then idle[#idle + 1] = node all[#all + 1] = node end
+		end
+		local reach = ts:in_reach(m.base)
+		for id, gain in pairs(m.worth[0]) do
+			local node = spec.nodes[id]
+			if reach[id] and gain > 0 and (node.type == "Notable" or node.type == "Normal") and not node.isAttribute then
+				all[#all + 1] = node
+			end
+		end
+		table.sort(all, function(x, y) return x.id < y.id end)
+		table.sort(idle, function(x, y) return x.id < y.id end)
+		-- The score with a list of passives added, some left out.
+		local function with(list, out)
+			local add = {}
+			for _, n in ipairs(list) do if not (out and out[n]) then add[n] = true end end
+			return long_fns.deep_try(add, nil)
+		end
+		local full = with(all)
+		if not full then return end
+		local found = {}
+		local function search(from, to)
+			if time_up() or #found >= 12 then return end
+			local out = {}
+			for i = from, to do out[idle[i]] = true end
+			local s = with(all, out)
+			-- 0.2% of the whole: less isn't worth the walk to two places.
+			if not s or full - s <= 0.002 * (1 + math.max(0, full)) then return end
+			if from == to then
+				found[#found + 1] = idle[from]
+				return
+			end
+			local mid = math.floor((from + to) / 2)
+			search(from, mid)
+			search(mid + 1, to)
+		end
+		for i = 1, #idle, 16 do search(i, math.min(#idle, i + 15)) end
+		for _, x in ipairs(found) do
+			local list = {}
+			for _, n in ipairs(all) do if n ~= x then list[#list + 1] = n end end
+			-- What x adds beside a list of others.
+			local function adds(l)
+				local add = {}
+				for _, n in ipairs(l) do add[n] = true end
+				local without_x = long_fns.deep_try(add, nil)
+				add[x] = true
+				local with_x = long_fns.deep_try(add, nil)
+				return with_x and without_x and with_x - without_x or 0
+			end
+			while #list > 1 and not time_up() do
+				local half, rest = {}, {}
+				for i, n in ipairs(list) do
+					local l = i <= #list / 2 and half or rest
+					l[#l + 1] = n
+				end
+				local a, b2 = adds(half), adds(rest)
+				if math.max(a, b2) <= 0.001 then list = {} break end
+				list = a >= b2 and half or rest
+			end
+			local y = list[1]
+			if y then
+				local both = long_fns.deep_try({ [x] = true, [y] = true }, nil)
+				local extra = both and both - (m.worth[0][x.id] or 0) - (m.worth[0][y.id] or 0) or 0
+				if extra > 0.002 then
+					m.pairs[#m.pairs + 1] = { a = x.id, b = y.id, extra = extra }
+					-- Alike ones pay off with it as well, but one of each
+					-- is enough to lead a tree there.
+				end
+			end
+		end
+	end
+	-- A guessed tree made an entry: its sockets' jewels, and what each
+	-- attribute passive it takes gives: whatever the tree falls short of
+	-- (the refunds may have taken the dexterity a dagger needs), else
+	-- what does most.
+	function long_fns.deep_entry(ts, m, tree, base)
+		local e = { tree = tree, jewels = {}, attrs = {}, done = false }
+		local used = {}
+		for id, key in pairs(base.jewels) do
+			if tree[id] then e.jewels[id], used[key] = key, true end
+		end
+		local ids = {}
+		for id in pairs(tree) do ids[#ids + 1] = id end
+		table.sort(ids)
+		local _, _, slack = ts:guess(m, tree)
+		slack = slack or m.slack
+		local short = {}
+		for i = 1, #OPT_ATTRS do
+			short[i] = math.max(0, -slack[i], W.dual and -slack[i + #slack / 2] or 0)
+		end
+		for _, id in ipairs(ids) do
+			if m.jewel[id] and not e.jewels[id] and not used[m.jewel[id]] then
+				e.jewels[id], used[m.jewel[id]] = m.jewel[id], true
+			end
+			if ts.g.flex[id] and ts.g.start[id] == nil then
+				if base.tree[id] and base.attrs[id] then
+					e.attrs[id] = base.attrs[id]
+				elseif base.tree[id] == nil then
+					local pick, most = m.attribute, 0
+					for i = 1, #OPT_ATTRS do if short[i] > most + 1e-9 then pick, most = i, short[i] end end
+					if most > 0 then short[pick] = short[pick] - m.flex_by end
+					e.attrs[id] = pick
+				end
+			end
+		end
+		return e
+	end
+	-- An entry worked out by PoB against the tree in the spec (`base`): its
+	-- score (nil when a guard refuses it), and how far it is from each
+	-- guard.
+	function long_fns.deep_score(e, base, by_key)
+		local add, remove, switched = {}, {}, {}
+		for id, m in pairs(e.tree) do
+			if base.tree[id] == nil then
+				local node = spec.nodes[id]
+				node.allocMode = m
+				add[node] = true
+				if node.isAttribute then
+					local own = tree_saved.hashOverrides[id]
+					local index = e.attrs[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
+					long_fns.deep_attribute(id, (index and index > 0 and index) or spec.attributeIndex or 1)
+					switched[#switched + 1] = id
+				end
+			end
+		end
+		for id in pairs(base.tree) do
+			if e.tree[id] == nil then remove[spec.nodes[id]] = true end
+		end
+		local gone = {}
+		for id in pairs(base.jewels) do
+			local slot = long_fns.deep_slot[id]
+			if not e.jewels[id] and slot then gone[#gone + 1] = { slot, slot.selItemId } slot.selItemId = 0 end
+		end
+		local slack
+		local s = long_fns.deep_with_jewels(e.jewels, by_key, function()
+			local out = calc({ addNodes = add, removeNodes = remove })
+			if not out then return nil end
+			slack = long_fns.deep_slack(out)
+			if not allowed(out) then return nil end
+			local v = score(out)
+			return long_fns.finite(v) and v or nil
+		end)
+		for _, g in ipairs(gone) do g[1].selItemId = g[2] end
+		for _, id in ipairs(switched) do long_fns.deep_attribute(id, nil) end
+		for node in pairs(add) do node.allocMode = 0 end
+		return s, slack
+	end
+	-- The best tree found, made the search's own: its moves told as the
+	-- optimizer tells them. The greedy's passive rows go (the tree is no
+	-- longer theirs), its other rows stay, and the tree's own rows follow:
+	-- what's refunded, then what's taken, each worked out on the way
+	-- (restate_respec, as for the greedy's swaps).
+	function long_fns.deep_adopt(ts, e, by_key)
+		local kept, tree_rows = {}, { alloc = true, dealloc = true }
+		for _, m in ipairs(moves) do
+			if not tree_rows[m.change.kind] then kept[#kept + 1] = m end
+		end
+		-- Without the passives: where the kept rows' gains end now.
+		spec:RestoreUndoState(tree_saved)
+		spec:BuildAllDependsAndPaths()
+		tree_changed = true
+		local before_out = calc({})
+		local snapshot = spec:CreateUndoState()
+		-- The kept rows' gains, scaled to add up to where they leave the
+		-- build's own tree (each was measured on the greedy's tree); what
+		-- the passives add then shows on the passives' rows.
+		local last, sum = start_score, 0
+		local steps = {}
+		for i, m in ipairs(moves) do
+			steps[m] = (tonumber(m.score_after) or last) - last
+			last = tonumber(m.score_after) or last
+		end
+		for _, m in ipairs(kept) do sum = sum + steps[m] end
+		local stand = before_out and score(before_out) or start_score
+		if not long_fns.finite(stand) then stand = start_score end
+		local at = start_score
+		for i, m in ipairs(kept) do
+			local step = steps[m]
+			if math.abs(sum) > 1e-9 then step = step * (stand - start_score) / sum end
+			at = i == #kept and stand or at + step
+			m.score_after = at
+		end
+		for i = #moves, 1, -1 do moves[i] = nil end
+		for i, m in ipairs(kept) do moves[i] = m end
+		-- The tree itself, then its rows against the build's own.
+		if not long_fns.deep_put(e, by_key) then return false end
+		local after = current
+		local function row(kind, text, change, set_of, set)
+			moves[#moves + 1] = {
+				kind = kind, text = text, change = change, gain = gain_text(before_out or after, after),
+				score_after = current_score,
+			}
+			set_of[moves[#moves]] = set
+			return moves[#moves]
+		end
+		local from = #moves + 1
+		local refunds, rows = ts:rows(e.tree)
+		for _, id in ipairs(refunds) do
+			local set = ts.g.start[id]
+			row("respec", "Refund " .. (tree_saved.names[id] or "?") .. W.set_note(set), { kind = "dealloc", node = id },
+				W.refund_mode, set)
+		end
+		for _, r in ipairs(rows) do
+			local node = spec.nodes[r.id]
+			local via = #r.ids > 1 and string.format(" (+%d on the way)", #r.ids - 1) or ""
+			local m = row("passive", string.format("Allocate %s%s%s", node.dn or "?", via, W.set_note(r.set)),
+				{ kind = "alloc", node = r.id, weapon_set = r.set ~= 0 and r.set or nil }, W.passive_mode, r.set)
+			local taken = {}
+			for _, id in ipairs(r.ids) do taken[spec.nodes[id]] = true end
+			passive_taken[m] = taken
+			if wanted[node] then m.wanted, alloc_suffix[m] = true, " (always)" end
+			if e.jewels[r.id] then alloc_suffix[m] = ", for the jewel below" end
+		end
+		if before_out and #moves >= from then restate_respec(snapshot, before_out, from) end
+		-- The jewels in the sockets just bought, as rows of their own.
+		for id, key in pairs(e.jewels) do
+			local slot = long_fns.deep_slot[id]
+			slot.selItemId = 0
+		end
+		for id, key in pairs(e.jewels) do
+			local slot, cand = long_fns.deep_slot[id], by_key[key]
+			local out = try_jewel(slot, cand, nil)
+			if not out then return false end
+			place_jewel(slot, cand, out, true, "a new jewel socket " .. slot.nodeId)
+		end
+		local out = calc({})
+		if not out or not allowed(out) then return false end
+		current, current_score = out, score(out)
+		if #moves > 0 then moves[#moves].score_after = current_score end
+		points = math.max(0, ts.start_used + ts.g.points - ts:used(e.tree))
+		respec = math.max(0, ts.g.respec - ts:refunds(e.tree))
+		return true
+	end
+	-- The search over whole trees, from where the build stands (a seed or a
+	-- combination, polished). True if it found better; the build is then
+	-- left as found, and reported. `o`: combo, stage (what it's reported
+	-- as), rounds (the most trees searched around), kept (its pool is the
+	-- checkpoint's), again (once more around the pool), quick (the gems
+	-- and the rest not searched again around the best tree).
+	function long_fns.deep_trees(o)
+		local D = long_fns.DEEP
+		local was_doing = L.doing
+		L.doing = "trees"
+		local plain = long_fns.save_state()
+		local from_score = current_score
+		long_fns.deep_slot = {}
+		for _, slot in ipairs(tree_sockets()) do long_fns.deep_slot[slot.nodeId] = slot end
+		tree_saved.names = tree_saved.names or {}
+		for _, id in ipairs(tree_saved.hashList) do
+			local node = spec.nodes[id]
+			local own = tree_saved.hashOverrides[id]
+			tree_saved.names[id] = (own and own.dn and StripEscapes(tostring(own.dn))) or (node and node.dn)
+		end
+		local ts = POE2_PRICER_TREES.new(long_fns.deep_graph())
+		local by_key = long_fns.deep_jewels()
+		local T = o.kept and L.trees or { round = 0, weighed = 0, worked = 0 }
+		-- The pool: where the build stands, the build's own tree (the
+		-- greedy's points may all be in the wrong place), and what an
+		-- earlier run had, if it still fits.
+		local pool, seen = {}, {}
+		local function add(e)
+			local k = ts:key(e.tree)
+			if seen[k] or not ts:valid(e.tree) then return false end
+			seen[k] = true
+			pool[#pool + 1] = e
+			return true
+		end
+		local here = { tree = POE2_PRICER_TREES.copy(ts.g.now), jewels = {}, attrs = {}, score = current_score }
+		for id in pairs(ts.g.now) do
+			if ts.g.flex[id] and ts.g.start[id] == nil then
+				local own = spec.hashOverrides[id]
+				here.attrs[id] = own and spec:GetAttributeIndexForNodeId(id, own.dn) or nil
+			end
+		end
+		add(here)
+		for _, w in ipairs(o.kept and type(T.pool) == "table" and T.pool or {}) do
+			local e = long_fns.deep_read(w)
+			local known = true
+			for _, key in pairs(e.jewels) do if not by_key[key] then known = false end end
+			if known and add(e) then
+				if o.again then e.done = false end
+			elseif not known then
+				seen[ts:key(e.tree)] = true
+			end
+		end
+		add({ tree = POE2_PRICER_TREES.copy(ts.g.start), jewels = {}, attrs = {}, score = nil })
+		-- Trees kept from before the seed, or from the build before it
+		-- changed, come without a score: one calculation each says which
+		-- are worth searching around, where an unscored one was only found
+		-- out by a whole round (minutes with a skill rotation).
+		for _, e in ipairs(pool) do
+			if time_up() then break end
+			if e.score == nil then
+				long_fns.load_state(plain)
+				if long_fns.deep_put(e, by_key) and long_fns.finite(current_score) and allowed(current) then
+					e.score = current_score
+				end
+			end
+		end
+		long_fns.load_state(plain)
+		local best = here
+		for _, e in ipairs(pool) do if e.score and e.score > best.score then best = e end end
+		local function keep_pool()
+			table.sort(pool, function(x, y) return (x.score or -math.huge) > (y.score or -math.huge) end)
+			-- Different trees only: ones that score the same, or a passive
+			-- or two apart, have the same neighbours, and searching
+			-- around each would be the same minutes spent again. The one
+			-- searched around already stands for them all.
+			local kept = {}
+			for _, e in ipairs(pool) do
+				local like
+				for _, k in ipairs(kept) do
+					if POE2_PRICER_TREES.differ(e.tree, k.tree) <= 4
+						or (e.score and k.score and math.abs(e.score - k.score) <= 1e-7 * math.abs(k.score)) then
+						like = k
+						break
+					end
+				end
+				if like then
+					if e.done then like.done = true end
+				elseif #kept < D.POOL then
+					kept[#kept + 1] = e
+				end
+			end
+			for i = #pool, 1, -1 do pool[i] = nil end
+			for i, e in ipairs(kept) do pool[i] = e end
+			if not o.kept then return end
+			T.pool = setmetatable({}, { __jsontype = "array" })
+			for i, e in ipairs(pool) do T.pool[i] = long_fns.deep_write(e) end
+		end
+		local reported = from_score
+		local skip
+		for n = 1, o.rounds or D.ROUNDS do
+			if time_up() then break end
+			-- Next: the best not searched around yet; every other worker
+			-- begins with the build's own tree, for another start.
+			local pick
+			for _, e in ipairs(pool) do
+				if not e.done then
+					local own = POE2_PRICER_TREES.differ(e.tree, ts.g.start) == 0
+					if n == 1 and worker % 2 == 1 and own then pick = e break end
+					if not pick or (e.score or -math.huge) > (pick.score or -math.huge) then pick = e end
+				end
+			end
+			if not pick then break end
+			long_fns.load_state(plain)
+			if not long_fns.deep_put(pick, by_key) or not long_fns.finite(current_score) then
+				-- PoB won't have it: out of the pool.
+				for i, e in ipairs(pool) do if e == pick then table.remove(pool, i) break end end
+			else
+				pick.score = pick.score or (allowed(current) and current_score) or nil
+				local m = long_fns.deep_measure(ts, pick, by_key, skip)
+				if not m then break end
+				if not skip then
+					skip = m.nothing
+					m.ids_nothing = {}
+					for id in pairs(m.nothing) do m.ids_nothing[#m.ids_nothing + 1] = id end
+					long_fns.deep_pairs(ts, m)
+					long_fns.deep_found = m.pairs
+					-- One of a pair is measured again around each tree:
+					-- it's worth something once the other is had.
+					for _, p in ipairs(m.pairs) do skip[p.a], skip[p.b] = nil, nil end
+				else
+					-- (A pair one half of which is had now: the other
+					-- half's own worth holds what they do together.)
+					for _, p in ipairs(long_fns.deep_found) do
+						if not pick.tree[p.a] and not pick.tree[p.b] then m.pairs[#m.pairs + 1] = p end
+					end
+				end
+				if time_up() then break end
+				-- A few at a time, the sums learning from each lot what PoB
+				-- made of it (ts:learn), and the next lot guessed from
+				-- the best tree so far around here.
+				local samples, from = {}, pick.tree
+				local lead = pick.score or -math.huge
+				-- Lots in a row that found nothing better around here.
+				local dry = 0
+				for _ = 1, D.LOTS do
+					local lead_was = lead
+					-- Guessing gets a few seconds a lot, not more: with a
+					-- hundred points to spend a guess takes many times
+					-- longer than with six to swap.
+					local at = os.clock()
+					local function how_far()
+						return time_up() and 1 or (os.clock() - at) / D.GUESS_SECONDS
+					end
+					local list, weighed = ts:propose(m, from, D.STEPS, D.LOT, seen, how_far)
+					T.weighed = (tonumber(T.weighed) or 0) + weighed
+					for _, g in ipairs(list) do
+						if time_up() then break end
+						local e = long_fns.deep_entry(ts, m, g.tree, pick)
+						seen[g.key] = true
+						local slack
+						e.score, slack = long_fns.deep_score(e, pick, by_key)
+						T.worked = (tonumber(T.worked) or 0) + 1
+						if e.score then
+							pool[#pool + 1] = e
+							if e.score > best.score then best = e end
+							if e.score > lead then lead, from = e.score, e.tree end
+						end
+						samples[#samples + 1] = {
+							tree = e.tree, slack = slack,
+							gain = e.score and (e.score - current_score) / math.max(math.abs(current_score), 1e-9),
+						}
+					end
+					if time_up() or #list == 0 then break end
+					ts:learn(m, samples)
+					dry = lead > lead_was + 1e-9 * math.max(1, math.abs(lead_was)) and 0 or dry + 1
+					if dry >= 2 then break end
+				end
+				if time_up() then break end
+				pick.done = true
+				T.round = (tonumber(T.round) or 0) + 1
+				keep_pool()
+				-- A better tree is told at once, not when all is done: a
+				-- round takes minutes with a skill rotation.
+				if best.score > reported + 1e-9 * math.max(1, math.abs(reported)) then
+					long_fns.load_state(plain)
+					if long_fns.deep_adopt(ts, best, by_key) then
+						if current_score > L.best then L.best, L.best_combo = current_score, copy_combo(o.combo) end
+						report(o.combo, o.stage, current_score)
+						reported = best.score
+					else
+						-- PoB, asked for it whole, wouldn't have it.
+						for i, e in ipairs(pool) do if e == best then table.remove(pool, i) break end end
+						best = here
+						for _, e in ipairs(pool) do if e.score and e.score > best.score then best = e end end
+					end
+				end
+			end
+		end
+		keep_pool()
+		-- Gems, runes and the rest searched again around the best tree
+		-- (another tree may want another support), and told if that gained.
+		local better_tree = false
+		long_fns.load_state(plain)
+		if not o.quick and best ~= here and not stopped and long_fns.deep_adopt(ts, best, by_key) and current_score > from_score then
+			better_tree = true
+			local s = current_score
+			for name in pairs(o.combo) do locked[name] = true end
+			polish(false)
+			if not stopped and allowed(current) and current_score > s then
+				if current_score > L.best then L.best, L.best_combo = current_score, copy_combo(o.combo) end
+				report(o.combo, o.stage, current_score)
+			end
+		end
+		L.doing = was_doing
+		return better_tree
+	end
+	-- The stage's place in the checkpoint, for this build and set-up (its
+	-- signature): a resume goes on where it was, and a level gained or a
+	-- passive taken starts it again, from the trees it had. `when` tells
+	-- the search before the seed from the one after: each starts its own
+	-- count, the second from the first one's trees.
+	function long_fns.trees_place(when, base)
+		local ids = {}
+		for _, id in ipairs(tree_saved.hashList) do ids[#ids + 1] = id end
+		table.sort(ids)
+		local sig = 5381
+		for _, id in ipairs(ids) do sig = (sig * 33 + id) % 2147483647 end
+		sig = string.format("%s%d/%d/%d/%.6g", when, sig, tonumber(req.points) or 0, tonumber(req.respec) or 0,
+			base or 0)
+		local T = type(L.trees) == "table" and L.trees or {}
+		L.trees = T
+		if T.sig ~= sig then
+			T.sig, T.over = sig, false
+			T.round, T.weighed, T.worked = 0, 0, 0
+			-- Scores of another build: to be worked out again.
+			for _, w in ipairs(type(T.pool) == "table" and T.pool or {}) do w.score, w.done = nil, false end
+		end
+		return T
+	end
+	-- Before the seed: whole trees for the build as it stands, a few
+	-- rounds, each better one told at once. The build is put back after,
+	-- so the seed is still the optimizer's own answer and says what whole
+	-- trees gain over it; the trees found wait in the checkpoint's pool
+	-- for the stage after it.
+	function long_fns.trees_first()
+		L.start_score = start_score
+		-- A build whose goal is nothing yet (a skill it can't use until an
+		-- item is found) has no worths to measure: the seed first.
+		if not long_fns.deep_on() or not long_fns.finite(current_score) or current_score <= 0 then return end
+		local T = long_fns.trees_place("first/", current_score)
+		local left = long_fns.DEEP.FIRST_ROUNDS - (tonumber(T.round) or 0)
+		if T.over or left <= 0 then return end
+		if L.best == nil then L.best = current_score end
+		-- (The window's progress lines are for the seed's own phases.)
+		local was_quiet = quiet_progress
+		quiet_progress = true
+		local before = long_fns.save_state()
+		long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true, quick = true, rounds = left })
+		if not time_up() then T.over = true end
+		long_fns.load_state(before)
+		quiet_progress = was_quiet
+	end
+	-- The stage after the seed: trees for the seed's own items, done once.
+	function long_fns.trees_stage()
+		local T = long_fns.trees_place("", L.seed_score)
+		if T.over then return end
+		long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true })
+		if not time_up() then T.over = true end
+		long_fns.load_state(seed_state)
+	end
 	local function long_search()
 		quiet_progress = true
 		L.seed_score = current_score
 		if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
+		if L.plain == nil or current_score > L.plain then L.plain = current_score end
 		seed_state = long_fns.save_state()
 		local slots_list
 		slots_list, worn_names = long_fns.long_slots()
+		-- Uniques not ticked: no combinations to try (they were tried all
+		-- the same until 2026-12-23), the passives alone are searched.
+		if not req.items then slots_list = {} end
 		-- The seed itself, the answer every find is measured against.
 		report(new_combo(), "seed", current_score)
 		-- After a change to the build, the old finds are tried again on it.
@@ -8506,6 +9573,15 @@ function ops.optimize(req)
 				if not by_name[uname] or not itemsTab.slots[name] then ok_combo = false end
 			end
 			if ok_combo then try_combo(copy_combo(c), "rescore") end
+		end
+		if long_fns.deep_on() then
+			long_fns.trees_stage()
+			if time_up() then return end
+			-- Nothing else to search: whole trees for as long as it's left
+			-- running, each time around from other random choices.
+			while #slots_list == 0 and not time_up() do
+				long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true, again = true })
+			end
 		end
 		local pool = {}
 		for _, sl in ipairs(slots_list) do
@@ -8610,6 +9686,7 @@ function ops.optimize(req)
 			current, current_score = out, score(out)
 		else
 			if #wanted_list > 0 then take_wanted() end
+			if long_req then long_fns.trees_first() end
 			-- Round after round, every kind of change again (what's worth
 			-- most moves as the rest changes), until a round gains nothing.
 			-- Each phase asked for is announced as it starts (a progress line
@@ -8658,6 +9735,8 @@ function ops.optimize(req)
 		notes[#notes + 1] = "The time ran out; this is the best found so far."
 	end
 	facts.goal = goal
+	facts.two_sides = W.two_sides
+	facts.goal_start = W.goal_start
 	facts.before = before
 	facts.after = numbers(final)
 	facts.moves = moves
@@ -8827,6 +9906,14 @@ rotation_numbers_of = function(env, out)
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- Combo: Culmination's (it brings its own maximum) is built and
+	-- expended by the rotation; a skill that needs a set Combo to be used
+	-- (Tempest Bell, a Combo Finisher) isn't played out, and keeps the
+	-- Configuration's (rotation.rs StepNumbers::own_combo).
+	if skill.skillTypes and SkillType.ComboStacking and skill.skillTypes[SkillType.ComboStacking]
+		and (num(skill.skillModList:Sum("BASE", skill.skillCfg, "Multiplier:ComboStacksMax")) or 0) == 0 then
+		facts.own_combo = true
+	end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
 	-- Recently" (Pursuit) on the steps after it.
 	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
@@ -9227,7 +10314,7 @@ function ops.rotation(req)
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
 						was[var] = { value = input[var] }
-						input[var] = value
+						input[var] = heard.tell(var, value)
 					elseif value ~= false then
 						-- Only a setting that would turn something on is worth
 						-- telling the user about: the rotation sends every
@@ -9293,6 +10380,7 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
+				heard.poisons = nil
 				done[#done + 1] = { overrides = overrides, asked = heard.asked, numbers = got }
 				::next_variant::
 			end
@@ -9303,6 +10391,7 @@ function ops.rotation(req)
 	end)
 	quiet_hooks.extra_ailments = nil
 	quiet_hooks.glory_speed = nil
+	heard.poisons = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do

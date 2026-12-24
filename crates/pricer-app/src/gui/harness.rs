@@ -1636,8 +1636,22 @@ impl Harness {
                 if click {
                     // egui says which widget a click went to, the frame the
                     // button comes up (every pass: a pass may be discarded).
-                    if let Some(id) = ctx.interaction_snapshot(|s| s.clicked) {
-                        self.clicked.get_or_insert(id.accesskit_id().0);
+                    // A slider senses drags alone, so egui never says it was
+                    // clicked: a press on one is a drag that ended there
+                    // (found on Ches's PC, 2026-12-24: the optimizer's slider
+                    // moved, and the click "wasn't taken"). Only the widget
+                    // aimed at counts that way: a scroll area or a window
+                    // under a button ends a drag on any press too.
+                    let aimed = find(&self.widgets, &target).map(|w| w.node);
+                    let took = ctx.interaction_snapshot(|s| {
+                        let node = |id: egui::Id| id.accesskit_id().0;
+                        s.clicked.map(node).or(s
+                            .drag_stopped
+                            .map(node)
+                            .filter(|id| *id == self.aim || Some(*id) == aimed))
+                    });
+                    if let Some(id) = took {
+                        self.clicked.get_or_insert(id);
                     }
                     if self.frames <= AFTER_INPUT_FRAMES {
                         return;

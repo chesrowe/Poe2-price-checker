@@ -168,11 +168,7 @@ impl BuildWindow {
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
         if self.asking_planner == Some(id) {
             self.asking_planner = None;
-            self.planner = Some(match answer {
-                Ok(TraderAnswer::Planner(sent)) => Ok(sent.line()),
-                Ok(other) => Err(format!("unexpected answer {other:?}")),
-                Err(e) => Err(e),
-            });
+            self.planner = Some(planner_line(answer));
             return;
         }
         if self.asking_code == Some(id) {
@@ -262,23 +258,31 @@ impl BuildWindow {
 
 pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
 
-pub fn window(ctx: &egui::Context, b: &mut BuildWindow) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    b: &mut BuildWindow,
+    fold: &mut super::title_bar::Fold,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([520.0, 560.0])
-        .with_min_inner_size(MIN_SIZE);
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("pob_build"),
             builder,
             |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
+                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
+                if bar.closed {
                     b.open = false;
+                    return;
+                }
+                if bar.folded {
+                    // No box to type in: the game gets the keyboard back.
+                    b.typing = false;
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
@@ -463,6 +467,16 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                 });
             }
         });
+}
+
+/// What a send to the in-game planner came to, in one line. The passive
+/// tree window's button says it too, so both read the same.
+pub fn planner_line(answer: Result<TraderAnswer, String>) -> Result<String, String> {
+    match answer {
+        Ok(TraderAnswer::Planner(sent)) => Ok(sent.line()),
+        Ok(other) => Err(format!("unexpected answer {other:?}")),
+        Err(e) => Err(e),
+    }
 }
 
 /// "In-game planner": the build sent to PoE2's Build Planner (the passive

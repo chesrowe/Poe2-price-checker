@@ -965,7 +965,12 @@ hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
 like Moment of Truth, counts only for a build that rarely crits), how
 many Poisons you inflicted in the last 4 seconds (on any enemy, Necrotic
 ones too, not those a skill turns or spreads: what Escalating Toxins
-lengthens your poisons by, up to 10) and
+lengthens your poisons by, up to 10), how many Poisons are on the enemy
+hit (what Arakaali's Lust deals more damage by, and what "targets that
+are not Poisoned" asks), the Combo a melee skill has built (one from each
+other melee attack you use, up to 10, all expended when it's used, lost
+after 6 seconds without gaining any or on a weapon swap: what Culmination
+deals more damage by) and
 Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
@@ -1292,7 +1297,9 @@ one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
 radius ring (the passives it reaches ringed in its colour), and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
-plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
+plan until saved or dropped. "Send to in-game planner" puts the build with
+that plan on the game's own Build Planner list, as the Build window's button
+does (below). Optional hotkey: `pob_tree_hotkey`.
 
 **Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's
 list or the tray shows the build's notes (Path of Building's Notes tab;
@@ -1317,15 +1324,19 @@ changed. Optional hotkey: `build_hotkey`.
 button's list or the tray opens a window with two tabs: "Optimize build"
 (this) and "Support gems" (the skill gem planner, below). "Optimize build"
 lets Path of Building search your character's build for the
-changes that give the most of what you pick: the skill's damage, defence
-(EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
+changes that give the most of what you pick: the skill's damage, or any
+stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
 each change worked out over all its steps (slower, as each try is
 several calculations). "Where the enemies stand" beside it starts at the
 rotation's own layout and can be changed for the search (with more than
 one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
-the command line). Tick what
+the command line). The slider under it weighs that against your EHP: all
+the way right is full DPS, all the way left full EHP, and between them the
+words under it say the trade ("1% more DPS counts as much as 3% more
+EHP", where it starts); its right end is whatever you picked, the skill
+rotation too, and its place is kept for each build. Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
@@ -1378,14 +1389,11 @@ that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
-says how long it lasts, before and after), and for a damage goal
-it keeps at least 90% of your EHP (the slider; the other way round for a
-defence goal). Gems and uniques above your level are left out unless
+says how long it lasts, before and after). Nothing else holds damage or
+EHP up: the slider alone weighs them. Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
 [skill]" with the goal's value now (every gain is measured from it),
-"Survival counts" (0, the default: the goal alone; 1: 1% more EHP is
-worth 1% more of the goal; up to 5; kept for each build: turn it up as
-the character nears the end game), a
+the slider from full EHP to full DPS, a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
 much?" (your gear on the game's inventory: click a slot, then untick
@@ -1464,7 +1472,7 @@ set 1's weapon's), armour and jewellery must serve both, and the guards
 can go to one set when that's worth more: a set 1 passive and a set 2 one
 share a point (up to 24 each, as in game), so two sets that want different
 passives get each its own for one point. Each change says what it did for
-each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+each set ("set 1 +4.2%, set 2 0%"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
 A skill kept to one weapon set in the Skills window (a Duelist's Cyclone on
@@ -1489,7 +1497,11 @@ change at a time, the one that gains most on its own, so it never finds
 two items that only pay off together. The "Long search" tab of the
 optimizer's window starts a search that does, with the set-up of the
 "Optimize build" tab (goal, the skill rotation included, slots and their
-budgets, what may change): the optimizer's own answer first, then every
+budgets, what may change): whole passive trees for your build as it is
+first ("Search whole passive trees", on by default; see below), as they
+gain a lot quickly, then the optimizer's own answer, which with a skill
+rotation can take most of an hour, then whole trees again for that
+answer's items, then every
 unique on its own (ranked by what it adds), every two uniques together
 (noting the pairs worth more together than apart), then threes and fours
 made only from those pairs and the best uniques alone (far fewer than
@@ -1501,10 +1513,13 @@ the trade site within the slot's budget, or crafted (the ideal rare for
 those uniques), as "Rares" on the "Optimize build" tab says. Bought
 rares are searched once per slot and worker, a slot the site's limits
 held back again a minute later. It runs as its own program in the background, below normal
-priority, pauses while the game is in front, and goes on from where it
+priority, pauses while the game is in front (tick "Keep searching while
+I play" on the tab to have it go on; a running search takes the change by
+itself, and unticking it pauses it again), and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
-ten builds found (each against the optimizer's own answer, laid out on
+ten builds found (each against the optimizer's own answer, or your build
+as it is until that answer is in, laid out on
 the game's inventory as the "Optimize build" results are: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, repeats counted once; with
@@ -1526,6 +1541,24 @@ search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
+To start fresh, "Start over" on a stopped search forgets what it found and
+searches its set-up again from nothing, "Clear" forgets the search (one
+still running is stopped first), and "Clear all", shown when there are
+several, forgets every long search of this build. Each asks first, as
+nothing brings the finds back.
+Whole passive trees: the optimizer adds or swaps a few passives at a time,
+so it doesn't give up a whole branch for a better one further away, or
+take passives worth something only together. With Passives ticked and
+points to spend or refunds allowed, the long search measures what every
+passive in reach is worth to your goal, uses those worths to compare
+thousands of whole trees, and has Path of Building's calculation work out
+the most promising in full: only trees worked out in full count as finds.
+It keeps to the points and refunds you set, the game's rules, "Passives
+to always have" and the limits on resistances and the rest. It moves on to
+the uniques when it finds nothing better, and searches trees again around
+each new best set of uniques. With Uniques unticked it only searches
+trees, until you stop it. The more refunds you allow, the more it can
+find. `--no-deep-passives` leaves it out on the command line.
 From the command line: `poe2-pricer optimize --long` (the same options as
 `optimize`; `--workers N`, `--hours H`, `--fresh` to forget what was
 found, `--no-pause`), `poe2-pricer optimize --long --status` and
@@ -1735,9 +1768,14 @@ its base type) in Fontin SmallCaps and the rarity's colour, sections are
 parted by the rarity's separator line, and all text is Fontin SmallCaps, as
 the game's labels and buttons are. The panel closes with the game's own
 round close button (brighter under the pointer, darker when pressed), and
-so do the Settings, Market at a glance and the crafting simulator, which
+so do the app's other windows, which
 have the app's own title bar instead of Windows' frame: drag it to move
 the window, double-click it to maximize, drag an edge or corner to resize.
+Every window folds up to its title bar with the arrow beside the close
+button, to be out of the way without closing it; the arrow again (or a
+double-click on the bar) opens it out to the size it had. What it is working
+out goes on, and the build optimizer's and the passive tree's bars say how far
+they are. (The price panel, which closes by itself, doesn't fold.)
 The menu button is the game's own HUD menu button (three bars in its
 ornate gold frame), and the crafting simulator's orbs, omens and essences sit in the game's square
 gold-cornered slots. Market at a glance and the Settings are
@@ -1779,7 +1817,7 @@ poe2-pricer optimize --goal rotation              # ... for the skill rotation's
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
-poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
+poe2-pricer optimize --goal PoisonDPS --balance 40  # the DPS to EHP slider: 40% Poison DPS, 60% EHP (100: DPS alone, 0: EHP alone; default 75)
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal
@@ -1884,6 +1922,7 @@ key (`alert_move_pct: invalid type …`).
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
+| `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" on the Long search tab) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

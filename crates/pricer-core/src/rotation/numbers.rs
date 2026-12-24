@@ -185,6 +185,12 @@ pub struct StepNumbers {
     pub one_regular_poison: bool,
     /// A melee skill (it can be Empowered: [`TriggerKind::AfterAmbush`]).
     pub melee: bool,
+    /// A skill with Combo rules of its own (Tempest Bell, a Combo Finisher
+    /// support: it can't be used short of a set Combo), which the rotation
+    /// doesn't play out: the Configuration's Combo stands for it
+    /// ([`COMBO`]). Culmination's isn't one: that the rotation counts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_combo: bool,
     /// A projectile attack: its hits count for [`HIT_PROJECTILE_RECENTLY`].
     pub projectile: bool,
     /// Its Glory (the `glory` patch); none with the patch off.

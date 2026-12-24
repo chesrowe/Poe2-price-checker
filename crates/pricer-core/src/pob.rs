@@ -956,7 +956,17 @@ pub enum Change {
     Wear { slot: String, id: u32 },
     /// An item the build has (by PoB's id) rewritten from its text, as
     /// PoB's "Edit..." saves it: kept worn wherever it was.
-    EditItem { id: u32, item: String },
+    /// `slot` is where the optimizer found the item worn. The edit itself
+    /// goes by the id alone; the slot is for showing the move later, when
+    /// the id may be another item's (an import numbers the items anew).
+    /// None on an edit made by hand, and on finds kept from before
+    /// 2026-12-23 (the search always sent it, but it wasn't kept).
+    EditItem {
+        id: u32,
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
+    },
     /// An item taken out of the build, and off wherever it was worn.
     RemoveItem { id: u32 },
     /// The main skill's minion (by id or name) or the minion's skill (from

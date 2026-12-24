@@ -16,6 +16,7 @@ fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumber
         reinflict: None,
         one_regular_poison: false,
         melee: false,
+        own_combo: false,
         projectile: false,
         glory: None,
         empowers: None,
@@ -3844,4 +3845,228 @@ fn the_nearest_count_stands_in_for_one_not_worked_out() {
     };
     assert_eq!(answer.closest(&under(true, 10)).hit, Some(3.0));
     assert_eq!(answer.closest(&under(true, 2)).hit, Some(2.0));
+}
+
+/// The numbers told for `setting` that a step was used under, in order.
+fn told(r: &RotationResult, step: usize, setting: &str) -> Vec<i64> {
+    let mut got: Vec<i64> = r
+        .missing
+        .iter()
+        .filter(|(at, _)| *at == step)
+        .filter_map(|(_, s)| s.get(setting).and_then(|v| v.as_i64()))
+        .collect();
+    got.sort_unstable();
+    got.dedup();
+    got
+}
+
+/// PoB's answer with nothing marked as worked out, so every setting a use
+/// is under shows in [`RotationResult::missing`].
+fn unasked(n: StepNumbers) -> StepAnswer {
+    StepAnswer {
+        asked: vec![Settings::new()],
+        ..one(n)
+    }
+}
+
+/// A melee step's numbers: a second a use, 100 damage a hit.
+fn strike() -> StepNumbers {
+    StepNumbers {
+        melee: true,
+        ..numbers(1.0, 100.0, vec![])
+    }
+}
+
+/// Arakaali's Lust (8% more damage for each Poison on the target, up to
+/// 40%) was worth nothing to a rotation: PoB was never told of any
+/// (Ches, 2026-12-24).
+#[test]
+fn poisons_on_the_enemy_raise_what_counts_them() {
+    let steps = [Step::new("A")];
+    let base = numbers(1.0, 100.0, vec![poison(1.0, 1e-3, 10.0, Some(1.0))]);
+    let mut answer = StepAnswer::default();
+    for poisoned in [false, true] {
+        for recent in [false, true] {
+            for recently in [0, 2, 4] {
+                for on in [0, 1, 2, 3, 4, 5, 10] {
+                    let lately: &[&str] = if recent { &[AILMENT_RECENTLY] } else { &[] };
+                    let mut s = steps[0].settings_with(lately, poisoned);
+                    s.insert(POISONS_RECENTLY.into(), recently.into());
+                    s.insert(POISONS_ON_ENEMY.into(), on.into());
+                    let mut n = base.clone();
+                    n.hit = Some(100.0 * (1.0 + 0.08 * f64::from(on.min(5))));
+                    answer.asked.push(s);
+                    answer.variants.push(n);
+                }
+            }
+        }
+    }
+    let r = sim(&steps, &[answer], None).unwrap();
+    assert!(r.missing.is_empty(), "{:?}", r.missing);
+    // Nine or ten on the enemy whenever it is hit: the 40% maximum.
+    assert!(close(r.hit_dps, 140.0), "{}", r.hit_dps);
+}
+
+/// Every Poison on the enemy counts, those past the limit too (they are on
+/// it, though they deal nothing), exact to 5 and then 5 or 10; none is
+/// left once they have run out.
+#[test]
+fn the_poisons_on_the_enemy_are_counted_as_they_come_and_go() {
+    let steps = [Step::new("A")];
+    let long = unasked(numbers(1.0, 1.0, vec![poison(1.0, 1.0, 10.0, Some(1.0))]));
+    let r = sim(&steps, &[long], None).unwrap();
+    assert_eq!(told(&r, 0, POISONS_ON_ENEMY), [0, 1, 2, 3, 4, 5, 10]);
+    let short = unasked(numbers(1.0, 1.0, vec![poison(1.0, 1.0, 0.5, Some(1.0))]));
+    let r = sim(&steps, &[short], None).unwrap();
+    assert_eq!(told(&r, 0, POISONS_ON_ENEMY), [0]);
+}
+
+/// The count never contradicts "enemy Poisoned", played out or said by
+/// hand; a count given by hand stands; the Configuration's doesn't leak.
+#[test]
+fn the_poisons_on_the_enemy_agree_with_it_being_poisoned() {
+    let answer = || unasked(numbers(1.0, 1.0, vec![poison(1.0, 1.0, 10.0, Some(1.0))]));
+    // `step` says "never Poisoned".
+    let r = sim(&[step("A")], &[answer()], None).unwrap();
+    assert_eq!(told(&r, 0, POISONS_ON_ENEMY), [0]);
+    let mut yes = step("A");
+    yes.poisoned = Poisoned::Yes;
+    let none = unasked(numbers(1.0, 1.0, vec![]));
+    let r = sim(&[yes.clone()], &[none], None).unwrap();
+    assert_eq!(told(&r, 0, POISONS_ON_ENEMY), [1]);
+    yes.settings.insert(POISONS_ON_ENEMY.into(), 3.into());
+    let r = sim(&[yes], &[answer()], None).unwrap();
+    assert_eq!(told(&r, 0, POISONS_ON_ENEMY), [3]);
+    let first: Vec<_> = Step::new("A")
+        .variants()
+        .iter()
+        .map(|s| s.get(POISONS_ON_ENEMY).cloned())
+        .collect();
+    assert_eq!(first, [Some(0.into()), Some(1.into())]);
+}
+
+/// Culmination: a skill gains a Combo from each other melee attack and
+/// expends them all when used. Its own uses give it none.
+#[test]
+fn other_melee_attacks_build_combo() {
+    let mut a = step("A");
+    a.times = 3;
+    let steps = [a, step("B")];
+    let r = sim(&steps, &[unasked(strike()), unasked(strike())], None).unwrap();
+    assert_eq!(told(&r, 1, COMBO), [3]);
+    // A gains one from B, expended by the first of its three uses.
+    assert_eq!(told(&r, 0, COMBO), [0, 1]);
+    // B alone has none: nothing else builds it.
+    let r = sim(&steps[1..], &[unasked(strike())], None).unwrap();
+    assert_eq!(told(&r, 0, COMBO), [0]);
+}
+
+#[test]
+fn combo_stops_at_ten() {
+    let mut a = step("A");
+    a.times = 14;
+    let r = sim(
+        &[a, step("B")],
+        &[unasked(strike()), unasked(strike())],
+        None,
+    )
+    .unwrap();
+    assert_eq!(told(&r, 1, COMBO), [10]);
+}
+
+/// Only a melee attack you use builds it: not a spell, not a triggered
+/// step.
+#[test]
+fn spells_and_triggered_steps_build_no_combo() {
+    let spell = unasked(numbers(1.0, 100.0, vec![]));
+    let r = sim(&[step("A"), step("B")], &[spell, unasked(strike())], None).unwrap();
+    assert_eq!(told(&r, 1, COMBO), [0]);
+    let mut free = step("A");
+    free.free = true;
+    let r = sim(
+        &[free, step("B")],
+        &[unasked(strike()), unasked(strike())],
+        None,
+    )
+    .unwrap();
+    assert_eq!(told(&r, 1, COMBO), [0]);
+}
+
+/// All of it is lost after 6 seconds without gaining any, and when the
+/// weapons are swapped.
+#[test]
+fn combo_is_lost_after_a_while_and_on_a_weapon_swap() {
+    let wait = |seconds: f64| {
+        let steps = [step("A"), step("Wait"), step("B")];
+        let answers = [
+            unasked(strike()),
+            unasked(numbers(seconds, 0.0, vec![])),
+            unasked(strike()),
+        ];
+        told(&sim(&steps, &answers, None).unwrap(), 2, COMBO)
+    };
+    assert_eq!(wait(4.0), [1]);
+    assert_eq!(wait(7.0), [0]);
+    let in_set = |n: StepNumbers, set: f64| {
+        unasked(StepNumbers {
+            weapon_set: Some(set),
+            ..n
+        })
+    };
+    // Built in set 1, then a trap thrown from set 2.
+    let steps = [step("A"), step("Trap"), step("B")];
+    let answers = [
+        in_set(strike(), 1.0),
+        in_set(numbers(1.0, 0.0, vec![]), 2.0),
+        in_set(strike(), 1.0),
+    ];
+    let r = sim(&steps, &answers, None).unwrap();
+    assert_eq!(told(&r, 2, COMBO), [0]);
+    // An attack with the other set's weapon builds none.
+    let steps = [step("A"), step("B")];
+    let answers = [in_set(strike(), 2.0), in_set(strike(), 1.0)];
+    let r = sim(&steps, &answers, None).unwrap();
+    assert_eq!(told(&r, 1, COMBO), [0]);
+}
+
+/// What a use sets off of its own skill (Viper's Bite's serpent) comes
+/// with the Combo the use expended.
+#[test]
+fn a_skills_own_triggered_part_has_the_uses_combo() {
+    let mut part = step("B");
+    part.free = true;
+    let r = sim(
+        &[step("A"), step("B"), part],
+        &[unasked(strike()), unasked(strike()), unasked(strike())],
+        None,
+    )
+    .unwrap();
+    assert_eq!(told(&r, 2, COMBO), [1]);
+}
+
+/// A skill with Combo rules of its own keeps the Configuration's Combo;
+/// one typed for a step stands.
+#[test]
+fn combo_the_rotation_doesnt_play_out_is_left_alone() {
+    let own = StepNumbers {
+        own_combo: true,
+        ..strike()
+    };
+    let r = sim(
+        &[step("A"), step("B")],
+        &[unasked(strike()), unasked(own)],
+        None,
+    )
+    .unwrap();
+    let b: Vec<_> = r.missing.iter().filter(|(at, _)| *at == 1).collect();
+    assert!(!b.is_empty() && b.iter().all(|(_, s)| !s.contains_key(COMBO)));
+    let mut typed = step("B");
+    typed.settings.insert(COMBO.into(), 7.into());
+    let r = sim(
+        &[step("A"), typed],
+        &[unasked(strike()), unasked(strike())],
+        None,
+    )
+    .unwrap();
+    assert_eq!(told(&r, 1, COMBO), [7]);
 }

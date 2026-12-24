@@ -1067,6 +1067,24 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
+### Folding windows
+
+- [ ] Each window in the menu (Market, Loot filter, Campaign, Character,
+      Calcs, Skill rotation, Configuration, Skills, Items, Passive tree,
+      Build, Build optimizer, Trade for items, Crafting simulator,
+      Settings): the arrow beside the close button folds it to its title
+      bar, with no strip under it on a monitor of another scale; the bar
+      drags; the arrow or a double click opens it out to the size it had.
+      Closed while folded (its x, the menu, its hotkey), it opens whole.
+- [ ] The Market folded: its gear still opens the Settings. Settings folded:
+      the gear, or the menu's Settings, opens them out.
+- [ ] The build optimizer folded while it searches: the bar counts the time,
+      then says "ready"; "Show on the tree" opens a folded passive tree out.
+- [ ] A window left on a monitor of another scale than the main one opens at
+      the size it was left at, several times over (it shrank each time).
+- [ ] A window closed from the menu opens again where it was, not at a place
+      of Windows' choosing.
+
 ### Next passives
 
 - [ ] (Harness, `passives`) Beside the passive tree, the list shows the
@@ -1198,6 +1216,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       count enemy by enemy, and that Lethal Venom's re-inflicted ones,
       turned ones (Viper's Bite) and spread ones (gas clouds, Herald of
       Plague) don't.
+- [ ] Poisons on the enemy and Combo (2026-12-24): the Support gems list
+      for Viper's Bite, ranked by "Skill rotation DPS", gives Arakaali's
+      Lust a large gain on a rotation that keeps several Poisons on the
+      enemy, and Culmination II a gain with Viper Strikes between the
+      Bites (both were nothing). Not checked against the game: that
+      Poisons past the limit count for Arakaali's Lust, that a melee
+      attack builds one Combo however many enemies it hits, and that
+      triggered attacks (Virulent Burst, the serpent) build none. Not
+      counted: skills that need a set Combo to be used (Tempest Bell,
+      Combo Finisher), and lines for more Combo or keeping it across
+      weapon sets.
 - [ ] Tough enemy and one target alone (2026-12-21): in the Skill rotation
       window with Boss + adds and "Enemies die", "The boss is tougher"
       with x5 draws the boss large and yellow, says "The boss dies N s
@@ -1467,9 +1496,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `pob_tree`) On the fixture build: the tree is laid out
       with nothing allocated; Fast Acting Toxins found and shown, hovered
       for PoB's tooltip (16 points to node); a click plans 16 passives,
-      Drop plan takes them back; Power DPS colours passives; a planned
+      "Send to in-game planner" writes them (to the stand-in folder), Drop
+      plan takes them back; Power DPS colours passives; a planned
       socket with a jewel equipped shows in Jewels, and Empty takes it
       out. Needs PoB.
+- [ ] In game, on your own character: plan a passive in the tree window
+      and press "Send to in-game planner" there; the game's passive tree,
+      under Build Planner (top left), highlights it.
 - [ ] On a character with jewels: each socketed jewel shows on its
       socket with its radius ring where PoB draws one; hovering the socket
       gives the jewel's tooltip; moving a jewel to another socket changes
@@ -1555,6 +1588,23 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. Needs PoB.
+- [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
+      again from nothing; Clear on the running search asks, stops it and
+      it's gone from the tab; Cancel leaves it; with two set-ups' searches
+      running, Clear all stops and forgets both. Needs PoB.
+- [ ] (Harness, `optimizer_trees`) "Search whole passive trees" on the Long
+      search tab is on; with only Passives ticked the search goes to whole
+      passive trees, says how many it weighed, and finds one better than
+      the optimizer's own answer; unticked, it's another set-up. Needs PoB.
+- [ ] On your own character, a long search with Passives ticked, refunds
+      allowed and your skill rotation as the goal: the first finds come
+      from "whole passive trees" within some minutes, measured against
+      "Your build as it is"; once the optimizer's own answer is in, the
+      gains are against that, and finds it beats are gone.
+- [ ] On your own character: a long search with only Passives ticked and 20
+      refunds allowed: a find from "whole passive trees", put in the plan,
+      shows in the Character or Skill rotation window the number the tab
+      said, and the tree's points and refunds are within what you set.
 - [ ] With a long search's finds showing: each find's inventory lights
       the slots it changes, hovering one compares with what's worn, and
       the inventory sits beside the find's other changes in a wide window,
@@ -1566,11 +1616,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       sceptres and other one-handed weapons in the off-hand, never
       anything but a dagger in the main hand; the setting is still there
       after a restart, and not on another build.
-- [ ] On your own character: "Survival counts" at 0 and then at 2 (goal
-      Poison DPS): at 2 the optimizer ends with more EHP and a little less
-      Poison DPS; the results still show Poison DPS itself; the slider is
-      kept for this build only; a long search started at 2 names its goal
-      "…, survival ×2.0" and is its own search beside the one at 0.
+- [ ] (Harness, `optimizer_balance`) The slider from "Full EHP" to "Full
+      DPS" starts at 75% DPS, moves, says the trade in words, and the
+      results show DPS and EHP, on top and on each change.
+- [ ] On your own character (goal: your skill rotation): the slider all
+      the way right, in the middle and all the way left: each step left
+      ends with more EHP and less DPS; the slider's place is kept for this
+      build only; a long search started with it at 50 names its goal "…
+      50%, EHP 50%" and is its own search beside one started elsewhere.
 - [ ] With a long search started from the window running, let the overlay
       update itself (or quit and start it again): the search keeps
       running (the tab says Running, `optimize --long --status` agrees).
@@ -1580,6 +1633,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tab out. Leave it overnight: the tab shows hours searched, finds
       above the optimizer's own answer, and the tally. Restart the PC,
       Continue: it goes on with the same stage and counts.
+- [ ] With a long search paused by the game, tick "Keep searching while I
+      play" on the Long search tab and go back to the game: the tab says
+      Running and its calculations rise while you play, and the game stays
+      smooth. Untick it: with the game in front it's paused again within
+      about half a minute.
 - [ ] On your own character: with a long search running, level up (or
       take a passive) and let the app import the character: about 10
       minutes later the tab's tally says the build changed, the

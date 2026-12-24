@@ -8,7 +8,7 @@ use crate::item::ModKind;
 use crate::items::{Namespace, index};
 use crate::optimize::Move;
 use crate::pob::{Change, NewItem};
-use crate::pob_items::{ItemsInfo, sockets};
+use crate::pob_items::{BuildItem, ItemsInfo, sockets};
 
 /// An equipment slot's place in the inventory, in pixels of the game's 4K
 /// equipment panel (`inventorypanelupperbackground`, 1310x1018 trimmed):
@@ -217,15 +217,13 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
             }
             | Change::Equip { slot, .. } => slot,
             // An item of the build's changed (an anoint, socketables): in
-            // the slot it's worn in.
-            Change::EditItem { id, .. } => {
-                let worn_in = gear.and_then(|g| {
-                    g.slots
-                        .iter()
-                        .find(|s| s.item.as_ref().is_some_and(|i| i.id == *id))
-                });
-                match worn_in {
-                    Some(s) => &s.slot,
+            // the slot the search had it in, else where it's worn now.
+            Change::EditItem {
+                slot: Some(slot), ..
+            } => slot,
+            Change::EditItem { id, slot: None, .. } => {
+                match gear.and_then(|g| worn_in(g, *id, &new)) {
+                    Some(slot) => slot,
                     None => continue,
                 }
             }
@@ -237,6 +235,38 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
         }
     }
     out
+}
+
+/// The slot an edited item (`new`, the item as edited) is worn in, for an
+/// edit that doesn't say. The id alone can't be trusted: PoB's ids are
+/// only places in the build's list, and an import hands them out anew, so
+/// an old long-search find's edit of item 4, a pair of sandals, was drawn
+/// on the mana flask that had become item 4 (Ches, 2026-12-23). So the
+/// item under the id must be of the edit's base (a rune or an anoint never
+/// changes it); if it isn't, the same item (name and base) is looked for
+/// under any id, and if it's no longer worn the edit is drawn nowhere.
+fn worn_in<'a>(gear: &'a ItemsInfo, id: u32, new: &Shown) -> Option<&'a str> {
+    // A magic item's text has its base inside its one name line, which
+    // `new.base` then holds whole; hence "contains", not "equals".
+    let same_base = |i: &BuildItem| match (&i.base, &new.base) {
+        (Some(worn), Some(edited)) => edited.contains(worn.as_str()),
+        // Not known: only the id to go by.
+        _ => true,
+    };
+    // PoB names a rare or a unique "Title, Base"; the text has the title
+    // on a line of its own.
+    let same_name = |i: &BuildItem| {
+        i.name
+            .strip_prefix(new.name.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(", "))
+    };
+    let find = |fits: &dyn Fn(&BuildItem) -> bool| {
+        gear.slots
+            .iter()
+            .find(|s| s.item.as_ref().is_some_and(fits))
+            .map(|s| s.slot.as_str())
+    };
+    find(&|i| i.id == id && same_base(i)).or_else(|| find(&|i| same_name(i) && same_base(i)))
 }
 
 /// The item changes of `moves` that `slots` (as [`slots`] laid them out
@@ -413,7 +443,7 @@ fn any_art(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pob_items::{BuildItem, SlotWorn};
+    use crate::pob_items::SlotWorn;
 
     fn worn(slot: &str, name: &str, base: &str, rarity: &str, raw: &str) -> SlotWorn {
         SlotWorn {
@@ -440,6 +470,7 @@ mod tests {
                 active: false,
             },
             gain: "+5%".into(),
+            sides: None,
             score_after: 0.0,
             price: None,
             net: None,
@@ -555,10 +586,12 @@ mod tests {
             text: "Desert Rune in an empty socket of Doom Crown".into(),
             change: Change::EditItem {
                 id,
+                slot: None,
                 item: "Rarity: RARE\nDoom Crown\nHunter Hood\nSockets: S\nRune: Desert Rune\n"
                     .into(),
             },
             gain: "+2%".into(),
+            sides: None,
             score_after: 0.0,
             price: None,
             net: None,
@@ -575,7 +608,74 @@ mod tests {
         let new = s[0].new.as_ref().unwrap();
         assert_eq!(new.sockets[0].name.as_deref(), Some("Desert Rune"));
         // An item not worn: nowhere.
-        assert!(slots(Some(&gear), &[edit(9)])[0].new.is_none());
+        let other = ItemsInfo {
+            slots: vec![worn("Helmet", "Dusk Veil", "Hunter Hood", "RARE", "")],
+            ..Default::default()
+        };
+        assert!(slots(Some(&other), &[edit(9)])[0].new.is_none());
+    }
+
+    /// Ches's long search (stopped 2026-12-20, looked at 2026-12-23) put
+    /// a soul core in item 4, his boots. An import since had numbered the
+    /// build's items anew, item 4 now the mana flask, and the find was
+    /// drawn as "wear these sandals in Flask 2". The two texts are from
+    /// that find and his flask.
+    #[test]
+    fn an_edit_of_a_renumbered_item_isnt_drawn_on_another() {
+        let with_id = |mut w: SlotWorn, id: u32| {
+            w.item.as_mut().unwrap().id = id;
+            w
+        };
+        let flask = || {
+            let name = "Abundant Transcendent Mana Flask of the Apprentice";
+            with_id(
+                worn("Flask 2", name, "Transcendent Mana Flask", "MAGIC", ""),
+                4,
+            )
+        };
+        let sandals = |id: u32| {
+            let name = "Hate Pace, Feathered Sandals";
+            with_id(worn("Boots", name, "Feathered Sandals", "RARE", ""), id)
+        };
+        let gear = |slots: Vec<SlotWorn>| ItemsInfo {
+            slots,
+            ..Default::default()
+        };
+        let mut edit = add_unique("x", "Boots");
+        edit.kind = "socket".into();
+        edit.change = serde_json::from_str(
+            r#"{"kind":"edit_item","id":4,"item":"Rarity: RARE\nHate Pace\nFeathered Sandals\nSockets: S\nRune: Uromoti's Soul Core of Attenuation\n"}"#,
+        )
+        .unwrap();
+        let edit = [edit];
+        let lit = |slots: Vec<SlotWorn>| -> Vec<&'static str> {
+            super::slots(Some(&gear(slots)), &edit)
+                .iter()
+                .filter(|s| s.new.is_some())
+                .map(|s| s.place.slot)
+                .collect()
+        };
+        // The boots still worn, under another id: lit there.
+        assert_eq!(lit(vec![flask(), sandals(7)]), ["Boots"]);
+        // Not worn any more: nowhere, and never on the flask.
+        assert!(lit(vec![flask()]).is_empty());
+        // The build as it was searched.
+        assert_eq!(lit(vec![sandals(4)]), ["Boots"]);
+
+        // A find kept with its slot is drawn there whatever has the id,
+        // and keeps the slot through the search's file.
+        let mut kept = edit[0].clone();
+        let Change::EditItem { slot, .. } = &mut kept.change else {
+            unreachable!()
+        };
+        *slot = Some("Boots".into());
+        let kept: Move = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+        let mut other = sandals(7);
+        other.item.as_mut().unwrap().name = "Doom Track, Feathered Sandals".into();
+        let s = super::slots(Some(&gear(vec![flask(), other])), &[kept]);
+        let at = |slot: &str| s.iter().find(|s| s.place.slot == slot).unwrap();
+        assert!(at("Boots").new.is_some());
+        assert!(at("Flask 2").new.is_none());
     }
 
     #[test]

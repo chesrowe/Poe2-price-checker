@@ -24,16 +24,47 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
-/// The most [`OptimizeRequest::survival`] can be set to.
-pub const SURVIVAL_MAX: f64 = 5.0;
+/// Where the window's DPS to EHP slider starts, in percent of DPS, for a
+/// build it was never moved on. Not full DPS: the slider replaced the
+/// "keep at least 90% of your EHP" rule (Ches, 2026-12-24: it "replaces
+/// any other sort of weights like that"), and without that floor a search
+/// at full DPS sells all the EHP it can. At 75, 1% more DPS counts as much
+/// as 3% more EHP: damage first, but no longer blind to dying.
+pub const BALANCE_START: u32 = 75;
 
-/// A goal's label with the survival weight, when there's one: what a
-/// score blended with EHP is called ("Poison DPS × EHP").
-pub fn survival_label(goal_label: &str, goal: &str, survival: f64) -> String {
-    if survival > 0.0 && !matches!(goal, "defence" | "both") {
-        format!("{goal_label}, survival ×{survival:.1}")
-    } else {
-        goal_label.to_owned()
+/// A search's goal with the DPS to EHP slider's place in it ("Poison DPS
+/// 75%, EHP 25%"): a long search's finds are shown under it, and two
+/// searches that differ only by the slider are told apart by it.
+pub fn balance_label(goal_label: &str, ask: &OptimizeRequest) -> String {
+    let dps = (ask.dps_share() * 100.0).round() as u32;
+    match dps {
+        100.. => goal_label.to_owned(),
+        // The goal still names what the DPS shown beside it is.
+        0 => format!("EHP only ({goal_label} not counted)"),
+        _ => format!("{goal_label} {dps}%, EHP {}%", 100 - dps),
+    }
+}
+
+/// What the slider's place means, in words: how much of one side makes up
+/// for the other. `dps` is its place in percent, `label` the goal's name.
+pub fn balance_words(dps: u32, label: &str) -> String {
+    // 1, 1.5, 3, 19: one decimal, and none where there's nothing in it.
+    let times = |a: u32, b: u32| {
+        let t = format!("{:.1}", f64::from(a) / f64::from(b));
+        t.strip_suffix(".0").map(str::to_owned).unwrap_or(t)
+    };
+    match dps {
+        100.. => format!("Only {label} counts: EHP is given up for any of it."),
+        0 => format!("Only EHP counts: {label} is given up for any of it."),
+        50 => format!("1% more {label} counts the same as 1% more EHP."),
+        51.. => format!(
+            "1% more {label} counts as much as {}% more EHP.",
+            times(dps, 100 - dps)
+        ),
+        _ => format!(
+            "1% more EHP counts as much as {}% more {label}.",
+            times(100 - dps, dps)
+        ),
     }
 }
 
@@ -111,6 +142,16 @@ pub struct OptimizeRequest {
     pub points: u32,
     /// Allocated passives it may refund to spend elsewhere.
     pub respec: u32,
+    /// The long search looks for whole passive trees too (driver.lua's
+    /// `deep_trees`): branches given up for ones further off, passives
+    /// that only pay off together. Ches asked for it on 2026-12-23. On
+    /// unless turned off (it takes minutes to an hour before the
+    /// combinations of uniques start); the optimizer window's own search
+    /// doesn't use it. Written only when off, so a long search kept from
+    /// before it existed is still the same search (its file is named by
+    /// its set-up) and goes on, with it.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub deep_passives: bool,
     /// The share of the other side kept (EHP for a damage goal, damage
     /// for a defence goal), from 0 (no matter) to 1.
     pub keep: f64,
@@ -159,12 +200,18 @@ pub struct OptimizeRequest {
     /// keeps the kind worn (the build's skills may need it), as before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub slot_kinds: BTreeMap<String, Vec<String>>,
-    /// How much survival counts beside the goal (Ches, 2026-12-19: damage
-    /// first while levelling, tankier toward level 100, where a death
-    /// costs days): the score is the goal times (EHP / EHP now) to this
-    /// power. 0: the goal alone (as before); 1: 1% more EHP is worth 1%
-    /// more of the goal; 2: worth 2%. Not for the defence or both goals
-    /// (EHP is in them already). The "keep x% EHP" guard still holds.
+    /// The DPS to EHP slider: the goal's share, from 1 (the goal alone)
+    /// to 0 (EHP alone). The score is goal^share × EHP^(1 - share), each
+    /// against the build as it is. It took the place of the survival
+    /// weight, the defence and both goals and the `keep` rule in the
+    /// window (Ches, 2026-12-24). None: a search kept from before it
+    /// (written only when set, as a long search's file is named by its
+    /// set-up: those must still be found and go on as they were).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<f64>,
+    /// The weight the slider replaced (the goal times EHP to this power):
+    /// only read, from long searches kept from before the slider, so that
+    /// Continue goes on with what was asked. Nothing sets it any more.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub survival: f64,
     /// Passives the build must have, by node id: kept from refunds, and
@@ -295,10 +342,12 @@ impl Default for OptimizeRequest {
             skip_slots: Vec::new(),
             slot_budgets: BTreeMap::new(),
             slot_kinds: BTreeMap::new(),
+            balance: None,
             survival: 0.0,
             always: Vec::new(),
             rotation: None,
             weapon_sets: None,
+            deep_passives: true,
         }
     }
 }
@@ -341,15 +390,21 @@ impl OptimizeRequest {
             || (self.passives && (self.points > 0 || self.respec > 0))
     }
 
-    /// What `keep` guards for this goal: `EHP`, `DPS`, or none (`both`
-    /// weighs the two already).
-    pub fn keep_guards(&self) -> Option<&'static str> {
-        match self.goal.as_str() {
-            "both" => None,
-            "defence" => Some("damage"),
-            _ => Some("defence (EHP)"),
+    /// The goal's share against EHP, from 1 to 0, as the helper scores by
+    /// it (driver.lua's `W.share`): the slider's, or the old survival
+    /// weight's, which ordered tries just as a share of 1 / (1 + it).
+    pub fn dps_share(&self) -> f64 {
+        if matches!(self.goal.as_str(), "defence" | "both") {
+            return 1.0;
         }
+        self.balance
+            .unwrap_or(1.0 / (1.0 + self.survival.max(0.0)))
+            .clamp(0.0, 1.0)
     }
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 fn yes() -> bool {
@@ -401,6 +456,16 @@ pub struct OptimizeInfo {
     /// The goal searched for (none: only the facts were asked).
     #[serde(default)]
     pub goal: Option<String>,
+    /// EHP is shown beside the goal, on every move and in the headline:
+    /// the search was asked with the DPS to EHP slider, wherever it stood
+    /// (at full DPS what the damage cost in EHP matters most of all).
+    #[serde(default)]
+    pub two_sides: bool,
+    /// The goal's value the moves' scores start from. Not always
+    /// `before.score`: with both weapon sets the score is the two sets'
+    /// gains added (1 at the start), not set 1's own number.
+    #[serde(default)]
+    pub goal_start: Option<f64>,
     #[serde(default)]
     pub before: Option<Numbers>,
     #[serde(default)]
@@ -738,6 +803,10 @@ pub struct Move {
     pub change: Change,
     /// What it gained toward the goal (`+4.2%`); a refund loses.
     pub gain: String,
+    /// Where the build stands after it on the slider's two sides (none:
+    /// EHP wasn't weighed in, or the goal started at nothing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<Sides>,
     /// The score after it (null from the helper, not a finite number,
     /// reads as 0: it's only shown).
     #[serde(default, deserialize_with = "null_as_zero")]
@@ -904,6 +973,14 @@ impl Rare {
         }
         out.join("\n")
     }
+}
+
+/// The two sides of the DPS to EHP slider: the goal and EHP, each against
+/// the build as it was (1: the same).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Sides {
+    pub goal: f64,
+    pub ehp: f64,
 }
 
 /// Which of the results' tabs a move is listed under. Ches asked for the
@@ -1137,6 +1214,11 @@ impl OptimizeInfo {
         }
     }
 
+    /// Where the moves' scores start from.
+    fn score_start(&self) -> Option<f64> {
+        self.goal_start.or(Some(self.before.as_ref()?.score))
+    }
+
     /// What each move added to the goal's value, in the goal's own units
     /// (Poison DPS...): its `score_after` less the one before it (the
     /// first, less the build's). The window shows these rather than each
@@ -1146,7 +1228,7 @@ impl OptimizeInfo {
     /// moves were superseded on the way (a slot filled twice keeps the
     /// later move, whose step then counts both).
     pub fn step_gains(&self) -> Vec<f64> {
-        let mut last = self.before.as_ref().map_or(0.0, |b| b.score);
+        let mut last = self.score_start().unwrap_or(0.0);
         self.moves
             .iter()
             .map(|m| {
@@ -1157,10 +1239,34 @@ impl OptimizeInfo {
             .collect()
     }
 
+    /// What each move did to the goal and to EHP, in percent of the start
+    /// (so each adds up down the list, as [`OptimizeInfo::step_gains`]
+    /// does): shown instead of one number with the slider, since a change
+    /// may be taken for either. None where the helper gave no sides
+    /// (the goal started at nothing).
+    pub fn step_sides(&self) -> Vec<Option<Sides>> {
+        let mut last = Sides {
+            goal: 1.0,
+            ehp: 1.0,
+        };
+        self.moves
+            .iter()
+            .map(|m| {
+                let now = m.sides?;
+                let step = Sides {
+                    goal: (now.goal - last.goal) * 100.0,
+                    ehp: (now.ehp - last.ehp) * 100.0,
+                };
+                last = now;
+                Some(step)
+            })
+            .collect()
+    }
+
     /// `step`, as a percent of the goal's value at the start (none when
     /// it started at nothing, as a stat the build has none of does).
     pub fn share_of_start(&self, step: f64) -> Option<f64> {
-        let start = self.before.as_ref()?.score;
+        let start = self.score_start()?;
         (start.abs() > 1e-12).then(|| step / start * 100.0)
     }
 
@@ -1263,19 +1369,106 @@ impl OptimizeInfo {
 mod tests {
     use super::*;
 
-    /// The survival weight shows in the goal's name, except where EHP is
-    /// the goal already.
+    /// The deeper passive search is on unless turned off, and only being
+    /// off is written: a long search's file is named by its set-up, and
+    /// one kept from before the choice existed must still be found.
     #[test]
-    fn survival_names_the_blend() {
-        assert_eq!(survival_label("Poison DPS", "PoisonDPS", 0.0), "Poison DPS");
+    fn the_deeper_passive_search_is_written_only_when_off() {
+        let on = OptimizeRequest::default();
+        let text = serde_json::to_string(&on).unwrap();
+        assert!(!text.contains("deep_passives"), "{text}");
+        let back: OptimizeRequest = serde_json::from_str(&text).unwrap();
+        assert!(back.deep_passives);
+        let off = OptimizeRequest {
+            deep_passives: false,
+            ..on
+        };
+        let back: OptimizeRequest =
+            serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.deep_passives);
+    }
+
+    /// The slider's place in a goal's name and in words, and searches
+    /// kept from before it read as they were scored.
+    #[test]
+    fn the_balance_in_words() {
+        let ask = |goal: &str, balance: Option<f64>, survival: f64| OptimizeRequest {
+            goal: goal.into(),
+            balance,
+            survival,
+            ..Default::default()
+        };
+        let label = |a: &OptimizeRequest| balance_label("Poison DPS", a);
+        assert_eq!(label(&ask("PoisonDPS", Some(1.0), 0.0)), "Poison DPS");
         assert_eq!(
-            survival_label("Poison DPS", "PoisonDPS", 1.5),
-            "Poison DPS, survival ×1.5"
+            label(&ask("PoisonDPS", Some(0.75), 0.0)),
+            "Poison DPS 75%, EHP 25%"
         );
         assert_eq!(
-            survival_label("defence (EHP)", "defence", 2.0),
-            "defence (EHP)"
+            label(&ask("PoisonDPS", Some(0.0), 0.0)),
+            "EHP only (Poison DPS not counted)"
         );
+        // Kept from before the slider: the goal alone, or its old weight.
+        assert_eq!(label(&ask("PoisonDPS", None, 0.0)), "Poison DPS");
+        assert_eq!(ask("PoisonDPS", None, 3.0).dps_share(), 0.25);
+        assert_eq!(ask("defence", Some(0.3), 0.0).dps_share(), 1.0);
+
+        assert_eq!(
+            balance_words(100, "DPS"),
+            "Only DPS counts: EHP is given up for any of it."
+        );
+        assert_eq!(
+            balance_words(0, "DPS"),
+            "Only EHP counts: DPS is given up for any of it."
+        );
+        assert_eq!(
+            balance_words(75, "DPS"),
+            "1% more DPS counts as much as 3% more EHP."
+        );
+        assert_eq!(
+            balance_words(50, "DPS"),
+            "1% more DPS counts the same as 1% more EHP."
+        );
+        assert_eq!(
+            balance_words(40, "DPS"),
+            "1% more EHP counts as much as 1.5% more DPS."
+        );
+    }
+
+    /// The set-up of a long search kept from before the slider is written
+    /// as it was: its file is named by that text.
+    #[test]
+    fn a_set_up_without_a_balance_is_written_as_before() {
+        let text = serde_json::to_string(&OptimizeRequest::default()).unwrap();
+        assert!(
+            !text.contains("balance") && !text.contains("survival"),
+            "{text}"
+        );
+        let old: OptimizeRequest =
+            serde_json::from_str(&text.replacen('{', r#"{"survival":1.5,"#, 1)).unwrap();
+        assert_eq!(old.dps_share(), 0.4);
+        assert!(serde_json::to_string(&old).unwrap().contains("survival"));
+    }
+
+    /// Each move's DPS and EHP, against the start, add up to the whole.
+    #[test]
+    fn each_moves_two_sides_add_up() {
+        let info: OptimizeInfo = serde_json::from_str(
+            r#"{"two_sides": true, "goal_start": 100, "moves": [
+                {"kind": "passive", "text": "a", "gain": "", "score_after": 1,
+                 "change": {"kind": "alloc", "node": 1}, "sides": {"goal": 0.97, "ehp": 1.25}},
+                {"kind": "passive", "text": "b", "gain": "", "score_after": 1,
+                 "change": {"kind": "alloc", "node": 2}, "sides": {"goal": 1.07, "ehp": 1.25}}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(info.two_sides);
+        let steps: Vec<Sides> = info.step_sides().into_iter().flatten().collect();
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+        near(steps[0].goal, -3.0);
+        near(steps[0].ehp, 25.0);
+        near(steps[1].goal, 10.0);
+        near(steps[1].ehp, 0.0);
     }
 
     const ANSWER: &str = r#"{
@@ -1393,6 +1586,7 @@ mod tests {
             change,
             gain: String::new(),
             score_after: 0.0,
+            sides: None,
             price: None,
             net: None,
             wanted: false,
@@ -1493,40 +1687,6 @@ mod tests {
         r.rares = true;
         r.rares_from = RareSource::Craft;
         assert!(!r.needs_prices(), "a crafted rare has no price");
-    }
-
-    #[test]
-    fn the_request_says_what_keep_guards() {
-        let mut r = OptimizeRequest::default();
-        assert_eq!(r.keep_guards(), Some("defence (EHP)"));
-        r.goal = "defence".into();
-        assert_eq!(r.keep_guards(), Some("damage"));
-        r.goal = "both".into();
-        assert_eq!(r.keep_guards(), None);
-        r.gems = false;
-        r.items = false;
-        r.respec = 0;
-        assert!(r.searches_anything(), "anoints are still searched");
-        r.anoints = false;
-        r.jewels = false;
-        r.socketables = false;
-        r.flasks = false;
-        assert!(r.searches_anything(), "rares are still searched");
-        r.rares = false;
-        assert!(!r.searches_anything());
-        // Each kind alone is a search.
-        for one in [
-            |r: &mut OptimizeRequest| r.rares = true,
-            |r: &mut OptimizeRequest| r.jewels = true,
-            |r: &mut OptimizeRequest| r.socketables = true,
-            |r: &mut OptimizeRequest| r.flasks = true,
-        ] {
-            let mut alone = r.clone();
-            one(&mut alone);
-            assert!(alone.searches_anything(), "{alone:?}");
-        }
-        r.respec = 2;
-        assert!(r.searches_anything());
     }
 
     #[test]
@@ -1747,6 +1907,37 @@ mod tests {
     }
 
     #[test]
+    fn the_request_says_if_it_searches_anything() {
+        let mut r = OptimizeRequest {
+            gems: false,
+            items: false,
+            respec: 0,
+            ..Default::default()
+        };
+        assert!(r.searches_anything(), "anoints are still searched");
+        r.anoints = false;
+        r.jewels = false;
+        r.socketables = false;
+        r.flasks = false;
+        assert!(r.searches_anything(), "rares are still searched");
+        r.rares = false;
+        assert!(!r.searches_anything());
+        // Each kind alone is a search.
+        for one in [
+            |r: &mut OptimizeRequest| r.rares = true,
+            |r: &mut OptimizeRequest| r.jewels = true,
+            |r: &mut OptimizeRequest| r.socketables = true,
+            |r: &mut OptimizeRequest| r.flasks = true,
+        ] {
+            let mut alone = r.clone();
+            one(&mut alone);
+            assert!(alone.searches_anything(), "{alone:?}");
+        }
+        r.respec = 2;
+        assert!(r.searches_anything());
+    }
+
+    #[test]
     fn step_gains_add_up_to_the_whole_gain() {
         let info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
         let steps = info.step_gains();
@@ -1862,8 +2053,9 @@ mod tests {
                     attribute: None,
                     weapon_set: Some(1),
                 },
-                gain: "set 1 +20.0%, set 2 ±0".into(),
+                gain: "set 1 +20.0%, set 2 0%".into(),
                 score_after: 0.0,
+                sides: None,
                 price: None,
                 net: None,
                 wanted: false,

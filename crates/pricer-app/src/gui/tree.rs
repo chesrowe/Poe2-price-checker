@@ -6,7 +6,10 @@
 //! under the pointer (what taking it, and the passives on the way, would
 //! change), with that path lit. A click allocates (or takes back) a
 //! passive as PoB's tree does, kept as the build's plan until saved or
-//! dropped, so every PoB number in the app shows it first.
+//! dropped, so every PoB number in the app shows it first. "Send to
+//! in-game planner" writes the build with that plan for the game's own
+//! Build Planner, as the Build window's button does: here too because
+//! this is where the plan is made (Ches, 2026-12-23, looked for it here).
 //!
 //! Beside the tree, Next passives: PoB's gain for each passive within a
 //! few points, best per point first (`pricer_core::passives`), the same
@@ -234,6 +237,10 @@ pub struct Tree {
     pub editing: usize,
     /// The last change PoB refused.
     pub failed: Option<String>,
+    /// The in-game planner's file being written, and what came of it (the
+    /// line to show: where it went, or why it didn't).
+    asking_planner: Option<u64>,
+    planner: Option<Result<String, String>>,
     pub problem: Option<String>,
     stale: bool,
     skill: Option<String>,
@@ -259,13 +266,6 @@ pub struct Tree {
     finishing: bool,
     /// That was done, and the window not opened since: the menu says so.
     finished: bool,
-    /// The window is folded up to its title bar.
-    folded: bool,
-    /// Pixels a point on the monitor the window is on (0: not drawn yet).
-    /// The main window's says nothing of it: on Ches's PC the monitors
-    /// are at 150% and 125%, and a bar folded by the wrong one's scale had
-    /// a black strip under it.
-    pub ppp: f32,
     /// The passive found that "Show" centres on next.
     shown: usize,
     /// Next passives, beside the tree.
@@ -304,6 +304,8 @@ impl Tree {
             edits: Vec::new(),
             editing: 0,
             failed: None,
+            asking_planner: None,
+            planner: None,
             problem: None,
             stale: false,
             skill: None,
@@ -330,8 +332,6 @@ impl Tree {
             asked_power: None,
             finishing: false,
             finished: false,
-            folded: false,
-            ppp: 0.0,
             hovered: None,
             art: None,
             typing: false,
@@ -450,9 +450,6 @@ impl Tree {
         if self.open {
             self.finishing = self.wants_power() && self.power_info.is_none();
             self.finished = false;
-        } else {
-            // It opens whole, not as a bar.
-            self.folded = false;
         }
     }
 
@@ -474,8 +471,8 @@ impl Tree {
     }
 
     /// The bar's words: folded, whether Next passives are done.
-    fn bar_title(&self) -> String {
-        if !self.folded {
+    fn bar_title(&self, folded: bool) -> String {
+        if !folded {
             WINDOW_TITLE.to_owned()
         } else if let Some(since) = self.asked_power.filter(|_| self.asking_power.is_some()) {
             format!("{WINDOW_TITLE}: working, {}", took(since.elapsed()))
@@ -489,11 +486,6 @@ impl Tree {
         }
     }
 
-    /// The folded window's size, in points (none: not folded).
-    pub fn folded_size(&self) -> Option<[f32; 2]> {
-        self.folded.then_some(FOLDED_SIZE)
-    }
-
     /// The build was saved, switched, or its plan changed: what it
     /// allocates is asked again (the old shown meanwhile), the tooltips
     /// forgotten.
@@ -504,6 +496,9 @@ impl Tree {
         self.power_info = None;
         self.asking_power = None;
         self.finished = false;
+        // "Sent" was the plan before this change: the game's list has that
+        // one until the player sends again.
+        self.planner = None;
         if self.active() {
             self.refresh();
         } else {
@@ -533,6 +528,17 @@ impl Tree {
             }
         }
         self.want_import = true;
+    }
+
+    /// "Send to in-game planner" pressed: the build, plan included. A
+    /// question to PoB, not one of the plan's edits: an edit's answer makes
+    /// every window ask again, and the Next passives can take PoB a minute
+    /// that sending, which changes nothing, shouldn't cost. The edits made
+    /// before the press reach PoB first (the app sends them first, down the
+    /// same queue), so the passive just clicked is in what's sent.
+    fn send_to_planner(&mut self) {
+        self.planner = None;
+        self.asking_planner = Some(self.ask(TraderAsk::Planner { name: None }));
     }
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
@@ -590,6 +596,11 @@ impl Tree {
                 Err(e) => Err(e),
             };
             self.tips.insert(node, tip);
+            return;
+        }
+        if self.asking_planner == Some(id) {
+            self.asking_planner = None;
+            self.planner = Some(super::build::planner_line(answer));
             return;
         }
         if self.asking_power == Some(id) {
@@ -663,6 +674,7 @@ impl Tree {
             && self.asking_layout.is_none()
             && self.asking_power.is_none()
             && self.asking_tip.is_none()
+            && self.asking_planner.is_none()
             && self.wanted.is_none_or(|n| self.tips.contains_key(&n))
             && self.asks.is_empty()
             && self.edits.is_empty()
@@ -696,6 +708,11 @@ impl Tree {
         });
         if let Some(p) = &self.preview {
             v["preview"] = json!(p.alloc.len());
+        }
+        match &self.planner {
+            Some(Ok(line)) => v["planner"] = json!(line),
+            Some(Err(e)) => v["planner_error"] = json!(e),
+            None => {}
         }
         // PoB's art: sheets in (of those wanted), and why one didn't load.
         if let Some(art) = &self.art {
@@ -843,9 +860,6 @@ impl Tree {
 
 pub const MIN_SIZE: [f32; 2] = [520.0, 420.0];
 
-/// The window folded up: its title bar, wide enough for its words.
-const FOLDED_SIZE: [f32; 2] = [340.0, super::title_bar::HEIGHT];
-
 /// How long PoB has been at it: "35 s", "2 min 5 s".
 fn took(time: std::time::Duration) -> String {
     match (time.as_secs() / 60, time.as_secs() % 60) {
@@ -854,34 +868,29 @@ fn took(time: std::time::Duration) -> String {
     }
 }
 
-pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    t: &mut Tree,
+    fold: &mut super::title_bar::Fold,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([900.0, 800.0])
-        // Windows holds a window to its least size, so a folded one's is
-        // its bar.
-        .with_min_inner_size(t.folded_size().unwrap_or(MIN_SIZE));
+        .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("pob_tree"),
             builder,
             |ui, _class| {
-                t.ppp = ui.ctx().pixels_per_point();
-                let used = super::title_bar::show_folding(ui, &t.bar_title(), t.folded);
-                if used.closed || ui.ctx().input(|i| i.viewport().close_requested()) {
+                let bar = super::title_bar::show(ui, &t.bar_title(fold.folded()), fold);
+                if bar.closed {
                     t.open = false;
                     return;
                 }
-                let folded = t.folded;
-                if used.fold {
-                    t.folded = !t.folded;
-                    ui.ctx().request_repaint();
-                }
-                if folded {
-                    super::title_bar::outline(ui.ctx());
+                if bar.folded {
                     // No box to type in: the game gets the keyboard back.
                     t.typing = false;
                     if t.asking_power.is_some() {
@@ -1049,6 +1058,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     let mut edits: Vec<TraderAsk> = Vec::new();
     let planned = alloc.edits.unsaved;
     let mut reimport = false;
+    let mut send = false;
     ui.horizontal_wrapped(|ui| {
         if let Some(whose) = &t.whose {
             ui.label(RichText::new(format!("Path of Building's tree for {whose}.")).color(MUTED));
@@ -1123,7 +1133,53 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         if alloc.edits.redo > 0 && ui.small_button("Redo").clicked() {
             edits.push(TraderAsk::Redo);
         }
+        // With no plan too: the build as it is can be sent. Not while
+        // another tree is shown (the optimizer's): what would go is the
+        // build's own, not the one on screen.
+        send = ui
+            .add_enabled(
+                t.asking_planner.is_none() && t.preview.is_none(),
+                egui::Button::new("Send to in-game planner").small(),
+            )
+            .on_hover_text(if planned {
+                "Put the build with these planned passives on the game's own Build \
+                 Planner list, which highlights the passives to take. Sending again \
+                 replaces it; the Build window can clear it."
+            } else {
+                "Put the build on the game's own Build Planner list, which highlights \
+                 its passives. Sending again replaces it; the Build window can clear it."
+            })
+            .on_disabled_hover_text(if t.preview.is_some() {
+                "This sends your build's own tree: go back to it first. The build \
+                 optimizer has its own button for the tree shown."
+            } else {
+                "Being sent, once Path of Building is done with what it's working on"
+            })
+            .clicked();
+        if t.asking_planner.is_some() {
+            ui.spinner();
+        }
     });
+    match &t.planner {
+        // Where to find it in game is said here: the game's button is easy
+        // to miss, and nothing in the game says a build arrived.
+        Some(Ok(line)) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(line).color(RISING));
+                ui.label(
+                    RichText::new(
+                        "In game, open your passive tree and pick it under Build Planner \
+                         (top left).",
+                    )
+                    .color(MUTED),
+                );
+            });
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
+        }
+        None => {}
+    }
     if let Some(e) = &t.failed {
         ui.colored_label(BAD, format!("Not done: {e}"));
     }
@@ -1825,6 +1881,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             None => {}
         }
     }
+    if send {
+        t.send_to_planner();
+    }
     if reimport {
         t.press_import(planned);
     }
@@ -2478,6 +2537,40 @@ mod tests {
         assert_eq!(import_label(false, true), "Sign in to re-import");
     }
 
+    /// The send is a question, not an edit (whose answer would have every
+    /// window ask PoB again); its line goes once the plan changes, since
+    /// the game's list then has the plan before.
+    #[test]
+    fn a_plan_sent_to_the_planner_is_shown_until_the_plan_changes() {
+        let mut t = Tree::new();
+        t.send_to_planner();
+        assert!(!t.settled());
+        assert!(t.take_edits().is_empty());
+        let asks = t.take_asks();
+        let [(id, TraderAsk::Planner { name: None })] = asks[..] else {
+            panic!("one send asked for: {asks:?}");
+        };
+        t.answered(
+            id,
+            Ok(TraderAnswer::Planner(crate::planner::Sent {
+                path: "BuildPlanner/A.build".into(),
+                summary: "3 passives, 1 skill, 0 gear slots".into(),
+                missing: 0,
+            })),
+        );
+        assert_eq!(
+            t.state()["planner"],
+            "Sent to the in-game planner as A.build (3 passives, 1 skill, 0 gear slots)"
+        );
+        t.build_changed();
+        assert!(t.state().get("planner").is_none());
+        // One that couldn't be written says why.
+        t.send_to_planner();
+        let (id, _) = t.take_asks().pop().expect("a send asked for");
+        t.answered(id, Err("no Documents folder".into()));
+        assert_eq!(t.state()["planner_error"], "no Documents folder");
+    }
+
     /// The window open and PoB asked, as its first frames do.
     fn opened() -> Tree {
         let mut t = Tree::new();
@@ -2558,17 +2651,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_window_says_how_far_it_is_and_opens_whole() {
+    fn a_folded_window_says_how_far_it_is() {
         let mut t = opened();
-        assert_eq!(t.bar_title(), "Passive tree");
-        assert_eq!(t.folded_size(), None);
-        t.folded = true;
-        assert_eq!(t.bar_title(), "Passive tree: working, 0 s");
+        assert_eq!(t.bar_title(false), "Passive tree");
+        assert_eq!(t.bar_title(true), "Passive tree: working, 0 s");
         t.answered(t.asking_power.unwrap(), worked_out());
-        assert_eq!(t.bar_title(), "Passive tree: ready");
-        t.open = false;
-        t.note_open();
-        assert_eq!(t.folded_size(), None);
+        assert_eq!(t.bar_title(true), "Passive tree: ready");
+        assert_eq!(t.bar_title(false), "Passive tree");
         assert_eq!(took(std::time::Duration::from_secs(125)), "2 min 5 s");
     }
 
