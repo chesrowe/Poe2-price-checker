@@ -227,7 +227,8 @@ crates/
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
     long_search.rs                     `optimize --long`: the long search (workers at low
-                                       priority, paused while the game is in front, kept
+                                       priority, paused while the game is in front
+                                       unless `long_search_while_playing`, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
