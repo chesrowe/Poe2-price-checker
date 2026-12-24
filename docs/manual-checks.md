@@ -1679,6 +1679,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       passive tree shows for it; hovering one says what it gives, one that
       stands for several ("×4") each kind with its count, and one with "+2
       on the way" those two as well. An anoint shows its notable the same.
+- [ ] A find that allocates a jewel socket names the jewel for it on that
+      row ("Allocate Jewel Socket, for <jewel>"), with its picture, and its
+      mods on hover; the same with only the Passives tab of a quick answer.
 - [ ] (Harness, `optimizer_slots`) Weapon 1 set to "Only these: Bow",
       then "Any kind", then "The kind worn" shows in the set-up's state.
 - [ ] On your own character: main hand "Only these: Dagger", off-hand

@@ -10,6 +10,7 @@
 //! This module holds the pure parts: what is asked, the answer, and how
 //! its numbers read.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -1088,6 +1089,60 @@ impl Move {
     }
 }
 
+/// What the search writes on the row of a socket it allocated for a jewel.
+const JEWEL_BELOW: &str = ", for the jewel below";
+
+/// The jewel `moves` put in the socket `m` allocates, if it was allocated
+/// for one: matched by the socket's own slot (`Jewel <node>`), so several
+/// sockets and jewels in one build pair up whatever order they're in. The
+/// last put there: a later one replaces an earlier.
+pub fn jewel_for<'a>(moves: &'a [Move], m: &Move) -> Option<&'a Move> {
+    let Change::Alloc { node, .. } = m.change else {
+        return None;
+    };
+    if !m.text.contains(JEWEL_BELOW) {
+        return None;
+    }
+    let socket = format!("Jewel {node}");
+    moves.iter().rev().find(|j| match &j.change {
+        Change::AddItem { slot, .. } => slot.as_deref() == Some(socket.as_str()),
+        Change::Wear { slot, .. } => *slot == socket,
+        _ => false,
+    })
+}
+
+/// A move's words as a list shows them: a socket's name its jewel. The
+/// search writes "for the jewel below", but a find lists its jewels with
+/// the items, above, and the Passives tab leaves them out, so nobody could
+/// tell which jewel was meant (Ches's friend, 2026-12-24). Done as they're
+/// shown, not in the search, so finds already kept read right too.
+pub fn words<'a>(moves: &[Move], m: &'a Move) -> Cow<'a, str> {
+    if !m.is_passive() || !m.text.contains(JEWEL_BELOW) {
+        return Cow::Borrowed(&m.text);
+    }
+    let named = match jewel_for(moves, m) {
+        Some(j) => format!(", for {}", j.jewel_name()),
+        None => String::new(),
+    };
+    Cow::Owned(m.text.replace(JEWEL_BELOW, &named))
+}
+
+impl Move {
+    /// A jewel's name, from its row's words ("Megalomaniac in a new jewel
+    /// socket 60735", "Test Spark (from the build's items) in ...", "Test
+    /// Spark moved to ..."): one of the build's own is only an id in the
+    /// change itself, so it's said to be theirs already.
+    fn jewel_name(&self) -> String {
+        for own in [" (from the build's items) in ", " moved to "] {
+            if let Some((name, _)) = self.text.rsplit_once(own) {
+                return format!("{name} (you have it)");
+            }
+        }
+        let name = self.text.rsplit_once(" in ").map(|(name, _)| name);
+        name.unwrap_or(&self.text).to_owned()
+    }
+}
+
 impl OptimizeInfo {
     /// The goal's name: `Poison DPS`, `damage`...
     pub fn goal_label(&self, goal: &str) -> String {
@@ -1608,6 +1663,43 @@ mod tests {
             info.summary().last().unwrap(),
             "Mana attacking nonstop: keeps up (+2.1/s), then lasts 14s (-3.5/s)"
         );
+    }
+
+    /// "Allocate Jewel Socket, for the jewel below", in a list with no
+    /// jewel below it (Ches's friend, 2026-12-24): each socket names its
+    /// own jewel, by the socket.
+    #[test]
+    fn a_sockets_row_names_the_jewel_it_is_for() {
+        let moves: Vec<Move> = [
+            ("Allocate Jewel Socket (+2 on the way), for the jewel below",
+             r#"{"kind":"alloc","node":11}"#),
+            ("Allocate Jewel Socket, for the jewel below", r#"{"kind":"alloc","node":22}"#),
+            ("Allocate Jewel Socket, for the jewel below", r#"{"kind":"alloc","node":33}"#),
+            ("Test Spark (from the build's items) in a new jewel socket 22",
+             r#"{"kind":"wear","slot":"Jewel 22","id":4}"#),
+            ("Heart in the Well in a new jewel socket 11",
+             r#"{"kind":"add_item","source":"unique","name":"Heart in the Well, Diamond","wear":true,"slot":"Jewel 11"}"#),
+        ]
+        .into_iter()
+        .map(|(text, change)| {
+            serde_json::from_value(serde_json::json!({
+                "kind": "passive", "text": text, "gain": "", "score_after": 1.0,
+                "change": serde_json::from_str::<serde_json::Value>(change).unwrap(),
+            }))
+            .unwrap()
+        })
+        .collect();
+        assert_eq!(
+            words(&moves, &moves[0]),
+            "Allocate Jewel Socket (+2 on the way), for Heart in the Well"
+        );
+        assert_eq!(
+            words(&moves, &moves[1]),
+            "Allocate Jewel Socket, for Test Spark (you have it)"
+        );
+        // No jewel in it after all: nothing promised.
+        assert_eq!(words(&moves, &moves[2]), "Allocate Jewel Socket");
+        assert_eq!(words(&moves, &moves[4]), moves[4].text);
     }
 
     #[test]

@@ -1582,6 +1582,9 @@ fn the_optimizer_puts_radius_jewels_in_sockets_it_reaches() {
         "{}",
         socket.text
     );
+    // Shown, it names the jewel instead.
+    let words = pricer_core::optimize::words(&info.moves, socket);
+    assert!(words.ends_with(", for Test Spark (you have it)"), "{words}");
     assert!(info.tree_alloc.contains(&node), "{:?}", info.tree_alloc);
     let mut last = None;
     for change in info.changes() {

@@ -2333,6 +2333,8 @@ pub struct Row<'a> {
     pub way: Vec<u32>,
     /// How many more it says it takes than `way` could name.
     pub untold: usize,
+    /// The jewel that goes in the socket it names.
+    pub jewel: Option<pricer_core::inventory::Shown>,
     /// What attribute passives will give, by id.
     pub chosen: Option<&'a BTreeMap<String, String>>,
 }
@@ -2425,6 +2427,11 @@ impl Icons {
                 ui.separator();
             }
             self.told(ui, t, 34.0);
+        }
+        if let Some(jewel) = &about.jewel {
+            ui.separator();
+            ui.label(RichText::new("The jewel to put in it:").color(MUTED));
+            super::inventory::describe(ui, jewel, None);
         }
         if about.way.is_empty() && about.untold == 0 {
             return;
