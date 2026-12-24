@@ -922,7 +922,12 @@ met...). Hover a stat for PoB's own breakdown of it, as hovering it in
 PoB shows (its Calcs tab): the formula (base, increased, more, total) and
 a table of every modifier with where it comes from (which item, passive,
 quest, gem). The numbers are for the skill picked on the price panel (or the
-build's main skill) and include the build's plan, with **Save plan** and
+build's main skill). One line is the app's own: **Elemental DPS**, the Fire,
+Cold and Lightning part of the skill's damage per second, shown whenever it
+deals any. The small line under it says what it's made of (hits, ignite,
+burning ground, the skill's own damage over time), and hovering it splits
+the hits by element; poison, bleeding, impale and culling aren't in it.
+The numbers include the build's plan, with **Save plan** and
 **Drop plan** there too. It follows the build in use: when you switch
 characters, save in PoB, import or change the plan, it's worked out again.
 For a minion skill, the window also lists PoB's minion stats, and lets you
@@ -1194,7 +1199,9 @@ your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
 Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
 1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
 Corrupted Blood on an Ambushing hit, counted as that much more of the
-hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
+hit's damage while Ambushing (it doesn't feed the poison). And Pure
+Brutality's 30% more Physical Damage, which PoB 0.27.0 leaves out (a later
+PoB that reads it uses its own). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1497,11 +1504,14 @@ ids (small passives share names: give those by id), and `--prices
 **Long search (leave it running for days):** the optimizer takes one
 change at a time, the one that gains most on its own, so it never finds
 two items that only pay off together. The "Long search" tab of the
-optimizer's window starts a search that does, with the set-up of the
-"Optimize build" tab (goal, the skill rotation included, slots and their
-budgets, what may change): whole passive trees for your build as it is
-first ("Search whole passive trees", on by default; see below), as they
-gain a lot quickly, then the optimizer's own answer, which with a skill
+optimizer's window starts a search that does. The tab has the same set-up
+as "Optimize build" (goal, the skill rotation included, the slider from
+full EHP to full DPS, what may change, slots and their budgets, rules);
+it is one set-up for both tabs, so a change on either shows on the other.
+Once the build has a long search the set-up folds to one line above the
+searches, with "Edit". The search tries whole passive trees for your
+build as it is first ("Search whole passive trees", on by default; see
+below), as they gain a lot quickly, then the optimizer's own answer, which with a skill
 rotation can take most of an hour, then whole trees again for that
 answer's items, then every
 unique on its own (ranked by what it adds), every two uniques together
@@ -1512,7 +1522,7 @@ annealing), leaning towards the best uniques and the pairs found. Each
 combination is tried with the gems, passives and runes searched again
 around it, and the best ones with rares in the other slots: bought from
 the trade site within the slot's budget, or crafted (the ideal rare for
-those uniques), as "Rares" on the "Optimize build" tab says. Bought
+those uniques), as "Rares" in the set-up says. Bought
 rares are searched once per slot and worker, a slot the site's limits
 held back again a minute later. It runs as its own program in the background, below normal
 priority, pauses while the game is in front (tick "Keep searching while
@@ -1541,7 +1551,8 @@ restarting never stops it. The optimizer's own answer is worked out
 once, by the first worker, and the others start from it (as does a
 search started again, unless the build changed): on a big set-up that
 answer alone takes an hour. Each
-set-up (goal, slots and budgets, what may change) is its own long search,
+set-up (goal, skill, slots and budgets, what may change) is its own long
+search,
 kept beside the others: going back to a set-up goes on with its search.
 To start fresh, "Start over" on a stopped search forgets what it found and
 searches its set-up again from nothing, "Clear" forgets the search (one
@@ -1595,8 +1606,8 @@ support gem would change one skill, by Path of Building's own calculation
 on your PoB build. "Supports for" picks the skill (any group's; it
 doesn't change the skill the rest of the app's numbers are for), the main
 skill at first. Where a search ranks the whole build over minutes, this
-ranks one skill's supports in seconds. It lists your skill's supports with what
-each adds now (the least one marked: the first to swap out), then every
+ranks one skill's supports in seconds. It lists your skill's supports now
+(the one that adds the least marked: the first to swap out), then every
 support gem that can support the skill, best first, each tried in place
 of each of your supports and in a socket of its own: put "where each does
 best" or pick a support to replace (or a new socket). A gem of the same

@@ -85,6 +85,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         include_str!("patches/corrupted_blood.lua"),
     ),
     ("plague", include_str!("patches/plague.lua")),
+    ("pure_brutality", include_str!("patches/pure_brutality.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -7619,6 +7620,121 @@ mod tests {
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
     }
 
+    /// The Character window's "Elemental DPS", checked against PoB itself:
+    /// PoB's Hit DPS once the build can "Deal no Non-Elemental Damage" is
+    /// the elemental part of the hits, whatever way we split them. With one
+    /// weapon, with two (each hand its own damage), with crits. Ignite is
+    /// counted while it's Fire, and not once it deals Chaos.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_tells_elemental_dps() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::sheet::plain;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        // The elemental line, the note under it, PoB's ignite and raw hit
+        // DPS, with these custom modifiers.
+        let look = |calc: &mut Calc, text: &str, main: Option<SkillAt>| {
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Test".into(),
+                        enabled: true,
+                        text: text.into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let sheet = calc.sheet(main).unwrap();
+            let number = |label: &str| -> Option<f64> {
+                let l = sheet.lines.iter().find(|l| plain(&l.label) == label)?;
+                plain(l.value.as_deref()?).replace(',', "").parse().ok()
+            };
+            let at = (sheet.lines.iter()).position(|l| plain(&l.label) == "Elemental DPS:");
+            let note = at.map(|i| plain(&sheet.lines[i + 1].label));
+            println!("{text:?}: {:?} {note:?}", number("Elemental DPS:"));
+            (
+                number("Elemental DPS:"),
+                note.unwrap_or_default(),
+                number("Ignite DPS:").unwrap_or(0.0),
+                number("Hit DPS:"),
+            )
+        };
+        let close = |a: f64, b: f64| (a - b).abs() < 0.11 + b.abs() * 1e-4;
+        let mods = "Adds 100 to 200 Cold Damage to Attacks\n\
+                    Adds 10 to 300 Lightning Damage to Attacks\n\
+                    +30% to Critical Hit Chance";
+        let (elemental, note, _, all) = look(&mut calc, mods, None);
+        let (_, _, _, only) = look(
+            &mut calc,
+            &format!("{mods}\nDeal no Non-Elemental Damage"),
+            None,
+        );
+        let (elemental, all, only) = (elemental.unwrap(), all.unwrap(), only.unwrap());
+        assert!(close(elemental, only), "{elemental} {only}");
+        assert!(elemental < all, "the crossbow's Physical isn't in it");
+        assert_eq!(note, "hits only");
+        // Its hover: each element, the total, and what isn't counted.
+        look(&mut calc, mods, None);
+        let lines = calc
+            .breakdown("Pricer.ElementalDPS", Some("player"), None)
+            .unwrap()
+            .plain_lines();
+        println!("{lines:#?}");
+        assert!(lines.iter().any(|l| l.contains("Cold hits")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Not poison")), "{lines:?}");
+        // Ignite: in it while it's Fire damage.
+        let fire = "Adds 500 to 900 Fire Damage to Attacks\n100% chance to Ignite";
+        let (with, note, ignite, _) = look(&mut calc, fire, None);
+        assert!(ignite > 0.0 && note.contains("ignite"), "{ignite} {note}");
+        let chaos = format!("{fire}\nIgnite you inflict deals Chaos Damage instead of Fire Damage");
+        let (without, note, _, _) = look(&mut calc, &chaos, None);
+        assert_eq!(note, "hits only");
+        assert!(close(with.unwrap() - ignite, without.unwrap()));
+        // None: no line.
+        assert_eq!(look(&mut calc, "Deal no Elemental Damage", None).0, None);
+        // Two daggers of unlike damage, for a skill told by its average hit:
+        // PoB lists no Hit DPS then, so its raw number is asked for.
+        for (slot, added) in [("Weapon 1", ""), ("Weapon 2", "Adds 50 to 90 Cold Damage")] {
+            let item = format!(
+                "Rarity: RARE\nTest Fang\nGlass Shank\n--------\nItem Level: 80\n--------\n\
+                 Adds 20 to 30 Physical Damage\n{added}\n"
+            );
+            let slot = slot.into();
+            calc.edit(&Change::Equip { slot, item }, None).unwrap();
+        }
+        let e = calc
+            .edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+        let at = e.build.skill_named("Viper Strike").expect("Viper Strike");
+        let at = Some(SkillAt {
+            group: at.group,
+            active: at.active,
+        });
+        let (elemental, ..) = look(&mut calc, mods, at);
+        look(
+            &mut calc,
+            &format!("{mods}\nDeal no Non-Elemental Damage"),
+            at,
+        );
+        let (_, only) = calc.output(&["TotalDPS".to_owned()], false, at).unwrap();
+        let only = only["TotalDPS"].as_f64().unwrap();
+        assert!(close(elemental.unwrap(), only), "{elemental:?} {only}");
+    }
+
     /// Viper Strike's "+1 Poisons from this Skill at the same time while
     /// you are Dual Wielding" (the viper_dual patch; PoB-PoE2 0.26 maps
     /// only the gem's 30% less while dual wielding). Two daggers: its
@@ -8952,6 +9068,90 @@ mod tests {
         set_patches_off(&[]);
         println!("Withering Presence: {plain} -> infinite {infinite}");
         assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
+    }
+
+    /// Pure Brutality's "30% more Physical Damage" counts (the
+    /// pure_brutality patch). Ches's friend, an all-physical Cyclone with
+    /// extra damage gained as Physical on the weapon, was told Pure
+    /// Brutality adds +0.0% and Brutality II is worth +25% in its place
+    /// (2026-12-24): PoB 0.27.0 lost the gem's reading of its one damage
+    /// stat. This sets up the same thing (no elemental damage, 20% gained
+    /// as extra Physical, Pure Brutality in the group) and asks the same
+    /// list. 1.2 x 1.3 = 1.56 beats Brutality II's 1.2 + 0.3 = 1.5.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_counts_pure_brutality() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // DPS with Pure Brutality in; without it; with Brutality II in its
+        // place.
+        let numbers = |off: &[&str]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "All physical".into(),
+                        enabled: true,
+                        text: "Deal no Elemental Damage\n\
+                               Gain 20% of Damage as Extra Physical Damage"
+                            .into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let config = calc.config(None).unwrap();
+            let unread: Vec<&str> = config.custom_mods[0].unread().collect();
+            assert!(unread.is_empty(), "{unread:?}");
+            let group = calc.gems(None, None).unwrap().group.unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group,
+                    name: "Pure Brutality".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let gems = calc.gems(None, None).unwrap();
+            let worn = gems
+                .supports
+                .iter()
+                .find(|s| s.name == "Pure Brutality")
+                .unwrap();
+            let two = gems
+                .candidates
+                .iter()
+                .find(|c| c.name == "Brutality II")
+                .unwrap();
+            // One of the family per skill: only ever in Pure's place.
+            assert_eq!(two.tries.len(), 1);
+            assert_eq!(two.tries[0].target, worn.index);
+            (
+                gems.build.dps.unwrap(),
+                worn.without.as_ref().unwrap().dps_after.unwrap(),
+                two.tries[0].outcome.dps_after.unwrap(),
+            )
+        };
+        let (pure, none, two) = numbers(&[]);
+        // PoB's own reading, whatever it is: shows when the patch has
+        // nothing left to do.
+        let (bare, _, _) = numbers(&["pure_brutality"]);
+        set_patches_off(&[]);
+        println!("Pure {pure} (unpatched {bare}), none {none}, Brutality II {two}");
+        // At least 30%: a bigger hit also loses less to armour.
+        assert!(pure >= none * 1.299, "{none} -> {pure}");
+        assert!(pure > two, "Pure {pure} should beat Brutality II {two}");
+        // Never counted twice, whichever of PoB and the patch reads it. A
+        // hit works out to between its gain (1.3) and, where armour stops
+        // nearly all of it, that gain squared; twice over it starts at 1.69.
+        assert!(pure < none * 1.69, "{none} -> {pure}");
     }
 
     /// Lucky damage feeds the poison (the lucky_ailments patch; Ches asked

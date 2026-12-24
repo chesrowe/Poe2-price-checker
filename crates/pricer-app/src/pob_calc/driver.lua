@@ -2940,6 +2940,112 @@ local function has_breakdown(breakdown, key)
 		or data.modList and #data.modList > 0) and true or false
 end
 
+-- The Character window's own stat, "Elemental DPS": the part of the
+-- skill's damage per second that is Fire, Cold or Lightning. PoB's sidebar
+-- has no such line (Ches asked for one, for a friend, 2026-12-24); the key
+-- can't be one of PoB's, whose stats have no dot after "Pricer".
+local ELEMENTAL_KEY = "Pricer.ElementalDPS"
+local ELEMENTS = { "Fire", "Cold", "Lightning" }
+
+-- An actor's elemental damage per second from PoB's output, by where it
+-- comes from; nil when it deals none. `actor`: "player" or "minion". What it counts, and why:
+--   * hits: PoB's "Hit DPS" split by damage type. PoB keeps each type's
+--     average only for a non-critical and a critical hit apart, so both are
+--     weighed by the crit chance, as its own AverageHit is. Enemy
+--     resistances are in these averages already. The *share* of the hit is
+--     taken and applied to TotalDPS, rather than multiplying up again, so
+--     that hit chance, speed and quantity stay PoB's.
+--   * ignite and burning ground: Fire damage over time, as PoB counts them
+--     in its Total DoT DPS. An ailment turned to another type goes by
+--     that type: "Ignite you inflict deals Chaos Damage" isn't counted.
+--   * the skill's own damage over time, its elemental part.
+-- Poison, bleeding, impale and culling aren't elemental, so aren't in it.
+-- Always per second, also for a skill PoB shows by its average hit.
+local function elemental_dps(b, actor)
+	local env = b.calcsTab.mainEnv and b.calcsTab.mainEnv[actor]
+	local out = env and env.output
+	if type(out) ~= "table" then return nil end
+	local skill = env.mainSkill
+	local function has(flag)
+		return skill and skill.skillModList and skill.skillModList:Flag(skill.skillCfg, flag)
+	end
+	local function num(v) return type(v) == "number" and v == v and v or 0 end
+	-- Attacks are worked out per hand (dual wielding: both), each with its
+	-- own damage and crit chance; anything else on the output itself.
+	local hands = {}
+	for _, hand in ipairs({ "MainHand", "OffHand" }) do
+		local h = out[hand]
+		if type(h) == "table" and num(h.TotalDPS) > 0 then hands[#hands + 1] = h end
+	end
+	if #hands == 0 then hands[1] = out end
+	local dealt, by_type = 0, { Fire = 0, Cold = 0, Lightning = 0 }
+	for _, h in ipairs(hands) do
+		local crit = num(h.CritChance) / 100
+		local dps, average = num(h.TotalDPS), num(h.AverageHit)
+		if dps > 0 and average > 0 then
+			dealt = dealt + dps
+			for _, t in ipairs(ELEMENTS) do
+				local hit = num(h[t .. "HitAverage"]) * (1 - crit) + num(h[t .. "CritAverage"]) * crit
+				by_type[t] = by_type[t] + dps * hit / average
+			end
+		end
+	end
+	-- Both hands' numbers are added up or averaged by PoB, depending on the
+	-- skill: scaled to its total, either comes out right. Corrupted Blood
+	-- (the app's patch) is put on that total but has no element.
+	local total = num(out.TotalDPS) - num(out.CorruptedBloodFromHits)
+	local scale = dealt > 0 and total / dealt or 0
+	local parts, hits = {}, 0
+	for _, t in ipairs(ELEMENTS) do
+		by_type[t] = by_type[t] * scale
+		hits = hits + by_type[t]
+	end
+	if hits > 0 then parts[#parts + 1] = { name = "hits", value = hits } end
+	local dots = 0
+	local function dot(name, value)
+		-- Less than the sidebar can show (a hit with next to no Fire
+		-- ignites now and then): "+ ignite 0.0" would only be noise.
+		if value >= 0.05 then
+			parts[#parts + 1] = { name = name, value = value }
+			dots = dots + value
+		end
+	end
+	-- (The order PoB asks these flags in: to Chaos wins.)
+	if not has("IgniteToChaos") then dot("ignite", num(out.TotalIgniteDPS or out.IgniteDPS)) end
+	-- "Bleeding you inflict deals Fire Damage instead of Physical Damage".
+	if has("BleedToFire") and not has("BleedToChaos") then
+		dot("bleeding as fire", num(out.TotalBleedDPS or out.BleedDPS))
+	end
+	dot("burning ground", num(out.BurningGroundDPS))
+	-- TotalDot is 0 for a skill whose own damage over time is burning
+	-- ground, so that isn't counted twice.
+	local elemental, every = 0, 0
+	for _, t in ipairs({ "Physical", "Lightning", "Cold", "Fire", "Chaos" }) do
+		local v = num(out[t .. "Dot"])
+		every = every + v
+		if by_type[t] then elemental = elemental + v end
+	end
+	if every > 0 then dot("damage over time", num(out.TotalDot) * elemental / every) end
+	local sum = hits + dots
+	if sum <= 0 then return nil end
+	return { total = sum, all_hits = num(out.TotalDPS), by_type = by_type, parts = parts }
+end
+
+-- A damage number as the sidebar writes its own.
+local function dps_text(v)
+	-- In brackets: formatNumSep also returns gsub's count.
+	return (formatNumSep(string.format("%.1f", v)))
+end
+
+-- The stats the elemental line goes under: the last of these PoB lists, so
+-- that it follows the numbers it's made of (Hit DPS, Ignite DPS...), or for
+-- a skill shown by its average hit, that hit's.
+local ELEMENTAL_AFTER = {
+	AverageHit = true, AverageDamage = true, CritMultiplier = true, HitChance = true,
+	TotalDPS = true, TotalDot = true, IgniteDPS = true, IgniteDamage = true,
+	BurningGroundDPS = true,
+}
+
 -- The sidebar's rows, each with the breakdown behind it: the sidebar's
 -- own, or for a stat the sidebar names none for (the offence lines of
 -- many skills), the Calcs tab's for it, by the stat's name or the main
@@ -2958,8 +3064,9 @@ local function sidebar_rows(b)
 	for _, row in ipairs(b.controls.statBox.list or {}) do
 		local key = type(row.breakdown) == "string" and row.breakdown or nil
 		local actor = row.actorName or "player"
-		if not key and row[2] and row.actorName then
-			local stat = stats[actor .. "|" .. StripEscapes(tostring(row[1]))]
+		local stat = row[2] and row.actorName
+			and stats[actor .. "|" .. StripEscapes(tostring(row[1]))] or nil
+		if not key and stat then
 			local env = b.calcsTab.calcsEnv and b.calcsTab.calcsEnv[actor]
 			local breakdown = env and env.breakdown
 			if stat and has_breakdown(breakdown, stat) then
@@ -2968,7 +3075,7 @@ local function sidebar_rows(b)
 				key = "MainHand." .. stat
 			end
 		end
-		rows[#rows + 1] = { row = row, key = key, actor = actor }
+		rows[#rows + 1] = { row = row, key = key, actor = actor, stat = stat }
 	end
 	return rows
 end
@@ -2981,7 +3088,13 @@ function ops.stats(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local lines = setmetatable({}, { __jsontype = "array" })
-	for _, r in ipairs(sidebar_rows(b)) do
+	local rows = sidebar_rows(b)
+	-- Where each actor's elemental line goes: after which row.
+	local elemental_at = {}
+	for i, r in ipairs(rows) do
+		if r.stat and ELEMENTAL_AFTER[r.stat] then elemental_at[r.actor] = i end
+	end
+	for i, r in ipairs(rows) do
 		local row = r.row
 		if row[1] then
 			lines[#lines + 1] = {
@@ -2993,6 +3106,27 @@ function ops.stats(req)
 			}
 		elseif #lines > 0 and not lines[#lines].gap then
 			lines[#lines + 1] = { gap = true }
+		end
+		if elemental_at[r.actor] == i then
+			local e = elemental_dps(b, r.actor)
+			if e then
+				lines[#lines + 1] = {
+					label = "^7Elemental DPS:",
+					value = "^7" .. dps_text(e.total),
+					breakdown = ELEMENTAL_KEY,
+					actor = r.actor,
+				}
+				-- What the number counts, under it.
+				local counted = {}
+				for _, p in ipairs(e.parts) do
+					counted[#counted + 1] = #e.parts > 1 and p.name .. " " .. dps_text(p.value) or p.name
+				end
+				lines[#lines + 1] = {
+					label = #counted > 1 and table.concat(counted, " + ") or counted[1] .. " only",
+					centred = true,
+					actor = r.actor,
+				}
+			end
 		end
 	end
 	local warnings = setmetatable({}, { __jsontype = "array" })
@@ -3096,6 +3230,43 @@ local function breakdown_sections(control)
 	return sections
 end
 
+-- The elemental line's breakdown, in the shape of PoB's: each element's
+-- part of the hits, the damage over time, and what is and isn't counted.
+local function elemental_breakdown(b, actor)
+	local e = elemental_dps(b, actor)
+	if not e then error("the skill deals no elemental damage", 0) end
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, t in ipairs(ELEMENTS) do
+		local v = e.by_type[t]
+		if v > 0 then
+			lines[#lines + 1] = string.format("%s%s ^8(%s hits, %.0f%% of Hit DPS)",
+				colorCodes[t:upper()], dps_text(v), t, v / e.all_hits * 100)
+		end
+	end
+	for _, p in ipairs(e.parts) do
+		if p.name ~= "hits" then
+			lines[#lines + 1] = string.format("%s ^8(%s)", dps_text(p.value), p.name)
+		end
+	end
+	lines[#lines + 1] = "= " .. dps_text(e.total)
+	local about = setmetatable({
+		"^8Fire, Cold and Lightning damage per second, after the enemy's resistances.",
+		"^8Counts hits, ignite, burning ground and the skill's own damage over time.",
+		"^8Not poison, impale, culling or (unless made Fire) bleeding.",
+	}, { __jsontype = "array" })
+	return {
+		ok = true,
+		key = ELEMENTAL_KEY,
+		actor = actor,
+		label = "^7Elemental DPS:",
+		value = "^7" .. dps_text(e.total),
+		sections = setmetatable({
+			{ kind = "text", lines = lines },
+			{ kind = "text", lines = about },
+		}, { __jsontype = "array" }),
+	}
+end
+
 -- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
 -- from its Calcs tab): text lines (formulas) and tables (the modifiers
 -- and their sources, gear slots, damage types), as PoB's
@@ -3104,6 +3275,8 @@ function ops.breakdown(req)
 	local b = build()
 	pick_main(b, main_asked(req))
 	local actor = req.actor or "player"
+	-- The app's own line: PoB has no breakdown of it.
+	if req.key == ELEMENTAL_KEY then return elemental_breakdown(b, actor) end
 	local line
 	for _, r in ipairs(sidebar_rows(b)) do
 		if r.key == req.key and r.actor == actor then

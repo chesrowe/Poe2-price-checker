@@ -139,16 +139,6 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
     let dir = crate::pob_calc::resolve(&req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
-    let main = build.skill_named(&req.config.pob_skill);
-    if !req.config.pob_skill.is_empty() && main.is_none() {
-        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
-        anyhow::bail!(
-            "the build has no skill {:?}; it has: {}",
-            req.config.pob_skill,
-            names.join(", ")
-        );
-    }
-    let facts = calc.optimize_facts(main)?;
     // The window's set-up as it sent it (a long search started there),
     // else the command line's.
     let mut ask = match &req.ask_file {
@@ -162,6 +152,30 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
     };
     if req.rotation.is_some() {
         ask.goal = ROTATION_GOAL.into();
+    }
+    // The set-up's own skill before the config's: a long search goes on
+    // for the skill it was started for, whatever is picked in the app by
+    // then.
+    let skill = ask
+        .skill
+        .clone()
+        .unwrap_or_else(|| req.config.pob_skill.clone());
+    let main = build.skill_named(&skill);
+    if !skill.is_empty() && main.is_none() {
+        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
+        anyhow::bail!(
+            "the build has no skill {skill:?}; it has: {}",
+            names.join(", ")
+        );
+    }
+    let facts = calc.optimize_facts(main)?;
+    // Named from here on, for the search's file to be its own.
+    if ask.skill.is_none() && ask.goal != ROTATION_GOAL {
+        ask.skill = facts
+            .build
+            .main_name()
+            .or(build.main_name())
+            .map(str::to_owned);
     }
     // The window sends its rotation (its pack set there); the command line
     // takes the build's kept one.
