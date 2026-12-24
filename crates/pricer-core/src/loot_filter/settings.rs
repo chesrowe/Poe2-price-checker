@@ -366,7 +366,8 @@ pub struct Settings {
     /// Every character's kept weapons, by [`Self::character`], the current
     /// one's included (kept in step by [`Self::normalize`]).
     pub keep_weapons_by: BTreeMap<String, Vec<String>>,
-    /// Unidentified rare equipment from this tier up (`UnidentifiedItemTier`).
+    /// Unidentified rare equipment from this tier up (`UnidentifiedItemTier`);
+    /// lower ones are hidden. Identified rares are left to NeverSink.
     pub rare_tier: Slider,
     /// The same for rare jewels.
     pub rare_jewel_tier: Slider,

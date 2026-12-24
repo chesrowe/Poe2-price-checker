@@ -1037,9 +1037,22 @@ fn class_gear_ui(ui: &mut Ui, s: &mut Settings) {
 }
 
 /// A slider's choices: Off (NeverSink decides), Hide, then 1..=max.
-fn slider_combo(ui: &mut Ui, label: &str, id: &str, value: &mut Slider, max: u8, word: &str) {
+/// Hovering the label says `hint` (empty: nothing), for what a choice does
+/// beyond its words.
+fn slider_combo(
+    ui: &mut Ui,
+    label: &str,
+    hint: &str,
+    id: &str,
+    value: &mut Slider,
+    max: u8,
+    word: &str,
+) {
     ui.horizontal(|ui| {
-        ui.label(label);
+        let name = ui.label(label);
+        if !hint.is_empty() {
+            name.on_hover_text(hint);
+        }
         let text = |v: Slider| match v {
             Slider::Off => "Off (NeverSink decides)".to_owned(),
             Slider::Hide => "Hide all".to_owned(),
@@ -1062,6 +1075,8 @@ fn drops(ui: &mut Ui, s: &mut Settings) {
     slider_combo(
         ui,
         "Unidentified rares",
+        "Lower tiers are hidden, in the campaign too. Still shown: extra sockets, 21%+ quality, \
+         and anything your groups or lists show. Identified rares are left to NeverSink.",
         "rare tier",
         &mut s.rare_tier,
         MAX_RARE_TIER,
@@ -1070,6 +1085,7 @@ fn drops(ui: &mut Ui, s: &mut Settings) {
     slider_combo(
         ui,
         "Rare jewels",
+        "",
         "jewel tier",
         &mut s.rare_jewel_tier,
         MAX_RARE_TIER,
@@ -1078,6 +1094,7 @@ fn drops(ui: &mut Ui, s: &mut Settings) {
     slider_combo(
         ui,
         "Waystones",
+        "",
         "waystone tier",
         &mut s.waystone_tier,
         MAX_WAYSTONE_TIER,
@@ -1086,6 +1103,7 @@ fn drops(ui: &mut Ui, s: &mut Settings) {
     slider_combo(
         ui,
         "Uncut skill and spirit gems",
+        "",
         "gem level",
         &mut s.uncut_gem_level,
         MAX_UNCUT_GEM_LEVEL,
@@ -1094,6 +1112,7 @@ fn drops(ui: &mut Ui, s: &mut Settings) {
     slider_combo(
         ui,
         "Uncut support gems",
+        "",
         "support level",
         &mut s.uncut_support_level,
         MAX_SUPPORT_GEM_LEVEL,

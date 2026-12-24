@@ -767,6 +767,8 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
                 None,
             );
         }
+        // The tiers below are hidden further down (8.10), not here: a rare
+        // of a low tier may still be one the rules in between show.
         Slider::From(n) => {
             b.section(&format!("RARE EQUIPMENT: unidentified tier {n}+"));
             b.rule(
@@ -918,6 +920,37 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
                 Some(&styles::shown_currency_look(cat)),
             );
         }
+    }
+
+    // ---- 8.10 rares below the chosen tier -----------------------------------
+    // "Tier 5 and up" means the lower ones go, as with the jewels, waystones
+    // and gems. MrW's rules only showed the chosen tiers and left the rest
+    // to NeverSink, whose Strict shows most tierless rares, so the setting
+    // seemed to do nothing (Ches, 2026-12-24). After every show above (the
+    // quality slider, the player's groups and "always show" list, valuable
+    // exceptional bases), so those keep a low-tier rare.
+    //
+    // Unidentified ones only: an identified rare has no tier to go by, and
+    // hiding it would also hide what the player drops. "Not identified"
+    // rather than a tier under n, so a rare the game gives no tier is hidden
+    // whichever way the game compares it. Tier 1 is every rare, so it hides
+    // nothing.
+    if let Slider::From(n) = s.rare_tier
+        && n > 1
+    {
+        b.section(&format!("RARE EQUIPMENT: unidentified below tier {n}"));
+        for block in &known.special_rares {
+            for line in block.lines() {
+                b.add(line);
+            }
+            b.add("");
+        }
+        b.rule(
+            "Hide",
+            &strings(&["Rarity Rare", "Identified False"]),
+            Some(("Class", &gear)),
+            None,
+        );
     }
 
     // ---- 9. below the threshold ---------------------------------------------

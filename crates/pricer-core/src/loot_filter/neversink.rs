@@ -49,6 +49,9 @@ pub struct Known {
     pub stacked: HashSet<String>,
     /// Its exotic gear rules verbatim (see [`exotic_blocks`]).
     pub exotics: Vec<String>,
+    /// Its rules for rares worth a look whatever their tier (see
+    /// [`special_rare_blocks`]).
+    pub special_rares: Vec<String>,
 }
 
 impl Known {
@@ -59,6 +62,7 @@ impl Known {
             classes: classes(content),
             stacked: stacked_bases(content),
             exotics: exotic_blocks(content),
+            special_rares: special_rare_blocks(content),
         }
     }
 
@@ -200,6 +204,51 @@ pub fn exotic_blocks(content: &str) -> Vec<String> {
     out
 }
 
+/// NeverSink's rules for rares worth a look for something other than their
+/// tier: extra sockets or 21%+ quality (`$type->exotic->exceptional`),
+/// corrupted twice (`$type->exotic->state`), and what the game itself marks
+/// `AlwaysShow` (`$type->special->alwaysshow`). The rare tier's hide would
+/// swallow them, so they are repeated just ahead of it.
+///
+/// Repeated from the file rather than written as rules of our own: the
+/// conditions are then ones the game is known to accept (one it doesn't
+/// makes it refuse the whole file), and they keep NeverSink's looks and
+/// strictness (a rule switched off there isn't taken). Narrowed to rares,
+/// because normal and magic ones have hides of their own further down (the
+/// cheap exceptional bases) that these must not overrule.
+pub fn special_rare_blocks(content: &str) -> Vec<String> {
+    const KINDS: [&str; 3] = [
+        "$type->exotic->exceptional ",
+        "$type->exotic->state ",
+        "$type->special->alwaysshow ",
+    ];
+    let mut out = Vec::new();
+    let mut lines = content.lines().map(str::trim).peekable();
+    while let Some(head) = lines.next() {
+        // A commented (switched off) rule starts with `#`, not `Show`.
+        if !head.starts_with("Show") || !KINDS.iter().any(|k| head.contains(k)) {
+            continue;
+        }
+        let mut block = vec![head.to_owned()];
+        // Without a `Rarity` line a rule matches every rarity, so it would
+        // need one added; NeverSink always writes it, and a block without
+        // one is left alone rather than guessed at.
+        let mut rares = false;
+        while let Some(line) = lines.next_if(|l| !l.is_empty() && !is_block_start(l)) {
+            if line.starts_with("Rarity ") {
+                rares = line.split(' ').any(|r| r == "Rare");
+                block.push("\tRarity Rare".to_owned());
+            } else {
+                block.push(format!("\t{line}"));
+            }
+        }
+        if rares {
+            out.push(block.join("\n"));
+        }
+    }
+    out
+}
+
 /// NeverSink's file with our block in it: just before its first section
 /// (after its header and credits, ahead of all its rules), or at the top of
 /// a file without NeverSink's sections. A block of ours already in the file
@@ -333,6 +382,12 @@ Show # $type->currency $tier->t1
         assert!(k.canon("Divine Orb").is_some());
         assert!(k.stacked.contains("Gold"));
         assert!(!k.exotics.is_empty());
+        // Six exceptional rules, the twice corrupted rares and "always
+        // show"; not the chance bases' (normal) or the magic ones.
+        assert_eq!(k.special_rares.len(), 8, "{:#?}", k.special_rares);
+        for b in &k.special_rares {
+            assert!(b.contains("\n\tRarity Rare\n"), "{b}");
+        }
         assert!(FIRST_SECTION.is_match(&text));
     }
 }

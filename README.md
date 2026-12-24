@@ -573,7 +573,10 @@ app's written on top from poe.ninja's prices. The rules are ported from
   its own switch.
 - **Drops:** unidentified rares from a tier, rare jewels, waystones from a
   tier, uncut gems and uncut support gems from a level (each "Off" leaves it
-  to NeverSink, "Hide all" hides them), gear with quality, pinnacle keys,
+  to NeverSink, "Hide all" hides them, and a tier or level hides everything
+  below it; a low-tier rare still shows if it has extra sockets, 21%+
+  quality or something else worth a look, and identified rares are left to
+  NeverSink), gear with quality, pinnacle keys,
   NeverSink's exotic bases and mods kept above every hide, and a strict
   "hide every other normal, magic and rare equipment" (exceptional bases with
   extra sockets or quality are still shown).
