@@ -6,6 +6,7 @@
     {"session": "harnessstandin1"},
     "trader",
     {"wait": "ready"},
+    {"click": "Uniques too"},
     {"click": {"label": "Find best", "nth": 7}},
     {"wait": "ready"},
     {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},

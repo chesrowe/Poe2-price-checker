@@ -1,0 +1,33 @@
+{
+  "about": "The Trader's \"Uniques too\" (Ches, 2026-12-24): on by default, a ring's \"Find best\" sends the weighted search, then looks up by name the uniques PoB says help most (one search each, cheapest first), and ranks their listings with the rares (the stand-in's copies have more life than its rares, so one is picked). With a most to pay, poe.ninja's prices are asked first. Unticked, only the weighted search is sent.",
+  "needs": ["pob"],
+  "steps": [
+    "trader",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/trader/uniques", "equals": true}},
+    {"expect_state": {"path": "/trader/rows/7/slot", "equals": "Ring 1"}},
+    {"click": {"label": "Find best", "nth": 7}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"type\":\"weight\"", "count": 1}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"name\":\"The Taming\"", "count": 1}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"mirrored\"", "count": 3}},
+    {"expect_state": {"path": "/trader/rows/7/found/34", "exists": true}},
+    {"expect_state": {"path": "/trader/rows/7/found/35", "exists": false}},
+    {"expect_state": {"path": "/trader/rows/7/found/0/score", "exists": true}},
+    {"expect_state": {"path": "/trader/rows/7/picked", "contains": "Ring"}},
+    {"tree": "trader-uniques.txt"},
+    {"shot": "trader-uniques.png"},
+    {"click": {"role": "ComboBox", "nth": 2}},
+    {"wait_ms": 300},
+    {"shot": "trader-uniques-list.png"},
+    {"key": "Escape"},
+    {"mock": {"forget": true}},
+    {"click": "Uniques too"},
+    {"expect_state": {"path": "/trader/uniques", "equals": false}},
+    {"click": {"label": "Find best", "nth": 7}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"mirrored\"", "count": 0}}
+  ]
+}

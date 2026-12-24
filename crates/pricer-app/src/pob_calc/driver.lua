@@ -4815,6 +4815,104 @@ local function optimizer_uniques()
 	return list
 end
 
+-- The uniques that help most in a slot, for the Trader's "Uniques too"
+-- (Ches, 2026-12-24, asked for uniques in "Trade for items", ranked next
+-- to the rares). PoB's weighted search can't find them: it asks the site
+-- for nonunique items only, and dropping that filter wouldn't do, as the
+-- site sums the weights of mods, and what a unique is worn for is often a
+-- line no weight stands for. So PoB's own uniques are each tried in the
+-- slot here, and the app then looks for real listings of the best few by
+-- name (one search a name is all the site takes, so only a few).
+--
+-- Each is scored by trade_score_in, exactly as its listings will be (your
+-- augments copied on, the rotation played out), so the order here is the
+-- one the listings' own rolls then refine. PoB's uniques stand at the
+-- middle of their rolls.
+--
+-- `kinds`: for a weapon slot, the kinds of item to look at, as in
+-- hands.order (none: the kind worn, as a weighted search). `skip`: names
+-- left out (too dear, by poe.ninja: the app knows the prices). `most`: how
+-- many to answer.
+function ops.trade_uniques(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	return in_weapon_set(b, req.weapon_set, function()
+		local itemsTab = b.itemsTab
+		local slot = slot_named(b, req.slot)
+		local out = setmetatable({}, { __jsontype = "array" })
+		local skip = {}
+		for _, name in ipairs(type(req.skip) == "table" and req.skip or {}) do skip[tostring(name)] = true end
+		-- A jewel socket that takes no uniques lists the basic kinds only
+		-- (jewel_kinds). The uniques with a kind of their own in the
+		-- picker are left to it: their mods differ from one to the next,
+		-- so PoB's copy says nothing about the ones for sale.
+		local jewels = jewel_kinds(b, slot)
+		if jewels then
+			if #jewels <= 2 then return { ok = true, uniques = out } end
+			for _, name in ipairs(JEWEL_UNIQUES) do skip[name] = true end
+		end
+		local kinds = nil
+		if slot.slotName:match("^Weapon %d") and not slot.parentSlot then
+			kinds = {}
+			for _, kind in ipairs(type(req.kinds) == "table" and req.kinds or {}) do kinds[kind] = true end
+			if not next(kinds) then
+				local worn = itemsTab.items[slot.selItemId]
+				local own = worn and hands.kind(worn.base)
+				if not own then return { ok = true, uniques = out } end
+				kinds[own] = true
+			end
+		end
+		-- How many of each unique the other slots hold: one "Limited to: 1"
+		-- can't be worn a second time, though PoB's numbers would count it.
+		local elsewhere = {}
+		for _, other in ipairs(itemsTab.orderedSlots or {}) do
+			local item = other ~= slot and itemsTab.items[other.selItemId or 0]
+			if item and item.title then elsewhere[item.title] = (elsewhere[item.title] or 0) + 1 end
+		end
+		local level = tonumber(req.max_level)
+		local found, texts = {}, {}
+		for _, u in ipairs(optimizer_uniques()) do
+			local title = u.item.title or u.name:match("^(.-),") or u.name
+			local needs = u.item.requirements and u.item.requirements.level or 0
+			local limit = tonumber(u.item.limit)
+			if not skip[title] and (not level or needs <= level)
+				and (not kinds or kinds[hands.kind(u.item.base)])
+				and not (limit and (elsewhere[title] or 0) >= limit)
+				and itemsTab:IsItemValidForSlot(u.item, slot.slotName) then
+				-- A copy: the optimizer's own items stay as PoB made them.
+				local ok, text = pcall(function() return new_item(b, { source = "unique", name = u.name }):BuildRaw() end)
+				if ok and text then
+					found[#found + 1] = { name = title, base = u.item.baseName }
+					texts[#texts + 1] = text
+				end
+			end
+		end
+		req.items = texts
+		local scores = trade_score_in(b, req).scores
+		local err
+		for i, u in ipairs(found) do
+			local s = scores[i] or {}
+			err = err or s.error
+			-- Less than the +0.1% the window would show isn't a gain.
+			if s.score and s.score >= 0.05 then
+				u.score, u.weight = s.score, s.weight
+				out[#out + 1] = u
+			end
+		end
+		-- One PoB can't read is passed over; all of them failing (a
+		-- rotation that can't be played) is said.
+		local scored = 0
+		for _, s in ipairs(scores) do if s.score then scored = scored + 1 end end
+		if err and scored == 0 then error(err, 0) end
+		table.sort(out, function(x, y)
+			if x.score ~= y.score then return x.score > y.score end
+			return x.name < y.name
+		end)
+		for i = #out, (tonumber(req.most) or 3) + 1, -1 do out[i] = nil end
+		return { ok = true, uniques = out, tried = #found }
+	end)
+end
+
 -- Quest passive points (the Books of Specialisation) a character of
 -- `level` is taken to have: those of every quest whose area is at or
 -- below its level.

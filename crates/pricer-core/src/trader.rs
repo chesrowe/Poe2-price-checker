@@ -639,6 +639,75 @@ pub fn with_required(query: &Value, required: &[Required]) -> Value {
     q
 }
 
+/// A unique worth looking for in a slot: one of PoB's that helps the build
+/// there (driver.lua's `trade_uniques`), best first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UniquePick {
+    pub name: String,
+    pub base: String,
+    /// What PoB's copy, at the middle of its rolls, gains (as
+    /// [`Score::score`]).
+    pub score: f64,
+}
+
+/// The most uniques looked up for a slot. The trade site takes one name a
+/// search, so each is a search and a fetch of its own, on top of the
+/// weighted search's: a few keep a "Find best" well inside the site's
+/// limits, and what comes after the best three is seldom bought.
+pub const UNIQUES_LOOKED_UP: usize = 3;
+/// The listings fetched of each: the cheapest, enough for their rolls to
+/// differ without the copies burying the rares.
+pub const LISTINGS_PER_UNIQUE: usize = 5;
+
+/// The search for a unique's listings, with the options a slot's weighted
+/// search has: the same sellers, price and "Must have" mods. One listing a
+/// seller, so five are five sellers' and not one's five copies. The inner
+/// query, as PoB's is: [`price_worth_in_exalted`] and [`with_required`]
+/// work on it alike. [`unique_search_body`] is what's sent.
+pub fn unique_query(pick: &UniquePick, options: &SearchOptions, required: &[Required]) -> Value {
+    let mut trade = json!({ "collapse": { "option": "true" } });
+    if let Some(max) = options.max_price {
+        trade["price"] = json!({ "max": max });
+        if let Some(currency) = &options.max_price_type {
+            trade["price"]["option"] = json!(currency);
+        }
+    }
+    let mut filters = json!({ "trade_filters": { "filters": trade } });
+    // As the weighted search: mirrored items only when asked for.
+    if !options.mirrored {
+        filters["misc_filters"] = json!({ "filters": { "mirrored": { "option": "false" } } });
+    }
+    let query = json!({
+        "status": { "option": options.status },
+        "name": pick.name,
+        "type": pick.base,
+        "stats": [],
+        "filters": filters,
+    });
+    with_required(&query, required)
+}
+
+/// The trade site's request for [`unique_query`]'s: the cheapest first.
+pub fn unique_search_body(query: &Value) -> Value {
+    json!({ "query": query, "sort": { "price": "asc" } })
+}
+
+/// The uniques poe.ninja prices above the most to pay (`max`, in
+/// `currency`): not worth trying, as the site would find none in reach.
+/// One with no price is tried (jewels, flasks and charms have none here):
+/// the search has the limit too. None when nothing converts the limit.
+pub fn too_dear(prices: &crate::optimize::UniquePrices, max: f64, currency: &str) -> Vec<String> {
+    let Some(limit) = prices.budget_from(max, Some(currency)) else {
+        return Vec::new();
+    };
+    prices
+        .prices
+        .iter()
+        .filter(|(_, price)| **price > limit)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// The query asking only for listings up to `max` exalted (the site's
 /// "Exalted Orb Equivalent": no currency named, so a listing in divines
 /// counts by its worth, not left out), as PoB's Trader's "Max Price" sets
@@ -1045,6 +1114,73 @@ pub fn score_text(score: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A unique's search: by name, with the slot search's own limits, and
+    /// a limit in divines converted as the weighted search's is.
+    #[test]
+    fn a_unique_is_searched_by_name_with_the_slots_own_limits() {
+        use super::*;
+        let pick = UniquePick {
+            name: "Andvarius".into(),
+            base: "Gold Ring".into(),
+            score: 4.0,
+        };
+        let mut options = SearchOptions {
+            status: "securable".into(),
+            weights: default_weights(),
+            corrupted: true,
+            mirrored: false,
+            augments: Augments::CopyCurrent,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+            weapon_set: None,
+            rotation: None,
+            jewel: None,
+            kind: None,
+        };
+        let free = unique_query(&pick, &options, &[]);
+        assert_eq!(free["name"], "Andvarius");
+        assert_eq!(free["type"], "Gold Ring");
+        assert_eq!(free["stats"], json!([]));
+        assert!(
+            free.pointer("/filters/trade_filters/filters/price")
+                .is_none()
+        );
+        options.max_price = Some(2.0);
+        options.max_price_type = Some("divine".into());
+        let must = Required {
+            id: "pseudo.pseudo_total_life".into(),
+            text: "life".into(),
+            min: Some(10.0),
+        };
+        let limited = unique_query(&pick, &options, &[must]);
+        assert_eq!(
+            limited["filters"]["trade_filters"]["filters"]["price"],
+            json!({ "max": 2.0, "option": "divine" })
+        );
+        assert_eq!(
+            limited["stats"][0]["filters"][0]["id"],
+            "pseudo.pseudo_total_life"
+        );
+        let body = unique_search_body(&limited);
+        assert_eq!(body["sort"], json!({ "price": "asc" }));
+    }
+
+    /// Over the limit by poe.ninja: left out. No price, or no way to
+    /// convert the limit: tried.
+    #[test]
+    fn uniques_over_the_most_to_pay_are_too_dear() {
+        let prices = crate::optimize::UniquePrices {
+            currency: "exalted".into(),
+            per_divine: Some(100.0),
+            prices: [("Cheap".to_owned(), 5.0), ("Dear".to_owned(), 300.0)].into(),
+            rates: None,
+        };
+        assert_eq!(super::too_dear(&prices, 2.0, "divine"), ["Dear"]);
+        assert_eq!(super::too_dear(&prices, 1.0, "exalted"), ["Cheap", "Dear"]);
+        assert!(super::too_dear(&prices, 1.0, "chaos").is_empty());
+    }
+
     /// The line beside the weapon set picker (Ches, 2026-12-23: Cyclone
     /// ticked for set II in the build, used on set I in game, and the
     /// window only said "no skill of the build can be used in set I").

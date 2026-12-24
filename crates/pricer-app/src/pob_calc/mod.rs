@@ -37,7 +37,7 @@ use pricer_core::pob_items::{ItemAnoints, ItemDb, ItemMods, ItemRunes, ItemsInfo
 use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::pob_tree::{NodeTip, RotationChange, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
-use pricer_core::trader::{Score, SearchOptions, TraderInfo};
+use pricer_core::trader::{Score, SearchOptions, TraderInfo, UniquePick};
 use serde_json::{Value, json};
 
 pub mod files;
@@ -681,6 +681,34 @@ impl Calc {
         let scores: Vec<Score> =
             serde_json::from_value(v["scores"].clone()).context("PoB's scores")?;
         Ok(scores)
+    }
+
+    /// PoB's uniques that help most in `slot`, best first
+    /// (driver.lua's `trade_uniques`): of these `kinds` for a weapon slot
+    /// (none: the kind worn), without the ones named in `skip`; `rotation`
+    /// as for [`Calc::trade_query`].
+    pub fn trade_uniques(
+        &mut self,
+        slot: &str,
+        kinds: &[String],
+        skip: &[String],
+        options: &SearchOptions,
+        main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
+    ) -> Result<Vec<UniquePick>> {
+        // The options a weighted search goes by: the same weights, level,
+        // augments and weapon set.
+        let mut request = options.query_request(slot);
+        request["op"] = json!("trade_uniques");
+        request["kinds"] = json!(kinds);
+        request["skip"] = json!(skip);
+        request["most"] = json!(pricer_core::trader::UNIQUES_LOOKED_UP);
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
+        let v = self.ask_rotating(request, SCORE_TIMEOUT, rotating)?;
+        serde_json::from_value(v["uniques"].clone()).context("PoB's uniques")
     }
 
     /// For a Trader op whose weights count the skill rotation's DPS: the
@@ -2140,6 +2168,19 @@ fn run_trader(
             c.trade_query(slot, options, main, rotation.as_ref())
                 .map(TraderAnswer::Query)
         }
+        TraderAsk::Uniques {
+            slot,
+            kinds,
+            skip,
+            options,
+        } => {
+            let rotation = options
+                .wants_rotation()
+                .then(|| kept_rotation(job, options.rotation.as_deref()))
+                .flatten();
+            c.trade_uniques(slot, kinds, skip, options, main, rotation.as_ref())
+                .map(TraderAnswer::Uniques)
+        }
         TraderAsk::Score {
             slot,
             items,
@@ -2563,6 +2604,14 @@ pub enum TraderAsk {
         slot: String,
         options: SearchOptions,
     },
+    /// PoB's uniques that help most in a slot (of these kinds, for a
+    /// weapon slot; none: the kind worn), without the ones in `skip`.
+    Uniques {
+        slot: String,
+        kinds: Vec<String>,
+        skip: Vec<String>,
+        options: SearchOptions,
+    },
     /// PoB's scores for listings in a slot.
     Score {
         slot: String,
@@ -2737,6 +2786,7 @@ impl TraderAsk {
 pub enum TraderAnswer {
     Info(TraderInfo),
     Query(Value),
+    Uniques(Vec<UniquePick>),
     Scores(Vec<Score>),
     Passives(PassivesInfo),
     Gems(GemsInfo),
@@ -7972,6 +8022,57 @@ mod tests {
             .trade_query("Weapon 2", &options(None), None, None)
             .unwrap();
         assert_eq!(category(&q), "armour.shield");
+    }
+
+    /// The Trader's uniques (Ches, 2026-12-24), on PoB's own source: the
+    /// ones that gain most in the slot, best first, and none left in the
+    /// build; for an off-hand, of the kinds asked; none too dear or above
+    /// the character.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn the_uniques_that_help_a_slot_most_are_picked() {
+        let options = |max_level| pricer_core::trader::SearchOptions {
+            max_level,
+            ..crate::trader::options(&pricer_core::Config::default(), None)
+        };
+        let (mut calc, _cache) = one_handed(Some(A_SHIELD));
+        let before = calc.build_code().unwrap();
+        let mut picks = |slot: &str, kinds: &[&str], skip: &[String], level| {
+            let kinds: Vec<String> = kinds.iter().map(|k| (*k).to_owned()).collect();
+            let picks = calc
+                .trade_uniques(slot, &kinds, skip, &options(level), None, None)
+                .unwrap();
+            eprintln!("{slot} {kinds:?} {level:?}: {picks:?}");
+            picks
+        };
+        for slot in ["Ring 1", "Helmet", "Body Armour", "Belt"] {
+            let best = picks(slot, &[], &[], None);
+            assert_eq!(best.len(), pricer_core::trader::UNIQUES_LOOKED_UP, "{slot}");
+            assert!(best.is_sorted_by(|a, b| a.score >= b.score), "{best:?}");
+            assert!(best.iter().all(|u| u.score > 0.0 && !u.base.is_empty()));
+            // Too dear: the next best moves up.
+            let without = picks(slot, &[], &[best[0].name.clone()], None);
+            assert_eq!(without[0].name, best[1].name);
+        }
+        // A level 1 character can wear next to none of them.
+        let low = picks("Body Armour", &[], &[], Some(1));
+        let any = picks("Body Armour", &[], &[], None);
+        assert_ne!(low, any);
+        // An off-hand's: the kind worn, or those asked.
+        let shields = picks("Weapon 2", &[], &[], None);
+        assert_eq!(shields, picks("Weapon 2", &["Shield"], &[], None));
+        assert_eq!(calc.build_code().unwrap(), before);
+        // Nothing worn: no kind to go by, so only the kinds asked. (Beside
+        // the shield no unique focus gains anything.)
+        let (mut calc, _cache) = one_handed(None);
+        let mut picks = |kinds: &[String]| {
+            calc.trade_uniques("Weapon 2", kinds, &[], &options(None), None, None)
+                .unwrap()
+        };
+        assert_eq!(picks(&[]), []);
+        let foci = picks(&["Focus".to_owned()]);
+        assert!(!foci.is_empty());
+        assert!(foci.iter().all(|u| u.base.ends_with("Focus")), "{foci:?}");
     }
 
     /// The optimizer told the off-hand may be any kind buys from more than

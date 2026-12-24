@@ -551,6 +551,12 @@ impl Optimizer {
         false
     }
 
+    /// Whether prices asked for are on their way (the Trader asks for them
+    /// too, and an answer to it alone isn't the optimizer's to keep).
+    pub fn awaits_prices(&self) -> bool {
+        self.prices_asked
+    }
+
     pub fn priced(&mut self, prices: Result<UniquePrices, String>) {
         self.prices_asked = false;
         // A file from before budgets kept their currency: its numbers were
