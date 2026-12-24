@@ -837,6 +837,11 @@ fn the_optimizer_swaps_passives() {
     };
     let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
     println!("{:#?} {:?}", info.moves, info.notes);
+    // Which passives a row takes on the way, for its tooltip: as many as
+    // its words say, those bought back left out of both.
+    for m in defence.moves.iter().chain(&info.moves) {
+        assert_eq!(m.way.len(), m.on_the_way(), "{m:?}");
+    }
     let refunds = info.moves.iter().filter(|m| m.kind == "respec").count();
     let taken = info.moves.iter().filter(|m| m.kind == "passive").count();
     assert!(

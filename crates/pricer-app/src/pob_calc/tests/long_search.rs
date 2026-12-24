@@ -311,6 +311,12 @@ fn the_long_search_searches_whole_passive_trees() {
     };
     assert!(told(&finds).is_sorted(), "{:?}", told(&finds));
     assert!(best.tree_alloc.len() <= 10, "{:?}", best.tree_alloc);
+    // Each row says which passives it takes on the way (the window's
+    // tooltips), as many as its words count.
+    assert!(best.moves.iter().any(|m| m.on_the_way() > 0));
+    for m in &best.moves {
+        assert_eq!(m.way.len(), m.on_the_way(), "{m:?}");
+    }
     // The rows end at the find's score, and name every passive taken.
     let last_row = best.moves.last().unwrap().score_after;
     assert!((last_row - best.score).abs() < 1e-6 * best.score.abs());
@@ -335,7 +341,26 @@ fn the_long_search_searches_whole_passive_trees() {
         always: vec![always],
         ..ask.clone()
     };
+    let layout = calc.tree().unwrap();
     let (swapped, ..) = run(&mut calc, &swaps, &long);
+    // Finds kept from before a row said its way: the same are worked out
+    // from the find's tree. (Not on the first finds: their branches start
+    // at the class's own start, which the layout has no links to.)
+    let mut same = 0;
+    for f in &swapped {
+        let mut older = f.moves.clone();
+        older.iter_mut().for_each(|m| m.way.clear());
+        let ways = pricer_core::pob_tree::ways(&layout.links, &layout.alloc, &f.tree_alloc, &older);
+        for (m, mut way) in f.moves.iter().zip(ways) {
+            way.sort_unstable();
+            if m.on_the_way() > 0 {
+                println!("{} {:?} {way:?}", m.text, m.way);
+                same += usize::from(way == m.way);
+                assert!(way.is_empty() || way == m.way, "{m:?} {way:?}");
+            }
+        }
+    }
+    assert!(same > 0, "no way worked out");
     assert!(told(&swapped).is_sorted(), "{:?}", told(&swapped));
     for f in &swapped {
         let refunded = had.iter().filter(|id| !f.tree_alloc.contains(id)).count();

@@ -3,9 +3,12 @@
 //! answers (every node, where, and the links between them), and what the
 //! build allocates (`tree_alloc`, asked again after each change).
 
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::pob::{CalcBuild, Edits, dps_number};
+use crate::optimize::Move;
+use crate::pob::{CalcBuild, Change, Edits, dps_number};
 
 /// The tree's layout: the same for every build of a tree version, class
 /// and ascendancy.
@@ -28,6 +31,169 @@ pub struct TreeLayout {
     pub art_dir: Option<String>,
     #[serde(default)]
     pub sprites: std::collections::BTreeMap<String, Sprite>,
+    /// What the build allocated when the layout was asked for (PoB's
+    /// answer has both). The tree window asks for it again after each
+    /// change ([`TreeAlloc`]); this is for [`ways`].
+    #[serde(default)]
+    pub alloc: Vec<u32>,
+}
+
+/// The passives each of `moves` took on the way to the one it names, by
+/// the move's place in the list; empty where it took none, or where they
+/// can't be told.
+///
+/// A search says them itself since 2026-12-24 ([`Move::way`]). One started
+/// before then only counted them, and a long search runs for days on the
+/// version that started it, so its finds are worked out here: `tree` is
+/// the find's whole tree and `alloc` the build's, and walking out from
+/// what the build keeps, each named passive in turn is reached through
+/// what's new, as the search tells its steps (`tree_search.lua`'s `rows`).
+/// A way that doesn't come out as long as the move's words say isn't the
+/// way it took: it is left out rather than guessed.
+pub fn ways(links: &[TreeLink], alloc: &[u32], tree: &[u32], moves: &[Move]) -> Vec<Vec<u32>> {
+    let mut found: Vec<Vec<u32>> = moves.iter().map(|m| m.way.clone()).collect();
+    if tree.is_empty() || !moves.iter().any(|m| m.way.is_empty() && m.on_the_way() > 0) {
+        return found;
+    }
+    // Refunded and in the tree all the same: bought back (for one weapon
+    // set, say), so new to it too.
+    let refunded: BTreeSet<u32> = moves
+        .iter()
+        .filter_map(|m| match m.change {
+            Change::Dealloc { node } => Some(node),
+            _ => None,
+        })
+        .collect();
+    let mut have: BTreeSet<u32> = alloc
+        .iter()
+        .copied()
+        .filter(|id| !refunded.contains(id) && tree.contains(id))
+        .collect();
+    let mut new: BTreeSet<u32> = tree
+        .iter()
+        .copied()
+        .filter(|id| !have.contains(id))
+        .collect();
+    let mut next_to: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for l in links {
+        next_to.entry(l.from).or_default().insert(l.to);
+        next_to.entry(l.to).or_default().insert(l.from);
+    }
+    for (at, m) in moves.iter().enumerate() {
+        let Change::Alloc { node: target, .. } = m.change else {
+            continue;
+        };
+        // Told by the search: only taken out of what the rest may pass.
+        let way = if m.way.is_empty() && m.on_the_way() > 0 {
+            let way = walk(&next_to, &have, &new, target);
+            if way.len() == m.on_the_way() {
+                found[at] = way.clone();
+            }
+            way
+        } else {
+            m.way.clone()
+        };
+        for id in way.into_iter().chain([target]) {
+            new.remove(&id);
+            have.insert(id);
+        }
+    }
+    found
+}
+
+/// A passive as a tooltip away from the tree tells it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    /// One of them, for its icon.
+    pub id: u32,
+    pub name: String,
+    /// `Keystone`, `Notable passive`...
+    pub kind: &'static str,
+    /// What it gives.
+    pub lines: Vec<String>,
+    /// How many of those asked about are this very passive.
+    pub count: usize,
+}
+
+/// What the passives `ids` give, those that say the same told once with a
+/// count, in their first order: a build takes five of one cluster's
+/// "Poison Damage" at a time, and passives that share a name needn't share
+/// their numbers, so the name alone can't merge them. `chosen`: what the
+/// attribute passives will give, by id (the tree itself only says "any
+/// attribute" of one not yet taken).
+pub fn told<'a>(
+    ids: &[u32],
+    node: impl Fn(u32) -> Option<&'a TreeNode>,
+    chosen: &BTreeMap<String, String>,
+) -> Vec<Told> {
+    let mut list: Vec<Told> = Vec::new();
+    for n in ids.iter().filter_map(|id| node(*id)) {
+        let (name, lines) = match chosen.get(&n.id.to_string()) {
+            // One the build already had says its own attribute and number.
+            Some(c) if n.attribute == Some(true) && *c != n.name => {
+                (c.clone(), vec![format!("Gives {c}")])
+            }
+            _ => (n.name.clone(), n.stats.clone()),
+        };
+        match list.iter_mut().find(|t| t.name == name && t.lines == lines) {
+            Some(t) => t.count += 1,
+            None => list.push(Told {
+                id: n.id,
+                name,
+                kind: n.kind_label(),
+                lines,
+                count: 1,
+            }),
+        }
+    }
+    list
+}
+
+impl TreeNode {
+    /// Its kind in words.
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind.as_str() {
+            "Keystone" => "Keystone",
+            "Socket" => "Jewel socket",
+            _ if self.attribute == Some(true) => "Attribute passive",
+            "Notable" if self.asc == Some(true) => "Ascendancy notable",
+            "Notable" => "Notable passive",
+            _ if self.asc == Some(true) => "Ascendancy passive",
+            _ => "Small passive",
+        }
+    }
+}
+
+/// The shortest way from any of `have` to `target` through `new` alone,
+/// nearest the start first, without the target; empty when there's none.
+fn walk(
+    next_to: &BTreeMap<u32, BTreeSet<u32>>,
+    have: &BTreeSet<u32>,
+    new: &BTreeSet<u32>,
+    target: u32,
+) -> Vec<u32> {
+    let mut from: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut queue: VecDeque<u32> = have.iter().copied().collect();
+    while let Some(id) = queue.pop_front() {
+        for &other in next_to.get(&id).into_iter().flatten() {
+            if !new.contains(&other) || from.contains_key(&other) {
+                continue;
+            }
+            from.insert(other, id);
+            if other == target {
+                let mut way = Vec::new();
+                let mut at = id;
+                while let Some(&before) = from.get(&at) {
+                    way.push(at);
+                    at = before;
+                }
+                way.reverse();
+                return way;
+            }
+            queue.push_back(other);
+        }
+    }
+    Vec::new()
 }
 
 /// A sprite in one of the tree's sheets: the file, then x, y, width,
@@ -635,6 +801,87 @@ mod tests {
                 "links":[[4,55],[10508,21684,-9246.3,1481.2,662]]}"#,
         )
         .unwrap()
+    }
+
+    fn alloc(node: u32, words: &str) -> Move {
+        serde_json::from_value(serde_json::json!({
+            "kind": "passive", "text": words, "gain": "", "score_after": 1.0,
+            "change": {"kind": "alloc", "node": node},
+        }))
+        .unwrap()
+    }
+
+    /// A find from before the search said which passives it took on the
+    /// way (Ches's long search runs on for days): 1 is the build's, 2-3-4
+    /// and 5-6 the find's branches, 9 a passive refunded.
+    #[test]
+    fn an_older_finds_ways_are_worked_out() {
+        let link = |from, to| TreeLink {
+            from,
+            to,
+            arc: None,
+        };
+        let links = [link(1, 2), link(2, 3), link(4, 3), link(3, 5), link(5, 6)];
+        let tree = [1, 2, 3, 4, 5, 6];
+        let moves = [
+            serde_json::from_value(serde_json::json!({
+                "kind": "respec", "text": "Refund Old", "gain": "", "score_after": 1.0,
+                "change": {"kind": "dealloc", "node": 9},
+            }))
+            .unwrap(),
+            alloc(4, "Allocate Far (+2 on the way)"),
+            alloc(6, "Allocate End (+1 on the way) (weapon set 1)"),
+        ];
+        let empty = Vec::<u32>::new();
+        assert_eq!(
+            ways(&links, &[1, 9], &tree, &moves),
+            [empty.clone(), vec![2, 3], vec![5]]
+        );
+        // The build has moved on (2 is its own now): not as long as the
+        // words say, so not told.
+        assert_eq!(
+            ways(&links, &[1, 2], &tree, &moves),
+            [empty.clone(), empty.clone(), vec![5]]
+        );
+        // Told by the search: as it said.
+        let mut said = moves.clone();
+        said[1].way = vec![3, 2];
+        assert_eq!(
+            ways(&links, &[1], &tree, &said),
+            [empty, vec![3, 2], vec![5]]
+        );
+    }
+
+    #[test]
+    fn passives_that_say_the_same_are_told_once() {
+        let node = |id: u32, name: &str, stat: &str, attribute: bool| TreeNode {
+            id,
+            kind: "Normal".into(),
+            name: name.into(),
+            stats: vec![stat.into()],
+            attribute: attribute.then_some(true),
+            ..TreeNode::default()
+        };
+        let nodes = [
+            node(1, "Poison Damage", "10% more", false),
+            node(2, "Poison Damage", "8% more", false),
+            node(3, "Poison Damage", "10% more", false),
+            node(4, "Attribute", "+5 to any Attribute", true),
+        ];
+        let find = |id: u32| nodes.iter().find(|n| n.id == id);
+        let chosen = [("4".to_owned(), "Dexterity".to_owned())].into();
+        let said: Vec<_> = told(&[1, 2, 3, 4, 77], find, &chosen)
+            .into_iter()
+            .map(|t| (t.name, t.count, t.lines.join("/")))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Poison Damage".to_owned(), 2, "10% more".to_owned()),
+                ("Poison Damage".to_owned(), 1, "8% more".to_owned()),
+                ("Dexterity".to_owned(), 1, "Gives Dexterity".to_owned()),
+            ]
+        );
     }
 
     #[test]

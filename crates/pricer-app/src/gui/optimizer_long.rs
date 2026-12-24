@@ -24,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::long_search::{Find, LongState, Status};
-use pricer_core::optimize::OptimizeRequest;
+use pricer_core::optimize::{Move, OptimizeRequest};
+use pricer_core::pob::Change;
 
 use super::{
     BAD, CARD_FILL, Head, MUTED, ON_EDGE, ON_FILL, Optimizer, PRICE, RISING, RowId, SetupWords,
@@ -1307,7 +1308,7 @@ fn find_body(
                 super::super::inventory::show(ui, &slots, &moves, priced.as_ref());
             });
             ui.add_space(12.0);
-            ui.vertical(|ui| find_changes(ui, find, &slots, at));
+            ui.vertical(|ui| find_changes(ui, o, find, &slots, at));
         });
     } else {
         if shows_items {
@@ -1315,7 +1316,7 @@ fn find_body(
                 super::super::inventory::show(ui, &slots, &moves, priced.as_ref());
             });
         }
-        find_changes(ui, find, &slots, at);
+        find_changes(ui, o, find, &slots, at);
     }
 }
 
@@ -1361,7 +1362,13 @@ const MIN_CHANGES_W: f32 = 200.0;
 /// ("Refund Ambush Damage ×4", as the screenshot Ches sent listed the same
 /// line four times: Ches's rule, 2026-12-21, every screen as simple to
 /// read as it can be without losing anything).
-fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot], at: usize) {
+fn find_changes(
+    ui: &mut Ui,
+    o: &mut Optimizer,
+    find: &Find,
+    slots: &[pricer_core::inventory::Slot],
+    at: usize,
+) {
     // The items by name, one a line: the inventory shows their pictures,
     // but a picture alone had to be hovered to be named (seen on the PC,
     // 2026-12-21). Those it can't lay out (jewels, a slot the build
@@ -1381,11 +1388,10 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
     for line in counted(&items) {
         ui.label(RichText::new(line).small());
     }
-    let others: Vec<&str> = find
+    let others: Vec<&Move> = find
         .moves
         .iter()
         .filter(|m| !matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
-        .map(|m| m.text.as_str())
         .collect();
     if others.is_empty() {
         if items.is_empty() {
@@ -1397,7 +1403,15 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
         }
         return;
     }
-    let lines = counted(&others);
+    // Rows by their words, as `counted` says them; the moves behind each
+    // are kept for its picture and tooltip.
+    let mut rows: Vec<(&str, Vec<&Move>)> = Vec::new();
+    for m in &others {
+        match rows.iter_mut().find(|(text, _)| *text == m.text) {
+            Some((_, of)) => of.push(m),
+            None => rows.push((&m.text, vec![m])),
+        }
+    }
     egui::CollapsingHeader::new(
         RichText::new(format!(
             "{} other {}",
@@ -1415,10 +1429,111 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
     // they were missed (seen on the PC, 2026-12-21).
     .default_open(true)
     .show(ui, |ui| {
-        for line in lines {
-            ui.label(RichText::new(line).small().color(MUTED));
+        for (text, of) in &rows {
+            change_row(ui, o, find, text, of);
         }
     });
+}
+
+/// The pictures beside a find's other changes: small enough that fifty
+/// rows (a whole tree respecced) stay about as tall as their words alone.
+const CHANGE_ICON: f32 = 22.0;
+
+/// One of a find's other changes, `of` the moves its words stand for: its
+/// picture, its words, and on hover what it does (Ches, 2026-12-24:
+/// "draw the passive icons and let you hover over it to see what the
+/// passives do"). Gems, anoints and socketables get theirs too, so the
+/// words line up down the list.
+fn change_row(ui: &mut Ui, o: &mut Optimizer, find: &Find, text: &str, of: &[&Move]) {
+    let Some(first) = of.first() else { return };
+    let nodes: Vec<u32> = of
+        .iter()
+        .filter_map(|m| match m.change {
+            Change::Alloc { node, .. } | Change::Dealloc { node } => Some(node),
+            _ => None,
+        })
+        .collect();
+    let anoint = anointed_passive(first);
+    if !nodes.is_empty() || anoint.is_some() {
+        o.need_icons();
+    }
+    let node = nodes.first().copied().or_else(|| {
+        let icons = o.icons.as_ref()?;
+        icons.notable(anoint?)
+    });
+    let words = if of.len() > 1 {
+        format!("{text} ×{}", of.len())
+    } else {
+        text.to_owned()
+    };
+    let r = ui
+        .horizontal(|ui| {
+            let picture = match (&first.change, node, o.icons.as_mut()) {
+                (_, Some(node), Some(icons)) => icons.show(ui, node, CHANGE_ICON),
+                (Change::AddGem { name, .. }, ..) => {
+                    ui.scope(|ui| super::super::gem_icons::show(ui, name, CHANGE_ICON))
+                        .response
+                }
+                // An item with a rune put in: the item. Its comparison with
+                // what's worn is on the inventory beside this list.
+                _ => match pricer_core::inventory::move_item(first) {
+                    Some(item) if anoint.is_none() => {
+                        super::super::inventory::picture(ui, &item, CHANGE_ICON)
+                    }
+                    _ => {
+                        let side = egui::Vec2::splat(CHANGE_ICON);
+                        ui.allocate_exact_size(side, egui::Sense::hover()).1
+                    }
+                },
+            };
+            // The picture or the words: either is the row to the pointer.
+            picture | ui.label(RichText::new(words).small().color(MUTED))
+        })
+        .inner;
+    if !first.tip.is_empty() {
+        r.on_hover_ui(|ui| super::gem_tip(ui, first));
+    } else if let (Some(node), Some(icons)) = (node, o.icons.as_mut()) {
+        // Worked out only while hovered: a find's ways are a walk over its
+        // whole tree.
+        r.on_hover_ui(|ui| {
+            let nodes = if nodes.is_empty() { vec![node] } else { nodes };
+            icons.tip(ui, &tip_row(icons, find, of, nodes));
+        });
+    }
+}
+
+/// What a passive row's tooltip tells. A row may stand for several moves
+/// ("Poison Damage (+1 on the way) ×2"): their ways are told together.
+fn tip_row<'a>(
+    icons: &super::super::tree::Icons,
+    find: &'a Find,
+    of: &[&Move],
+    nodes: Vec<u32>,
+) -> super::super::tree::Row<'a> {
+    let ways = icons.ways(&find.tree_alloc, &find.moves);
+    let mut row = super::super::tree::Row {
+        nodes,
+        chosen: Some(&find.tree_chosen),
+        ..Default::default()
+    };
+    for (m, way) in find.moves.iter().zip(ways) {
+        if of.iter().any(|x| std::ptr::eq(*x, m)) {
+            row.untold += m.on_the_way().saturating_sub(way.len());
+            row.way.extend(way);
+        }
+    }
+    row
+}
+
+/// The passive an anoint gives, from its words ("Anoint Solar Amulet with
+/// Lethal Toxins (Ire, Guilt, Greed)"): the change itself is the amulet's
+/// new text.
+fn anointed_passive(m: &Move) -> Option<&str> {
+    if m.kind != "anoint" {
+        return None;
+    }
+    let (head, _recipe) = m.text.rsplit_once(" (")?;
+    Some(head.rsplit_once(" with ")?.1)
 }
 
 /// Lines in their first order, each said once, a repeat counted
@@ -1510,6 +1625,23 @@ mod tests {
         assert_eq!(status_line(&s, 1, false, false).0, "running");
         s.trouble = Some("Your PC is short of free memory.".into());
         assert_eq!(status_line(&s, 1, false, false).0, "held up");
+    }
+
+    #[test]
+    fn an_anoints_passive_is_read_from_its_words() {
+        let mv = |kind: &str, text: &str| -> Move {
+            serde_json::from_value(serde_json::json!({
+                "kind": kind, "text": text, "gain": "", "score_after": 1.0,
+                "change": {"kind": "dealloc", "node": 1},
+            }))
+            .unwrap()
+        };
+        let m = mv(
+            "anoint",
+            "Anoint Doom with Lethal Toxins (Ire, Guilt, Greed)",
+        );
+        assert_eq!(anointed_passive(&m), Some("Lethal Toxins"));
+        assert_eq!(anointed_passive(&mv("socket", "Anoint A with B (C)")), None);
     }
 
     #[test]

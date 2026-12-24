@@ -839,6 +839,12 @@ pub struct Move {
     /// 1%: a refund had dropped his serpent under its threshold).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net: Option<f64>,
+    /// The passives taken on the way to a passive's (the "+3 on the way"
+    /// of its words), by id, for its tooltip. Empty: none, or a search
+    /// from before 2026-12-24, which only counted them
+    /// ([`crate::pob_tree::ways`] works them out for those).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub way: Vec<u32>,
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
@@ -1052,6 +1058,16 @@ impl Move {
     /// they're kept or left out together too.
     pub fn is_passive(&self) -> bool {
         matches!(self.change, Change::Alloc { .. } | Change::Dealloc { .. })
+    }
+
+    /// How many passives its words say it takes on the way ("Allocate
+    /// Toxic (+2 on the way)": 2).
+    pub fn on_the_way(&self) -> usize {
+        self.text
+            .rsplit_once(" on the way)")
+            .and_then(|(head, _)| head.rsplit_once("(+"))
+            .and_then(|(_, n)| n.parse().ok())
+            .unwrap_or(0)
     }
 
     /// The heading its kind goes under.
@@ -1606,6 +1622,7 @@ mod tests {
             sides: None,
             price: None,
             net: None,
+            way: Vec::new(),
             wanted: false,
             rare: None,
             trade_ref: None,
@@ -2076,6 +2093,7 @@ mod tests {
                 sides: None,
                 price: None,
                 net: None,
+                way: Vec::new(),
                 wanted: false,
                 rare: None,
                 trade_ref: None,
