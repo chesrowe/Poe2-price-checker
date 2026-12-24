@@ -5484,6 +5484,22 @@ function heard.gem_asks(granted)
 	return false
 end
 
+-- Whether a gem's own stats reach past the skill it supports (a buff on
+-- you, a debuff or curse on the enemy, as PoB maps them): trying it moves
+-- the numbers of the rotation's other skills too.
+function heard.gem_reaches(granted)
+	for _, set in ipairs(granted.statSets or {}) do
+		for _, mods in pairs(set.statMap or {}) do
+			for _, m in ipairs(type(mods) == "table" and mods or {}) do
+				for _, tag in ipairs(type(m) == "table" and m or {}) do
+					if type(tag) == "table" and tag.type == "GlobalEffect" then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- The numbers of a variant already worked out (`done`: each its settings,
 -- what was looked up, its numbers) that `overrides` would only repeat:
 -- they differ in nothing but settings PoB never looked up for it.
@@ -5529,7 +5545,11 @@ make_rotation_dps = function(b, rot_steps)
 			rot_effect[i] = display.activeEffect
 		end
 	end
-	return function(override)
+	-- `reuse` (the optimizer's screening of support gems): only the steps of
+	-- the group `reuse.at` are worked out, the others' numbers taken from
+	-- `reuse.answers`, a whole answer worked out before (the second thing
+	-- returned).
+	return function(override, reuse)
 		local tab = b.configTab
 		local groups = b.skillsTab.socketGroupList
 		local answers = setmetatable({}, { __jsontype = "array" })
@@ -5543,6 +5563,10 @@ make_rotation_dps = function(b, rot_steps)
 			for i, step in ipairs(rot_steps) do
 				local g = tonumber(step.group) or 0
 				local grp = groups[g]
+				if reuse and g ~= reuse.at then
+					answers[i] = reuse.answers[i]
+					goto next_step
+				end
 				local variants = setmetatable({}, { __jsontype = "array" })
 				local put_back = use_part(rot_effect[i], step.part)
 				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
@@ -5607,6 +5631,7 @@ make_rotation_dps = function(b, rot_steps)
 				end
 				put_back()
 				answers[i] = { variants = variants }
+				::next_step::
 			end
 		end)
 		quiet_hooks.extra_ailments = nil
@@ -5617,7 +5642,7 @@ make_rotation_dps = function(b, rot_steps)
 		reply({ ok = true, rotation_numbers = true, steps = answers })
 		local line = io.read("l")
 		local got = line and json.decode(line)
-		return tonumber(type(got) == "table" and got.dps) or 0
+		return tonumber(type(got) == "table" and got.dps) or 0, answers
 	end
 end
 
@@ -6200,7 +6225,10 @@ function ops.optimize(req)
 		return c
 	end
 	local function calc(override, only)
-		local display = group and group.displayGemList
+		-- What the build shows of each group's gems, which a calculation
+		-- fills in with the try's.
+		local display = {}
+		for n, g in ipairs(W.gem_groups or {}) do display[n] = g.group.displayGemList end
 		tried = tried + 1
 		local o1 = override
 		if W.dual then
@@ -6240,10 +6268,10 @@ function ops.optimize(req)
 		-- is worked out again for it.
 		if ok and type(output) == "table" and rot_steps
 			and not (W.dual and only == 2 and not W.sets_used[2]) and (W.unguarded or allowed(output)) then
-			local ok_rot, dps = pcall(rotation_dps, o1)
-			if ok_rot then rot_of[output] = dps end
+			local ok_rot, dps, answers = pcall(rotation_dps, o1, W.reuse)
+			if ok_rot then rot_of[output], W.rot_answers = dps, answers end
 		end
-		if group then group.displayGemList = display end
+		for n, g in ipairs(W.gem_groups or {}) do g.group.displayGemList = display[n] end
 		if ok and type(output) == "table" then return output end
 		return nil
 	end
@@ -6486,7 +6514,9 @@ function ops.optimize(req)
 		-- superseded (the later one's gain counts from where it stood).
 		for i = #moves, 1, -1 do
 			local c = moves[i].change
-			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace
+			-- (A gem in an empty socket has no `replace`: gem_phase_for takes
+			-- the one it supersedes out itself.)
+			if (c.kind == change.kind and ((c.kind == "add_gem" and change.replace and c.replace == change.replace
 					and c.group == change.group)
 				or (c.kind == "add_item" and c.slot == change.slot)))
 				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot) then
@@ -6514,16 +6544,54 @@ function ops.optimize(req)
 	end
 
 	-- Things the search changes, to put back after.
-	local gemList = group and group.gemList or nil
-	local gems_saved = {}
-	if gemList then for i, g in ipairs(gemList) do gems_saved[i] = g end end
-	-- Weapon set 2's skill's group, when it's another group: its supports
-	-- are searched too (judged on both sets' scores, like everything:
-	-- a group used in set 1 as well counts there too), and put back.
-	W.gemList2, W.gems_saved2 = nil, {}
-	if W.dual and W.g2 ~= at.group and W.group2 and W.group2.gemList then
-		W.gemList2 = W.group2.gemList
-		for i, g in ipairs(W.gemList2) do W.gems_saved2[i] = g end
+	-- The skill groups whose supports are searched (each with its place in
+	-- the build, its gems and a copy of them): the main skill's; weapon set
+	-- 2's skill's, when that's another group (judged on both sets' scores,
+	-- like everything: a group used in set 1 as well counts there too); and
+	-- with the skill rotation as the goal, every skill a step uses. Only the
+	-- main skill's were tried for a rotation at first, so a better support
+	-- on its second skill was never found (Ches's Support gems tab could
+	-- show it; the tab went on 2026-12-24 as this does its job).
+	W.gem_groups = {}
+	do
+		-- How many support sockets a group's skill gem has, as the character
+		-- import noted it (`gem_sockets`: PoB itself keeps no such number),
+		-- by the gem's name. Two groups of one name with different counts:
+		-- the fewer, so no socket is made up. Nil: not known, and then only
+		-- the supports there now are swapped.
+		function W.sockets_of(grp)
+			local name = grp.gemList[1] and ((grp.gemList[1].gemData or {}).name or grp.gemList[1].nameSpec)
+			local least
+			for _, s in ipairs(type(req.gem_sockets) == "table" and req.gem_sockets or {}) do
+				local n = tonumber(s.sockets)
+				if s.name == name and n and (not least or n < least) then least = n end
+			end
+			return least
+		end
+		local seen = {}
+		local function add(grp, gi)
+			gi = tonumber(gi)
+			if not grp or not gi or not grp.gemList or seen[gi] then return end
+			seen[gi] = true
+			local first = (grp.displaySkillList or {})[1]
+			local effect = first and first.activeEffect and first.activeEffect.grantedEffect
+			local g = { group = grp, at = gi, list = grp.gemList, saved = {},
+				name = effect and effect.name or grp.gemList[1] and grp.gemList[1].nameSpec or "a skill" }
+			for i, gem in ipairs(grp.gemList) do g.saved[i] = gem end
+			g.sockets = W.sockets_of(grp)
+			W.gem_groups[#W.gem_groups + 1] = g
+		end
+		if group then add(group, at.group) end
+		if W.dual and W.group2 then add(W.group2, W.g2) end
+		for _, step in ipairs(rot_steps or {}) do
+			add((b.skillsTab.socketGroupList or {})[tonumber(step.group) or 0], step.group)
+		end
+	end
+	function W.put_gems(copies)
+		for n, g in ipairs(W.gem_groups) do
+			for i = #g.list, 1, -1 do g.list[i] = nil end
+			for i, gem in ipairs(copies and copies[n] or g.saved) do g.list[i] = gem end
+		end
 	end
 	-- Each place's gem at the start: what a change there takes out.
 	local function gem_name(g)
@@ -6537,14 +6605,7 @@ function ops.optimize(req)
 	local tree_saved = spec:CreateUndoState()
 	local tree_changed = false
 	local function restore()
-		if gemList then
-			for i = #gemList, 1, -1 do gemList[i] = nil end
-			for i, g in ipairs(gems_saved) do gemList[i] = g end
-		end
-		if W.gemList2 then
-			for i = #W.gemList2, 1, -1 do W.gemList2[i] = nil end
-			for i, g in ipairs(W.gems_saved2) do W.gemList2[i] = g end
-		end
+		W.put_gems()
 		for name, id in pairs(slots_saved) do itemsTab.slots[name].selItemId = id end
 		for name, active in pairs(actives_saved) do itemsTab.slots[name].active = active end
 		for id in pairs(temp_items) do itemsTab.items[id] = nil end
@@ -6768,9 +6829,27 @@ function ops.optimize(req)
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
 
-	-- Support gems: each enabled support's place in a skill's group (the
-	-- main skill's; with both weapon sets, set 2's skill's too).
-	function W.gem_phase_for(group, gi, gemList, gems_saved)
+	-- Support gems: each enabled support's place in a skill's group, and
+	-- a socket with nothing in it, when the skill gem has one (`sockets`).
+	--
+	-- A gem in an empty socket goes at the end of the group's list, as the
+	-- edit that makes it (add_gem with no `replace`) puts it. So the moves
+	-- that fill sockets, in order, are the gems past the ones there at the
+	-- start, in order: which move put a gem there is told by that alone
+	-- (the moves of a seed come back through the app, which keeps only the
+	-- edits). Swapping such a gem takes it and its move out and puts the
+	-- new ones last, which keeps the two in step.
+	--
+	-- For the skill rotation each try would work out every step's skill,
+	-- though a support changes its own skill's steps only: with a gem tried
+	-- on each of three skills, a search took over 2.5 times as long as on
+	-- one (Ches's build, 2026-12-24). So a round goes through the gems with
+	-- the other skills' numbers as they stand, then works the best few out
+	-- in full, and only a full number is ever taken. A gem that reaches
+	-- past its skill (heard.gem_reaches) is worked out in full from the
+	-- first.
+	function W.gem_phase_for(g)
+		local group, gi, gemList, gems_saved = g.group, g.at, g.list, g.saved
 		if not req.gems or not gemList or group.noSupports or group.source then return false end
 		local actives = group.displaySkillList or {}
 		if not actives[1] then return false end
@@ -6801,7 +6880,7 @@ function ops.optimize(req)
 					local lv = ge.levels and (ge.levels[level] or ge.levels[1])
 					local needs = lv and lv.levelRequirement or 0
 					if allow_higher or needs <= character then
-						candidates[#candidates + 1] = { data = gemData, level = level }
+						candidates[#candidates + 1] = { data = gemData, level = level, wide = heard.gem_reaches(ge) }
 					end
 				end
 			end
@@ -6817,8 +6896,13 @@ function ops.optimize(req)
 			}
 		end
 		local improved = false
-		local shortlist = nil
-		for _ = 1, 12 do
+		-- A skill beside the main one goes through every gem once a search;
+		-- the rounds after (and each of the long search's tries) go by the
+		-- gems that did best then. The main skill's are gone through again
+		-- each time, as before the others were tried.
+		local shortlist = g ~= W.gem_groups[1] and g.shortlist or nil
+		local swap = false
+		for _ = 1, 24 do
 			if time_up() then break end
 			local places, families = {}, {}
 			for i, gem in ipairs(gemList) do
@@ -6828,26 +6912,59 @@ function ops.optimize(req)
 					if gem.enabled then places[#places + 1] = i end
 				end
 			end
+			-- (Every gem but the skill's own takes a socket, one turned off
+			-- too, and a meta gem's skills.)
+			-- Filled before anything is swapped: a gem added beside the rest
+			-- beats the same gem in place of one, but for the rules (mana,
+			-- attributes), so swaps are tried once no gem gains in there.
+			local empty = not swap and g.sockets and #gemList - 1 < g.sockets
+			if empty then places = { #gemList + 1 } end
 			local best, best_out, best_score
 			local gains = {}
+			-- The build as it stands, for the steps not worked out again.
+			local reuse, screened
+			local others = false
+			for _, step in ipairs(rot_steps or {}) do others = others or tonumber(step.group) ~= gi end
+			if others then
+				W.rot_answers = nil
+				if calc() and W.rot_answers then
+					reuse, screened = { at = gi, answers = W.rot_answers }, {}
+				end
+			end
+			local function try(c, t, rough)
+				local old = gemList[t]
+				gemList[t] = new_gem(c)
+				W.reuse = rough and reuse or nil
+				local output = calc()
+				W.reuse = nil
+				gemList[t] = old
+				if not output or not allowed(output) then return end
+				local s = score(output)
+				if not gains[c] or s > gains[c] then gains[c] = s end
+				if not better(s) then return end
+				if rough and reuse then
+					screened[#screened + 1] = { c = c, t = t, s = s }
+				elseif not best_score or s > best_score then
+					best, best_out, best_score = { c = c, t = t }, output, s
+				end
+			end
 			for _, c in ipairs(shortlist or candidates) do
 				if time_up() then break end
 				local own = families[family(c.data)]
 				local where = own and { own } or places
 				for _, t in ipairs(where) do
-					if gemList[t].gemData ~= c.data then
-						local old = gemList[t]
-						gemList[t] = new_gem(c)
-						local output = calc()
-						gemList[t] = old
-						if output and allowed(output) then
-							local s = score(output)
-							if not gains[c] or s > gains[c] then gains[c] = s end
-							if better(s) and (not best_score or s > best_score) then
-								best, best_out, best_score = { c = c, t = t }, output, s
-							end
-						end
+					if not gemList[t] or gemList[t].gemData ~= c.data then
+						try(c, t, not c.wide)
 					end
+				end
+			end
+			-- The best of the screened in full, best first, until one's full
+			-- number holds up against the next one's rough one.
+			if screened then
+				table.sort(screened, function(x, y) return x.s > y.s end)
+				for i = 1, math.min(#screened, 8) do
+					if time_up() or (best_score and best_score >= screened[i].s) then break end
+					try(screened[i].c, screened[i].t, false)
 				end
 			end
 			if not shortlist then
@@ -6857,27 +6974,57 @@ function ops.optimize(req)
 				table.sort(ranked, function(x, y) return x.s > y.s end)
 				shortlist = {}
 				for i = 1, math.min(#ranked, 30) do shortlist[i] = ranked[i].c end
+				g.shortlist = shortlist
+			end
+			if not best and empty then
+				-- (Every gem again: the list is of those the rules let in
+				-- beside the rest, maybe none.)
+				swap, shortlist, g.shortlist = true, nil, nil
+				goto next_round
 			end
 			if not best then break end
-			local was = gem_name(gems_saved[best.t])
-			gemList[best.t] = new_gem(best.c)
-			record("gem", string.format("%s in place of %s", best.c.data.name, was),
-				{ kind = "add_gem", group = gi, name = best.c.data.name, replace = best.t }, best_out,
-				nil, best.c.data.name == was)
+			swap = false
+			local filled = best.t - #gems_saved
+			local was = filled < 1 and gem_name(gems_saved[best.t]) or nil
+			if was then
+				gemList[best.t] = new_gem(best.c)
+				record("gem", string.format("%s in place of %s", best.c.data.name, was),
+					{ kind = "add_gem", group = gi, name = best.c.data.name, replace = best.t }, best_out,
+					nil, best.c.data.name == was)
+			else
+				if gemList[best.t] then
+					table.remove(gemList, best.t)
+					local nth = 0
+					for i, m in ipairs(moves) do
+						local c = m.change
+						if c.kind == "add_gem" and tonumber(c.group) == gi and not tonumber(c.replace) then
+							nth = nth + 1
+							if nth == filled then table.remove(moves, i) break end
+						end
+					end
+				end
+				best.t = #gemList + 1
+				gemList[best.t] = new_gem(best.c)
+				record("gem", string.format("%s in an empty socket", best.c.data.name),
+					{ kind = "add_gem", group = gi, name = best.c.data.name }, best_out)
+			end
 			-- The gem's own text, for its row's tooltip (the move just
 			-- made is the last; none when it put back what was there).
 			local made = moves[#moves]
 			if best.c.data.name ~= was and made and made.change.kind == "add_gem" then
 				made.tip = gem_tip_lines(b, gemList[best.t])
+				if #W.gem_groups > 1 then made.skill = g.name end
 			end
 			improved = true
+			::next_round::
 		end
 		return improved
 	end
 	local function gem_phase()
-		local improved = W.gem_phase_for(group, at.group, gemList, gems_saved)
-		if W.gemList2 and not time_up() then
-			improved = W.gem_phase_for(W.group2, W.g2, W.gemList2, W.gems_saved2) or improved
+		local improved = false
+		for _, g in ipairs(W.gem_groups) do
+			if time_up() then break end
+			improved = W.gem_phase_for(g) or improved
 		end
 		return improved
 	end
@@ -8911,14 +9058,16 @@ function ops.optimize(req)
 	end
 	function long_fns.save_state()
 		local s = {
-			gems = {}, gems2 = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
+			gems = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
 			current = current, score = current_score, spent = {}, points = points, respec = respec,
 		}
-		if gemList then for i, g in ipairs(gemList) do s.gems[i] = g end end
-		-- Weapon set 2's skill's supports too: a try's stayed on for every
-		-- try after it, whose scores then stood on supports their moves
-		-- didn't name (2026-12-24).
-		if W.gemList2 then for i, g in ipairs(W.gemList2) do s.gems2[i] = g end end
+		-- Every group searched, not only the main skill's: a try's supports
+		-- on weapon set 2's stayed on for every try after it, whose scores
+		-- then stood on supports their moves didn't name (2026-12-24).
+		for n, g in ipairs(W.gem_groups) do
+			s.gems[n] = {}
+			for i, gem in ipairs(g.list) do s.gems[n][i] = gem end
+		end
 		for name, slot in pairs(itemsTab.slots) do
 			s.slots[name] = { id = slot.selItemId, active = slot.active }
 		end
@@ -8928,14 +9077,7 @@ function ops.optimize(req)
 		return s
 	end
 	function long_fns.load_state(s)
-		if gemList then
-			for i = #gemList, 1, -1 do gemList[i] = nil end
-			for i, g in ipairs(s.gems) do gemList[i] = g end
-		end
-		if W.gemList2 then
-			for i = #W.gemList2, 1, -1 do W.gemList2[i] = nil end
-			for i, g in ipairs(s.gems2) do W.gemList2[i] = g end
-		end
+		W.put_gems(s.gems)
 		for name, v in pairs(s.slots) do
 			local slot = itemsTab.slots[name]
 			if slot then slot.selItemId, slot.active = v.id, v.active end

@@ -1474,8 +1474,14 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
     vec![
         Kind {
             title: "Support gems",
-            detail: "in the skill's support sockets".into(),
-            hover: "Every support gem that fits, in each of the main skill's support sockets",
+            detail: if o.ask.goal == ROTATION_GOAL {
+                "on every skill in the rotation".into()
+            } else {
+                "in the skill's support sockets".into()
+            },
+            hover: "Every support gem that fits, in place of each support the skill has and in \
+                    its empty sockets. For the skill rotation, on each of its skills. Empty \
+                    sockets are known once your character has been imported (Settings)",
         },
         Kind {
             title: "Uniques",
@@ -4068,6 +4074,13 @@ fn row(
                         });
                     } else if !m.tip.is_empty() {
                         r.on_hover_ui(|ui| gem_tip(ui, m));
+                    }
+                    if let Some(skill) = &m.skill {
+                        super::gem_icons::skill_label_small(
+                            ui,
+                            skill,
+                            RichText::new(format!("on {skill}")).small().color(MUTED),
+                        );
                     }
                     if let Some(bought) = &m.listing {
                         ui.horizontal_wrapped(|ui| {

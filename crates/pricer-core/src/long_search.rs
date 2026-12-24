@@ -637,6 +637,7 @@ mod tests {
             kind: "item".into(),
             text: text.into(),
             change: Change::Dealloc { node: 1 },
+            skill: None,
             gain: "+1%".into(),
             sides: None,
             score_after: 0.0,

@@ -13,6 +13,7 @@ mod free_memory;
 mod game_data;
 mod game_log;
 mod game_ui;
+mod gem_sockets;
 mod gems;
 #[cfg(windows)]
 mod gui;

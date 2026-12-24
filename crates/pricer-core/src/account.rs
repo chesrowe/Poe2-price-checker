@@ -315,6 +315,40 @@ pub fn character_path(name: &str) -> String {
     format!("/character/{REALM}/{}", encode(name))
 }
 
+/// How many support sockets a skill gem of the character has. Path of
+/// Building's build keeps the gems but not the sockets, so an empty one
+/// can't be told from the build; the import notes them for the optimizer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GemSockets {
+    pub name: String,
+    pub sockets: u32,
+}
+
+/// Each skill gem's sockets, from the character's answer: GGG's
+/// `gemSockets`, one `"W"` a socket, full or empty (its API reference:
+/// "PoE2 only; string is always W"). A gem without the list, or with fewer
+/// sockets than gems in them (then it doesn't mean what's thought), is
+/// left out: its sockets are unknown, and none is taken for empty.
+pub fn gem_sockets(character: &serde_json::Value) -> Vec<GemSockets> {
+    let length = |v: &serde_json::Value| v.as_array().map(Vec::len);
+    character["skills"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|skill| {
+            let sockets = length(&skill["gemSockets"])?;
+            let filled = length(&skill["socketedItems"]).unwrap_or(0);
+            let name = ["typeLine", "baseType"]
+                .iter()
+                .find_map(|k| skill[*k].as_str().filter(|n| !n.is_empty()))?;
+            (sockets >= filled).then(|| GemSockets {
+                name: name.to_owned(),
+                sockets: sockets as u32,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +511,26 @@ mod tests {
         assert_eq!(c["name"], "PoisonShadow");
         assert!(read_character(r#"{"character":{"name":"x"}}"#).is_err());
         assert!(read_character(r#"{"error":{"code":1}}"#).is_err());
+    }
+
+    #[test]
+    fn a_skill_gems_sockets_are_read_full_and_empty() {
+        let c = serde_json::json!({ "skills": [
+            { "typeLine": "Viper Strike", "gemSockets": ["W", "W", "W"],
+              "socketedItems": [{ "typeLine": "Brutality I" }] },
+            // No list, or one that can't be the sockets: unknown.
+            { "typeLine": "Shroud", "socketedItems": [] },
+            { "typeLine": "Pestilent Volley", "gemSockets": ["W"],
+              "socketedItems": [{}, {}] },
+        ]});
+        assert_eq!(
+            gem_sockets(&c),
+            [GemSockets {
+                name: "Viper Strike".into(),
+                sockets: 3
+            }]
+        );
+        assert!(gem_sockets(&serde_json::json!({})).is_empty());
     }
 
     #[test]
