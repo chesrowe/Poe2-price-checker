@@ -1577,6 +1577,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the best builds found, each on the game's inventory; "Put in plan"
       puts a find in while it keeps running; Stop stops it and Continue
       is offered. Needs PoB.
+- [ ] (Harness, `optimizer_long_clear`) Start over asks, then searches
+      again from nothing; Clear on the running search asks, stops it and
+      it's gone from the tab; Cancel leaves it; with two set-ups' searches
+      running, Clear all stops and forgets both. Needs PoB.
 - [ ] (Harness, `optimizer_trees`) "Search whole passive trees" on the Long
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
