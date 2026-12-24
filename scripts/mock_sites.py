@@ -299,6 +299,11 @@ WEIGHTED_BASES = {
     "armour.chest": ("Leather Vest", "Coat"),
     "armour.gloves": ("Suede Bracers", "Grip"),
     "armour.boots": ("Leather Shoes", "Tread"),
+    # What an off-hand can hold, a category each (the Trader's kinds).
+    "armour.shield": ("Splintered Tower Shield", "Ward"),
+    "armour.buckler": ("Leather Buckler", "Guard"),
+    "armour.focus": ("Twig Focus", "Song"),
+    "weapon.sceptre": ("Rattling Sceptre", "Call"),
     # Weapons (the build optimizer searches every slot; the fixture build
     # holds a crossbow): damage mods, not life, so one can do better.
     "weapon.crossbow": ("Elegant Crossbow", "Bolt"),
