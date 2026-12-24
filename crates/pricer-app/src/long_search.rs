@@ -328,6 +328,7 @@ pub fn begin_from(
             stage: "seed".into(),
             score: last.score_after,
             worker: 0,
+            before: None,
             tried: best.tried,
             found_at: now,
             after: best.after.clone(),
@@ -529,6 +530,54 @@ struct Shared {
     seen: Option<(String, Instant)>,
     rebuild: Option<String>,
     refused: Option<String>,
+}
+
+/// Says every few seconds that the search lives, until dropped. The
+/// workers say so only between steps, and one step over whole passive
+/// trees can take minutes: the window then called a running search ended,
+/// took its Stop away and offered to start it a second time (Ches's PC,
+/// 2026-12-24).
+struct Beat {
+    end: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Beat {
+    fn start(shared: &Arc<Mutex<Shared>>, every: Duration) -> Result<Beat> {
+        let end = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (ended, shared) = (Arc::clone(&end), Arc::clone(shared));
+        let thread = std::thread::Builder::new()
+            .name("long-search-beat".into())
+            .spawn(move || {
+                loop {
+                    // Parked, not asleep: Drop wakes it at once.
+                    std::thread::park_timeout(every);
+                    if ended.load(std::sync::atomic::Ordering::Acquire) {
+                        return;
+                    }
+                    let mut sh = shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    sh.state.heartbeat = now();
+                    sh.save(false);
+                }
+            })
+            .context("starting the long search's heartbeat")?;
+        Ok(Beat {
+            end,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Beat {
+    fn drop(&mut self) {
+        self.end.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
 }
 
 impl Shared {
@@ -874,6 +923,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         rebuild: None,
         refused: None,
     }));
+    let beat = Beat::start(&shared, Duration::from_secs(10))?;
     let deadline = long
         .hours
         .map(|h| Instant::now() + Duration::from_secs_f64((h * 3600.0).max(0.0)));
@@ -1344,6 +1394,9 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let clear = asked_to_clear(&stop);
     let asked = stop.exists() || deadline.is_some_and(|d| Instant::now() >= d);
     let _ = std::fs::remove_file(&stop);
+    // Before the state is locked (its thread locks it too) and before a
+    // cleared search's file goes, which it would write again.
+    drop(beat);
     let mut sh = shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1561,6 +1614,46 @@ fn print_state(state: &LongState, at: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search whose workers say nothing for minutes still reads as
+    /// running, and nothing is written once it has ended: a cleared
+    /// search's file would come back.
+    #[test]
+    fn a_search_says_it_lives_while_its_workers_are_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.json");
+        // Heard from last long ago, and due to be written.
+        let state = LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 5);
+        let long_ago = Instant::now()
+            .checked_sub(SAVE_EVERY)
+            .unwrap_or_else(Instant::now);
+        let shared = Arc::new(Mutex::new(Shared {
+            state,
+            file: file.clone(),
+            saved: long_ago,
+            tried_before: BTreeMap::new(),
+            counted: Instant::now(),
+            paused: 0,
+            all: 1,
+            waiting: BTreeMap::new(),
+            gave_up: 0,
+            looked: Instant::now(),
+            seen: None,
+            rebuild: None,
+            refused: None,
+        }));
+        let beat = Beat::start(&shared, Duration::from_millis(5)).unwrap();
+        let started = Instant::now();
+        while !file.exists() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(read(&file).unwrap().alive(now()));
+        drop(beat);
+        std::fs::remove_file(&file).unwrap();
+        shared.lock().unwrap().saved = long_ago;
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!file.exists());
+    }
 
     /// "Keep searching from here": the quick answer is laid down as the
     /// search's own, so it isn't worked out again; never over a search kept

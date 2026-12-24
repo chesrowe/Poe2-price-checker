@@ -419,6 +419,8 @@ fn strip(ui: &mut Ui, o: &mut Optimizer, file: &Path, state: &LongState, now: u6
         // says so.
         if !on_show {
             name_line(ui, state);
+            // Two running can be of one goal and skill.
+            small_setup(ui, state);
         }
         if let Some(text) = &state.trouble {
             ui.colored_label(PRICE, text);
@@ -462,6 +464,16 @@ fn name_line(ui: &mut Ui, state: &LongState) {
             super::super::gem_icons::skill_label(ui, skill, format!("for {skill}"));
         }
     });
+}
+
+/// What a search changes and its budgets, in small print.
+fn small_setup(ui: &mut Ui, state: &LongState) {
+    let words = setup_line(&state.ask);
+    ui.label(
+        RichText::new(words[..1].to_uppercase() + &words[1..])
+            .small()
+            .color(MUTED),
+    );
 }
 
 /// "Find N is in your plan", until that plan is saved or dropped.
@@ -967,12 +979,7 @@ pub(super) fn others(ui: &mut Ui, o: &mut Optimizer, but: Option<&Path>, unsaved
                             o.show(View::Long(file.clone()));
                         }
                     });
-                    let words = setup_line(&state.ask);
-                    ui.label(
-                        RichText::new(words[..1].to_uppercase() + &words[1..])
-                            .small()
-                            .color(MUTED),
-                    );
+                    small_setup(ui, state);
                     actions(ui, o, file, state, unsaved);
                 });
                 ui.add_space(4.0);
@@ -1022,10 +1029,25 @@ fn setup_line(ask: &OptimizeRequest) -> String {
     let budgets = if ask.slot_budgets.is_empty() && ask.budget <= 0.0 {
         "any price".to_owned()
     } else {
-        let mut b: Vec<String> = ask
-            .slot_budgets
+        // One budget for most slots ("Up to this each") is said once: it
+        // was written out for each of 16 (seen on Ches's PC, 2026-12-24).
+        let mut by_budget: Vec<(f64, Vec<&str>)> = Vec::new();
+        for (slot, v) in &ask.slot_budgets {
+            match by_budget.iter_mut().find(|(b, _)| b == v) {
+                Some((_, slots)) => slots.push(slot),
+                None => by_budget.push((*v, vec![slot])),
+            }
+        }
+        let mut b: Vec<String> = by_budget
             .iter()
-            .map(|(slot, v)| format!("{slot} {}", pricer_core::pob::thousands(*v)))
+            .map(|(v, slots)| {
+                let v = pricer_core::pob::thousands(*v);
+                if slots.len() > 3 {
+                    format!("{v} each for {} slots", slots.len())
+                } else {
+                    format!("{} {v}", slots.join(", "))
+                }
+            })
             .collect();
         if ask.budget > 0.0 {
             b.push(format!(
@@ -1074,12 +1096,7 @@ pub(super) fn find_card(
     else {
         return false;
     };
-    let sides = match (&state.before, &find.after) {
-        (Some(b), Some(a)) => {
-            pricer_core::build_compare::sides(&state.goal_label, &state.ask, b, a)
-        }
-        _ => Vec::new(),
-    };
+    let sides = pricer_core::build_compare::find_sides(state, find);
     let when = ago(find.found_at, crate::long_search::now());
     let head = Head {
         gain: state.gain_text(find.score),
@@ -1287,9 +1304,9 @@ fn gain_tip(ui: &mut Ui, state: &LongState, find: &Find) {
         ));
     }
     ui.label(RichText::new(score_words(&state.goal_label, &state.ask)).color(MUTED));
-    if let (Some(before), Some(after)) = (&state.before, &find.after) {
+    if let (Some(before), Some(after)) = (state.before_of(find), &find.after) {
         ui.add_space(4.0);
-        super::compare::rows_table(ui, "gain", &short_rows(&state.goal_label, before, after));
+        super::compare::rows_table(ui, "gain", &short_rows(&state.goal_label, &before, after));
     }
     ui.label(
         RichText::new("\"Compare with my build\" shows every stat that changes.")

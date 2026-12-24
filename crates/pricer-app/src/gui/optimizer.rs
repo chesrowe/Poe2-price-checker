@@ -2864,16 +2864,15 @@ fn folded_setup(ui: &mut Ui, said: &SetupWords, button: &str, hover: &str) -> bo
                     ui.set_min_width(words);
                     ui.set_max_width(words);
                     ui.label(RichText::new(&said.goal).strong());
-                    // One label, so the "·" never ends a line alone; the
-                    // skill's icon before it (none for "the main skill").
-                    match &said.skill {
-                        Some(name) => {
-                            super::gem_icons::skill_label(ui, name, said.rest.as_str());
-                        }
-                        None => {
-                            ui.label(&said.rest);
-                        }
+                    // The skill's icon before the words (none for "the main
+                    // skill"). Not skill_label: its row of its own doesn't
+                    // wrap, and a long set-up made the window half as wide
+                    // again (seen on the PC, 2026-12-24).
+                    if let Some(name) = &said.skill {
+                        let size = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+                        super::gem_icons::paint_skill(ui, name, size);
                     }
+                    ui.label(&said.rest);
                 },
             );
             pressed = ui.button(button).on_hover_text(hover).clicked();
@@ -3593,8 +3592,11 @@ fn list(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, shown: &Shown, uns
         let before = shown
             .long
             .as_ref()
-            .and_then(|(_, s)| s.before.as_ref())
-            .or(quick.as_ref().and_then(|b| b.before.as_ref()));
+            .and_then(|(_, s)| {
+                let any = s.top.first().or(s.seed.as_ref());
+                s.before.clone().or_else(|| s.before_of(any?))
+            })
+            .or(quick.as_ref().and_then(|b| b.before.clone()));
         if let Some(b) = before {
             let ehp = b
                 .ehp

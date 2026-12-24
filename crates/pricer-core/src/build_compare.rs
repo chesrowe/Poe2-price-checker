@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::long_search::LongState;
+use crate::long_search::{Find, LongState};
 use crate::optimize::{Numbers, OptimizeRequest, balance_words};
 use crate::pob::{dps_number, thousands};
 
@@ -312,6 +312,14 @@ pub fn sides(label: &str, ask: &OptimizeRequest, before: &Numbers, after: &Numbe
     out
 }
 
+/// [`sides`] of a long search's find.
+pub fn find_sides(state: &LongState, find: &Find) -> Vec<Side> {
+    match (state.before_of(find), &find.after) {
+        (Some(before), Some(after)) => sides(&state.goal_label, &state.ask, &before, after),
+        _ => Vec::new(),
+    }
+}
+
 /// [`sides`] of a long search's best so far. Empty when the numbers aren't
 /// known (nothing found yet, or a find from before they were kept).
 pub fn best_sides(state: &LongState) -> Vec<Side> {
@@ -320,10 +328,7 @@ pub fn best_sides(state: &LongState) -> Vec<Side> {
         .iter()
         .chain(&state.seed)
         .max_by(|a, b| a.score.total_cmp(&b.score));
-    match (&state.before, best.and_then(|f| f.after.as_ref())) {
-        (Some(before), Some(after)) => sides(&state.goal_label, &state.ask, before, after),
-        _ => Vec::new(),
-    }
+    best.map(|f| find_sides(state, f)).unwrap_or_default()
 }
 
 /// The main numbers a search kept of the build and of a find, for the
