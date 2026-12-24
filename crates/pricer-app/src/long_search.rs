@@ -46,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use pricer_core::long_search::{Combo, LongAsk, LongState, Status, VERSION, WorkerState};
-use pricer_core::optimize::{OptimizeRequest, RareSource};
+use pricer_core::optimize::OptimizeRequest;
 
 use crate::optimize::{Prepared, Request};
 use crate::pob_calc::stopped::{helper_stopped, out_of_memory};
@@ -835,20 +835,29 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         .enable_all()
         .build()?;
     let shop: Option<Arc<std::sync::Mutex<crate::optimize::RareShop>>> =
-        if ask.rares && ask.rares_from == RareSource::Trade {
+        if ask.asks_the_trade_site() {
             let pricer = pricer_net::pricer::Pricer::new(
                 &req.config,
                 &req.cache_dir,
                 &crate::check::endpoints(),
-            )?;
-            Some(Arc::new(std::sync::Mutex::new(crate::optimize::RareShop {
-                pricer: Arc::new(pricer),
-                handle: runtime.handle().clone(),
-                cache_dir: req.cache_dir.clone(),
-                contact: req.config.contact_email.clone(),
-                want: req.config.trader_listings as usize,
-                currency: ask.currency.clone(),
-            })))
+            );
+            // Only buying rares can't do without it (no contact email set):
+            // a unique whose copies differ just goes unpriced.
+            let pricer = match pricer {
+                Err(e) if ask.buys_rares() => return Err(e.into()),
+                other => other.ok(),
+            };
+            pricer.map(|pricer| {
+                Arc::new(std::sync::Mutex::new(crate::optimize::RareShop {
+                    pricer: Arc::new(pricer),
+                    handle: runtime.handle().clone(),
+                    cache_dir: req.cache_dir.clone(),
+                    contact: req.config.contact_email.clone(),
+                    want: req.config.trader_listings as usize,
+                    currency: ask.currency.clone(),
+                    copies: crate::optimize::copies_kept(),
+                }))
+            })
         } else {
             None
         };
@@ -1232,7 +1241,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                                         .search(query, budget),
                                     None => Err(crate::pob_calc::RareSearchError {
-                                        message: "not asked to buy rares".into(),
+                                        message: "the trade site is not at hand".into(),
                                         again: false,
                                     }),
                                 };
@@ -2397,14 +2406,14 @@ mod tests {
     #[test]
     fn prices_dont_make_another_search() {
         let a = OptimizeRequest {
-            rares_from: RareSource::Craft,
+            rares_from: pricer_core::optimize::RareSource::Craft,
             ..OptimizeRequest::default()
         };
         let mut b = a.clone();
         b.prices.insert("Andvarius".into(), 3.0);
         assert!(same_ask(&a, &b));
         let mut bought = b.clone();
-        bought.rares_from = RareSource::Trade;
+        bought.rares_from = pricer_core::optimize::RareSource::Trade;
         assert!(!same_ask(&a, &bought));
         b.slot_budgets.insert("Helmet".into(), 10.0);
         assert!(!same_ask(&a, &b));

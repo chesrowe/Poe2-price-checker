@@ -2858,3 +2858,176 @@ fn the_optimizer_buys_the_kinds_a_weapon_slot_may_take() {
     // The trade site's limits: never every kind there is.
     assert!(any.len() <= 5, "{any:?}");
 }
+
+/// A unique whose copies differ says which copy PoB's numbers are of, and
+/// is priced as that copy. Ches's friend was told to buy a "Pale
+/// Sovereign's Demand" (2026-12-24): its affinities differ from copy to
+/// copy, the search had worked out one pair of them and didn't say which,
+/// and the price it knew was the cheapest copy's whatever its affinities,
+/// where the one worked out cost 10 to 40 divines.
+#[test]
+#[ignore]
+fn the_optimizer_says_and_prices_the_copy_of_a_unique_it_means() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::Change;
+    use pricer_core::trade::FetchResult;
+    const NAME: &str = "Pale Sovereign's Demand";
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&build).unwrap();
+    // Everything else is unpriced, so under a budget only this one is
+    // tried: poe.ninja has it for 1, the copy meant is listed for more.
+    let ask = |budget: f64, points: u32| OptimizeRequest {
+        gems: false,
+        items: false,
+        rares: false,
+        anoints: false,
+        socketables: false,
+        flasks: false,
+        passives: points > 0,
+        jewels: true,
+        points,
+        respec: 0,
+        keep_mana: false,
+        prices: [(NAME.to_owned(), 1.0)].into(),
+        slot_budgets: [("Jewels".to_owned(), budget)].into(),
+        ..OptimizeRequest::default()
+    };
+    let copy: FetchResult = serde_json::from_value(json!({
+        "id": "copy",
+        "listing": {
+            "account": { "name": "seller" },
+            "price": { "amount": 12.0, "currency": "divine", "type": "~price" },
+        },
+        "item": {
+            "name": NAME, "typeLine": "Diamond", "baseType": "Diamond",
+            "rarity": "Unique", "ilvl": 80, "identified": true,
+        },
+    }))
+    .unwrap();
+    let socket = |calc: &mut Calc, alloc: bool| {
+        let change = if alloc {
+            Change::Alloc {
+                node: 60735,
+                attribute: None,
+                weapon_set: None,
+            }
+        } else {
+            Change::Dealloc { node: 60735 }
+        };
+        calc.edit(&change, None).unwrap();
+    };
+    socket(&mut calc, true);
+    // An affinity counts by the items worn with a mod of its kind: PoB's
+    // copy has Agility's, so a ring with attack speed gives it a gain.
+    calc.edit(
+        &Change::AddItem {
+            item: pricer_core::pob::NewItem::Text {
+                item: "Rarity: RARE\nTest Loop\nIron Ring\nImplicits: 0\n\
+                       {tags:attack,speed}5% increased Attack Speed\n"
+                    .into(),
+            },
+            wear: true,
+            slot: Some("Ring 2".into()),
+            active: false,
+        },
+        None,
+    )
+    .unwrap();
+    let run = |calc: &mut Calc, ask: &OptimizeRequest, sold: bool| {
+        let mut asked: Vec<Value> = Vec::new();
+        let mut search = |q: &Value, _: Option<f64>| {
+            asked.push(q.clone());
+            Ok(RareListings {
+                listings: if sold {
+                    vec![(copy.clone(), Some(12.0))]
+                } else {
+                    vec![]
+                },
+                url: "https://example.invalid/copy".into(),
+            })
+        };
+        let info = calc
+            .optimize_with(ask, None, &mut |_| {}, Some(&mut search))
+            .unwrap();
+        println!("{:#?}\n{:?}\n{asked:?}", info.moves, info.notes);
+        (info, asked)
+    };
+    // Room for the copy: bought, its affinities named, its price the
+    // listing's and the listing with it.
+    let (info, asked) = run(&mut calc, &ask(20.0, 0), true);
+    let m = info.moves.first().expect("the jewel");
+    assert!(
+        m.text.starts_with("Pale Sovereign's Demand (Lesser ")
+            && m.text.contains(" Affinity, Moderate "),
+        "{}",
+        m.text
+    );
+    assert_eq!(m.price, Some(12.0));
+    assert_eq!(
+        m.listing.as_ref().map(|b| b.result.id.as_str()),
+        Some("copy")
+    );
+    assert_eq!(info.uniques_cost(), (12.0, 0));
+    // Looked up once, by its own affinities.
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let of = &asked[0]["copy_of"];
+    assert_eq!(of["name"], NAME);
+    assert_eq!(of["base"], "Diamond");
+    let traits = of["traits"].as_array().unwrap();
+    assert_eq!(traits.len(), 2, "{traits:?}");
+    assert!(
+        traits
+            .iter()
+            .all(|t| t.as_str().unwrap().starts_with("Grants ")),
+        "{traits:?}"
+    );
+    // The cheapest copy is within the budget, the one meant isn't: left
+    // out, as one nobody sells is (it may cost anything).
+    for (budget, sold) in [(5.0, true), (20.0, false)] {
+        let (info, asked) = run(&mut calc, &ask(budget, 0), sold);
+        assert!(info.moves.is_empty(), "{:#?}", info.moves);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(
+            info.notes.iter().any(|n| n.contains(NAME)),
+            "{:?}",
+            info.notes
+        );
+    }
+    // The same in a socket the search buys with passive points (another
+    // part of the search): the way there taken, the socket itself not.
+    socket(&mut calc, false);
+    // (For attack speed, which the ways past it have none of.)
+    let reach = |budget: f64| OptimizeRequest {
+        goal: "Speed".into(),
+        ..ask(budget, 1)
+    };
+    let (info, _) = run(&mut calc, &reach(20.0), true);
+    let m = info
+        .moves
+        .iter()
+        .find(|m| m.kind == "jewel")
+        .expect("the jewel");
+    assert!(m.text.contains("in a new jewel socket"), "{}", m.text);
+    assert_eq!(m.price, Some(12.0));
+    // Its mods, for the row's tooltip.
+    assert!(m.item_text.as_ref().is_some_and(|t| t.contains("Moderate")));
+    // The socket's row names the copy too, as it's shown.
+    let row = info
+        .moves
+        .iter()
+        .find(|s| s.text.contains("for the jewel below"))
+        .unwrap();
+    let shown = pricer_core::optimize::words(&info.moves, row);
+    assert!(shown.contains("(Lesser "), "{shown}");
+    let (info, _) = run(&mut calc, &reach(5.0), true);
+    assert!(
+        info.moves.iter().all(|m| m.kind != "jewel"),
+        "{:#?}",
+        info.moves
+    );
+}

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use pricer_core::pob_copy::{self, HeldBack, Manifest, State};
+use pricer_net::NetError;
 
 /// The file in each copy listing its files and their SHA-1s (local path
 /// to SHA-1), for the next update to reuse what didn't change.
@@ -204,15 +205,7 @@ fn take(
     if current.is_none() {
         state.in_use = None;
     }
-    let tag = pob_copy::tag(version);
-    // The release's own manifest (the branch may move on meanwhile).
-    let manifest = rt.block_on(pricer_net::pob_copy::manifest(contact_email, raw, &tag))?;
-    if manifest.version != version {
-        bail!(
-            "PoB's tag {tag} names version {}, not {version}",
-            manifest.version
-        );
-    }
+    let (at, manifest) = release(rt, contact_email, raw, version)?;
     let dir = match copy_of(cache_dir, version) {
         Some(dir) => dir,
         None => fetch_copy(
@@ -220,7 +213,7 @@ fn take(
             contact_email,
             cache_dir,
             raw,
-            &tag,
+            &at,
             &manifest,
             current.as_ref(),
             progress,
@@ -253,9 +246,45 @@ fn take(
     }
 }
 
-/// Fetches version `tag` into a folder of its own, reusing the files of
-/// the copy in use that didn't change; the folder takes the version's name
-/// only once whole.
+/// Where `version`'s files are fetched from (its tag, or the released
+/// branch), and its manifest there.
+///
+/// The tag comes first: it never moves, while the branch may go on to the
+/// next version in the middle of a download. But PoB doesn't always tag a
+/// release: 0.28.1 (2026-12-24) was only on the released branch, which is
+/// what PoB's own updater reads, and every update here stopped at a 404. So
+/// with no tag the branch is used, as long as it still holds `version`. If
+/// it moves on during the download, the files no longer match the
+/// manifest's SHA-1s and the update fails whole, to be tried again.
+fn release(
+    rt: &tokio::runtime::Handle,
+    contact_email: &str,
+    raw: &str,
+    version: &str,
+) -> Result<(String, Manifest)> {
+    let tag = pob_copy::tag(version);
+    let no_tag = match rt.block_on(pricer_net::pob_copy::manifest(contact_email, raw, &tag)) {
+        Ok(manifest) if manifest.version == version => return Ok((tag, manifest)),
+        Ok(manifest) => bail!(
+            "PoB's tag {tag} names version {}, not {version}",
+            manifest.version
+        ),
+        Err(e @ NetError::Status { status: 404, .. }) => e,
+        Err(e) => return Err(e.into()),
+    };
+    let manifest = rt.block_on(pricer_net::pob_copy::newest(contact_email, raw))?;
+    if manifest.version != version {
+        // An older version (the fallback) that has no tag: the branch holds
+        // another one, so there is nowhere to get it from.
+        return Err(no_tag.into());
+    }
+    tracing::info!("PoB {version} has no tag {tag}: taking it from the released branch");
+    Ok((pob_copy::RELEASED_BRANCH.to_owned(), manifest))
+}
+
+/// Fetches the version at `tag` (or a branch) into a folder of its own,
+/// reusing the files of the copy in use that didn't change; the folder takes
+/// the version's name only once whole.
 #[allow(clippy::too_many_arguments)]
 fn fetch_copy(
     rt: &tokio::runtime::Handle,
@@ -475,7 +504,7 @@ mod tests {
 
     /// A stand-in PoB repository: `version` released, with these files
     /// (repo path, text); counts the file fetches.
-    async fn release(server: &MockServer, version: &str, files: &[(&str, &str)]) {
+    async fn stand_in_release(server: &MockServer, version: &str, files: &[(&str, &str)]) {
         let mut xml = format!("<PoBVersion><Version number=\"{version}\"/>");
         for (p, text) in files {
             let (name, part) = match p.strip_prefix("src/") {
@@ -519,7 +548,7 @@ mod tests {
         };
         let quiet = |_: usize, _: usize| {};
         let server = rt.block_on(MockServer::start());
-        rt.block_on(release(
+        rt.block_on(stand_in_release(
             &server,
             "0.26.0",
             &[
@@ -576,7 +605,7 @@ mod tests {
 
         // 0.27.0 changes one file: only it is fetched.
         let server = rt.block_on(MockServer::start());
-        rt.block_on(release(
+        rt.block_on(stand_in_release(
             &server,
             "0.27.0",
             &[
@@ -668,7 +697,11 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let quiet = |_: usize, _: usize| {};
         let server = rt.block_on(MockServer::start());
-        rt.block_on(release(&server, "0.26.0", &[("src/Launch.lua", "-- 26")]));
+        rt.block_on(stand_in_release(
+            &server,
+            "0.26.0",
+            &[("src/Launch.lua", "-- 26")],
+        ));
         update(
             rt.handle(),
             CONTACT,
@@ -681,7 +714,11 @@ mod tests {
         .unwrap();
 
         let server = rt.block_on(MockServer::start());
-        rt.block_on(release(&server, "0.27.0", &[("src/Launch.lua", "-- 27")]));
+        rt.block_on(stand_in_release(
+            &server,
+            "0.27.0",
+            &[("src/Launch.lua", "-- 27")],
+        ));
         let fail = |_: &Path| -> Result<()> { bail!("gems: no answer") };
         let out = update(
             rt.handle(),
@@ -741,8 +778,16 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let server = rt.block_on(MockServer::start());
         // The later mock of `master` would lose to the first: newest first.
-        rt.block_on(release(&server, "0.28.0", &[("src/Launch.lua", "-- 28")]));
-        rt.block_on(release(&server, "0.27.0", &[("src/Launch.lua", "-- 27")]));
+        rt.block_on(stand_in_release(
+            &server,
+            "0.28.0",
+            &[("src/Launch.lua", "-- 28")],
+        ));
+        rt.block_on(stand_in_release(
+            &server,
+            "0.27.0",
+            &[("src/Launch.lua", "-- 27")],
+        ));
         let go = |check: &dyn Fn(&Path) -> Result<()>| {
             update_or(
                 rt.handle(),
@@ -791,6 +836,62 @@ mod tests {
                 version: Some("0.27.0".into())
             }
         );
+    }
+
+    /// PoB 0.28.1 (2026-12-24) was on the released branch with no `v0.28.1`
+    /// tag: every update stopped at "answered HTTP 404".
+    #[test]
+    fn a_release_with_no_tag_is_taken_from_the_released_branch() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let xml = format!(
+            "<PoBVersion><Version number=\"0.28.1\"/><File name=\"Launch.lua\" part=\"program\" sha1=\"{}\"/></PoBVersion>",
+            sha1("-- 28.1")
+        );
+        // Only `master` answers; anything at `v0.28.1` is a 404.
+        for (at, text) in [
+            ("manifest.xml", xml.as_str()),
+            ("src/Launch.lua", "-- 28.1"),
+        ] {
+            rt.block_on(
+                Mock::given(method("GET"))
+                    .and(path(format!("/{}/master/{at}", pob_copy::REPO)))
+                    .respond_with(ResponseTemplate::new(200).set_body_string(text))
+                    .mount(&server),
+            );
+        }
+        let go = |known_good: &str, check: &dyn Fn(&Path) -> Result<()>| {
+            update_or(
+                rt.handle(),
+                CONTACT,
+                cache.path(),
+                &server.uri(),
+                false,
+                known_good,
+                check,
+                &|_, _| {},
+            )
+        };
+        assert_eq!(
+            go("0.27.0", &|_| Ok(())).unwrap(),
+            Outcome::Switched {
+                from: None,
+                to: "0.28.1".into()
+            }
+        );
+        let (_, dir) = in_use(cache.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Launch.lua")).unwrap(),
+            "-- 28.1"
+        );
+
+        // An older version with no tag is never swapped for what the branch
+        // holds: the 404 is still the answer.
+        std::fs::remove_dir_all(copies_dir(cache.path())).unwrap();
+        let err = go("0.27.0", &|_| bail!("no numbers")).unwrap_err();
+        assert!(format!("{err:#}").contains("404"), "{err:#}");
+        assert!(in_use(cache.path()).is_none());
     }
 
     #[test]

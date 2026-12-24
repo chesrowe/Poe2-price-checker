@@ -793,9 +793,10 @@ impl App {
                 ask.currency = config.display_currency.clone();
             }
             ask.trade_status = crate::trader::status_of(config.listing_status).to_owned();
-            let trade: Option<Box<crate::pob_calc::RareSearch<'static>>> = (ask.rares
-                && ask.rares_from == pricer_core::optimize::RareSource::Trade)
-                .then(|| {
+            // (And to price the copy of a unique it means, where its copies
+            // differ.)
+            let trade: Option<Box<crate::pob_calc::RareSearch<'static>>> =
+                ask.asks_the_trade_site().then(|| {
                     // Each slot's budget comes with its search (the driver
                     // sends it), not with the shop.
                     let shop = self.worker.rare_shop(&config, ask.currency.clone());
