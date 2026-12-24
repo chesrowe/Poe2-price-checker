@@ -441,11 +441,23 @@ fn best_line(ui: &mut Ui, state: &LongState) {
     super::side_labels(ui, &sides, None);
 }
 
+/// A search's goal as the set-up says it: "DPS 75%, EHP 25%". The search
+/// names the goal for itself, and calls the skill's damage "damage", so
+/// one set-up read as two depending on which button started it (seen on the
+/// PC, 2026-12-24).
+fn goal_words(state: &LongState) -> String {
+    if state.ask.goal == "damage" {
+        state.goal_label.replacen("damage", "DPS", 1)
+    } else {
+        state.goal_label.clone()
+    }
+}
+
 /// A search's goal and skill (two of one goal can differ by the skill
 /// alone).
 fn name_line(ui: &mut Ui, state: &LongState) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(&state.goal_label);
+        ui.label(goal_words(state));
         if let Some(skill) = &state.ask.skill {
             super::super::gem_icons::skill_label(ui, skill, format!("for {skill}"));
         }
@@ -477,7 +489,7 @@ pub(super) fn setup_words(state: &LongState) -> SetupWords {
         (None, None) => String::new(),
     };
     SetupWords {
-        goal: state.goal_label.clone(),
+        goal: goal_words(state),
         skill: state.ask.skill.clone(),
         rest: format!("{whose}{}", setup_line(&state.ask)),
     }
@@ -1137,7 +1149,7 @@ fn find_body(
         {
             o.show_tree = Some(super::super::tree::Preview {
                 alloc: find.tree_alloc.iter().copied().collect(),
-                what: format!("long search find {} ({})", at + 1, state.goal_label),
+                what: format!("long search find {} ({})", at + 1, goal_words(state)),
                 fitted: false,
                 send: to_send(o),
             });
@@ -1384,6 +1396,27 @@ fn counted(lines: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However it was started, a search for damage reads as the set-up does.
+    #[test]
+    fn a_damage_goal_is_named_as_the_set_up_names_it() {
+        let mut state = LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 1);
+        state.ask.goal = "damage".into();
+        for (kept, shown) in [
+            ("damage 75%, EHP 25%", "DPS 75%, EHP 25%"),
+            ("DPS 75%, EHP 25%", "DPS 75%, EHP 25%"),
+            (
+                "EHP only (damage not counted)",
+                "EHP only (DPS not counted)",
+            ),
+        ] {
+            state.goal_label = kept.into();
+            assert_eq!(goal_words(&state), shown);
+        }
+        state.ask.goal = "Life".into();
+        state.goal_label = "Life".into();
+        assert_eq!(goal_words(&state), "Life");
+    }
 
     /// A find just put in the plan isn't "of an older build": the plan
     /// gives the build another hash, not another build.

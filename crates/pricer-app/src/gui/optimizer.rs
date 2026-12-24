@@ -3690,7 +3690,9 @@ fn side_labels(ui: &mut Ui, sides: &[Side], size: Option<f32>) -> Option<egui::R
         if let Some(size) = size {
             text = text.size(size);
         }
-        let r = ui.label(text);
+        // Whole on the next line when it doesn't fit: "+33.6%" at the end
+        // of one and "EHP" on the next isn't read as one number.
+        let r = ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
         all = Some(match all {
             Some(a) => a | r,
             None => r,
