@@ -9,7 +9,7 @@
     {"expect_text": "1% more DPS counts as much as 3% more EHP."},
     {"expect_no_text": "Survival counts"},
     {"shot": "optimizer-balance-start.png"},
-    {"click": {"role": "Slider", "nth": 0}},
+    {"click": {"label": "DPS to EHP", "role": "Slider"}},
     {"expect_state": {"path": "/optimizer/balance", "equals": 50}},
     {"expect_text": "1% more DPS counts the same as 1% more EHP."},
     {"shot": "optimizer-balance-middle.png"},

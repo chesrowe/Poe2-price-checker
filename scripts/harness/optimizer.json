@@ -307,7 +307,7 @@
       "wait": "ready"
     },
     {
-      "expect_text": "of start"
+      "expect_text": "ADDS"
     },
     {
       "click": {

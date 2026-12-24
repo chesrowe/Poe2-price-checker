@@ -82,7 +82,7 @@
     {"click": {"label": "Edit", "role": "Button", "exact": true}},
     {"expect_state": {"path": "/optimizer/long/setup_shown", "equals": true}},
     {"expect": "Continue this set-up's long search"},
-    {"click": {"role": "Slider", "nth": 0}},
+    {"click": {"label": "DPS to EHP", "role": "Slider"}},
     {"expect_state": {"path": "/optimizer/balance", "equals": 50}},
     {"expect": "Start a long search with this set-up"},
     {"click": {"label": "Back to long searches", "role": "Button", "exact": true}},

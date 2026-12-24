@@ -2063,7 +2063,7 @@ mod tests {
                     attribute: None,
                     weapon_set: Some(1),
                 },
-                gain: "set 1 +20.0%, set 2 ±0".into(),
+                gain: "set 1 +20.0%, set 2 0%".into(),
                 score_after: 0.0,
                 sides: None,
                 price: None,
