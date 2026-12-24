@@ -1598,10 +1598,15 @@ fn balance_row(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 .step_by(5.0)
                 .show_value(false),
         );
-        let right = ui.label(RichText::new(format!("Full {label}")).strong());
-        slider.labelled_by(right.id).on_hover_text(
-            "Drag right for more damage, left to survive more. Kept for this build.",
-        );
+        ui.label(RichText::new(format!("Full {label}")).strong());
+        slider
+            // Named in words, not by the label beside it (labelled_by): that
+            // leaves the slider no text of its own, and with no number box
+            // the harness then can't see it at all (Ches's PC, 2026-12-24).
+            .accessible_name("DPS to EHP")
+            .on_hover_text(
+                "Drag right for more damage, left to survive more. Kept for this build.",
+            );
         ui.label(RichText::new(format!("{dps}% {label} · {}% EHP", 100 - dps)).color(MUTED));
     });
     ui.label(RichText::new(pricer_core::optimize::balance_words(dps, &label)).color(MUTED));
@@ -3388,8 +3393,11 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
 }
 
 /// The unit the steps' numbers are in: `Poison DPS`, `EHP`; for `both`,
-/// a percent only.
+/// a percent only. With the slider the rows name their two numbers.
 fn goal_units(best: &OptimizeInfo) -> String {
+    if best.two_sides {
+        return "Adds".to_owned();
+    }
     match best.goal.as_deref().unwrap_or("damage") {
         "damage" => best.build.dps_label().to_owned(),
         "defence" => "EHP".to_owned(),
@@ -3607,9 +3615,10 @@ fn row(
                         v if v < 0.0 => BAD,
                         _ => RISING,
                     };
-                    // A hair under nothing reads "0", not "-0.0%".
+                    // A hair under nothing reads "0%", not "-0.0%" (nor
+                    // "±0%": the game's font has no ±).
                     let shown = if v.abs() < 0.05 {
-                        "±0%".to_owned()
+                        "0%".to_owned()
                     } else {
                         format!("{v:+.1}%")
                     };

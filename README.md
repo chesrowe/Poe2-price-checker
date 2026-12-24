@@ -1469,7 +1469,7 @@ set 1's weapon's), armour and jewellery must serve both, and the guards
 can go to one set when that's worth more: a set 1 passive and a set 2 one
 share a point (up to 24 each, as in game), so two sets that want different
 passives get each its own for one point. Each change says what it did for
-each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+each set ("set 1 +4.2%, set 2 0%"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
 A skill kept to one weapon set in the Skills window (a Duelist's Cyclone on
