@@ -3147,6 +3147,70 @@ function ops.stats(req)
 	})
 end
 
+-- The sidebar's stats as numbers, for putting two builds side by side
+-- (pricer_core::build_compare). `stats` above gives PoB's text, which has
+-- the overcap and notes in it and can't be subtracted; PoB's comparison
+-- lines give only the change. The list, what's shown and how it's written
+-- are PoB's (its BuildDisplayStats), so a stat a new PoB adds is compared
+-- with nothing done here. Stats not shown now are given too, marked: the
+-- other build may show them.
+function ops.stat_values(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local stats = setmetatable({}, { __jsontype = "array" })
+	local seen = {}
+	local function take(list, actor, name, group)
+		local out = actor and actor.output
+		local skill = actor and actor.mainSkill
+		local flags = skill and skill.activeEffect.statSet.skillFlags or {}
+		if not out then return end
+		for _, d in ipairs(list or {}) do
+			if not d.stat and not d.label then
+				group = group + 1
+			elseif d.stat and d.label and d.fmt and not d.hideStat and (not d.flag or flags[d.flag]) then
+				local v = out[d.stat]
+				if type(v) == "table" and d.childStat then v = v[d.childStat] end
+				local key = table.concat({ name, d.stat, d.childStat or "", d.label }, "|")
+				if type(v) == "number" and v == v and not seen[key] then
+					local ok, shown = pcall(function()
+						if d.condFunc then return d.condFunc(v, out) and true or false end
+						return v ~= 0
+					end)
+					shown = ok and shown
+					-- A second entry of the same stat is for another
+					-- condition: the one that holds is taken.
+					if shown then seen[key] = true end
+					local endless = v == math.huge
+					if d.pc or d.mod then v = v * 100 end
+					if d.mod then v = v - 100 end
+					local decimals, suffix = d.fmt:match("%.(%d+)f(.*)$")
+					if not decimals then suffix = d.fmt:match("^[%+%d]*[dgfi](.*)$") end
+					if v ~= -math.huge then
+						stats[#stats + 1] = {
+							key = key, label = StripEscapes(d.label), value = not endless and v or nil,
+							decimals = tonumber(decimals) or 0, suffix = ((suffix or ""):gsub("%%%%", "%%")),
+							lower = d.lowerIsBetter or nil, shown = shown, group = group,
+						}
+					end
+				end
+			end
+		end
+	end
+	local env = b.calcsTab.mainEnv or {}
+	if is_minion(b) then take(b.minionDisplayStats, env.minion, "minion", -100) end
+	take(b.displayStats, env.player, "player", 0)
+	-- Of two entries of one stat only a shown one counts, if there is one.
+	local kept = setmetatable({}, { __jsontype = "array" })
+	local had = {}
+	for _, s in ipairs(stats) do
+		if s.shown or not seen[s.key] and not had[s.key] then
+			had[s.key] = true
+			kept[#kept + 1] = s
+		end
+	end
+	return { ok = true, stats = kept }
+end
+
 -- A number JSON can carry: PoB's output holds math.huge now and then (an
 -- EHP nothing can get through) and NaN after a 0/0, and neither is JSON.
 local function json_number(v)

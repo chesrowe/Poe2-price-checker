@@ -33,7 +33,7 @@ use super::{
     BAD, CARD_FILL, MUTED, ON_EDGE, ON_FILL, Optimizer, PRICE, RISING, card, edge, heading,
 };
 use crate::long_search::{ago, clock, stage_label, trees_text};
-use crate::pob_calc::TraderAsk;
+use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 /// How often the file is read again.
 const READ_EVERY: Duration = Duration::from_secs(3);
@@ -78,6 +78,8 @@ pub struct LongPage {
     /// The build's hash now (its file and plan), to tell finds of an older
     /// build.
     hash: Option<String>,
+    /// The same for the build's file alone, without the plan open on it.
+    saved_hash: Option<String>,
     read_at: Option<Instant>,
     read_for: Option<PathBuf>,
     /// A long search to start, for the app (the window's set-up).
@@ -100,9 +102,44 @@ pub struct LongPage {
     put_in: Option<String>,
     /// The plan `put_in` speaks of has shown as unsaved since.
     plan_seen: bool,
+    /// A find being sent to the in-game planner (the ask's id, which find),
+    /// and what came of the last one, shown with that find.
+    sending: Option<(u64, FindId)>,
+    sent: Option<(FindId, Result<String, String>)>,
+}
+
+/// Which find: its place in the list changes while the search runs.
+pub type FindId = (PathBuf, u64, u64);
+
+fn find_id(file: &Path, find: &Find) -> FindId {
+    (file.to_owned(), find.found_at, find.score.to_bits())
 }
 
 impl LongPage {
+    pub(super) fn sending(&self) -> bool {
+        self.sending.is_some()
+    }
+
+    /// Takes the answer to a find's send, if `id` is it.
+    pub(super) fn find_sent(&mut self, id: u64, answer: &Result<TraderAnswer, String>) -> bool {
+        if self.sending.as_ref().is_none_or(|(asked, _)| *asked != id) {
+            return false;
+        }
+        if let Some((_, find)) = self.sending.take() {
+            let line = super::super::build::planner_line(answer.clone());
+            self.sent = Some((find, line));
+        }
+        true
+    }
+
+    /// Whether the finds of `state` are of the build as it was before it
+    /// changed. A plan open on the build isn't a change: the finds are
+    /// still of the build under it.
+    fn outdated(&self, state: &LongState) -> bool {
+        let known = [&self.hash, &self.saved_hash];
+        self.hash.is_some() && !known.iter().any(|h| h.as_ref() == Some(&state.build_hash))
+    }
+
     /// A long search to start (the app runs `optimize --long`).
     pub fn take_start(&mut self) -> Option<OptimizeRequest> {
         self.start.take()
@@ -173,6 +210,7 @@ impl LongPage {
         let Some(build) = build else {
             self.states.clear();
             self.hash = None;
+            self.saved_hash = None;
             return;
         };
         let name = build.display().to_string();
@@ -181,6 +219,7 @@ impl LongPage {
             .filter(|(_, s)| s.build == name)
             .collect();
         self.hash = crate::long_search::build_hash(&cache, build);
+        self.saved_hash = crate::long_search::saved_hash(build);
         let now = crate::long_search::now();
         let alive: Vec<PathBuf> = self
             .states
@@ -258,6 +297,9 @@ impl LongPage {
             "problem": self.problem,
             "while_playing": self.while_playing,
             "put_in": self.put_in,
+            "sending": self.sending.is_some(),
+            "sent": self.sent.as_ref().and_then(|(_, r)| r.as_ref().ok()),
+            "send_error": self.sent.as_ref().and_then(|(_, r)| r.as_ref().err()),
             // Searches asked to stop and not yet ended (their Stop greyed
             // out): the harness sees its Stop click was taken.
             "stopping": self.stopping.len(),
@@ -618,11 +660,7 @@ fn search_card(
     let alive = state.alive(now);
     let clearing = o.long.clearing.iter().any(|p| p == file);
     let stopping = clearing || o.long.stopping.iter().any(|p| p == file);
-    let older_build = o
-        .long
-        .hash
-        .as_deref()
-        .is_some_and(|h| h != state.build_hash);
+    let older_build = o.long.outdated(state);
     let (fill, line) = if alive {
         (ON_FILL, ON_EDGE)
     } else {
@@ -818,8 +856,32 @@ fn search_card(
             ui.label(RichText::new("Nothing found yet.").color(MUTED));
         } else {
             heading(ui, "Best builds found");
+            // Said, not only on the greyed button's hover: Ches couldn't
+            // tell why it was off (2026-12-24).
+            let hold = if older_build {
+                Some("Your build changed since these were found")
+            } else if unsaved {
+                Some("Save or drop the plan you have open first")
+            } else {
+                None
+            };
+            if let Some(why) = hold {
+                ui.label(
+                    RichText::new(format!(
+                        "\"Put in plan\" is off: {}{}. You can still send a find to the game{}.",
+                        why[..1].to_lowercase(),
+                        &why[1..],
+                        if older_build {
+                            " (only its passives)"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .color(MUTED),
+                );
+            }
             for (i, find) in state.top.iter().enumerate() {
-                find_row(ui, o, state, i, find, older_build || unsaved);
+                find_row(ui, o, file, state, i, find, hold);
             }
         }
         if !state.tally.is_empty() {
@@ -926,8 +988,25 @@ fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
     )
 }
 
-fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: &Find, hold: bool) {
+fn find_row(
+    ui: &mut Ui,
+    o: &mut Optimizer,
+    file: &Path,
+    state: &LongState,
+    at: usize,
+    find: &Find,
+    hold: Option<&str>,
+) {
     ui.separator();
+    let id = find_id(file, find);
+    // Worked out only when pressed: it reads the build's file.
+    let to_send = |o: &Optimizer| match (&o.long.cache_dir, &o.build_now) {
+        (Some(cache), Some(build)) => {
+            crate::long_search::find_to_send(cache, build, &state.build_hash, find)
+                .map_err(|e| format!("{e:#}"))
+        }
+        _ => Err("no build yet".to_owned()),
+    };
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(format!(
@@ -946,10 +1025,7 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
                     BAD
                 },
             ))
-            .on_hover_text(format!(
-                "Against {}",
-                state.measure().map_or("", |m| m.name())
-            ));
+            .on_hover_ui(|ui| gain_tip(ui, state, find));
         }
         // With EHP weighed in, the number above is the two blended: what
         // the find does to each is said beside it.
@@ -975,15 +1051,13 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
         let info = find.info();
         let busy = o.editing > 0 || !o.edits.is_empty();
         if ui
-            .add_enabled(!hold && !busy, egui::Button::new("Put in plan"))
+            .add_enabled(hold.is_none() && !busy, egui::Button::new("Put in plan"))
             .on_hover_text(format!(
                 "Make its {} changes in the build's plan to try it; save or drop the plan after. \
                  The search goes on meanwhile",
                 info.moves.len()
             ))
-            .on_disabled_hover_text(
-                "Not while a plan is open or the build changed since it was found",
-            )
+            .on_disabled_hover_text(hold.unwrap_or("Being put in your plan"))
             .clicked()
         {
             o.edits
@@ -1008,9 +1082,68 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
                 alloc: find.tree_alloc.iter().copied().collect(),
                 what: format!("long search find {} ({})", at + 1, state.goal_label),
                 fitted: false,
+                send: to_send(o),
             });
         }
+        // Straight to the game in one press (Ches, 2026-12-24: put in the
+        // plan, shown on the tree, then sent was too many steps). The plan
+        // isn't touched, so it works whatever is open, and several finds
+        // can be looked at in game without dropping a plan between them.
+        let sending = o.long.sending.is_some();
+        if ui
+            .add_enabled(!sending, egui::Button::new("Send to in-game planner"))
+            .on_hover_text(
+                "Put your build with this find on the game's own Build Planner list as \
+                 \"<build> (optimizer)\". Your build and its plan stay as they are. Sending \
+                 another replaces it; the Build window can clear it",
+            )
+            .on_disabled_hover_text(
+                "Being sent, once Path of Building is done with what it's working on",
+            )
+            .clicked()
+        {
+            match to_send(o) {
+                Ok(result) => {
+                    let ask = o.ask(TraderAsk::PlannerBuild(Box::new(result)));
+                    o.long.sending = Some((ask, id.clone()));
+                    o.long.sent = None;
+                }
+                Err(e) => o.long.sent = Some((id.clone(), Err(e))),
+            }
+        }
+        if o.long.sending.as_ref().is_some_and(|(_, f)| *f == id) {
+            ui.spinner();
+        }
+        let of = super::compare::Of::Find(id.clone());
+        if super::compare::button(ui, o, &of, true) {
+            let ask = to_send(o).map(|result| crate::pob_calc::CompareAsk {
+                result,
+                skill: state.ask.skill.clone(),
+                second: state.ask.weapon_sets.as_ref().map(|w| w.skill.clone()),
+            });
+            o.compare.toggle(of, ask);
+        }
     });
+    match &o.long.sent {
+        Some((f, Ok(line))) if *f == id => {
+            ui.label(RichText::new(line).color(RISING));
+            ui.label(
+                RichText::new(
+                    "In game, open your passive tree and pick it under Build Planner (top left).",
+                )
+                .color(MUTED),
+            );
+        }
+        Some((f, Err(e))) if *f == id => {
+            ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
+        }
+        _ => {}
+    }
+    let of = super::compare::Of::Find(id);
+    if o.compare.is_open(&of) {
+        let score = pricer_core::build_compare::score_words(&state.goal_label, &state.ask);
+        super::compare::show(ui, o, &of, Some(&score));
+    }
     // The find laid out as the optimizer's own results are: the game's
     // inventory with what the find wears lit green (hover a slot to
     // compare with what's worn now), beside the rest of its changes.
@@ -1065,6 +1198,32 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
         }
         find_changes(ui, find, &slots, at);
     }
+}
+
+/// A find's gain, taken apart: what the score is, and the main numbers now
+/// and with the find. From what the search keeps, so it's there at once and
+/// for finds of any age; "Compare with my build" has the rest.
+fn gain_tip(ui: &mut Ui, state: &LongState, find: &Find) {
+    use pricer_core::build_compare::{score_words, short_rows};
+    ui.set_max_width(460.0);
+    if let Some(m) = state.measure() {
+        ui.label(format!(
+            "Score {} against {}: {}.",
+            pricer_core::pob::thousands(find.score),
+            pricer_core::pob::thousands(m.score()),
+            m.name()
+        ));
+    }
+    ui.label(RichText::new(score_words(&state.goal_label, &state.ask)).color(MUTED));
+    if let (Some(before), Some(after)) = (&state.before, &find.after) {
+        ui.add_space(4.0);
+        super::compare::rows_table(ui, "gain", &short_rows(&state.goal_label, before, after));
+    }
+    ui.label(
+        RichText::new("\"Compare with my build\" shows every stat that changes.")
+            .small()
+            .color(MUTED),
+    );
 }
 
 /// The share of a find's width its inventory takes beside its changes.
@@ -1165,6 +1324,29 @@ fn counted(lines: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A find just put in the plan isn't "of an older build": the plan
+    /// gives the build another hash, not another build.
+    #[test]
+    fn a_plan_open_doesnt_make_the_finds_old() {
+        let state = LongState::new(
+            "b.xml".into(),
+            "saved".into(),
+            OptimizeRequest::default(),
+            1,
+        );
+        let mut page = LongPage {
+            hash: Some("saved".into()),
+            saved_hash: Some("saved".into()),
+            ..Default::default()
+        };
+        assert!(!page.outdated(&state));
+        page.hash = Some("with the plan".into());
+        assert!(!page.outdated(&state));
+        // Saved: the build is another one.
+        page.saved_hash = page.hash.clone();
+        assert!(page.outdated(&state));
+    }
 
     #[test]
     fn repeated_changes_are_said_once_with_a_count() {

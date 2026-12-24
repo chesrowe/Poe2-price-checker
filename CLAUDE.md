@@ -153,6 +153,8 @@ crates/
                                        Whispers...) behind the Mechanic trait's hooks
                                        (opening.rs: Opening Blows, by each enemy's life;
                                        lives.rs: enemies that die, averaged over a range of lives)
+    build_compare.rs                   a build against itself with a search's changes: every
+                                       stat now and after, rotations, what the score is
     pack_layout.rs                     where the enemies stand: preset layouts in metres,
                                        who's within a radius, area modifiers on a radius
     planner.rs                         PoE2's in-game Build Planner file (`*.build`, GGG's
@@ -249,7 +251,8 @@ crates/
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
-                                       optimizer_long.rs: its Long search tab);
+                                       optimizer_long.rs: its Long search tab;
+                                       optimizer_compare.rs: "Compare with my build");
                                        no_build.rs: what a build window shows with no build;
                                        rotation.rs: the Skill rotation window
                                        (pack_grid.rs: its layout picker and grid picture);

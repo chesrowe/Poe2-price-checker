@@ -1306,7 +1306,9 @@ radius ring (the passives it reaches ringed in its colour), and hovering the soc
 are listed beside the tree (below). As in the other windows, changes are a
 plan until saved or dropped. "Send to in-game planner" puts the build with
 that plan on the game's own Build Planner list, as the Build window's button
-does (below). Optional hotkey: `pob_tree_hotkey`.
+does (below); while a search's result is shown there ("Show on tree"), it
+sends that result, as `<build> (optimizer)`. Optional hotkey:
+`pob_tree_hotkey`.
 
 **Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's
 list or the tray shows the build's notes (Path of Building's Notes tab;
@@ -1458,14 +1460,16 @@ nothing converts them. A unique budget kept by an older version becomes
 every slot's. "Show on
 tree" opens the passive tree window with the search's tree in place of
 your build's: passives to take ringed in green, to refund in red, and
-listed by name above it, to copy in game with the window beside the game's
-tree. Nothing is planned or saved; "Back to your build" shows your own
+listed by name above it. The window's "Send to in-game planner" then sends
+what's shown. Nothing is planned or saved; "Back to your build" shows your own
 tree again. "Send to in-game planner" puts the ticked changes in the
 plan (if they aren't in yet) and sends the build with them to the game's
 own Build Planner (see Build above), as `<build> (optimizer)`, beside the
 build itself: pick it in the passive tree's "Build Planner" and the game
 highlights the passives to take. "Remove from in-game planner" takes it
-off the game's list again ("Drop plan" drops the changes in the app). When the search picks uniques, the results show your gear as
+off the game's list again ("Drop plan" drops the changes in the app).
+"Compare with my build" lists every stat the ticked changes move, now and
+after, and your skill rotations' DPS on both. When the search picks uniques, the results show your gear as
 the game's inventory does, on the game's own equipment panel: each item's
 picture in its slot, its sockets with their runes and soul cores, and the
 slots the search would change lit green with the new unique and what it
@@ -1535,9 +1539,16 @@ as it is until that answer is in, laid out on
 the game's inventory as the "Optimize build" results are: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, repeats counted once; with
-"Put in plan" to try it and "Show on tree"; the search goes on
-meanwhile), and the tally of each find that beat the best before it
-(hover a line for its items). It follows the
+"Put in plan" to try it, "Show on tree", and "Send to in-game planner",
+which puts your build with the find on the game's own Build Planner list
+as `<build> (optimizer)` in one press, leaving your build and any plan
+alone; the search goes on meanwhile), and the tally of each find that
+beat the best before it (hover a line for its items). Hovering a find's gain says what the
+score is made of, with the main numbers now and with the find; "Compare
+with my build" lists every stat of the Character window that changes (now,
+with the find, and the difference, gains green and losses red) and each of
+your skill rotations' DPS on both, for finds of any age. It's worked out
+when opened, which takes some seconds. The search follows the
 character as it's played: when the build changes (a level, passives,
 sockets or gear, from the app's import or a save) and stays so for 10
 minutes, the search moves to it by itself, runs the optimizer's own

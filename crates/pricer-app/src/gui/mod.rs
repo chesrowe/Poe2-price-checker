@@ -3689,7 +3689,7 @@ impl App {
             }
         }
         if let Some(preview) = self.optimizer.take_show_tree() {
-            self.pob_tree.preview = Some(preview);
+            self.pob_tree.show(Some(preview));
             self.pob_tree.open = true;
             self.pob_tree_window.fold.open_out();
         }

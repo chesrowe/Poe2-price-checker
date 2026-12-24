@@ -36,6 +36,9 @@ pub struct Sent {
     pub summary: String,
     /// Allocated passives PoB's data had no game id for (left out).
     pub missing: u32,
+    /// What the player should know of what went (a find sent without its
+    /// gear), said after the line.
+    pub note: Option<String>,
 }
 
 impl Sent {
@@ -55,6 +58,10 @@ impl Sent {
                 self.missing,
                 if self.missing == 1 { "" } else { "s" }
             ));
+        }
+        if let Some(note) = &self.note {
+            line.push_str(". ");
+            line.push_str(note);
         }
         line
     }
@@ -81,6 +88,7 @@ pub fn write(made: &Made, dir: Option<&Path>) -> Result<Sent> {
         path,
         summary: build.summary(),
         missing: made.missing,
+        note: None,
     })
 }
 
