@@ -310,7 +310,8 @@ function S:guess(m, tree)
 end
 -- What PoB said of trees worked out around `m.base`, taught to the sums:
 -- `samples` are { tree, gain (nil: a guard refused it, its score isn't
--- known), slack }. Sums overshoot where passives share a benefit (on
+-- known), slack, given (guard -> how much of its slack comes from the
+-- attribute passives it takes) }. Sums overshoot where passives share a benefit (on
 -- Spud's build with 20 refunds a guess of +91% was +71%), and then every
 -- next guess is made of the same passives. Each miss is spread over the
 -- passives that made the tree, in the measure of what each was thought
@@ -352,7 +353,14 @@ function S:learn(m, samples)
 			end
 			-- The guards' slacks the same way.
 			for i, s in ipairs(e.slack or {}) do
-				local off = s - (slack or m.slack)[i]
+				-- What new attribute passives gave (`given`) isn't in the
+				-- guess (they go wherever it's short: see guess), so it's
+				-- no miss of the others'. Counted as one, the dexterity
+				-- they brought was put down to the passives around them,
+				-- and the next lot dropped attribute passives it needed:
+				-- all ten trees 23 dexterity short (Ches's build,
+				-- 2026-12-24).
+				local off = s - (e.given and e.given[i] or 0) - (slack or m.slack)[i]
 				if math.abs(off) > 1e-6 then
 					local all = 0
 					for _, c in ipairs(changed) do

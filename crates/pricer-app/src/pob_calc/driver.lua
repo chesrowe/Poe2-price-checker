@@ -8122,6 +8122,12 @@ function ops.optimize(req)
 		-- The nodes each passive row added (for its worth in the plan).
 		local row_nodes = {}
 		local prev = before_out
+		-- Guards aside: the plan as a whole keeps them, but a step on its
+		-- way may not (a refund before the passive that makes up for it),
+		-- and the skill rotation isn't played out for a build a guard
+		-- refuses: every row of a find then read "nan" (2026-12-24).
+		local was_unguarded = W.unguarded
+		W.unguarded = true
 		local ok = pcall(function()
 			-- Refunds first: the batch made them before buying anything.
 			local ordered = {}
@@ -8200,6 +8206,7 @@ function ops.optimize(req)
 				end
 			end
 		end)
+		W.unguarded = was_unguarded
 		spec:RestoreUndoState(after_state)
 		spec:BuildAllDependsAndPaths()
 		-- The jewels as the batch left them, whether or not that worked.
@@ -9484,10 +9491,7 @@ function ops.optimize(req)
 				node.alloc = true
 				spec.allocNodes[id] = node
 				if node.isAttribute then
-					-- One of the build's own come back: with its own pick.
-					local own = tree_saved.hashOverrides[id]
-					local index = e.attrs[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
-					long_fns.deep_attribute(id, (index and index > 0 and index) or spec.attributeIndex or 1)
+					long_fns.deep_attribute(id, long_fns.deep_index(e, id))
 				end
 			end
 			node.allocMode = m
@@ -9537,7 +9541,7 @@ function ops.optimize(req)
 	function long_fns.deep_measure(ts, e, by_key, skip)
 		local m = {
 			base = e.tree, worth = { [0] = {}, {}, {} }, pairs = {}, once = {}, moves = {},
-			slack = long_fns.deep_slack(current), flex_n = #OPT_ATTRS, flex_by = 0.5, jewel = {},
+			slack = long_fns.deep_slack(current), flex_n = #OPT_ATTRS, flex_by = 0.5, flex_each = {}, jewel = {},
 			nothing = {},
 		}
 		local function note(id, mode, gain, slack, sign)
@@ -9581,7 +9585,10 @@ function ops.optimize(req)
 						local gain, slack = long_fns.deep_try({ [node] = true }, nil)
 						if gain and gain > attr_worth then attr_worth, m.attribute = gain, i end
 						if gain then
-							attr_move = math.max(attr_move or 0, slack[i] - m.slack[i])
+							-- (Each its own: "% increased Dexterity" makes
+							-- that one's bigger.)
+							m.flex_each[i] = slack[i] - m.slack[i]
+							attr_move = math.max(attr_move or 0, m.flex_each[i])
 						end
 					end
 					long_fns.deep_attribute(id, nil)
@@ -9768,6 +9775,31 @@ function ops.optimize(req)
 		end
 		return e
 	end
+	-- Which attribute a passive an entry takes gives: the entry's pick, or
+	-- for one of the build's own come back, the build's.
+	function long_fns.deep_index(e, id)
+		local own = tree_saved.hashOverrides[id]
+		local index = e.attrs[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
+		return (index and index > 0 and index) or spec.attributeIndex or 1
+	end
+	-- How much of an entry's slack on each attribute comes from the
+	-- attribute passives it takes beyond `base` (ts:learn's `given`).
+	function long_fns.deep_given(ts, m, e, base)
+		local given = {}
+		for id in pairs(e.tree) do
+			if ts.g.flex[id] and base.tree[id] == nil then
+				local i = long_fns.deep_index(e, id)
+				local by = m.flex_each[i] or 0
+				given[i] = (given[i] or 0) + by
+				-- Both weapon sets have it; set 2's slacks follow set 1's.
+				if W.dual then
+					local two = i + #m.slack / 2
+					given[two] = (given[two] or 0) + by
+				end
+			end
+		end
+		return given
+	end
 	-- An entry worked out by PoB against the tree in the spec (`base`): its
 	-- score (nil when a guard refuses it), and how far it is from each
 	-- guard.
@@ -9779,9 +9811,7 @@ function ops.optimize(req)
 				node.allocMode = m
 				add[node] = true
 				if node.isAttribute then
-					local own = tree_saved.hashOverrides[id]
-					local index = e.attrs[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
-					long_fns.deep_attribute(id, (index and index > 0 and index) or spec.attributeIndex or 1)
+					long_fns.deep_attribute(id, long_fns.deep_index(e, id))
 					switched[#switched + 1] = id
 				end
 			end
@@ -10040,6 +10070,11 @@ function ops.optimize(req)
 				local dry = 0
 				for _ = 1, D.LOTS do
 					local lead_was = lead
+					-- A lot every tree of which a guard refused says nothing
+					-- of what's around here, only where the guards are: the
+					-- next lot, that knows, is owed its try (Ches's build
+					-- gave up after two such lots, 2026-12-24).
+					local passed = false
 					-- Guessing gets a few seconds a lot, not more: with a
 					-- hundred points to spend a guess takes many times
 					-- longer than with six to swap.
@@ -10057,18 +10092,19 @@ function ops.optimize(req)
 						e.score, slack = long_fns.deep_score(e, pick, by_key)
 						T.worked = (tonumber(T.worked) or 0) + 1
 						if e.score then
+							passed = true
 							pool[#pool + 1] = e
 							if e.score > best.score then best = e end
 							if e.score > lead then lead, from = e.score, e.tree end
 						end
 						samples[#samples + 1] = {
-							tree = e.tree, slack = slack,
+							tree = e.tree, slack = slack, given = long_fns.deep_given(ts, m, e, pick),
 							gain = e.score and (e.score - current_score) / math.max(math.abs(current_score), 1e-9),
 						}
 					end
 					if time_up() or #list == 0 then break end
 					ts:learn(m, samples)
-					dry = lead > lead_was + 1e-9 * math.max(1, math.abs(lead_was)) and 0 or dry + 1
+					dry = lead > lead_was + 1e-9 * math.max(1, math.abs(lead_was)) and 0 or passed and dry + 1 or dry
 					if dry >= 2 then break end
 				end
 				if time_up() then break end
