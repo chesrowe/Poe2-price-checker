@@ -1420,7 +1420,13 @@ tree's jewel sockets, and your own radius jewels, worn or spare, moved to
 the socket where they give most; with passives ticked too, every socket
 your points can reach is tried, the socket and the way to it bought with
 the jewel when that beats spending the points on passives, so a radius
-jewel ends up where the passives around it are worth most), socketables (every rune, soul core and
+jewel ends up where the passives around it are worth most; a unique
+whose copies differ, such as Pale Sovereign's Demand with its affinities,
+Megalomaniac or Mageblood, is tried with one set of mods, Path of
+Building's own: the row names them, its price is the cheapest listing on
+the trade site with those very mods, with its seller, and a budget holds
+that price; with a budget, one nobody sells is left out, with a note),
+socketables (every rune, soul core and
 idol PoB allows, in the sockets your gear has, a socket-bound one already
 there left alone; none in a Bejewelled
 sword's, which are jewel sockets), flasks and charms (PoB's

@@ -669,6 +669,7 @@ impl Worker {
             contact: config.contact_email.clone(),
             want: config.trader_listings as usize,
             currency,
+            copies: crate::optimize::copies_kept(),
         })
     }
 
