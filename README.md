@@ -1434,8 +1434,9 @@ ticked. The window reads top to bottom: "Get the most [goal] for
 the slider from full EHP to full DPS, a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
-much?" (your gear on the game's inventory: click a slot, then untick
-"Search this slot" to leave it as it is, or tick "Up to" and set the most
+much?" (your gear on the game's inventory: right-click a slot to skip it,
+so it stays as it is and reads "Off", and again to search it; click one
+for its settings, where you can tick "Up to" and set the most
 anything bought for it may cost; the main hand and off-hand also say what
 kinds of item they may take: the kind worn (as before), any kind the
 other hand allows, or only those ticked, e.g. daggers only in the main

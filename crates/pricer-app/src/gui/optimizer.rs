@@ -711,6 +711,16 @@ impl Optimizer {
         !self.kept.skip_slots.contains(slot)
     }
 
+    /// Leaves `slot` out of the search, or puts it back: a right click on
+    /// it in the set-up, kept between runs as its "Search this slot" is.
+    /// Its budget stays, for when it's searched again.
+    fn toggle_slot(&mut self, slot: &str) {
+        if !self.kept.skip_slots.remove(slot) {
+            self.kept.skip_slots.insert(slot.to_owned());
+        }
+        self.keep();
+    }
+
     /// A slot's budget (none: any price).
     fn slot_budget(&self, slot: &str) -> Option<f64> {
         self.kept.slot_budgets.get(slot).copied()
@@ -2219,16 +2229,17 @@ static BUDGET_SLOTS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLoc
 /// results page"), to pick the slots the search may change and the most
 /// anything bought for each may cost. One budget a slot, for whatever is
 /// bought for it: uniques have none of their own (Ches asked). A click
-/// on a slot shows its settings under the inventory; the jewel sockets,
-/// not in the inventory, have a button of their own.
+/// on a slot shows its settings under the inventory, a right click skips
+/// it or searches it again (Ches, 2026-12-24); the jewel sockets, not in
+/// the inventory, have a button of their own that takes both clicks too.
 fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "3 · Which slots, and how much?");
         ui.label(
             RichText::new(
-                "Click a slot to leave it alone, or to set the most anything bought for it \
-                 may cost: a unique, runes or an anoint (by poe.ninja's prices), or a rare \
-                 from the trade site.",
+                "Right-click a slot to skip it, and again to search it. Click one to set the \
+                 most anything bought for it may cost: a unique, runes or an \
+                 anoint (by poe.ninja's prices), or a rare from the trade site.",
             )
             .small()
             .color(MUTED),
@@ -2247,8 +2258,14 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
                 )
             })
             .inner;
-        if let Some(slot) = clicked {
-            o.slot_picked = Some(slot.to_owned());
+        match clicked {
+            Some(super::inventory::Picked::Settings(slot)) => {
+                o.slot_picked = Some(slot.to_owned());
+            }
+            // The slot whose settings show stays: skipping several in a
+            // row shouldn't move what's under the inventory each time.
+            Some(super::inventory::Picked::Toggle(slot)) => o.toggle_slot(slot),
+            None => {}
         }
         // Weapon set 2's weapons, when both sets are searched: the
         // inventory shows set 1's. With no budget of their own they take
@@ -2260,23 +2277,28 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
             ] {
                 let picked = o.slot_picked.as_deref() == Some(slot);
                 let text = format!("{label}: {}", slot_summary(o, slot));
-                if ui.selectable_label(picked, text).clicked() {
+                let r = ui
+                    .selectable_label(picked, text)
+                    .on_hover_text(super::inventory::skip_hint(o.slot_searched(slot)));
+                if r.clicked() {
                     o.slot_picked = Some(slot.to_owned());
+                } else if r.secondary_clicked() {
+                    o.toggle_slot(slot);
                 }
             }
         }
         if o.ask.jewels {
             let picked = o.slot_picked.as_deref() == Some(JEWELS);
             let text = format!("Jewel sockets: {}", slot_summary(o, JEWELS));
-            if ui
-                .selectable_label(picked, text)
-                .on_hover_text(
-                    "PoB's unique jewels in your tree's allocated jewel sockets: one setting \
-                     for them all",
-                )
-                .clicked()
-            {
+            let r = ui.selectable_label(picked, text).on_hover_text(format!(
+                "PoB's unique jewels in your tree's allocated jewel sockets: one setting for \
+                 them all. {}",
+                super::inventory::skip_hint(o.slot_searched(JEWELS))
+            ));
+            if r.clicked() {
                 o.slot_picked = Some(JEWELS.to_owned());
+            } else if r.secondary_clicked() {
+                o.toggle_slot(JEWELS);
             }
         }
         if let Some(slot) = o.slot_picked.clone() {
@@ -4556,6 +4578,22 @@ mod tests {
         o.ask.anoints = true;
         o.kept.slot_budgets.insert("Amulet".into(), 50.0);
         assert_eq!(o.request().prices.get("Diluted Liquid Ire"), Some(&2.0));
+    }
+
+    /// Ches (2026-12-24): a right click on a slot skips it, another brings
+    /// it back as it was, its budget with it.
+    #[test]
+    fn a_slot_right_clicked_is_skipped_until_the_next_one() {
+        let mut o = Optimizer::new();
+        o.kept.slot_budgets.insert("Gloves".into(), 50.0);
+        o.toggle_slot("Gloves");
+        o.toggle_slot(JEWELS);
+        let ask = o.request();
+        assert_eq!(ask.skip_slots, ["Gloves", JEWELS]);
+        assert!(!ask.slot_budgets.contains_key("Gloves"));
+        o.toggle_slot("Gloves");
+        assert_eq!(o.request().skip_slots, [JEWELS]);
+        assert_eq!(o.slot_budget("Gloves"), Some(50.0));
     }
 
     /// Audit (2026-12-18): a unique budget ticked on and set to 0 went to

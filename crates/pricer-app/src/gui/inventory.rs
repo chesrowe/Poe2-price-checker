@@ -80,20 +80,30 @@ pub struct Mark {
     pub budget: Option<String>,
 }
 
+/// A click on the set-up's inventory ([`pick`]), and the slot it was on.
+pub enum Picked {
+    /// Left: show the slot's settings.
+    Settings(&'static str),
+    /// Right: leave the slot out of the search, or search it again.
+    Toggle(&'static str),
+}
+
 /// The inventory as the optimizer's set-up shows it (Ches, 2026-12-19:
 /// pick the slots to search and each one's budget on the game's own
 /// inventory, as the results show it): each slot with what's worn, dimmed
 /// and marked "Off" when the search leaves it alone, its budget written
 /// along its foot, and the one being edited (`picked`) outlined. A slot
 /// is a button to the harness and to screen readers, named for the slot;
-/// a click picks it (its settings show under the inventory). Returns the
-/// slot clicked.
+/// a click picks it (its settings show under the inventory), a right click
+/// takes it out of the search or puts it back (Ches, 2026-12-24: skipping
+/// a slot took two clicks, one of them away from the slot itself). Returns
+/// what was clicked: the caller keeps the settings.
 pub fn pick(
     ui: &mut Ui,
     slots: &[Slot],
     mark: impl Fn(&str) -> Mark,
     picked: Option<&str>,
-) -> Option<&'static str> {
+) -> Option<Picked> {
     let back = backdrop(ui, slots);
     let mut clicked = None;
     for (i, slot) in slots.iter().enumerate() {
@@ -108,7 +118,9 @@ pub fn pick(
         paint_slot(ui, slot, &[], rect, response.hovered(), back.framed(p.slot));
         paint_mark(ui, &m, rect, foot(&back, p), picked == Some(p.slot));
         if response.clicked() {
-            clicked = Some(p.slot);
+            clicked = Some(Picked::Settings(p.slot));
+        } else if response.secondary_clicked() {
+            clicked = Some(Picked::Toggle(p.slot));
         }
         response.on_hover_ui(|ui| {
             ui.label(RichText::new(p.slot).color(MUTED).small());
@@ -124,10 +136,20 @@ pub fn pick(
                 (true, Some(b)) => format!("Searched, up to {b}."),
                 (true, None) => "Searched, at any price.".to_owned(),
             });
-            ui.label(RichText::new("Click to change.").color(MUTED).small());
+            ui.label(RichText::new(skip_hint(m.searched)).color(MUTED).small());
         });
     }
     clicked
+}
+
+/// What the two clicks do on a slot, by whether it's searched now (the
+/// set-up's slots that aren't on the inventory say it too).
+pub fn skip_hint(searched: bool) -> &'static str {
+    if searched {
+        "Right-click to skip it. Click for its settings."
+    } else {
+        "Right-click to search it again. Click for its settings."
+    }
 }
 
 /// Where a slot's budget is written: the middle of the bottom edge of
