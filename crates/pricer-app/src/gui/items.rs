@@ -1694,3 +1694,23 @@ fn mod_picker(ui: &mut Ui, ed: &mut Editor) -> Option<(String, String)> {
         });
     picked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tooltip still being worked out when the build changes is of the
+    /// build before. Another build's items have the same numbers, so it
+    /// would be shown for whatever item that build has in the slot.
+    #[test]
+    fn a_tooltip_asked_before_a_change_is_not_shown_after_it() {
+        let mut w = Items::new();
+        w.wanted = Some((3, "Helmet".into()));
+        let (id, _) = w.take_asks().pop().expect("the tooltip asked for");
+        w.build_changed();
+        w.answered(id, Ok(TraderAnswer::ItemTooltip(vec!["Old helmet".into()])));
+        assert!(w.tips.is_empty());
+        w.wanted = Some((3, "Helmet".into()));
+        assert_eq!(w.take_asks().len(), 1, "asked again for the new build");
+    }
+}

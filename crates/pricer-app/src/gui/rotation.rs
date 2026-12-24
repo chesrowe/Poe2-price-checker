@@ -1947,4 +1947,17 @@ mod tests {
         // The passive tree is told: one edit here, one write elsewhere.
         assert_eq!(w.kept_times(), 2);
     }
+
+    /// What was unfolded, picked or being renamed was the old build's
+    /// rotation: left on, the name typed for it went to the new build's.
+    #[test]
+    fn another_build_starts_with_its_steps_folded_and_no_rename() {
+        let mut w = RotationWindow::new();
+        w.set_build(Path::new("a.xml"));
+        w.open_steps.insert(3);
+        w.picked_step = Some(3);
+        w.renaming = true;
+        w.set_build(Path::new("b.xml"));
+        assert!(w.open_steps.is_empty() && w.picked_step.is_none() && !w.renaming);
+    }
 }

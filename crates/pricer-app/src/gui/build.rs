@@ -613,4 +613,25 @@ mod tests {
         b.build_changed(false);
         assert!(b.state().get("planner").is_none());
     }
+
+    /// A code (or a share's link) still on its way when the build changes
+    /// is the old build's: shown under the new one's name, the wrong build
+    /// would be handed out.
+    #[test]
+    fn a_code_or_link_on_its_way_goes_with_the_build() {
+        let mut b = BuildWindow::new();
+        let id = b.ask(TraderAsk::BuildCode);
+        b.asking_code = Some(id);
+        b.sharing = true;
+        b.build_changed(true);
+        b.answered(id, Ok(TraderAnswer::BuildCode("the old build".into())));
+        assert!(b.state().get("code").is_none());
+        b.shared(Ok("https://pobb.in/old".into()));
+        assert!(b.state().get("link").is_none());
+        assert!(!b.sharing);
+        // The next one is this build's.
+        b.sharing = true;
+        b.shared(Ok("https://pobb.in/new".into()));
+        assert_eq!(b.state()["link"], "https://pobb.in/new");
+    }
 }

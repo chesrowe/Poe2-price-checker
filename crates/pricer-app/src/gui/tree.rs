@@ -2558,6 +2558,21 @@ mod tests {
         assert_eq!(import_label(false, true), "Sign in to re-import");
     }
 
+    /// A tooltip still being worked out when the build changes is of the
+    /// build before: it isn't kept as the new one's.
+    #[test]
+    fn a_tooltip_asked_before_a_change_is_not_shown_after_it() {
+        let mut t = Tree::new();
+        t.wanted = Some(7);
+        let (id, _) = t.take_asks().pop().expect("the tooltip asked for");
+        t.build_changed();
+        t.answered(id, Ok(TraderAnswer::NodeTooltip(NodeTip::default())));
+        assert!(t.tips.is_empty());
+        // Hovered still, it is asked for again.
+        t.wanted = Some(7);
+        assert_eq!(t.take_asks().len(), 1);
+    }
+
     /// The send is a question, not an edit (whose answer would have every
     /// window ask PoB again); its line goes once the plan changes, since
     /// the game's list then has the plan before.

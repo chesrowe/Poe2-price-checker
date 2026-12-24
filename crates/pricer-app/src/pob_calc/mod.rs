@@ -3393,7 +3393,9 @@ mod tests {
     #[test]
     fn one_listing_the_rotation_fails_on_spoils_no_other() {
         let from = DRIVER.find("local function with_rotation_dps(").unwrap();
-        let to = DRIVER.find("-- PoB's weighted search for a slot, as its").unwrap();
+        let to = DRIVER
+            .find("-- PoB's weighted search for a slot, as its")
+            .unwrap();
         let check = r#"
             local broken = false
             make_rotation_dps = function()

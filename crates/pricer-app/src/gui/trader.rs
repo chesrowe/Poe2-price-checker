@@ -2876,6 +2876,27 @@ mod tests {
         assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info { .. })]));
     }
 
+    /// The weapon set and rotation picked are the old build's: another
+    /// character starts on its own.
+    #[test]
+    fn another_build_starts_on_its_own_weapon_set_and_rotation() {
+        let mut t = scored(&["Helmet"]);
+        t.open = true;
+        t.pick_weapon_set(2);
+        t.rotation = Some("Bossing".into());
+        t.take_asks();
+        t.build_changed(false);
+        assert_eq!(t.weapon_set, Some(2), "the same build saved keeps them");
+        assert!(t.rotation.is_some());
+        t.take_asks();
+        t.build_changed(true);
+        assert!(matches!(
+            t.take_asks()[..],
+            [(_, TraderAsk::Info { weapon_set: None })]
+        ));
+        assert_eq!(t.rotation, None);
+    }
+
     /// Weapon set II picked (Ches, 2026-12-21: a build with other weapons
     /// on each set): what was found in set I goes, set II's slots are
     /// asked for, and the searches and scores after go in set II.
