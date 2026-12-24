@@ -1570,10 +1570,6 @@ fn options(ui: &mut Ui, t: &mut Trader) {
                 .range(10..=100)
                 .speed(1),
         );
-        ui.checkbox(&mut t.uniques, "Uniques too").on_hover_text(
-            "Path of Building also tries every unique in the slot, and the three that help \
-             most are looked up on the trade site and ranked with the rares",
-        );
         ui.label("Highest level");
         ui.add(
             egui::TextEdit::singleline(&mut t.max_level)
@@ -1583,6 +1579,12 @@ fn options(ui: &mut Ui, t: &mut Trader) {
         .on_hover_text(
             "The highest level an item may need: your character's level in the build, \
              unless you change it (empty: any)",
+        );
+        // After the level's box, not before: where the row wraps, a lone box
+        // was cut off from its "Highest level" (seen on Ches's PC).
+        ui.checkbox(&mut t.uniques, "Uniques too").on_hover_text(
+            "Path of Building also tries every unique in the slot, and the three that help \
+             most are looked up on the trade site and ranked with the rares",
         );
         ui.toggle_value(&mut t.show_options, "Search weights...");
         let label = match t.required.len() {

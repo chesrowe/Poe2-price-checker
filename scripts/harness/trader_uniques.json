@@ -1,5 +1,5 @@
 {
-  "about": "The Trader's \"Uniques too\" (Ches, 2026-12-24): on by default, a ring's \"Find best\" sends the weighted search, then looks up by name the uniques PoB says help most (one search each, cheapest first), and ranks their listings with the rares (the stand-in's copies have more life than its rares, so one is picked). With a most to pay, poe.ninja's prices are asked first. Unticked, only the weighted search is sent.",
+  "about": "The Trader's \"Uniques too\" (Ches, 2026-12-24): on by default, a ring's \"Find best\" sends the weighted search, then looks up by name the uniques PoB says help most (one search each, cheapest first), and ranks their listings with the rares (the stand-in's copies have more life than its rares, so one is picked). Which uniques they are depends on PoB's version, so only how many is checked. With a most to pay, poe.ninja's prices are asked first. Unticked, only the weighted search is sent.",
   "needs": ["pob"],
   "steps": [
     "trader",
@@ -10,8 +10,7 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
     {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"type\":\"weight\"", "count": 1}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"name\":\"The Taming\"", "count": 1}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"mirrored\"", "count": 3}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"name\":\"", "count": 3}},
     {"expect_state": {"path": "/trader/rows/7/found/34", "exists": true}},
     {"expect_state": {"path": "/trader/rows/7/found/35", "exists": false}},
     {"expect_state": {"path": "/trader/rows/7/found/0/score", "exists": true}},
@@ -28,6 +27,6 @@
     {"click": {"label": "Find best", "nth": 7}},
     {"wait": "ready"},
     {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"mirrored\"", "count": 0}}
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"name\":\"", "count": 0}}
   ]
 }
