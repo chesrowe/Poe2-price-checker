@@ -91,6 +91,11 @@ pub struct Candidate {
     /// Poison I to III...).
     #[serde(default)]
     pub retired: bool,
+    /// What it does goes by something the skill rotation plays out and
+    /// PoB's own numbers have none of (the Poisons on the enemy, Combo): it
+    /// looks like it adds nothing until worked out over the rotation.
+    #[serde(default)]
+    pub by_rotation: bool,
     #[serde(default)]
     pub description: Option<String>,
     /// It tried in each place.
@@ -218,8 +223,9 @@ impl GemsInfo {
 
     /// The tries to work out over the whole rotation: each gem's most
     /// promising try (`damage_promise`), the `n` gems that promise most
-    /// (by candidate and try index). Retired gems and Lineage gems another
-    /// skill has are left out.
+    /// (by candidate and try index), then every gem only the rotation can
+    /// judge ([`Candidate::by_rotation`]; a handful) that wasn't among them.
+    /// Retired gems and Lineage gems another skill has are left out.
     pub fn rotation_shortlist(&self, n: usize) -> Vec<(usize, usize)> {
         let mut best: Vec<(usize, usize, f64)> = self
             .candidates
@@ -236,7 +242,11 @@ impl GemsInfo {
             })
             .collect();
         best.sort_by(|a, b| b.2.total_cmp(&a.2));
-        best.into_iter().take(n).map(|(c, t, _)| (c, t)).collect()
+        best.into_iter()
+            .enumerate()
+            .filter(|(place, (c, ..))| *place < n || self.candidates[*c].by_rotation)
+            .map(|(_, (c, t, _))| (c, t))
+            .collect()
     }
 
     /// The rotation's damage per second now (`base`) and with each try
@@ -600,6 +610,20 @@ mod tests {
         .unwrap();
         assert_eq!(i.build.dps_stat.as_deref(), Some("CombinedAvg"));
         assert_eq!(i.rotation_shortlist(1), vec![(1, 0)]);
+    }
+
+    /// Arakaali's Lust and Culmination go by the Poisons on the enemy and
+    /// the Combo, which only the rotation plays out: PoB's own numbers show
+    /// no gain, so the shortlist left them out however good they were
+    /// (2026-12-24). They're always worked out, after the promising ones.
+    #[test]
+    fn gems_only_the_rotation_can_judge_are_always_worked_out() {
+        let mut i = info();
+        i.candidates[5].by_rotation = true;
+        assert_eq!(i.rotation_shortlist(2), vec![(2, 0), (0, 0), (5, 0)]);
+        // Once, when it promises enough by itself.
+        i.candidates[2].by_rotation = true;
+        assert_eq!(i.rotation_shortlist(2), vec![(2, 0), (0, 0), (5, 0)]);
     }
 
     #[test]

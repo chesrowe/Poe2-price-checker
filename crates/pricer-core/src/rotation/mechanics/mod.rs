@@ -45,6 +45,7 @@ use super::target::Target;
 use super::*;
 
 mod cloud_vipers;
+mod combo;
 mod darkness;
 mod empowered;
 mod gas_cloud;
@@ -162,6 +163,15 @@ pub(super) trait Mechanic {
         Vec::new()
     }
 
+    /// The use's hit is landing on `targets` (their places in the pack),
+    /// its ailments not yet: damage added to the hit on each of them, in
+    /// their order, before its ailments are worked out from it (an
+    /// Extracted Impale's). Empty: none. The mechanic counts the damage
+    /// itself; the core only passes it to the ailments.
+    fn adds(&mut self, _play: &mut Play<'_>, _u: &Use<'_>, _targets: &[usize]) -> Vec<f64> {
+        Vec::new()
+    }
+
     /// The use's hit and ailments have landed on `landing.reach` enemies.
     fn landed(&mut self, _play: &mut Play<'_>, _u: &Use<'_>, _landing: &Landing) {}
 
@@ -234,6 +244,9 @@ pub(super) fn build(
     let mut list: Vec<Box<dyn Mechanic>> = Vec::new();
     list.push(Box::new(weapon_swap::WeaponSwap::default()));
     list.push(Box::new(recently::Recently::default()));
+    if let Some(c) = combo::Combo::new(steps, numbers) {
+        list.push(Box::new(c));
+    }
     if let Some(d) = darkness::Darkness::new(numbers) {
         list.push(Box::new(d));
     }
