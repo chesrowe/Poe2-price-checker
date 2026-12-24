@@ -190,7 +190,7 @@ impl Items {
     pub fn configure(&mut self, config: &pricer_core::Config) {
         let skill = config.pob_skill.trim().to_owned();
         if self.skill.as_ref().is_some_and(|s| *s != skill) {
-            self.build_changed();
+            self.build_changed(false);
         }
         self.skill = Some(skill);
     }
@@ -211,7 +211,7 @@ impl Items {
 
     /// The build was saved, switched, or its plan changed: the slots are
     /// asked again (the old ones shown meanwhile), the tooltips forgotten.
-    pub fn build_changed(&mut self) {
+    pub fn build_changed(&mut self, _other_build: bool) {
         self.stale = self.asking.is_some();
         self.tips.clear();
         self.new_tips.clear();
@@ -1712,10 +1712,42 @@ mod tests {
         let mut w = Items::new();
         w.wanted = Some((3, "Helmet".into()));
         let (id, _) = w.take_asks().pop().expect("the tooltip asked for");
-        w.build_changed();
+        w.build_changed(false);
         w.answered(id, Ok(TraderAnswer::ItemTooltip(vec!["Old helmet".into()])));
         assert!(w.tips.is_empty());
         w.wanted = Some((3, "Helmet".into()));
         assert_eq!(w.take_asks().len(), 1, "asked again for the new build");
+    }
+
+    /// An item open in the editor, its text as `text`.
+    fn editing(id: u32, text: &str) -> Editor {
+        Editor {
+            id,
+            name: "Helmet".into(),
+            text: text.into(),
+            mods: None,
+            mods_shown: false,
+            source: String::new(),
+            find: String::new(),
+            runes: None,
+            anoints: None,
+            anoint_find: String::new(),
+            anoints_base: String::new(),
+        }
+    }
+
+    /// Items are numbered alike in every build, and the editor stays open
+    /// for as long as the build has an item of its number. Left open on
+    /// another build, Save wrote the old build's item over whatever has
+    /// that number there. The same build saved again (the import does so
+    /// every few minutes) keeps what is being edited.
+    #[test]
+    fn the_editor_closes_with_its_build() {
+        let mut w = Items::new();
+        w.editor = Some(editing(3, "Rarity: RARE\nOld Helmet"));
+        w.build_changed(false);
+        assert!(w.editor.is_some(), "the same build: still being edited");
+        w.build_changed(true);
+        assert!(w.editor.is_none(), "an item of another build");
     }
 }

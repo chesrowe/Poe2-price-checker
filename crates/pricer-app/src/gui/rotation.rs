@@ -1965,4 +1965,19 @@ mod tests {
         w.set_build(Path::new("b.xml"));
         assert!(w.open_steps.is_empty() && w.picked_step.is_none() && !w.renaming);
     }
+
+    /// Closed while Path of Building worked, and the build changed: the
+    /// numbers that come are the old build's. They were kept, and shown
+    /// when the window was opened again.
+    #[test]
+    fn a_closed_window_keeps_no_numbers_of_the_build_before() {
+        let mut r = RotationWindow::new();
+        r.open = true;
+        r.refresh();
+        let (id, _) = r.take_asks().pop().expect("the rotation asked for");
+        r.open = false;
+        r.build_changed();
+        r.answered(id, Err("the old build's".into()));
+        assert!(r.wants_info(), "asked again when it opens");
+    }
 }

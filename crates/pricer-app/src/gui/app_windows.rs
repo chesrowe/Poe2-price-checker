@@ -455,7 +455,7 @@ impl App {
         self.pob_config.build_changed(false);
         self.skills.build_changed(false);
         self.gems.build_changed();
-        self.items.build_changed();
+        self.items.build_changed(false);
         self.pob_tree.build_changed();
         self.build_win.build_changed(false);
         self.optimizer.build_changed();
@@ -746,9 +746,11 @@ impl App {
                     let now = Some((path, self.pob.saved()));
                     if self.items_build != now {
                         let first = self.items_build.is_none();
+                        let other = self.items_build.as_ref().map(|(p, _)| p)
+                            != now.as_ref().map(|(p, _)| p);
                         self.items_build = now;
                         if !first {
-                            self.items.build_changed();
+                            self.items.build_changed(other);
                         }
                     }
                     if self.items.wants_info() {
