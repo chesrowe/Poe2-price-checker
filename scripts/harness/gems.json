@@ -1,5 +1,5 @@
 {
-  "about": "Support gems, the build optimizer's second tab, on the fixture build: PoB tries each support gem on the main skill and lists them best first; Losses too lists every gem tried; Put in adds the first one to the group as a plan, and the tab's plan bar shows (the fixture is never saved: the plan is dropped).",
+  "about": "Support gems, the build optimizer's second tab, on the fixture build: PoB tries each support gem on the main skill and lists them best first; Losses too lists every gem tried; Put in adds the first one to the group as a plan, and the tab's plan bar shows; the supports in the group are listed without percentages, as what the list is measured from (the fixture is never saved: the plan is dropped).",
   "needs": ["pob"],
   "steps": [
     "gems",
@@ -22,6 +22,8 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/planned", "equals": true}},
     {"expect": "Drop plan"},
+    {"expect": "Your supports now"},
+    {"expect_gone": "what each adds"},
     {"expect_state": {"path": "/gems/asking", "equals": false}},
     {"shot": "gems-put.png"},
     {"click": "Optimize build"},

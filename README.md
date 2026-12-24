@@ -922,7 +922,12 @@ met...). Hover a stat for PoB's own breakdown of it, as hovering it in
 PoB shows (its Calcs tab): the formula (base, increased, more, total) and
 a table of every modifier with where it comes from (which item, passive,
 quest, gem). The numbers are for the skill picked on the price panel (or the
-build's main skill) and include the build's plan, with **Save plan** and
+build's main skill). One line is the app's own: **Elemental DPS**, the Fire,
+Cold and Lightning part of the skill's damage per second, shown whenever it
+deals any. The small line under it says what it's made of (hits, ignite,
+burning ground, the skill's own damage over time), and hovering it splits
+the hits by element; poison, bleeding, impale and culling aren't in it.
+The numbers include the build's plan, with **Save plan** and
 **Drop plan** there too. It follows the build in use: when you switch
 characters, save in PoB, import or change the plan, it's worked out again.
 For a minion skill, the window also lists PoB's minion stats, and lets you
@@ -965,7 +970,12 @@ hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
 like Moment of Truth, counts only for a build that rarely crits), how
 many Poisons you inflicted in the last 4 seconds (on any enemy, Necrotic
 ones too, not those a skill turns or spreads: what Escalating Toxins
-lengthens your poisons by, up to 10) and
+lengthens your poisons by, up to 10), how many Poisons are on the enemy
+hit (what Arakaali's Lust deals more damage by, and what "targets that
+are not Poisoned" asks), the Combo a melee skill has built (one from each
+other melee attack you use, up to 10, all expended when it's used, lost
+after 6 seconds without gaining any or on a weapon swap: what Culmination
+deals more damage by) and
 Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
@@ -1004,9 +1014,11 @@ knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage
 (times its Impale magnitude), at most 20 on an enemy; each later attack
 hit that can't Impale Extracts the strongest for that damage (counted to
-the Impaling skill). Spectral Impales (Ethereal Knives from Stealth, its
+the Impaling skill), which is part of that hit, so its Poison grows with
+it. Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
-from a Poisoned enemy erupts for 20% on the pack. Weapon sets: a step
+from a Poisoned enemy erupts for 20% on the pack and leaves each a
+Festering Wound (2% more from Poison, 8 s, up to 20). Weapon sets: a step
 whose skill is only in your other weapon set (a trap in weapon set 2:
 its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
 first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap
@@ -1187,7 +1199,9 @@ your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
 Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
 1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
 Corrupted Blood on an Ambushing hit, counted as that much more of the
-hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
+hit's damage while Ambushing (it doesn't feed the poison). And Pure
+Brutality's 30% more Physical Damage, which PoB 0.27.0 leaves out (a later
+PoB that reads it uses its own). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1317,15 +1331,19 @@ changed. Optional hotkey: `build_hotkey`.
 button's list or the tray opens a window with two tabs: "Optimize build"
 (this) and "Support gems" (the skill gem planner, below). "Optimize build"
 lets Path of Building search your character's build for the
-changes that give the most of what you pick: the skill's damage, defence
-(EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
+changes that give the most of what you pick: the skill's damage, or any
+stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
 each change worked out over all its steps (slower, as each try is
 several calculations). "Where the enemies stand" beside it starts at the
 rotation's own layout and can be changed for the search (with more than
 one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
-the command line). Tick what
+the command line). The slider under it weighs that against your EHP: all
+the way right is full DPS, all the way left full EHP, and between them the
+words under it say the trade ("1% more DPS counts as much as 3% more
+EHP", where it starts); its right end is whatever you picked, the skill
+rotation too, and its place is kept for each build. Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
@@ -1378,14 +1396,11 @@ that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
-says how long it lasts, before and after), and for a damage goal
-it keeps at least 90% of your EHP (the slider; the other way round for a
-defence goal). Gems and uniques above your level are left out unless
+says how long it lasts, before and after). Nothing else holds damage or
+EHP up: the slider alone weighs them. Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
 [skill]" with the goal's value now (every gain is measured from it),
-"Survival counts" (0, the default: the goal alone; 1: 1% more EHP is
-worth 1% more of the goal; up to 5; kept for each build: turn it up as
-the character nears the end game), a
+the slider from full EHP to full DPS, a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
 much?" (your gear on the game's inventory: click a slot, then untick
@@ -1466,7 +1481,7 @@ set 1's weapon's), armour and jewellery must serve both, and the guards
 can go to one set when that's worth more: a set 1 passive and a set 2 one
 share a point (up to 24 each, as in game), so two sets that want different
 passives get each its own for one point. Each change says what it did for
-each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+each set ("set 1 +4.2%, set 2 0%"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
 A skill kept to one weapon set in the Skills window (a Duelist's Cyclone on
@@ -1587,8 +1602,8 @@ support gem would change one skill, by Path of Building's own calculation
 on your PoB build. "Supports for" picks the skill (any group's; it
 doesn't change the skill the rest of the app's numbers are for), the main
 skill at first. Where a search ranks the whole build over minutes, this
-ranks one skill's supports in seconds. It lists your skill's supports with what
-each adds now (the least one marked: the first to swap out), then every
+ranks one skill's supports in seconds. It lists your skill's supports now
+(the one that adds the least marked: the first to swap out), then every
 support gem that can support the skill, best first, each tried in place
 of each of your supports and in a socket of its own: put "where each does
 best" or pick a support to replace (or a new socket). A gem of the same
@@ -1819,7 +1834,7 @@ poe2-pricer optimize --goal rotation              # ... for the skill rotation's
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
-poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
+poe2-pricer optimize --goal PoisonDPS --balance 40  # the DPS to EHP slider: 40% Poison DPS, 60% EHP (100: DPS alone, 0: EHP alone; default 75)
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal

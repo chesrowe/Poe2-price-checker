@@ -106,6 +106,53 @@ pub const POISONS_RECENTLY_MAX: f64 = 10.0;
 /// mostly sits at the maximum, where it is exact.
 pub const POISONS_RECENTLY_STEP: f64 = 2.0;
 
+/// How many Poisons are on the enemy hit: PoB's "# of Poisons on enemy".
+/// PoB has no play-out of it and counts none unless it's typed in, so
+/// Arakaali's Lust ("more damage the more Poisons are on the target": 8%
+/// each, up to 40%) was worth nothing in the rotation, the gem suggestions
+/// and the optimizer, and Ches was told to drop it at a cost of 27% of
+/// their boss DPS (2026-12-24). The other way round, "Magnitude of Poison
+/// you inflict on targets that are not Poisoned" counted on every use,
+/// since PoB asks this count, not [`ENEMY_POISONED`]. The rotation knows
+/// the Poisons on the main target ([`poisons_told`]).
+pub const POISONS_ON_ENEMY: &str = "multiplierPoisonOnEnemy";
+
+/// [`POISONS_ON_ENEMY`] for `count` Poisons (an average, so fractions) on
+/// an enemy that is or isn't Poisoned.
+///
+/// Kept in step with [`ENEMY_POISONED`], whichever way that was decided
+/// (played out, or said by hand): none on an enemy that isn't Poisoned, at
+/// least one on one that is, or the two would contradict each other in the
+/// same calculation.
+///
+/// Exact up to 5, where Arakaali's Lust stops; past it 5 or 10, whichever
+/// is nearer. Every number told is a PoB calculation of its own, for each
+/// change the optimizer tries, and Necrotic Poisons have no limit, so a
+/// rotation reaches a dozen different counts. Only Acidic Concoction (PoB
+/// 0.27) counts past 5.
+pub fn poisons_told(count: f64, poisoned: bool) -> i64 {
+    if !poisoned {
+        return 0;
+    }
+    let n = count.round().max(1.0);
+    if n <= 5.0 {
+        n as i64
+    } else {
+        ((n / 5.0).round() * 5.0).min(10.0) as i64
+    }
+}
+
+/// The Combo a use expends: PoB's "Combo". PoB counts none unless it's
+/// typed in, so Culmination ("3% / 4% more Damage per Combo expended") was
+/// worth nothing to a rotation (2026-12-24). Built use by use by the
+/// [`super::mechanics`]'s `combo`.
+pub const COMBO: &str = "multiplierCombo";
+/// The most Combo a skill holds (both Culminations' text).
+pub const COMBO_MAX: u32 = 10;
+/// "Skills lose all Combo if they do not gain any Combo for 6 seconds"
+/// (PoB's BaseComboStacksDecayDelayMs too).
+pub const COMBO_SECONDS: f64 = 6.0;
+
 /// The conditions a step can leave for the steps after it: PoB's setting
 /// and how the window names it.
 pub const EFFECT_CHOICES: &[(&str, &str)] = &[
@@ -493,10 +540,16 @@ impl Step {
         for m in MODELLED {
             s.entry((*m).to_owned()).or_insert(false.into());
         }
-        // The one the rotation decides that is a number, not a tick: none
+        // Those the rotation decides that are numbers, not ticks: none
         // until the play-out counts some (and a number typed in the
-        // Configuration mustn't leak in either).
+        // Configuration mustn't leak in either). A Poisoned enemy has at
+        // least one Poison on it ([`poisons_told`]), whichever way "Poisoned"
+        // was decided just above.
+        let poisoned = s.get(ENEMY_POISONED) == Some(&serde_json::Value::Bool(true));
+        s.entry(POISONS_ON_ENEMY.to_owned())
+            .or_insert(poisons_told(0.0, poisoned).into());
         s.entry(POISONS_RECENTLY.to_owned()).or_insert(0.into());
+        s.entry(COMBO.to_owned()).or_insert(0.into());
         s
     }
 

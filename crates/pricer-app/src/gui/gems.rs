@@ -276,10 +276,6 @@ fn rank_from(word: &str) -> RankBy {
     }
 }
 
-fn signed_pct(v: f64) -> String {
-    format!("{}{:.1}%", if v >= 0.0 { "+" } else { "-" }, v.abs())
-}
-
 /// The skill whose group the list is for: every group with an active
 /// skill, once each (a group's supports serve all its skills, so the list
 /// is per group, named by its first skill). Picking one asks PoB again.
@@ -494,10 +490,13 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, hold: bool) -> Option<Ch
             .on_hover_text("Gems that make it worse are listed too, last");
     });
     super::look::separator(ui);
-    // The supports now, and what each adds.
+    // The supports now, by name only: they are the +0% every gem below is
+    // measured from. What each adds stood beside it as a green "+24.9%",
+    // which read as an upgrade still to be had (Ches, 2026-12-24). The
+    // numbers still pick the one marked as the first to swap out.
     let weak = gems::weakest_first(info, &g.by);
     if !info.supports.is_empty() {
-        ui.label(RichText::new("Your supports, and what each adds now").strong());
+        ui.label(RichText::new("Your supports now").strong());
         for s in &info.supports {
             ui.horizontal_wrapped(|ui| {
                 let colour = if s.lineage {
@@ -511,20 +510,8 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, hold: bool) -> Option<Ch
                     ui.label(RichText::new("turned off (Skills window)").color(MUTED));
                     return;
                 }
-                match weak.iter().find(|(w, _)| w.index == s.index) {
-                    Some((_, worth)) => {
-                        ui.label(RichText::new(signed_pct(*worth)).color(if *worth >= 0.0 {
-                            RISING
-                        } else {
-                            BAD
-                        }));
-                    }
-                    None => {
-                        ui.label(RichText::new("not worked out").color(MUTED));
-                    }
-                }
                 if weak.len() > 1 && weak.first().is_some_and(|(w, _)| w.index == s.index) {
-                    ui.label(RichText::new("the least").color(MUTED))
+                    ui.label(RichText::new("adds the least").color(MUTED))
                         .on_hover_text("The first to swap out, by what you rank by");
                 }
             });
