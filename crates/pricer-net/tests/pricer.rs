@@ -1274,6 +1274,53 @@ async fn a_stand_in_never_gets_the_sign_in() {
     );
 }
 
+/// The Trader's uniques: one search by name, the cheapest few fetched in
+/// one go; one the site doesn't know is "none for sale", other refusals are
+/// errors (the Trader stops there).
+#[tokio::test]
+async fn a_uniques_listings_take_one_search_and_one_fetch() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    let query = |name: &str| {
+        serde_json::json!({ "name": name, "type": "Felt Cap", "stats": [],
+            "status": { "option": "securable" } })
+    };
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains("Goldrim"))
+        .and(body_string_contains(r#""sort":{"price":"asc"}"#))
+        .respond_with(json(search_answer("qu", &ids("u", 9), 9)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    for (name, message) in [("Unheard", "Unknown item name"), ("Odd", "Invalid query")] {
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .and(body_string_contains(name))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                format!(r#"{{"error":{{"code":2,"message":"{message}"}}}}"#),
+                "application/json",
+            ))
+            .mount(&sites.trade)
+            .await;
+    }
+    let five = ids("u", 5);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", five.join(","))))
+        .respond_with(json(weighted_fetch(&five, 60.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let found = pricer.unique_listings(&query("Goldrim"), 5).await.unwrap();
+    assert_eq!((found.results.len(), found.total), (5, 9));
+    assert!(found.url.ends_with("/Standard/qu"));
+    assert!(found.rates.is_some());
+    let none = pricer.unique_listings(&query("Unheard"), 5).await.unwrap();
+    assert_eq!((none.results.len(), none.total), (0, 0));
+    assert!(pricer.unique_listings(&query("Odd"), 5).await.is_err());
+}
+
 #[tokio::test]
 async fn the_real_site_without_a_sign_in_is_refused_before_anything_is_sent() {
     let cache = tempfile::tempdir().unwrap();

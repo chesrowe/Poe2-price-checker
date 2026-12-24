@@ -1684,6 +1684,13 @@ kind you wear; "Every kind" searches shields, bucklers, focuses and
 sceptres one after the other (up to three searches each, about the same
 number of listings altogether) and ranks what they find together. If the
 site holds one back, the row says which kinds weren't searched.
+"Uniques too" (on at first) ranks uniques with the rares: Path of
+Building tries every unique the slot can take at your level, and the
+three that help your build most are looked up on the trade site by name,
+the five cheapest listings of each (one a seller) scored by their own
+rolls. With a most to pay, uniques poe.ninja prices above it are passed
+over. In a jewel socket it goes with Regular jewels. It costs up to three
+more searches a "Find best", sent without your sign-in.
 A listing picked in one row isn't the first pick of
 another, so two sockets start on two jewels. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
@@ -1701,7 +1708,7 @@ saved (the old file is kept in the cache's `pob-calc/backups`). The
 picked listings' prices add up at the bottom. Each "Find best" sends at
 most three searches (a second one with a lower least weight when too few
 match, as PoB does, or a higher one when too many; fewer mods if the
-site says the search is too complex) and fetches `trader_listings` (20)
+site says the search is too complex), beside the uniques', and fetches `trader_listings` (20)
 listings, ten at a time, under the same rate limits as a price check.
 The trade site takes these weighted searches only signed in, so they go
 with your GGG sign-in from Settings > Character import, as PoB's
@@ -1954,6 +1961,7 @@ key (`alert_move_pct: invalid type …`).
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
+| `trader_uniques` | `true` | The Trader looks for uniques that help too, ranked with the rares ("Uniques too" in its window) |
 | `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" on the Long search tab) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |

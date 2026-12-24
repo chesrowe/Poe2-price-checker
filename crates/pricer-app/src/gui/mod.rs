@@ -1219,7 +1219,14 @@ impl App {
                 self.restart_now = asked;
             }
             ToUi::Shared(link) => self.build_win.shared(link),
-            ToUi::UniquePrices(prices) => self.optimizer.priced(prices),
+            ToUi::UniquePrices(prices) => {
+                // Asked for by either: each takes them only while it waits
+                // for them.
+                self.trader.priced(&prices);
+                if self.optimizer.awaits_prices() {
+                    self.optimizer.priced(prices);
+                }
+            }
             ToUi::ReleaseNotes(notes) => {
                 if let Some(Open {
                     content:
@@ -2822,6 +2829,7 @@ impl App {
             self.worker.trader_search(
                 s.id,
                 s.query,
+                s.unique,
                 s.want,
                 s.price_in,
                 config.contact_email.clone(),
@@ -2835,15 +2843,18 @@ impl App {
                 trader::TraderUse::Keep {
                     weights,
                     listings,
+                    uniques,
                     required,
                 } => {
                     self.change_config("the Trader's weights", |c| {
                         c.trader_weights = weights.clone();
                         c.trader_listings = listings;
+                        c.trader_uniques = uniques;
                         c.trader_required = required.clone();
                     });
                 }
                 trader::TraderUse::Stats => self.worker.trader_stats(),
+                trader::TraderUse::UniquePrices => self.worker.unique_prices(),
                 trader::TraderUse::OpenListing { slot, listing } => {
                     self.worker.trader_listing_page(slot, listing);
                 }

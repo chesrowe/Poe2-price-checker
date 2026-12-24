@@ -6,6 +6,11 @@
 //! what was found, best first, with PoB's change for the build; the picked
 //! listings' prices add up at the bottom.
 //!
+//! With "Uniques too" on (Ches, 2026-12-24), a "Find best" goes on to the
+//! uniques: PoB's weighted searches leave them out, so the helper tries
+//! PoB's own copies in the slot, the few that gain most are looked up by
+//! name, and their listings are scored and ranked with the rest.
+//!
 //! The window asks; the app does: [`Trader::take_asks`] are the helper's
 //! jobs, [`Trader::take_searches`] the trade site's, and their answers come
 //! back through [`Trader::answered`] and [`Trader::found`].
@@ -13,11 +18,12 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::optimize::UniquePrices;
 use pricer_core::price::{Money, Rates};
 use pricer_core::trade::FetchResult;
 use pricer_core::trader::{
     self, Augments, Found, HandSlot, JewelKind, JewelSlot, Required, Score, SearchOptions, SortBy,
-    StatWeight, TraderInfo, score_text, sorted,
+    StatWeight, TraderInfo, UniquePick, score_text, sorted,
 };
 use pricer_net::pricer::TraderFound;
 use serde_json::{Value, json};
@@ -90,8 +96,10 @@ const PRICE_TYPES: [PriceType; 6] = [
 #[derive(Debug, Clone, PartialEq)]
 pub struct Search {
     pub id: u64,
-    /// PoB's weighted query.
+    /// PoB's weighted query, or a unique's by name.
     pub query: Value,
+    /// A unique's: sent without the sign-in, cheapest first.
+    pub unique: bool,
     /// How many listings to fetch.
     pub want: usize,
     /// The currency the query's most-to-pay was typed in, when the app
@@ -110,15 +118,20 @@ pub enum TraderUse {
         slot: String,
         listing: Box<FetchResult>,
     },
-    /// Keep the weights (`trader_weights`), listings (`trader_listings`)
-    /// and required mods (`trader_required`).
+    /// Keep the weights (`trader_weights`), listings (`trader_listings`),
+    /// "Uniques too" (`trader_uniques`) and required mods
+    /// (`trader_required`).
     Keep {
         weights: String,
         listings: u32,
+        uniques: bool,
         required: String,
     },
     /// The trade site's stat list is wanted (for "Must have...").
     Stats,
+    /// poe.ninja's unique prices are wanted, to pass over the uniques
+    /// above the most to pay (see [`Trader::priced`]).
+    UniquePrices,
 }
 
 /// The most mods "Add a mod" lists at once (the site has thousands).
@@ -138,19 +151,88 @@ enum Step {
 /// What an off-hand's drop-down calls looking for all the held kinds.
 const EVERY_KIND: &str = "Every kind";
 
-/// A "Find best" that looks for several kinds of item in turn (an
-/// off-hand's "Every kind"): a search each, as the trade site takes one
-/// category a search. One after the other, not at once, so the site's
-/// limits see them spaced by PoB's weighing.
+/// One part of a "Find best".
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    /// PoB's weighted search, for rares and magic items; for an off-hand,
+    /// of a kind.
+    Weighted(Option<String>),
+    /// PoB tries its uniques in the slot; the best few become parts.
+    TryUniques,
+    /// A unique's listings, by name.
+    Unique(UniquePick),
+}
+
+impl Part {
+    /// What the row calls it, while it's looked for and when it isn't.
+    fn name(&self) -> &str {
+        match self {
+            Part::Weighted(None) => "Rares",
+            Part::Weighted(Some(kind)) => kind,
+            Part::TryUniques => "Uniques",
+            Part::Unique(u) => &u.name,
+        }
+    }
+}
+
+/// A "Find best" under way: its parts are done in turn, and what they all
+/// found is scored and ranked together. An off-hand's "Every kind" has a
+/// weighted search for each kind, as the trade site takes one category a
+/// search; the uniques have a search a name, for the same reason. One
+/// after the other, not at once, so the site's limits see them spaced.
 struct Run {
-    /// The options it was started with: every kind is searched alike, also
-    /// when one is changed meanwhile.
+    /// The options it was started with: every part goes by them, also when
+    /// one is changed meanwhile.
     options: SearchOptions,
-    kinds: Vec<String>,
-    /// The kind being searched for, by its place in `kinds`.
+    parts: Vec<Part>,
+    /// The part being done, by its place in `parts`.
     at: usize,
     /// What didn't work out, said under the results.
     notes: Vec<String>,
+    /// Whether one of those is a failure (not just nothing found).
+    failed: bool,
+}
+
+impl Run {
+    /// How many weighted searches it has.
+    fn weighted(&self) -> usize {
+        self.parts
+            .iter()
+            .filter(|p| matches!(p, Part::Weighted(_)))
+            .count()
+    }
+
+    /// The kinds of off-hand it looks for (none for another slot).
+    fn kinds(&self) -> Vec<String> {
+        self.parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Weighted(kind) => kind.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The part being done didn't work out, and with `ends`, the ones
+    /// after it won't be tried. The only thing asked for, it needs no name.
+    fn refused(&mut self, e: &str, ends: bool) {
+        self.failed = true;
+        let left = if ends {
+            &self.parts[self.at..]
+        } else {
+            &self.parts[self.at..=self.at]
+        };
+        let alone = self.parts[0] == Part::Weighted(None) && ends && self.at == 0;
+        self.notes.push(if alone || self.parts.len() == 1 {
+            e.to_owned()
+        } else {
+            let names: Vec<&str> = left.iter().map(Part::name).collect();
+            format!("{} not searched: {e}", names.join(", "))
+        });
+        if ends {
+            self.at = self.parts.len();
+        }
+    }
 }
 
 /// A slot's row.
@@ -166,12 +248,11 @@ struct Row {
     /// its kinds, or [`EVERY_KIND`]).
     hand: Option<HandSlot>,
     hand_kind: String,
-    /// The search through every kind that is under way.
+    /// The "Find best" under way.
     run: Option<Run>,
     step: Step,
     found: Vec<Found>,
-    /// With every kind searched: the page of each `found` listing's own
-    /// search (empty otherwise: `url` is the one).
+    /// The page of each `found` listing's own search.
     pages: Vec<String>,
     rates: Option<Rates>,
     url: Option<String>,
@@ -244,11 +325,22 @@ impl Row {
     }
 
     /// The trade site's page for "Open search": of the search the picked
-    /// listing came from, when there were several.
+    /// listing came from.
     fn page(&self) -> Option<&String> {
         self.picked
             .and_then(|i| self.pages.get(i))
             .or(self.url.as_ref())
+    }
+
+    /// Whether uniques may be looked for here. A jewel socket's only
+    /// beside its regular jewels, and only where it takes any (the driver
+    /// answers none for the others): the picker's other kinds are one
+    /// unique each, or Time-Lost jewels, picked to see just those.
+    fn takes_uniques(&self) -> bool {
+        match &self.jewel {
+            None => true,
+            Some(j) => self.kind == JewelKind::Regular && j.kinds.len() > 2,
+        }
     }
 
     fn busy(&self) -> bool {
@@ -261,6 +353,7 @@ impl Row {
 enum Pending {
     Info,
     Query(String),
+    Uniques(String),
     Search(String),
     Score(String),
     Equip(String),
@@ -284,6 +377,11 @@ pub struct Trader {
     pub sort: SortBy,
     pub weights: Vec<StatWeight>,
     pub listings: u32,
+    /// "Uniques too": a "Find best" looks for the uniques that help most
+    /// beside the rares.
+    pub uniques: bool,
+    /// Slots whose uniques wait for poe.ninja's prices.
+    want_prices: Vec<String>,
     /// The weapon set searched and scored in (none: the one the build has
     /// in use). Not kept in the config: it belongs to the build, and the
     /// window starts on the set the build has in use, as PoB's Trader does.
@@ -347,6 +445,8 @@ impl Trader {
             sort: SortBy::StatValue,
             weights: trader::default_weights(),
             listings: trader::DEFAULT_LISTINGS as u32,
+            uniques: true,
+            want_prices: Vec::new(),
             weapon_set: None,
             rotation: None,
             show_options: false,
@@ -382,6 +482,7 @@ impl Trader {
         }
         self.weights = trader::parse_weights(&config.trader_weights);
         self.listings = config.trader_listings;
+        self.uniques = config.trader_uniques;
         self.required = trader::parse_required(&config.trader_required);
     }
 
@@ -433,6 +534,7 @@ impl Trader {
         self.uses.push(TraderUse::Keep {
             weights: trader::weights_text(&self.weights),
             listings: self.listings,
+            uniques: self.uniques,
             required: trader::required_text(&self.required),
         });
     }
@@ -482,6 +584,7 @@ impl Trader {
         self.pending.is_empty()
             && self.asks.is_empty()
             && self.searches.is_empty()
+            && self.want_prices.is_empty()
             && !self.asking_stats
             && !(self.open && self.info.is_none() && self.problem.is_none())
     }
@@ -537,6 +640,7 @@ impl Trader {
     /// "Find best" for a slot.
     pub fn find_best(&mut self, slot: &str) {
         let mut options = self.options();
+        let uniques = self.uniques;
         match self.price_in(&options) {
             Some(c) => self.price_in.insert(slot.to_owned(), c),
             None => self.price_in.remove(slot),
@@ -546,63 +650,139 @@ impl Trader {
             return;
         }
         options.jewel = row.jewel.is_some().then_some(row.kind);
-        row.run = None;
-        if let Some(hand) = &row.hand {
-            if row.hand_kind == EVERY_KIND && !hand.every.is_empty() {
-                let kinds = hand.every.clone();
-                options.kind = Some(kinds[0].clone());
-                row.run = Some(Run {
-                    options: options.clone(),
-                    kinds,
-                    at: 0,
-                    notes: Vec::new(),
-                });
-            } else {
-                options.kind = Some(row.hand_kind.clone());
+        let kinds: Vec<Option<String>> = match &row.hand {
+            Some(hand) if row.hand_kind == EVERY_KIND && !hand.every.is_empty() => {
+                hand.every.iter().cloned().map(Some).collect()
             }
+            Some(_) => vec![Some(row.hand_kind.clone())],
+            None => vec![None],
+        };
+        let mut parts: Vec<Part> = kinds.into_iter().map(Part::Weighted).collect();
+        if uniques && row.takes_uniques() {
+            parts.push(Part::TryUniques);
         }
+        row.run = Some(Run {
+            options,
+            parts,
+            at: 0,
+            notes: Vec::new(),
+            failed: false,
+        });
         row.note = None;
         row.equipped = None;
-        self.ask_query(slot, options);
+        self.go_on(slot);
     }
 
-    fn ask_query(&mut self, slot: &str, options: SearchOptions) {
-        if let Some(row) = self.row(slot) {
-            row.step = Step::Weighing;
+    /// The part a slot's "Find best" has come to is asked for; with none
+    /// left, what was found is scored (nothing found and something failed:
+    /// the row failed).
+    fn go_on(&mut self, slot: &str) {
+        let required = self.required.clone();
+        let price_in = self.price_in.get(slot).cloned();
+        let Some(row) = self.row(slot) else { return };
+        let Some(run) = row.run.as_mut() else { return };
+        let Some(part) = run.parts.get(run.at).cloned() else {
+            let failed = run.failed;
+            let notes = std::mem::take(&mut run.notes).join("\n");
+            row.run = None;
+            if !row.found.is_empty() {
+                row.note = (!notes.is_empty()).then_some(notes);
+                self.score(slot);
+            } else if failed {
+                row.step = Step::Failed(notes);
+            } else {
+                row.step = Step::Done;
+                row.note = Some(if notes.is_empty() {
+                    "Nothing found".into()
+                } else {
+                    format!("Nothing found\n{notes}")
+                });
+            }
+            return;
+        };
+        let mut options = run.options.clone();
+        match part {
+            Part::Weighted(kind) => {
+                row.step = Step::Weighing;
+                options.kind = kind;
+                let id = self.id(Pending::Query(slot.to_owned()));
+                let slot = slot.to_owned();
+                self.asks.push((id, TraderAsk::Query { slot, options }));
+            }
+            Part::TryUniques => {
+                row.step = Step::Weighing;
+                // With a most to pay, the uniques above it are passed over
+                // first: three searches for uniques out of reach would
+                // find nothing. Without one, prices don't matter here.
+                if options.max_price.is_some() {
+                    if self.want_prices.is_empty() {
+                        self.uses.push(TraderUse::UniquePrices);
+                    }
+                    self.want_prices.push(slot.to_owned());
+                } else {
+                    self.try_uniques(slot, Vec::new());
+                }
+            }
+            Part::Unique(pick) => {
+                row.step = Step::Searching;
+                let id = self.id(Pending::Search(slot.to_owned()));
+                self.searches.push(Search {
+                    id,
+                    query: trader::unique_query(&pick, &options, &required),
+                    unique: true,
+                    want: trader::LISTINGS_PER_UNIQUE,
+                    price_in,
+                });
+            }
         }
-        let id = self.id(Pending::Query(slot.to_owned()));
+    }
+
+    /// The part under way is done: on to the next.
+    fn next_part(&mut self, slot: &str) {
+        if let Some(run) = self.row(slot).and_then(|r| r.run.as_mut()) {
+            run.at += 1;
+        }
+        self.go_on(slot);
+    }
+
+    /// PoB is asked which uniques help the slot most, without `skip`.
+    fn try_uniques(&mut self, slot: &str, skip: Vec<String>) {
+        let Some(run) = self.row(slot).and_then(|r| r.run.as_ref()) else {
+            return;
+        };
+        let (kinds, options) = (run.kinds(), run.options.clone());
+        let id = self.id(Pending::Uniques(slot.to_owned()));
         self.asks.push((
             id,
-            TraderAsk::Query {
+            TraderAsk::Uniques {
                 slot: slot.to_owned(),
+                kinds,
+                skip,
                 options,
             },
         ));
     }
 
-    /// A search through every kind goes on to its next kind; with none
-    /// left, what was found is scored (nothing found and something said:
-    /// the row failed).
-    fn next_kind(&mut self, slot: &str) {
-        let Some(row) = self.row(slot) else { return };
-        let Some(run) = row.run.as_mut() else { return };
-        run.at += 1;
-        if let Some(kind) = run.kinds.get(run.at) {
-            let mut options = run.options.clone();
-            options.kind = Some(kind.clone());
-            self.ask_query(slot, options);
-            return;
-        }
-        let notes = std::mem::take(&mut run.notes).join("\n");
-        row.run = None;
-        if !row.found.is_empty() {
-            row.note = (!notes.is_empty()).then_some(notes);
-            self.score(slot);
-        } else if notes.is_empty() {
-            row.step = Step::Done;
-            row.note = Some("Nothing found".into());
-        } else {
-            row.step = Step::Failed(notes);
+    /// poe.ninja's unique prices came (or didn't: every unique is tried
+    /// then, as the search itself keeps to the most to pay).
+    pub fn priced(&mut self, prices: &Result<UniquePrices, String>) {
+        for slot in std::mem::take(&mut self.want_prices) {
+            let price_in = self.price_in.get(&slot).cloned();
+            let Some(run) = self.row(&slot).and_then(|r| r.run.as_ref()) else {
+                continue;
+            };
+            let skip = match (prices, run.options.max_price) {
+                (Ok(prices), Some(max)) => {
+                    // Typed as a worth in chaos or divines, one of the
+                    // site's own currency filters, or in exalted.
+                    let currency = price_in
+                        .or(run.options.max_price_type.clone())
+                        .unwrap_or_else(|| "exalted".into());
+                    trader::too_dear(prices, max, &currency)
+                }
+                _ => Vec::new(),
+            };
+            self.try_uniques(&slot, skip);
         }
     }
 
@@ -701,7 +881,7 @@ impl Trader {
                         let runs = self
                             .row(&slot)
                             .and_then(|r| r.run.as_ref())
-                            .map_or(1, |r| r.kinds.len().max(1));
+                            .map_or(1, |r| r.weighted().max(1));
                         let want = if runs > 1 {
                             (listings / runs).max(10).min(listings)
                         } else {
@@ -710,6 +890,7 @@ impl Trader {
                         self.searches.push(Search {
                             id,
                             query,
+                            unique: false,
                             want,
                             price_in: self.price_in.get(&slot).cloned(),
                         });
@@ -717,24 +898,27 @@ impl Trader {
                             row.step = Step::Searching;
                         }
                     }
-                    Ok(_) => self.fail(&slot, "unexpected answer".into()),
+                    Ok(_) => self.not_searched(&slot, "unexpected answer", false),
                     // One kind PoB can't weigh (no mod of it helps the
-                    // build): the others are still worth a look.
-                    Err(e) => match self.row(&slot).and_then(|r| r.run.as_mut()) {
-                        Some(run) => {
-                            let kind = &run.kinds[run.at];
-                            run.notes.push(format!("{kind} not searched: {e}"));
-                            // What an earlier press found goes as a first
-                            // kind's answer would have it go.
-                            if run.at == 0 {
-                                self.drop_found(&slot);
-                            }
-                            self.next_kind(&slot);
-                        }
-                        None => self.fail(&slot, e),
-                    },
+                    // build): the others, and the uniques, are still worth
+                    // a look.
+                    Err(e) => self.not_searched(&slot, &e, false),
                 }
             }
+            (Pending::Uniques(slot), answer) => match answer {
+                Ok(TraderAnswer::Uniques(picks)) => {
+                    if let Some(run) = self.row(&slot).and_then(|r| r.run.as_mut()) {
+                        if picks.is_empty() {
+                            // Said, or it would look as if none were tried.
+                            run.notes.push("No unique does better here.".into());
+                        }
+                        run.parts.extend(picks.into_iter().map(Part::Unique));
+                    }
+                    self.next_part(&slot);
+                }
+                Ok(_) => self.not_searched(&slot, "unexpected answer", false),
+                Err(e) => self.not_searched(&slot, &e, false),
+            },
             (Pending::Score(slot), answer) => {
                 // A newer scoring of this slot is on its way (the weights
                 // changed since this one was asked): this answer is stale,
@@ -795,60 +979,56 @@ impl Trader {
         let Some(Pending::Search(slot)) = self.pending.remove(&id) else {
             return;
         };
-        let Some(row) = self.row(&slot) else { return };
-        if let Some(run) = row.run.as_mut() {
-            match result {
-                Ok(found) => {
-                    let kind = run.kinds[run.at].clone();
-                    if let Some(note) = found.note {
-                        run.notes.push(format!("{kind}: {note}"));
-                    }
-                    if run.at == 0 {
-                        self.drop_found(&slot);
-                    }
-                    if let Some(row) = self.row(&slot) {
-                        row.total += found.total;
-                        row.pages
-                            .extend(std::iter::repeat_n(found.url.clone(), found.results.len()));
-                        row.url.get_or_insert(found.url);
-                        row.rates = found.rates.or(row.rates.take());
-                        row.found.extend(found.results.into_iter().map(Found::new));
-                    }
-                    self.next_kind(&slot);
-                }
-                // The site (or its limits) refused: it would refuse the
-                // next kind too, so the rest aren't asked for. What the
-                // kinds before it found is kept.
-                Err(e) => {
-                    let left = run.kinds[run.at..].join(", ");
-                    run.notes.push(format!("{left} not searched: {e}"));
-                    let first = run.at == 0;
-                    run.at = run.kinds.len();
-                    if first {
-                        self.drop_found(&slot);
-                    }
-                    self.next_kind(&slot);
-                }
-            }
-            return;
-        }
-        row.pages.clear();
         match result {
             Ok(found) => {
-                row.total = found.total;
-                row.url = Some(found.url);
-                row.rates = found.rates;
-                row.note = found.note;
-                row.picked = None;
-                row.found = found.results.into_iter().map(Found::new).collect();
-                if row.found.is_empty() {
-                    row.step = Step::Done;
-                    row.note.get_or_insert_with(|| "Nothing found".into());
-                } else {
-                    self.score(&slot);
+                let Some(run) = self.row(&slot).and_then(|r| r.run.as_mut()) else {
+                    return;
+                };
+                if let Some(note) = found.note {
+                    let named = run.parts.len() > 1;
+                    let part = run.parts[run.at].name();
+                    run.notes.push(if named {
+                        format!("{part}: {note}")
+                    } else {
+                        note
+                    });
                 }
+                if run.at == 0 {
+                    self.drop_found(&slot);
+                }
+                if let Some(row) = self.row(&slot) {
+                    row.total += found.total;
+                    row.pages
+                        .extend(std::iter::repeat_n(found.url.clone(), found.results.len()));
+                    row.url.get_or_insert(found.url);
+                    row.rates = found.rates.or(row.rates.take());
+                    row.found.extend(found.results.into_iter().map(Found::new));
+                }
+                self.next_part(&slot);
             }
-            Err(e) => self.fail(&slot, e),
+            // The site (or its limits) refused: it would refuse the next
+            // part too, so the rest aren't asked for. What the parts
+            // before it found is kept.
+            Err(e) => self.not_searched(&slot, &e, true),
+        }
+    }
+
+    /// The part under way didn't work out: said under the row, and on to
+    /// the next, or with `ends` to scoring what was found.
+    fn not_searched(&mut self, slot: &str, e: &str, ends: bool) {
+        let Some(run) = self.row(slot).and_then(|r| r.run.as_mut()) else {
+            return;
+        };
+        // What an earlier press found goes, as a first answer would have it.
+        let first = run.at == 0;
+        run.refused(e, ends);
+        if first {
+            self.drop_found(slot);
+        }
+        if ends {
+            self.go_on(slot);
+        } else {
+            self.next_part(slot);
         }
     }
 
@@ -895,13 +1075,6 @@ impl Trader {
                 row.open_failed = Some(e);
                 None
             }
-        }
-    }
-
-    fn fail(&mut self, slot: &str, e: String) {
-        if let Some(row) = self.row(slot) {
-            row.run = None;
-            row.step = Step::Failed(e);
         }
     }
 
@@ -975,6 +1148,7 @@ impl Trader {
             self.pending.clear();
             self.asks.clear();
             self.searches.clear();
+            self.want_prices.clear();
             self.asking_info = false;
             self.rescore_due = false;
         }
@@ -1115,6 +1289,7 @@ impl Trader {
                 Some(Err(e)) => json!({ "error": e }),
             },
             "status": self.status,
+            "uniques": self.uniques,
             "sort": self.sort.label(),
             "total": self.total().0.map(|m| m.to_string()),
         })
@@ -1368,6 +1543,7 @@ fn options(ui: &mut Ui, t: &mut Trader) {
         t.augments,
         t.listings,
         t.rotation.clone(),
+        t.uniques,
     );
     ui.horizontal_wrapped(|ui| {
         let shown = STATUSES
@@ -1409,6 +1585,12 @@ fn options(ui: &mut Ui, t: &mut Trader) {
             "The highest level an item may need: your character's level in the build, \
              unless you change it (empty: any)",
         );
+        // After the level's box, not before: where the row wraps, a lone box
+        // was cut off from its "Highest level" (seen on Ches's PC).
+        ui.checkbox(&mut t.uniques, "Uniques too").on_hover_text(
+            "Path of Building also tries every unique in the slot, and the three that help \
+             most are looked up on the trade site and ranked with the rares",
+        );
         ui.toggle_value(&mut t.show_options, "Search weights...");
         let label = match t.required.len() {
             0 => "Must have...".to_owned(),
@@ -1429,7 +1611,10 @@ fn options(ui: &mut Ui, t: &mut Trader) {
     let held = ui.input(|i| i.pointer.any_down());
     t.options_changed(
         changed_weights || before.1 != t.augments || before.3 != t.rotation,
-        changed_weights || before.2 != t.listings || required_before != t.required,
+        changed_weights
+            || before.2 != t.listings
+            || before.4 != t.uniques
+            || required_before != t.required,
         held,
     );
 }
@@ -1798,19 +1983,26 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         );
         if r.busy() {
             ui.spinner();
-            let doing = match r.step {
-                Step::Weighing => "PoB is weighing the mods...",
-                Step::Searching => "Searching...",
+            let part = r.run.as_ref().and_then(|run| run.parts.get(run.at));
+            let doing = match (&r.step, part) {
+                (Step::Weighing, Some(Part::TryUniques)) => "PoB is trying each one...",
+                (Step::Weighing, _) => "PoB is weighing the mods...",
+                (Step::Searching, _) => "Searching...",
                 _ => "PoB is scoring them...",
             };
-            let text = match &r.run {
-                Some(run) => format!(
-                    "{} ({} of {}): {doing}",
-                    run.kinds[run.at],
-                    run.at + 1,
-                    run.kinds.len()
-                ),
-                None => doing.to_owned(),
+            let text = match (&r.run, part) {
+                (Some(run), Some(part)) if run.parts.len() > 1 => {
+                    // Which of several kinds; the uniques after them have
+                    // no number, as how many there'll be isn't known yet.
+                    let of = match part {
+                        Part::Weighted(_) if run.weighted() > 1 => {
+                            format!(" ({} of {})", run.at + 1, run.weighted())
+                        }
+                        _ => String::new(),
+                    };
+                    format!("{}{of}: {doing}", part.name())
+                }
+                _ => doing.to_owned(),
             };
             ui.label(RichText::new(text).color(MUTED));
         } else {
@@ -2067,6 +2259,15 @@ fn strip_marks(line: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The window with "Uniques too" off: a "Find best" is then the
+    /// weighted searches alone, which most of these tests are about.
+    fn rares_only() -> Trader {
+        Trader {
+            uniques: false,
+            ..Trader::new()
+        }
+    }
+
     fn result(id: &str) -> FetchResult {
         serde_json::from_value(json!({
             "id": id,
@@ -2102,7 +2303,7 @@ mod tests {
 
     #[test]
     fn the_highest_level_follows_the_character_unless_changed_by_hand() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         let with_level = |level: u32| {
             let TraderAnswer::Info(mut i) = info(&["Helmet"]) else {
                 unreachable!()
@@ -2125,7 +2326,7 @@ mod tests {
 
     #[test]
     fn the_required_mods_go_with_the_search_and_clear_all_empties_every_done_slot() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.open = true;
         t.refresh();
         let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
@@ -2164,7 +2365,7 @@ mod tests {
 
     /// A Trader with `slots`, each found two listings and scored once.
     fn scored(slots: &[&str]) -> Trader {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.open = true;
         t.refresh();
         let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
@@ -2204,7 +2405,7 @@ mod tests {
             ]}))
             .unwrap()
         };
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.use_info(facts());
         assert_eq!(t.rows[1].label, "Jewel 1");
         assert_eq!(
@@ -2265,7 +2466,7 @@ mod tests {
     /// picked, and no other slot's search has a kind.
     #[test]
     fn an_off_hand_is_searched_for_the_kind_picked() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.use_info(off_hand());
         t.find_best("Helmet");
         assert_eq!(kind_asked(&mut t).1, None);
@@ -2292,7 +2493,7 @@ mod tests {
     /// together, each keeping its own search's page.
     #[test]
     fn every_kind_is_searched_in_turn_and_scored_together() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.listings = 20;
         t.use_info(off_hand());
         t.rows[1].hand_kind = EVERY_KIND.into();
@@ -2336,7 +2537,7 @@ mod tests {
     /// is kept, and the row says which kinds weren't looked for.
     #[test]
     fn a_refused_kind_ends_the_run_and_keeps_what_was_found() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.use_info(off_hand());
         t.rows[1].hand_kind = EVERY_KIND.into();
         t.find_best("Weapon 2");
@@ -2360,7 +2561,7 @@ mod tests {
         );
         assert!(note.contains("Focus not searched: Rate limited"), "{note}");
         // Refused from the start: no more is asked, and the row says why.
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.use_info(off_hand());
         t.rows[1].hand_kind = EVERY_KIND.into();
         t.find_best("Weapon 2");
@@ -2373,11 +2574,202 @@ mod tests {
         assert!(!t.rows[1].busy());
     }
 
+    fn pick(name: &str) -> UniquePick {
+        UniquePick {
+            name: name.into(),
+            base: "Hunter Hood".into(),
+            score: 5.0,
+        }
+    }
+
+    /// The one job waiting, which must be PoB trying its uniques: its id,
+    /// the kinds and the names left out.
+    fn uniques_asked(t: &mut Trader) -> (u64, Vec<String>, Vec<String>) {
+        let mut asks = t.take_asks();
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        match asks.remove(0) {
+            (
+                id,
+                TraderAsk::Uniques {
+                    kinds, mut skip, ..
+                },
+            ) => {
+                skip.sort();
+                (id, kinds, skip)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// "Uniques too" (Ches, 2026-12-24): after the rares, PoB picks the
+    /// uniques that help, each is looked up by name, and all are scored
+    /// and ranked together, each with its own search's page.
+    #[test]
+    fn uniques_are_looked_up_and_ranked_with_the_rares() {
+        let mut t = Trader::new();
+        let TraderAnswer::Info(i) = info(&["Helmet"]) else {
+            unreachable!()
+        };
+        t.use_info(i);
+        t.find_best("Helmet");
+        let (id, _) = kind_asked(&mut t);
+        t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+        let search = t.take_searches().remove(0);
+        assert!(!search.unique);
+        assert_eq!(search.want, trader::DEFAULT_LISTINGS, "as without them");
+        t.found(search.id, Ok(found(&["rare"])));
+        let (id, kinds, skip) = uniques_asked(&mut t);
+        assert!(kinds.is_empty() && skip.is_empty());
+        assert!(t.take_uses().is_empty(), "no limit, no prices needed");
+        t.answered(
+            id,
+            Ok(TraderAnswer::Uniques(vec![pick("Goldrim"), pick("Crown")])),
+        );
+        for name in ["Goldrim", "Crown"] {
+            assert!(!t.settled());
+            let searches = t.take_searches();
+            assert_eq!(searches.len(), 1, "one at a time");
+            assert!(searches[0].unique);
+            assert_eq!(searches[0].query["name"], name);
+            assert_eq!(searches[0].want, trader::LISTINGS_PER_UNIQUE);
+            let mut found = found(&[name]);
+            found.url = format!("https://example.com/{name}");
+            t.found(searches[0].id, Ok(found));
+        }
+        let asks = t.take_asks();
+        let [(id, TraderAsk::Score { items, .. })] = asks.as_slice() else {
+            panic!("{asks:?}");
+        };
+        assert_eq!(items.len(), 3);
+        let gains = [1.0, 9.0, 2.0].map(|g| score_of(g).remove(0));
+        t.answered(*id, Ok(TraderAnswer::Scores(gains.into())));
+        let row = &t.rows[0];
+        assert_eq!(row.step, Step::Done);
+        assert_eq!(row.note, None);
+        assert_eq!(row.picked_id(), Some("Goldrim"));
+        assert_eq!(row.page().unwrap(), "https://example.com/Goldrim");
+        assert!(t.settled());
+    }
+
+    /// With a most to pay, poe.ninja's prices come first and the uniques
+    /// above it are left out; without prices, all are tried.
+    #[test]
+    fn uniques_above_the_most_to_pay_are_left_out() {
+        let prices = UniquePrices {
+            currency: "exalted".into(),
+            per_divine: Some(100.0),
+            prices: [("Cheap".to_owned(), 5.0), ("Dear".to_owned(), 300.0)].into(),
+            rates: None,
+        };
+        for (answer, wanted) in [
+            (Ok(prices), vec!["Dear".to_owned()]),
+            (Err("no poe.ninja".to_owned()), vec![]),
+        ] {
+            let mut t = Trader::new();
+            t.max_price = "2".into();
+            t.max_price_type = PRICE_TYPES
+                .iter()
+                .position(|p| p.label == "divine")
+                .unwrap();
+            t.use_info(off_hand());
+            t.rows[1].hand_kind = "Focus".into();
+            t.find_best("Weapon 2");
+            let (id, _) = kind_asked(&mut t);
+            // PoB can't weigh the rares: the uniques are still tried.
+            t.answered(id, Err("found no mods".into()));
+            assert_eq!(t.take_uses(), [TraderUse::UniquePrices]);
+            assert!(!t.settled() && t.take_asks().is_empty());
+            t.priced(&answer);
+            let (id, kinds, skip) = uniques_asked(&mut t);
+            assert_eq!(kinds, ["Focus"]);
+            assert_eq!(skip, wanted);
+            t.answered(id, Ok(TraderAnswer::Uniques(vec![pick("Cheap")])));
+            let search = t.take_searches().remove(0);
+            // Converted to exalted by the app, as the rares' limit is.
+            assert_eq!(search.price_in.as_deref(), Some("divine"));
+            t.found(search.id, Ok(found(&["c"])));
+            let note = t.rows[1].note.clone().unwrap();
+            assert_eq!(note, "Focus not searched: found no mods");
+            // Prices nobody waits for change nothing.
+            t.take_asks();
+            t.priced(&answer);
+            assert!(t.take_asks().is_empty());
+        }
+    }
+
+    /// The site refusing a unique's search ends the run: what was found is
+    /// scored, and the row names what wasn't looked for. No unique that
+    /// helps is said too, and isn't a failure.
+    #[test]
+    fn a_refused_unique_keeps_the_rares() {
+        let start = || {
+            let mut t = Trader::new();
+            t.use_info(off_hand());
+            t.find_best("Helmet");
+            let (id, _) = kind_asked(&mut t);
+            t.answered(id, Ok(TraderAnswer::Query(json!({}))));
+            t
+        };
+        let mut t = start();
+        let id = t.take_searches()[0].id;
+        t.found(id, Ok(found(&["rare"])));
+        let (id, ..) = uniques_asked(&mut t);
+        t.answered(
+            id,
+            Ok(TraderAnswer::Uniques(vec![pick("Goldrim"), pick("Crown")])),
+        );
+        let id = t.take_searches()[0].id;
+        t.found(id, Err("rate limited".into()));
+        assert!(t.take_searches().is_empty());
+        assert_eq!(t.rows[0].step, Step::Scoring);
+        assert_eq!(
+            t.rows[0].note.as_deref(),
+            Some("Goldrim, Crown not searched: rate limited")
+        );
+        // Refused from the start: the site's words alone, nothing more sent.
+        let mut t = start();
+        let id = t.take_searches()[0].id;
+        t.found(id, Err("Not signed in".into()));
+        assert!(t.take_asks().is_empty());
+        assert_eq!(t.rows[0].step, Step::Failed("Not signed in".into()));
+        // Nothing at all found.
+        let mut t = start();
+        let id = t.take_searches()[0].id;
+        t.found(id, Ok(found(&[])));
+        let (id, ..) = uniques_asked(&mut t);
+        t.answered(id, Ok(TraderAnswer::Uniques(vec![])));
+        assert_eq!(t.rows[0].step, Step::Done);
+        let note = t.rows[0].note.clone().unwrap();
+        assert!(note.contains("No unique does better"), "{note}");
+    }
+
+    /// Uniques belong beside a socket's regular jewels only: the picker's
+    /// other kinds are one unique each, and an item's own socket takes none.
+    #[test]
+    fn a_jewel_socket_looks_for_uniques_beside_regular_jewels_only() {
+        let mut row = Row::new("Jewel 1".into(), None);
+        assert!(row.takes_uniques());
+        let socket = |kinds: Vec<JewelKind>| {
+            Some(JewelSlot {
+                kinds,
+                ..JewelSlot::default()
+            })
+        };
+        row.jewel = socket(JewelKind::ALL.to_vec());
+        row.kind = JewelKind::Regular;
+        assert!(row.takes_uniques());
+        row.kind = JewelKind::Megalomaniac;
+        assert!(!row.takes_uniques());
+        row.kind = JewelKind::Regular;
+        row.jewel = socket(vec![JewelKind::Regular]);
+        assert!(!row.takes_uniques());
+    }
+
     /// The build changed again while its facts were on their way: the late
     /// answer (of the build before) isn't shown, the next one is.
     #[test]
     fn facts_asked_before_a_change_are_not_shown() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.open = true;
         t.build_changed(false);
         let [(before, TraderAsk::Info { .. })] = t.take_asks()[..] else {
@@ -2409,6 +2801,8 @@ mod tests {
         assert_eq!(picked(&t), ["a", "b", "a"]);
     }
 
+    /// PoB's scores for two listings, the first gaining `gain`. With the
+    /// weight PoB gives beside it: the listings are ranked by that.
     fn score_of(gain: f64) -> Vec<Score> {
         vec![
             Score {
@@ -2543,7 +2937,7 @@ mod tests {
 
     #[test]
     fn find_best_goes_pob_then_the_site_then_pob_again() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.open = true;
         t.refresh();
         let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
@@ -2593,7 +2987,7 @@ mod tests {
 
     #[test]
     fn a_failed_search_says_why_and_the_row_can_search_again() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.refresh();
         let id = t.take_asks()[0].0;
         t.answered(id, Ok(info(&["Belt"])));
@@ -2607,7 +3001,7 @@ mod tests {
 
     #[test]
     fn open_asks_for_that_listing_s_page_once_and_says_if_it_failed() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.refresh();
         let id = t.take_asks()[0].0;
         t.answered(id, Ok(info(&["Helmet"])));
@@ -2648,7 +3042,7 @@ mod tests {
     /// "listings only" filters go as its option and need no converting.
     #[test]
     fn the_most_to_pay_can_be_in_chaos_or_divines() {
-        let mut t = Trader::new();
+        let mut t = rares_only();
         t.max_price = "2".into();
         let pick = |t: &mut Trader, label: &str| {
             t.max_price_type = PRICE_TYPES.iter().position(|p| p.label == label).unwrap();

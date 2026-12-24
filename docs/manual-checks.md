@@ -1878,6 +1878,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       off-hand's row has a drop-down of what fits beside it (Shield,
       Buckler, Focus, Sceptre, a second weapon), on the kind worn; "Every
       kind" searches the first four in turn and ranks them together.
+- [ ] (Harness, `trader_uniques`) "Find best" on a ring looks up three
+      uniques by name after the rares and ranks them together; with
+      "Uniques too" unticked it doesn't.
+- [ ] On the live site: "Find best" on the body armour lists uniques among
+      the rares, each with its price; with a most to pay, none above it.
 - [ ] On the live site, signed in: "Every kind" on the off-hand finds
       shields, bucklers, focuses and sceptres, and if the site holds one
       back the row says which kinds weren't searched and keeps the rest.

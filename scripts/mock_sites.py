@@ -49,6 +49,9 @@ sets a POESESSID that pages can't read, and `/my-account` then has the
 log-out link the app looks for. `/login` sets a visitor's POESESSID too, as
 the real site does, so taking that one by mistake would show.
 
+The Trader's searches: a weighted one finds made-up rares of the category
+asked for, and one for a unique by name made-up copies of that unique.
+
 A live search (`/api/trade2/live/...`, a WebSocket) accepts any session,
 says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
 and closes after a few seconds (a `live` control changes both). The log says whether a cookie came, never
@@ -410,6 +413,18 @@ def like_item(text, i, dearer_mod=None):
     return listed
 
 
+def unique_item(i, name, base):
+    """A made-up listing of the unique `name` for the Trader's "Uniques too"
+    (ids `U<i>.<name|base in hex>`: the fetch is told nothing but ids). Its
+    mods aren't the real one's: life enough to outdo the mock's rares, so a
+    script can see it ranked among them."""
+    return {
+        "rarity": "Unique", "name": name, "typeLine": base, "baseType": base,
+        "ilvl": 80, "identified": True, "frameType": 3,
+        "explicitMods": [f"+{150 - 10 * (i % 5)} to maximum Life"],
+    }
+
+
 class Mock:
     def __init__(self, results=20, scenario="varied", log=None, lists=None):
         if scenario not in SCENARIOS:
@@ -595,6 +610,13 @@ class Mock:
         items = [r["item"] for r in recorded["result"]]
         out = []
         for id_ in ids:
+            if id_.startswith("U"):
+                number, _, tag = id_[1:].partition(".")
+                name, base = bytes.fromhex(tag).decode().split("|")
+                i = int(number)
+                out.append({"id": id_, "listing": listing(i, now, self.scenario),
+                            "item": unique_item(i, name, base)})
+                continue
             if id_.startswith("W"):
                 number, _, category = id_[1:].partition(".")
                 i = int(number)
@@ -900,6 +922,15 @@ class Mock:
                 found = mock.found()
                 try:
                     query = json.loads(body)["query"]
+                    # The Trader looking a unique up by name. A price check
+                    # of a unique asks by name too, and gets the usual
+                    # listings: only the Trader's says "not mirrored".
+                    misc = query.get("filters", {}).get("misc_filters", {}).get("filters", {})
+                    if query.get("name") and misc.get("mirrored", {}).get("option") == "false":
+                        tag = f"{query['name']}|{query['type']}".encode().hex()
+                        ids = [f"U{i}.{tag}" for i in range(min(found, 7))]
+                        return self.send({"id": f"mocku.{tag[:16]}", "result": ids,
+                                          "total": len(ids)})
                     weighted = query["stats"][0].get("type") == "weight"
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                     weighted = False
