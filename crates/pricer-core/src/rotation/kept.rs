@@ -62,6 +62,19 @@ impl Kept {
             .or(picked)
     }
 
+    /// The build's rotations that have steps, in [`Kept::names`]' order
+    /// (the picked one first). For lists that offer each as something to
+    /// work out: one without steps has no DPS to aim at.
+    pub fn with_steps(&self, key: &str) -> Vec<Rotation> {
+        self.builds
+            .get(key)
+            .into_iter()
+            .chain(self.others.get(key).into_iter().flatten())
+            .filter(|r| !r.steps.is_empty())
+            .cloned()
+            .collect()
+    }
+
     /// A name none of the build's rotations has: `base`, else `base 2`...
     pub fn fresh_name(&self, key: &str, base: &str) -> String {
         let names = self.names(key);

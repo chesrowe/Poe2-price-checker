@@ -1603,9 +1603,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character: Start with passives ticked, and while
       "Searching passives" shows, "Skip passives": the search moves on (or
       finishes) within a second or so, keeping the passives found so far.
-- [ ] (Harness, `optimizer_rotation`) A rotation made in the Skill
-      rotation window is offered as "Skill rotation DPS", and a search for
-      it finds passives. Needs PoB.
+- [ ] (Harness, `optimizer_rotation`) Every rotation made in the Skill
+      rotation window is offered as "Skill rotation DPS", picking one
+      leaves that window's pick alone, and a search for it finds passives.
+      Needs PoB.
 - [ ] On your own character with a rotation picked: "Skill rotation DPS",
       Start; "Put in plan", then the Skill rotation window shows the DPS
       the optimizer said.

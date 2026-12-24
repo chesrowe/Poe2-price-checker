@@ -671,6 +671,12 @@ fn a_rotation_is_found_by_name_without_picking_it() {
     // Nothing was picked by asking.
     assert_eq!(kept.names(key), vec!["Mapping", "Bossing"]);
     assert!(kept.named("other build", Some("Bossing")).is_none());
+    // Offered as something to work out: all with steps, the picked first.
+    // A new one has none yet, so it isn't.
+    kept.add(key);
+    let offered = kept.with_steps(key);
+    let offered: Vec<String> = offered.iter().map(Rotation::shown_name).collect();
+    assert_eq!(offered, vec!["Bossing", "Mapping"]);
 }
 
 #[test]

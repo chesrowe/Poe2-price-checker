@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: a rotation made in the Skill rotation window is offered as a goal (by its name), picked (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation.",
+  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: two rotations made in the Skill rotation window are both offered as goals, by name (Ches, 2026-12-24); the one not picked there is picked here, which leaves that window's pick alone (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation.",
   "needs": [
     "pob"
   ],
@@ -29,7 +29,64 @@
         "equals": "High Velocity Rounds"
       }
     },
+    {
+      "click": {
+        "label": "New",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "Fragmentation Rounds"
+    },
+    {
+      "click": {
+        "label": "Fragmentation Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/name",
+        "equals": "Rotation 2"
+      }
+    },
     "optimizer",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/rotations",
+        "equals": [
+          "Rotation 2",
+          "Rotation"
+        ]
+      }
+    },
+    {
+      "click": {
+        "label": "Damage (the skill's DPS)",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Skill rotation DPS (\"Rotation 2\")"
+    },
+    {
+      "shot": "optimizer-rotation-goals.png"
+    },
+    {
+      "click": "Skill rotation DPS (\"Rotation\")"
+    },
     {
       "wait": "ready"
     },
@@ -40,19 +97,10 @@
       }
     },
     {
-      "click": {
-        "label": "Damage (the skill's DPS)",
-        "exact": true
+      "expect_state": {
+        "path": "/rotation/name",
+        "equals": "Rotation 2"
       }
-    },
-    {
-      "wait_for": "Skill rotation DPS"
-    },
-    {
-      "click": "Skill rotation DPS (\"Rotation\")"
-    },
-    {
-      "wait": "ready"
     },
     {
       "expect_state": {

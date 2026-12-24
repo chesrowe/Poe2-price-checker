@@ -327,11 +327,17 @@ pub struct Optimizer {
     /// the optimizer's plan selectable as the planned build in game.
     sending_planner: bool,
     planner: Option<Result<String, String>>,
-    /// The skill rotation picked for the build (the Skill rotation
-    /// window's), for the rotation goal. Set by the app each frame from
-    /// that window's kept rotations, so a rotation edited or picked there
-    /// is what the next search uses (none: the goal isn't offered).
-    pub rotation: Option<Rotation>,
+    /// The build's skill rotations, each offered as a goal of its own
+    /// (Ches, 2026-12-24: without going to the Skill rotation window to
+    /// pick one first). Set by the app each frame from that window's kept
+    /// rotations ([`Optimizer::set_rotations`]), so one edited there is
+    /// what the next search uses. The one picked there is first.
+    rotations: Vec<Rotation>,
+    /// The rotation picked here as the goal, by name, and the build it was
+    /// picked for: another build's rotation of the same name wasn't what
+    /// was picked. None: the Skill rotation window's. Kept apart from that
+    /// window's own pick, so choosing a goal doesn't change what it shows.
+    rotation_picked: Option<(String, String)>,
     /// Where the rotation goal's enemies stand (none: the rotation's own,
     /// as the Skill rotation window has it). Kept here rather than written
     /// to the rotation: Ches asked to set the pack for a search, and the
@@ -434,7 +440,8 @@ impl Optimizer {
             plan_done: None,
             sending_planner: false,
             planner: None,
-            rotation: None,
+            rotations: Vec::new(),
+            rotation_picked: None,
             layout: None,
             long: long::LongPage::default(),
             keep_searching: false,
@@ -723,7 +730,10 @@ impl Optimizer {
             _ => None,
         };
         if ask.goal == ROTATION_GOAL {
-            ask.rotation = self.rotation.clone();
+            // Sent just as it's kept: a long search's file is named from
+            // its set-up, the rotation included, so anything added here
+            // would lose the searches already kept.
+            ask.rotation = self.rotation().cloned();
             if let Some(r) = ask.rotation.as_mut()
                 && let Some(l) = self.layout
             {
@@ -792,9 +802,57 @@ impl Optimizer {
         ask
     }
 
+    /// The build's rotations as they are now.
+    pub fn set_rotations(&mut self, rotations: Vec<Rotation>) {
+        self.rotations = rotations;
+        // The one picked here was renamed or removed: the Skill rotation
+        // window's takes its place (a rename is always of the one shown
+        // there, so it's the same rotation), and is picked by its name, or
+        // the goal would go on changing with that window's pick.
+        let now = self.rotation().map(Rotation::shown_name);
+        let key = self.build_key();
+        if let (Some((build, name)), Some(now), Some(key)) =
+            (self.rotation_picked.as_mut(), now, key)
+            && *build == key
+        {
+            *name = now;
+        }
+    }
+
+    /// The rotation the rotation goal is of: the one picked here, else the
+    /// Skill rotation window's (none: the build has none with steps).
+    fn rotation(&self) -> Option<&Rotation> {
+        let key = self.build_key();
+        self.rotation_picked
+            .as_ref()
+            .filter(|(build, _)| Some(build) == key.as_ref())
+            .and_then(|(_, name)| self.rotations.iter().find(|r| r.shown_name() == *name))
+            .or(self.rotations.first())
+    }
+
+    /// The goal as the list has it.
+    fn goal(&self) -> Goal {
+        if self.ask.goal == ROTATION_GOAL
+            && let Some(r) = self.rotation()
+        {
+            return Goal::Rotation(r.shown_name());
+        }
+        Goal::Stat(self.ask.goal.clone())
+    }
+
+    fn set_goal(&mut self, goal: Goal) {
+        self.ask.goal = match goal {
+            Goal::Stat(stat) => stat,
+            Goal::Rotation(name) => {
+                self.rotation_picked = self.build_key().map(|build| (build, name));
+                ROTATION_GOAL.to_owned()
+            }
+        };
+    }
+
     /// Enemies in the pack the rotation goal counts.
     fn pack_shown(&self) -> u32 {
-        match (self.layout, &self.rotation) {
+        match (self.layout, self.rotation()) {
             (Some(l), _) => l.count() as u32,
             (None, Some(r)) => r.pack(),
             (None, None) => 1,
@@ -1266,7 +1324,8 @@ impl Optimizer {
             "balance": self.balance(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
-            "rotation": self.rotation.as_ref().map(Rotation::shown_name),
+            "rotation": self.rotation().map(Rotation::shown_name),
+            "rotations": self.rotations.iter().map(Rotation::shown_name).collect::<Vec<_>>(),
             "pack": self.pack_shown(),
             "weapon_sets": self.ask.weapon_sets,
         });
@@ -1439,19 +1498,40 @@ fn heading(ui: &mut Ui, text: &str) {
     );
 }
 
-/// The goals offered: the skill's damage, the rotation's, then PoB's
+/// A goal in the list: "damage" or one of PoB's stats by its key, or one
+/// of the build's skill rotations by its name (they share one key in the
+/// request, [`ROTATION_GOAL`], which has the rotation beside it).
+#[derive(Debug, Clone, PartialEq)]
+enum Goal {
+    Stat(String),
+    Rotation(String),
+}
+
+/// The goals offered: the skill's damage, each rotation's, then PoB's
 /// stats. Defence isn't one: it's the left end of the DPS to EHP slider,
 /// whichever goal is at its right end. The labels are what the harness
 /// scripts (the rotation thread's too) click by.
-fn goal_choices(facts: &OptimizeInfo, rotation: Option<&Rotation>) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> =
-        vec![("damage".to_owned(), "Damage (the skill's DPS)".to_owned())];
-    if let Some(r) = rotation {
-        out.push((
-            ROTATION_GOAL.to_owned(),
-            format!("Skill rotation DPS (\"{}\")", r.shown_name()),
-        ));
-    }
+fn goal_choices(facts: &OptimizeInfo, rotations: &[Rotation]) -> Vec<(Goal, String)> {
+    let mut out: Vec<(Goal, String)> = stat_choices(facts)
+        .into_iter()
+        .map(|(stat, label)| (Goal::Stat(stat), label))
+        .collect();
+    // Right after the damage: below PoB's dozens of stats they'd be lost.
+    out.splice(
+        1..1,
+        rotations.iter().map(|r| {
+            let name = r.shown_name();
+            let label = format!("Skill rotation DPS (\"{name}\")");
+            (Goal::Rotation(name), label)
+        }),
+    );
+    out
+}
+
+/// The goals of one skill, by their keys: its damage, then PoB's stats
+/// (all that weapon set 2 can aim at).
+fn stat_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
+    let mut out = vec![("damage".to_owned(), "Damage (the skill's DPS)".to_owned())];
     out.extend(
         facts
             .goals
@@ -1462,9 +1542,10 @@ fn goal_choices(facts: &OptimizeInfo, rotation: Option<&Rotation>) -> Vec<(Strin
 }
 
 fn goal_shown(o: &Optimizer, facts: &OptimizeInfo) -> String {
-    goal_choices(facts, o.rotation.as_ref())
+    let goal = o.goal();
+    goal_choices(facts, &o.rotations)
         .into_iter()
-        .find(|(k, _)| *k == o.ask.goal)
+        .find(|(g, _)| *g == goal)
         .map(|(_, l)| l)
         .unwrap_or_else(|| o.ask.goal.clone())
 }
@@ -1679,7 +1760,9 @@ fn choice_card(ui: &mut Ui, on: bool, kind: &Kind, role: egui::Role) -> bool {
 fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "1 · What should go up?");
-        let choices = goal_choices(facts, o.rotation.as_ref());
+        let choices = goal_choices(facts, &o.rotations);
+        let was = o.goal();
+        let mut goal = was.clone();
         let shown = goal_shown(o, facts);
         // The rotation goal is the rotation's (every step's skill), not
         // one skill's: the sentence names the rotation where the skill
@@ -1698,11 +1781,16 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 },
                 |ui, search| {
                     for (key, label) in &choices {
-                        search.value(ui, &mut o.ask.goal, key.clone(), label);
+                        search.value(ui, &mut goal, key.clone(), label);
                     }
                 },
             );
-            if rotation_goal && let Some(r) = &o.rotation {
+            // Only when it changed: set every frame, a goal that follows
+            // the Skill rotation window's pick would be pinned unasked.
+            if goal != was {
+                o.set_goal(goal);
+            }
+            if rotation_goal && let Some(r) = o.rotation() {
                 ui.label(
                     RichText::new(format!("for the rotation \"{}\"", r.shown_name())).size(16.0),
                 );
@@ -1718,7 +1806,7 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 ui.label(RichText::new(name).size(16.0));
             }
         });
-        if rotation_goal && o.rotation.is_some() {
+        if rotation_goal && o.rotation().is_some() {
             ui.horizontal(|ui| {
                 use pricer_core::pack_layout::{Layout, Preset};
                 ui.label("Where the enemies stand").on_hover_text(
@@ -1726,11 +1814,7 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                      in metres, each step reaching the enemies within its area (so increased \
                      Area of Effect counts). As in the Skill rotation window to start with.",
                 );
-                let own = o
-                    .rotation
-                    .as_ref()
-                    .map(|r| r.layout().label())
-                    .unwrap_or_default();
+                let own = o.rotation().map(|r| r.layout().label()).unwrap_or_default();
                 let shown = match o.layout {
                     Some(l) => l.label(),
                     None => format!("as the rotation's ({own})"),
@@ -1842,7 +1926,7 @@ fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     if let Some(ws) = o.ask.weapon_sets.as_mut() {
         // Set 2's goals: damage or one of PoB's stats, not the rotation
         // (kept for the main skill). The slider above is both sets'.
-        let choices: Vec<(String, String)> = goal_choices(facts, None);
+        let choices = stat_choices(facts);
         let shown = choices
             .iter()
             .find(|(k, _)| *k == ws.goal)
@@ -2805,7 +2889,7 @@ fn setup_words(o: &Optimizer, facts: &OptimizeInfo) -> SetupWords {
         .collect();
     // The rotation goal is every step's skill, not the main one's.
     let rotation = (o.ask.goal == ROTATION_GOAL)
-        .then_some(o.rotation.as_ref())
+        .then_some(o.rotation())
         .flatten();
     let skill = facts.build.main_name().filter(|_| rotation.is_none());
     let whose = match rotation {
@@ -4767,6 +4851,61 @@ mod tests {
         o2.long.refresh(Some(&build));
         o2.sync_view();
         assert_eq!(o2.view, Some(View::Quick));
+    }
+
+    /// Ches (2026-12-24): every rotation of the build's is a goal, not only
+    /// the Skill rotation window's pick. One picked here stays when that
+    /// window picks another, follows a rename, and is that build's alone.
+    #[test]
+    fn every_rotation_is_a_goal_and_the_one_picked_stays() {
+        let named = |name: &str| Rotation {
+            name: name.into(),
+            steps: vec![pricer_core::rotation::Step::new(name)],
+            ..Rotation::default()
+        };
+        let (boss, maps) = (named("Bossing"), named("Mapping"));
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        o.set_rotations(vec![boss.clone(), maps.clone()]);
+        let facts = OptimizeInfo::default();
+        let labels: Vec<String> = goal_choices(&facts, &o.rotations)
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Damage (the skill's DPS)",
+                "Skill rotation DPS (\"Bossing\")",
+                "Skill rotation DPS (\"Mapping\")"
+            ]
+        );
+
+        // A goal kept from before one could be picked: the window's, and
+        // sent just as kept, so its long search is still found.
+        o.ask.goal = ROTATION_GOAL.into();
+        assert_eq!(o.request().rotation, Some(boss.clone()));
+
+        o.set_goal(Goal::Rotation("Mapping".into()));
+        assert_eq!(o.request().rotation, Some(maps.clone()));
+        assert_eq!(goal_shown(&o, &facts), labels[2]);
+        // The Skill rotation window picks another: this one's stays.
+        o.set_rotations(vec![maps.clone(), boss.clone()]);
+        o.set_goal(Goal::Rotation("Bossing".into()));
+        o.set_rotations(vec![boss.clone(), maps.clone()]);
+        assert_eq!(o.request().rotation, Some(boss.clone()));
+        // Renamed there, then another picked there: still the same one.
+        let renamed = Rotation {
+            name: "Pinnacle".into(),
+            ..boss
+        };
+        o.set_rotations(vec![renamed.clone(), maps.clone()]);
+        o.set_rotations(vec![maps.clone(), renamed.clone()]);
+        assert_eq!(o.request().rotation, Some(renamed.clone()));
+        // Another build's rotation of that name wasn't what was picked.
+        o.build_now = Some(PathBuf::from("/b/other.xml"));
+        o.set_rotations(vec![maps.clone(), renamed]);
+        assert_eq!(o.request().rotation, Some(maps));
     }
 
     /// A row stays open while better ones come in above it; closed, none

@@ -771,10 +771,15 @@ impl App {
         {
             run.skip(&phase);
         }
-        // The rotation goal is the Skill rotation window's picked rotation.
+        // Every rotation of the build's is a goal the optimizer offers.
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));
-        self.optimizer.rotation = self.pob.path().and_then(|p| self.rotation.picked_for(p));
+        let rotations = self
+            .pob
+            .path()
+            .map(|p| self.rotation.rotations_for(p))
+            .unwrap_or_default();
+        self.optimizer.set_rotations(rotations);
         if let Some(mut ask) = self.optimizer.take_start() {
             // Bought rares: priced in the unique prices' currency (else the
             // display one), under the same budget, searched for listings of

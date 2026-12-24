@@ -201,14 +201,10 @@ impl RotationWindow {
         }
     }
 
-    /// The rotation picked for the build at `build`, if it has steps (the
-    /// optimizer's rotation goal).
-    pub fn picked_for(&self, build: &Path) -> Option<Rotation> {
-        self.kept
-            .builds
-            .get(&crate::rotation::build_key(build))
-            .filter(|r| !r.steps.is_empty())
-            .cloned()
+    /// The rotations of the build at `build` that have steps, the one
+    /// picked here first (each is a goal of the optimizer's).
+    pub fn rotations_for(&self, build: &Path) -> Vec<Rotation> {
+        self.kept.with_steps(&crate::rotation::build_key(build))
     }
 
     /// The build in use: its kept rotation is shown.
