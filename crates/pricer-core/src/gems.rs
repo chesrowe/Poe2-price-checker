@@ -174,7 +174,7 @@ pub enum Place {
 /// A change in percent, when there is a number to compare with.
 fn pct(before: Option<f64>, after: Option<f64>) -> Option<f64> {
     let (b, a) = (before?, after?);
-    (b > 0.0 && a.is_finite()).then(|| (a / b - 1.0) * 100.0)
+    (b > 0.0 && a.is_finite()).then_some((a / b - 1.0) * 100.0)
 }
 
 impl GemsInfo {
@@ -581,10 +581,6 @@ mod tests {
         assert_eq!(i.rotation_shortlist(2), vec![(2, 0), (0, 0)]);
     }
 
-    /// A stat the skill has none of yet (Ignite DPS with Brutality's
-    /// place emptied) isn't a percent: 40 Ignite DPS from nothing promises
-    /// less than +100 Poison DPS on a 1,000 DPS skill (Ches's build: fire
-    /// gems in Brutality II's place crowded out Deadly Poison II).
     /// Viper Strike's damage is told per hit (CombinedAvg, 1,179 on
     /// Ches's build) while Poison DPS is per second (364). A poison gem's
     /// gain on Poison DPS was divided by the per-hit number, so +35% Poison
@@ -626,6 +622,10 @@ mod tests {
         assert_eq!(i.rotation_shortlist(2), vec![(2, 0), (0, 0), (5, 0)]);
     }
 
+    /// A stat the skill has none of yet (Ignite DPS with Brutality's
+    /// place emptied) isn't a percent: 40 Ignite DPS from nothing promises
+    /// less than +100 Poison DPS on a 1,000 DPS skill (Ches's build: fire
+    /// gems in Brutality II's place crowded out Deadly Poison II).
     #[test]
     fn a_stat_from_nothing_promises_by_its_share_of_the_damage() {
         let i: GemsInfo = serde_json::from_value(serde_json::json!({
