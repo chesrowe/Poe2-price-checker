@@ -1581,6 +1581,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       search tab is on; with only Passives ticked the search goes to whole
       passive trees, says how many it weighed, and finds one better than
       the optimizer's own answer; unticked, it's another set-up. Needs PoB.
+- [ ] On your own character, a long search with Passives ticked, refunds
+      allowed and your skill rotation as the goal: the first finds come
+      from "whole passive trees" within some minutes, measured against
+      "Your build as it is"; once the optimizer's own answer is in, the
+      gains are against that, and finds it beats are gone.
 - [ ] On your own character: a long search with only Passives ticked and 20
       refunds allowed: a find from "whole passive trees", put in the plan,
       shows in the Character or Skill rotation window the number the tab

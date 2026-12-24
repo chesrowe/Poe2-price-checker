@@ -7671,6 +7671,17 @@ function ops.optimize(req)
 				spec.allocMode = was_mode
 				if not best.alloc then break end
 				tree_changed = true
+				-- The try counted an attribute passive on the way as
+				-- nothing (PoB gives it its attribute once it's taken):
+				-- worked out again as taken, or the next change tried would
+				-- be credited with it, and the answer said too little.
+				for _, p in ipairs(best_new) do
+					if p.isAttribute and not best_spot then
+						local taken = calc({})
+						if taken and allowed(taken) then best_out = taken end
+						break
+					end
+				end
 				if best_spot then
 					-- The socket (and the way) as a passive row of its own, the
 					-- socket empty (what a plan replays: alloc, then the jewel),
@@ -7893,6 +7904,11 @@ function ops.optimize(req)
 	-- scales the converted kind). Every combination of every slot is far
 	-- too many (some 30 uniques a slot over ten slots is 30^10 builds),
 	-- so the long search goes in stages, each resumable:
+	--   first    whole passive trees for the build as it stands
+	--            (long_fns.trees_first), before anything else: with a skill
+	--            rotation the seed alone took more than 24 minutes on
+	--            Ches's build, with nothing to show meanwhile, while whole
+	--            trees beat it on another build in under half its time.
 	--   seed     the greedy search, as above: the starting point, and the
 	--            answer every find is measured against.
 	--   trees    whole passive trees for the seed's items (deep_trees),
@@ -7947,7 +7963,7 @@ function ops.optimize(req)
 	L.rng = 12345 + worker * 7919
 	local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
 	if resumed then
-		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig", "synergy", "plain", "trees" }) do
+		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig", "synergy", "plain", "trees", "start_score" }) do
 			if resumed[k] ~= nil then L[k] = resumed[k] end
 		end
 	end
@@ -7982,6 +7998,9 @@ function ops.optimize(req)
 			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
 			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
 			synergy = L.synergy, plain = L.plain, trees = L.trees,
+			-- The build as it stands: what the finds before the seed are
+			-- shown against.
+			start_score = L.start_score,
 		}
 	end
 	-- time_up's hook: every `tick_every` CPU seconds, where it stands
@@ -8165,7 +8184,8 @@ function ops.optimize(req)
 	-- best (the app keeps the overall ten, distinct, and the tally).
 	local function report(combo, stage, s)
 		local tops = L.tops
-		if #tops >= 10 and s <= tops[#tops] then return end
+		-- (The seed always: the app measures every find against it.)
+		if stage ~= "seed" and #tops >= 10 and s <= tops[#tops] then return end
 		tops[#tops + 1] = s
 		table.sort(tops, function(x, y) return x > y end)
 		if #tops > 10 then tops[#tops] = nil end
@@ -8545,9 +8565,13 @@ function ops.optimize(req)
 	--      best not yet searched around is next, until none is left.
 	-- A pool, not only the best: the best tree's neighbourhood may be a
 	-- dead end where the third best's isn't.
-	-- Runs after the seed, on its items, and again on each combination
-	-- of uniques that becomes the best.
-	long_fns.DEEP = { POOL = 6, STEPS = 5000, GUESS_SECONDS = 8, LOTS = 5, LOT = 10, ROUNDS = 12 }
+	-- Runs before the seed, on the build as it stands, after it, on its
+	-- items, and again on each combination of uniques that becomes the
+	-- best.
+	long_fns.DEEP = { POOL = 6, STEPS = 5000, GUESS_SECONDS = 8, LOTS = 5, LOT = 10, ROUNDS = 12,
+		-- Rounds before the seed (trees_first): the first few find most of the
+		-- gain; the seed and the other workers, who wait for it, come next.
+		FIRST_ROUNDS = 4 }
 	-- What the search counts, for the window ("12,300 trees weighed").
 	function long_fns.deep_on()
 		return req.passives and req.deep_passives ~= false and long_req ~= nil
@@ -8636,6 +8660,12 @@ function ops.optimize(req)
 	function long_fns.deep_attribute(id, index)
 		if index then
 			spec:SwitchAttributeNode(id, index)
+			-- PoB only notes the pick there, and puts it in the node when
+			-- it next rebuilds the tree: a calculation with the node added
+			-- (deep_score, deep_measure) counted it as nothing, and a tree
+			-- with two of them came out 1.5% under what it is.
+			local own = spec.hashOverrides[id]
+			if own then spec:ReplaceNode(spec.nodes[id], own) end
 		else
 			spec.hashOverrides[id] = nil
 			spec:ReplaceNode(spec.nodes[id], spec.tree.nodes[id])
@@ -9127,7 +9157,8 @@ function ops.optimize(req)
 	-- combination, polished). True if it found better; the build is then
 	-- left as found, and reported. `o`: combo, stage (what it's reported
 	-- as), rounds (the most trees searched around), kept (its pool is the
-	-- checkpoint's), again (once more around the pool).
+	-- checkpoint's), again (once more around the pool), quick (the gems
+	-- and the rest not searched again around the best tree).
 	function long_fns.deep_trees(o)
 		local D = long_fns.DEEP
 		local was_doing = L.doing
@@ -9175,6 +9206,20 @@ function ops.optimize(req)
 			end
 		end
 		add({ tree = POE2_PRICER_TREES.copy(ts.g.start), jewels = {}, attrs = {}, score = nil })
+		-- Trees kept from before the seed, or from the build before it
+		-- changed, come without a score: one calculation each says which
+		-- are worth searching around, where an unscored one was only found
+		-- out by a whole round (minutes with a skill rotation).
+		for _, e in ipairs(pool) do
+			if time_up() then break end
+			if e.score == nil then
+				long_fns.load_state(plain)
+				if long_fns.deep_put(e, by_key) and long_fns.finite(current_score) and allowed(current) then
+					e.score = current_score
+				end
+			end
+		end
+		long_fns.load_state(plain)
 		local best = here
 		for _, e in ipairs(pool) do if e.score and e.score > best.score then best = e end end
 		local function keep_pool()
@@ -9311,7 +9356,7 @@ function ops.optimize(req)
 		-- (another tree may want another support), and told if that gained.
 		local better_tree = false
 		long_fns.load_state(plain)
-		if best ~= here and not stopped and long_fns.deep_adopt(ts, best, by_key) and current_score > from_score then
+		if not o.quick and best ~= here and not stopped and long_fns.deep_adopt(ts, best, by_key) and current_score > from_score then
 			better_tree = true
 			local s = current_score
 			for name in pairs(o.combo) do locked[name] = true end
@@ -9324,18 +9369,19 @@ function ops.optimize(req)
 		L.doing = was_doing
 		return better_tree
 	end
-	-- The stage after the seed: trees for the seed's own items. Done once
-	-- per build and set-up (its signature), so a resume goes on where it
-	-- was, and a level gained or a passive taken starts it again, from the
-	-- trees it had.
-	function long_fns.trees_stage()
+	-- The stage's place in the checkpoint, for this build and set-up (its
+	-- signature): a resume goes on where it was, and a level gained or a
+	-- passive taken starts it again, from the trees it had. `when` tells
+	-- the search before the seed from the one after: each starts its own
+	-- count, the second from the first one's trees.
+	function long_fns.trees_place(when, base)
 		local ids = {}
 		for _, id in ipairs(tree_saved.hashList) do ids[#ids + 1] = id end
 		table.sort(ids)
 		local sig = 5381
 		for _, id in ipairs(ids) do sig = (sig * 33 + id) % 2147483647 end
-		sig = string.format("%d/%d/%d/%.6g", sig, tonumber(req.points) or 0, tonumber(req.respec) or 0,
-			L.seed_score or 0)
+		sig = string.format("%s%d/%d/%d/%.6g", when, sig, tonumber(req.points) or 0, tonumber(req.respec) or 0,
+			base or 0)
 		local T = type(L.trees) == "table" and L.trees or {}
 		L.trees = T
 		if T.sig ~= sig then
@@ -9344,6 +9390,34 @@ function ops.optimize(req)
 			-- Scores of another build: to be worked out again.
 			for _, w in ipairs(type(T.pool) == "table" and T.pool or {}) do w.score, w.done = nil, false end
 		end
+		return T
+	end
+	-- Before the seed: whole trees for the build as it stands, a few
+	-- rounds, each better one told at once. The build is put back after,
+	-- so the seed is still the optimizer's own answer and says what whole
+	-- trees gain over it; the trees found wait in the checkpoint's pool
+	-- for the stage after it.
+	function long_fns.trees_first()
+		L.start_score = start_score
+		-- A build whose goal is nothing yet (a skill it can't use until an
+		-- item is found) has no worths to measure: the seed first.
+		if not long_fns.deep_on() or not long_fns.finite(current_score) or current_score <= 0 then return end
+		local T = long_fns.trees_place("first/", current_score)
+		local left = long_fns.DEEP.FIRST_ROUNDS - (tonumber(T.round) or 0)
+		if T.over or left <= 0 then return end
+		if L.best == nil then L.best = current_score end
+		-- (The window's progress lines are for the seed's own phases.)
+		local was_quiet = quiet_progress
+		quiet_progress = true
+		local before = long_fns.save_state()
+		long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true, quick = true, rounds = left })
+		if not time_up() then T.over = true end
+		long_fns.load_state(before)
+		quiet_progress = was_quiet
+	end
+	-- The stage after the seed: trees for the seed's own items, done once.
+	function long_fns.trees_stage()
+		local T = long_fns.trees_place("", L.seed_score)
 		if T.over then return end
 		long_fns.deep_trees({ combo = new_combo(), stage = "trees", kept = true })
 		if not time_up() then T.over = true end
@@ -9484,6 +9558,7 @@ function ops.optimize(req)
 			current, current_score = out, score(out)
 		else
 			if #wanted_list > 0 then take_wanted() end
+			if long_req then long_fns.trees_first() end
 			-- Round after round, every kind of change again (what's worth
 			-- most moves as the rest changes), until a round gains nothing.
 			-- Each phase asked for is announced as it starts (a progress line

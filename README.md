@@ -1489,9 +1489,11 @@ change at a time, the one that gains most on its own, so it never finds
 two items that only pay off together. The "Long search" tab of the
 optimizer's window starts a search that does, with the set-up of the
 "Optimize build" tab (goal, the skill rotation included, slots and their
-budgets, what may change): the optimizer's own answer first, then whole
-passive trees ("Search whole passive trees", on by default; next
-paragraph), then every
+budgets, what may change): whole passive trees for your build as it is
+first ("Search whole passive trees", on by default; see below), as they
+gain a lot quickly, then the optimizer's own answer, which with a skill
+rotation can take most of an hour, then whole trees again for that
+answer's items, then every
 unique on its own (ranked by what it adds), every two uniques together
 (noting the pairs worth more together than apart), then threes and fours
 made only from those pairs and the best uniques alone (far fewer than
@@ -1506,7 +1508,8 @@ held back again a minute later. It runs as its own program in the background, be
 priority, pauses while the game is in front, and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
-ten builds found (each against the optimizer's own answer, laid out on
+ten builds found (each against the optimizer's own answer, or your build
+as it is until that answer is in, laid out on
 the game's inventory as the "Optimize build" results are: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, repeats counted once; with
