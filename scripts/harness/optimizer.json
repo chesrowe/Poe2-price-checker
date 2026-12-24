@@ -356,6 +356,39 @@
     },
     {
       "click": {
+        "label": "Compare with my build",
+        "role": "Button"
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/compare/error",
+        "equals": null
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/compare/rows/0/change",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": "stay the same"
+    },
+    {
+      "shot": "optimizer-compare.png"
+    },
+    {
+      "click": {
+        "label": "Hide the comparison",
+        "role": "Button"
+      }
+    },
+    {
+      "click": {
         "label": "in plan",
         "role": "Button"
       }

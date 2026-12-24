@@ -118,7 +118,7 @@ struct View {
 }
 
 /// Another tree shown in place of the build's (the build optimizer's
-/// result), to copy in game: nothing in it is planned or saved.
+/// result): nothing in it is planned or saved.
 pub struct Preview {
     /// The passives it has allocated.
     pub alloc: HashSet<u32>,
@@ -126,6 +126,10 @@ pub struct Preview {
     pub what: String,
     /// The view was brought to its changes (done once, when first shown).
     pub fitted: bool,
+    /// The whole result, for "Send to in-game planner" (or why it can't
+    /// be): the button sends what's on screen, never the build's own tree
+    /// from under it.
+    pub send: Result<crate::pob_calc::PlannerBuild, String>,
 }
 
 /// The character's import, as the window shows it (filled in by the app
@@ -538,7 +542,22 @@ impl Tree {
     /// same queue), so the passive just clicked is in what's sent.
     fn send_to_planner(&mut self) {
         self.planner = None;
-        self.asking_planner = Some(self.ask(TraderAsk::Planner { name: None }));
+        let ask = match self.preview.as_ref().map(|p| p.send.clone()) {
+            None => TraderAsk::Planner { name: None },
+            Some(Ok(result)) => TraderAsk::PlannerBuild(Box::new(result)),
+            Some(Err(e)) => {
+                self.planner = Some(Err(e));
+                return;
+            }
+        };
+        self.asking_planner = Some(self.ask(ask));
+    }
+
+    /// Shows another tree in place of the build's, or (none) the build's
+    /// again. A "Sent" line is of the tree shown before, so it goes.
+    pub fn show(&mut self, preview: Option<Preview>) {
+        self.preview = preview;
+        self.planner = None;
     }
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
@@ -1133,15 +1152,18 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         if alloc.edits.redo > 0 && ui.small_button("Redo").clicked() {
             edits.push(TraderAsk::Redo);
         }
-        // With no plan too: the build as it is can be sent. Not while
-        // another tree is shown (the optimizer's): what would go is the
-        // build's own, not the one on screen.
+        // With no plan too: the build as it is can be sent. While another
+        // tree is shown (a search's result), that result is what goes.
         send = ui
             .add_enabled(
-                t.asking_planner.is_none() && t.preview.is_none(),
+                t.asking_planner.is_none(),
                 egui::Button::new("Send to in-game planner").small(),
             )
-            .on_hover_text(if planned {
+            .on_hover_text(if t.preview.is_some() {
+                "Put what's shown here, its gear and skills too, on the game's own Build \
+                 Planner list as \"<build> (optimizer)\". Your build and its plan stay as \
+                 they are. Sending again replaces it; the Build window can clear it."
+            } else if planned {
                 "Put the build with these planned passives on the game's own Build \
                  Planner list, which highlights the passives to take. Sending again \
                  replaces it; the Build window can clear it."
@@ -1149,12 +1171,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 "Put the build on the game's own Build Planner list, which highlights \
                  its passives. Sending again replaces it; the Build window can clear it."
             })
-            .on_disabled_hover_text(if t.preview.is_some() {
-                "This sends your build's own tree: go back to it first. The build \
-                 optimizer has its own button for the tree shown."
-            } else {
-                "Being sent, once Path of Building is done with what it's working on"
-            })
+            .on_disabled_hover_text(
+                "Being sent, once Path of Building is done with what it's working on",
+            )
             .clicked();
         if t.asking_planner.is_some() {
             ui.spinner();
@@ -1222,7 +1241,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             ui.label(
                 RichText::new(
                     "Green: passives to take; red: to refund. Nothing changes in your \
-                     build: copy it in game.",
+                     build. \"Send to in-game planner\" sends this one.",
                 )
                 .color(MUTED),
             );
@@ -1239,8 +1258,10 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         }
         super::look::separator(ui);
     }
+    // As `Tree::show(None)`, field by field: the layout is borrowed here.
     if back {
         t.preview = None;
+        t.planner = None;
     }
     let preview_alloc = t.preview.as_ref().map(|p| p.alloc.clone());
     let found = layout.find(&t.find);
@@ -2556,6 +2577,7 @@ mod tests {
                 path: "BuildPlanner/A.build".into(),
                 summary: "3 passives, 1 skill, 0 gear slots".into(),
                 missing: 0,
+                note: None,
             })),
         );
         assert_eq!(
@@ -2569,6 +2591,46 @@ mod tests {
         let (id, _) = t.take_asks().pop().expect("a send asked for");
         t.answered(id, Err("no Documents folder".into()));
         assert_eq!(t.state()["planner_error"], "no Documents folder");
+    }
+
+    /// Ches (2026-12-24): "the send to in-game planner never un-greys
+    /// out" with a long search's find shown. What's shown is what goes.
+    #[test]
+    fn a_tree_shown_is_what_is_sent() {
+        let find = crate::pob_calc::PlannerBuild {
+            name: "A (optimizer)".into(),
+            xml: "<PathOfBuilding2/>".into(),
+            changes: Vec::new(),
+            note: None,
+        };
+        let shown = |send| {
+            Some(Preview {
+                alloc: HashSet::from([1]),
+                what: "long search find 1".into(),
+                fitted: false,
+                send,
+            })
+        };
+        let mut t = Tree::new();
+        t.show(shown(Ok(find.clone())));
+        t.send_to_planner();
+        let asks = t.take_asks();
+        let [(_, TraderAsk::PlannerBuild(sent))] = &asks[..] else {
+            panic!("the find asked for: {asks:?}");
+        };
+        assert_eq!(**sent, find);
+        // One that can't be sent says why; back on the build, its own goes.
+        t.show(shown(Err("no file".into())));
+        t.send_to_planner();
+        assert!(t.take_asks().is_empty());
+        assert_eq!(t.state()["planner_error"], "no file");
+        t.show(None);
+        assert!(t.state().get("planner_error").is_none());
+        t.send_to_planner();
+        assert!(matches!(
+            t.take_asks()[..],
+            [(_, TraderAsk::Planner { name: None })]
+        ));
     }
 
     /// The window open and PoB asked, as its first frames do.

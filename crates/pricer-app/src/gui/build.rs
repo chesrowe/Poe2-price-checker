@@ -603,6 +603,7 @@ mod tests {
                 path: "BuildPlanner/A.build".into(),
                 summary: "3 passives, 1 skill, 0 gear slots".into(),
                 missing: 0,
+                note: None,
             })),
         );
         assert_eq!(
