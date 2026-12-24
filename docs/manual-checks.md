@@ -1581,6 +1581,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       is offered. "Send to in-game planner" on a find, and in the passive
       tree window while the find is shown, writes "<build>
       (optimizer).build" with a plan open or not. Needs PoB.
+- [ ] On your own character: "Compare with my build" on a long search's
+      find, one from before this version too: its rotations' DPS are what
+      the Skill rotation window says now and with the find in the plan, and
+      its stats what the Character window says. A find made before your
+      build changed says only its passives are compared.
 - [ ] In game, on your own character: "Send to in-game planner" on a long
       search's find; "<build> (optimizer)" in the game's Build Planner has
       the passives "Show on tree" rings in green, and the find's items.

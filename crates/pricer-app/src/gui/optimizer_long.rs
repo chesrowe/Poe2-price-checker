@@ -109,7 +109,7 @@ pub struct LongPage {
 }
 
 /// Which find: its place in the list changes while the search runs.
-type FindId = (PathBuf, u64, u64);
+pub type FindId = (PathBuf, u64, u64);
 
 fn find_id(file: &Path, find: &Find) -> FindId {
     (file.to_owned(), find.found_at, find.score.to_bits())
@@ -1017,10 +1017,7 @@ fn find_row(
                     BAD
                 },
             ))
-            .on_hover_text(format!(
-                "Against {}",
-                state.measure().map_or("", |m| m.name())
-            ));
+            .on_hover_ui(|ui| gain_tip(ui, state, find));
         }
         // With EHP weighed in, the number above is the two blended: what
         // the find does to each is said beside it.
@@ -1109,6 +1106,15 @@ fn find_row(
         if o.long.sending.as_ref().is_some_and(|(_, f)| *f == id) {
             ui.spinner();
         }
+        let of = super::compare::Of::Find(id.clone());
+        if super::compare::button(ui, o, &of, true) {
+            let ask = to_send(o).map(|result| crate::pob_calc::CompareAsk {
+                result,
+                skill: state.ask.skill.clone(),
+                second: state.ask.weapon_sets.as_ref().map(|w| w.skill.clone()),
+            });
+            o.compare.toggle(of, ask);
+        }
     });
     match &o.long.sent {
         Some((f, Ok(line))) if *f == id => {
@@ -1124,6 +1130,11 @@ fn find_row(
             ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
         }
         _ => {}
+    }
+    let of = super::compare::Of::Find(id);
+    if o.compare.is_open(&of) {
+        let score = pricer_core::build_compare::score_words(&state.goal_label, &state.ask);
+        super::compare::show(ui, o, &of, Some(&score));
     }
     // The find laid out as the optimizer's own results are: the game's
     // inventory with what the find wears lit green (hover a slot to
@@ -1179,6 +1190,32 @@ fn find_row(
         }
         find_changes(ui, find, &slots, at);
     }
+}
+
+/// A find's gain, taken apart: what the score is, and the main numbers now
+/// and with the find. From what the search keeps, so it's there at once and
+/// for finds of any age; "Compare with my build" has the rest.
+fn gain_tip(ui: &mut Ui, state: &LongState, find: &Find) {
+    use pricer_core::build_compare::{score_words, short_rows};
+    ui.set_max_width(460.0);
+    if let Some(m) = state.measure() {
+        ui.label(format!(
+            "Score {} against {}: {}.",
+            pricer_core::pob::thousands(find.score),
+            pricer_core::pob::thousands(m.score()),
+            m.name()
+        ));
+    }
+    ui.label(RichText::new(score_words(&state.goal_label, &state.ask)).color(MUTED));
+    if let (Some(before), Some(after)) = (&state.before, &find.after) {
+        ui.add_space(4.0);
+        super::compare::rows_table(ui, "gain", &short_rows(&state.goal_label, before, after));
+    }
+    ui.label(
+        RichText::new("\"Compare with my build\" shows every stat that changes.")
+            .small()
+            .color(MUTED),
+    );
 }
 
 /// The share of a find's width its inventory takes beside its changes.
