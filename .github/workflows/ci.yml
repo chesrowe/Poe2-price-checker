@@ -1,0 +1,171 @@
+name: CI
+
+# Checks every pull request on GitHub's machines, all at once, so they don't
+# queue on Ches's PC (which also runs the game, and ran out of memory over
+# our builds):
+#   linux, msrv      formatting, clippy, tests; the oldest Rust we promise
+#   clippy, test     the same on Windows, where the overlay's code is built
+#   exe              a test build of the overlay to download, so nobody has
+#                    to compile one on the PC to try a pull request
+#   harness          the harness suite (the overlay driven by scripts) on that
+#                    build. GitHub's machine has no game, so the scripts that
+#                    need the game's files are skipped here.
+#
+# It runs on main only to keep the build caches there: a pull request can read
+# main's caches but not another pull request's. That's when the dependencies
+# (or this file) change, and once a week, as GitHub drops unused caches after
+# 7 days and a new Rust makes the old ones useless. Everything else on main is
+# release.yml's.
+on:
+  pull_request:
+    # What release.yml ignores too: nothing here is built from these.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/release-notes/**"
+      - ".github/workflows/release-notes.yml"
+  push:
+    branches: [main]
+    paths: [Cargo.lock, .github/workflows/ci.yml]
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes the older one's checks pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No RUSTFLAGS here: it would replace .cargo/config.toml's (the C runtime
+  # linked in), and the test exe would then differ from the released one.
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all -- --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo check --workspace --all-targets
+
+  clippy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Shared with release.yml's test job, which does the same build.
+          shared-key: windows-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --workspace
+      # Tells release.yml this very code passed (see scripts/tested_key.py).
+      # A pull request is checked out here as merged into main, so that is
+      # what main holds after the merge, unless something else got in first.
+      - id: key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$(python -I scripts/tested_key.py | tr -d '\r')
+          echo "$key" > "$RUNNER_TEMP/tested.txt"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.key.outputs.key }}
+          path: ${{ runner.temp }}/tested.txt
+          overwrite: true
+
+  exe:
+    runs-on: windows-latest
+    env:
+      # The release's settings but for the slow last step (link-time
+      # optimisation): the same code, a little slower and larger.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --release -p pricer-app
+      - run: python scripts/check_exe.py target/release/poe2-pricer.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poe2-pricer-test-exe
+          path: target/release/poe2-pricer.exe
+          retention-days: 14
+          if-no-files-found: error
+
+  harness:
+    needs: exe
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: poe2-pricer-test-exe
+          path: target/harness/release
+      - name: Mesa (what is there)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/pal1000/mesa-dist-win/releases/latest --jq '.tag_name, (.assets[] | [.name, .digest, .size] | @tsv)'
+          gh release download --repo pal1000/mesa-dist-win --pattern '*release-msvc.7z' --dir "$RUNNER_TEMP"
+          7z x -o"$RUNNER_TEMP/mesa" "$RUNNER_TEMP"/mesa3d-*-release-msvc.7z x64 >/dev/null
+          ls -la "$RUNNER_TEMP/mesa/x64" | head -60
+          cp "$RUNNER_TEMP"/mesa/x64/{opengl32,libgallium_wgl}.dll target/harness/release/
+      - name: Path of Building
+        shell: bash
+        run: git clone -q --depth 1 --branch v0.28.0 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2 "$RUNNER_TEMP/pob"
+      - name: Harness suite
+        shell: bash
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          python scripts/harness_suite.py --exe target/harness/release/poe2-pricer.exe \
+            --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" --no-game --screen off
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: harness-output
+          path: |
+            ${{ runner.temp }}/harness/**/transcript.jsonl
+            ${{ runner.temp }}/harness/**/failed*
+            ${{ runner.temp }}/harness/**/*.png
+          retention-days: 7
