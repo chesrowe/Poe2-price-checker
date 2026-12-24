@@ -1,5 +1,5 @@
 {
-  "about": "The login window at the stand-in: Travel with a lapsed session (the site gives no hideout token) opens it, off every screen; it finds the login page, is logged in there, and brings back the new POESESSID, not the visitor's one the login page sets; Travel then works on a press of its own, not before. Needs WebView2 (part of Windows 11).",
+  "about": "The login window at the stand-in: Travel with a lapsed session (the site gives no hideout token) opens it, off every screen; it finds the login page, is logged in there, and brings back the new POESESSID, not the visitor's one the login page sets; Travel then works on a press of its own, not before. Needs WebView2 (part of Windows 11). The login is waited for (up to 200 s) rather than expected (10 s): a first start of the browser on a busy machine can take longer than that, as on GitHub (2026-12-24).",
   "live": true,
   "steps": [
     {"session": "expired1"},
@@ -10,7 +10,7 @@
     {"mock": {"forget": true}},
     {"click": "Travel"},
     {"expect_text": "log in to pathofexile.com in the window that opened"},
-    {"expect_text": "logged in. Press Travel again."},
+    {"wait_for": "logged in. Press Travel again."},
     {"expect_state": {"path": "/login", "equals": "renewed"}},
     {"expect_state": {"path": "/travel", "equals": {}}},
     {"expect_requests": {"method": "GET", "path": "/login/in", "count": 1}},

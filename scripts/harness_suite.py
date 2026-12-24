@@ -2,14 +2,13 @@
 and checks each ended as it says it should (Windows).
 
     cargo build --release -p pricer-app
-    python scripts/harness_suite.py --out-dir <scratch> --lists <dir> [name...]
+    python scripts/harness_suite.py --out-dir <scratch> [name...]
 
 A suite script is a harness script in its `{"steps": [...]}` form, with
 keys of its own beside the steps:
 
     "about":    what it shows (printed when it doesn't end as it should)
-    "needs":    ["lists"] (GGG's stat lists: run with --lists), ["pob"]
-                (the app's own PoB copy: skipped with --no-pob) or
+    "needs":    ["pob"] (the app's own PoB copy: skipped with --no-pob) or
                 ["game"] (the game's Steam install: skipped with --no-game)
     "fails":    {"step": 3, "with": "text"}: it must fail at that step, the
                 failure's note holding the text (a check that must catch
@@ -36,6 +35,8 @@ from harness_mock import DEFAULT_EXE, run  # noqa: E402
 from preview_mock import REPO, app_pob  # noqa: E402
 
 SUITE = REPO / "scripts" / "harness"
+# The trade site's own lists, recorded: without them few mods match.
+LISTS = REPO / "fixtures" / "http" / "lists"
 
 
 def transcript(out: Path):
@@ -75,7 +76,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*", help="only these scripts (file names without .json)")
     ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
+    ap.add_argument("--lists", default=LISTS,
+                    help="a trade cache folder with stats-*.json and static-*.json (default: the recorded ones)")
+    ap.add_argument("--shard", metavar="I/N",
+                    help="run only the I-th of N parts of the suite (1/3, 2/3, 3/3 together run it all)")
     ap.add_argument("--no-pob", action="store_true", help="skip scripts that need PoB")
     ap.add_argument("--pob-dir", type=Path, help="the PoB to run on (default: the app's own copy)")
     ap.add_argument("--no-game", action="store_true", help="skip scripts that need the game's files")
@@ -94,6 +98,14 @@ def main():
         if missing:
             sys.exit(f"no such script: {', '.join(sorted(missing))}")
 
+    if a.shard:
+        part, parts = (int(n) for n in a.shard.split("/"))
+        if not 1 <= part <= parts:
+            sys.exit(f"--shard {a.shard}: there is no such part")
+        # Every N-th script rather than a run of them: the slow ones (the
+        # optimizer's) sit next to each other in the alphabet.
+        scripts = scripts[part - 1::parts]
+
     # Said up front: PoB's numbers, and so some checks, go by its version.
     pob = a.pob_dir or app_pob()
     print(f"PoB: {pob or 'no copy of the app found: give one with --pob-dir'}", flush=True)
@@ -101,9 +113,6 @@ def main():
     for script in scripts:
         meta = json.loads(script.read_text(encoding="utf-8"))
         needs = set(meta.get("needs", []))
-        if "lists" in needs and not a.lists:
-            skipped.append((script.stem, "needs --lists"))
-            continue
         if "pob" in needs and a.no_pob:
             skipped.append((script.stem, "needs PoB"))
             continue

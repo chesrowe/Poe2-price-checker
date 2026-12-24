@@ -1,8 +1,5 @@
 {
   "about": "After a search, unticking a stat and pressing Search searches again without it. (On the full search, quick_mods = false: the stats it unticks are the ones the full search ticks.)",
-  "needs": [
-    "lists"
-  ],
   "steps": [
     {"config": {"quick_mods": false}},
     {
