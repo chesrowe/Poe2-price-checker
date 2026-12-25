@@ -110,6 +110,10 @@ pub struct Kept {
     /// 0: full EHP), by the build file's path: a levelling character and
     /// one near level 100 want different places.
     pub balance: BTreeMap<String, u32>,
+    /// The seconds of life got back that count as EHP, by the build file's
+    /// path (none: not looked for). Per build, as the slider it belongs to:
+    /// one that attacks from its own life needs it, the next may not.
+    pub recovery: BTreeMap<String, f64>,
     /// The weight the slider replaced, from files written before it: read
     /// once, turned into the slider's place that scores the same way, and
     /// never written again.
@@ -546,6 +550,27 @@ impl Optimizer {
         self.keep();
     }
 
+    /// The seconds of life got back that count as EHP for the build in use
+    /// (none: not looked for).
+    fn recovery(&self) -> Option<f64> {
+        use pricer_core::optimize::RECOVERY_RANGE;
+        let key = self.build_key()?;
+        let seconds = self.kept.recovery.get(&key).copied()?;
+        // The file may have been edited by hand.
+        Some(seconds.clamp(RECOVERY_RANGE.0, RECOVERY_RANGE.1))
+    }
+
+    fn set_recovery(&mut self, seconds: Option<f64>) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        match seconds {
+            Some(s) => self.kept.recovery.insert(key, s.round()),
+            None => self.kept.recovery.remove(&key),
+        };
+        self.keep();
+    }
+
     /// The weapon slots' kinds set for the build in use.
     fn slot_kinds(&self) -> BTreeMap<String, Vec<String>> {
         self.build_key()
@@ -766,6 +791,10 @@ impl Optimizer {
         // The slider alone weighs damage against EHP: no floor under
         // either beside it, or "full DPS" wouldn't be (Ches, 2026-12-24).
         ask.balance = Some(f64::from(self.balance()) / 100.0);
+        // Left out at full DPS, where it decides nothing: two set-ups that
+        // search the same must be one, or a long search isn't gone on with.
+        ask.recovery = self.recovery();
+        ask.recovery = ask.recovery_counted();
         ask.keep = 0.0;
         ask.budget = 0.0;
         // The helper reads a budget of 0 as "any price" (as the CLI's
@@ -1384,6 +1413,11 @@ impl Optimizer {
             RowId::Find((_, at, _)) => format!("find {at}"),
         }));
         v["rows_closed"] = json!(self.rows_closed);
+        // Only while it's ticked, as a harness check can ask whether it's
+        // there, not whether it's null.
+        if let Some(seconds) = self.recovery() {
+            v["recovery"] = json!(seconds);
+        }
         v["slot_budgets"] = json!(self.kept.slot_budgets);
         v["budget_currency"] = json!(self.budget_currency());
         v["skip_slots"] = json!(self.kept.skip_slots);
@@ -1965,6 +1999,73 @@ fn balance_row(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     ui.label(RichText::new(pricer_core::optimize::balance_words(dps, &label)).color(MUTED));
     if dps != was {
         o.set_balance(dps);
+    }
+    recovery_row(ui, o, facts);
+}
+
+/// "Look for life regen too" (Ches, 2026-12-25), under the slider because
+/// it is part of the slider's EHP side, not a third thing to weigh: he had
+/// the slider take the place of every other weight. Under it, where the
+/// build stands now as a sum, which already says what's wrong with one
+/// that spends its life as fast as it leeches it.
+fn recovery_row(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    use pricer_core::optimize::{RECOVERY_RANGE, RECOVERY_START};
+    let was = o.recovery();
+    let mut now = was;
+    ui.horizontal_wrapped(|ui| {
+        let mut on = was.is_some();
+        if ui
+            .checkbox(&mut on, "Look for life regen too")
+            .on_hover_text(
+                "EHP is only how much you can take from full. Ticked, the life you get back \
+                 in a fight counts as more EHP: regeneration, leech and life gained on hit, \
+                 less what your skill costs in life (Blood Magic) and what drains you \
+                 (Berserk). Energy Shield you regenerate or leech counts too.\n\
+                 The longer the time, the more regeneration is worth.\n\
+                 Not counted: flasks, life recouped, Energy Shield recharge.",
+            )
+            .changed()
+        {
+            now = on.then_some(RECOVERY_START);
+        }
+        if let Some(seconds) = now.as_mut() {
+            ui.label("counted over");
+            ui.add(
+                egui::DragValue::new(seconds)
+                    .range(RECOVERY_RANGE.0..=RECOVERY_RANGE.1)
+                    .speed(0.1)
+                    .max_decimals(0)
+                    .update_while_editing(false)
+                    .suffix(" seconds"),
+            );
+        }
+    });
+    if now.is_some() {
+        // Said rather than greyed out: the slider is what has to move.
+        if o.balance() == 100 {
+            ui.label(
+                RichText::new("Not counted at full DPS: slide toward EHP for it to count.")
+                    .color(BAD),
+            );
+        }
+        if let Some(back) = &facts.life_back {
+            ui.label(RichText::new(back.words()).color(MUTED));
+        }
+        // Said, as the search's damage is then higher than the other
+        // windows show, which go by the Rage set (none).
+        if let Some(rage) = facts.rage_assumed {
+            super::gem_icons::skill_label(
+                ui,
+                "Berserk",
+                RichText::new(format!(
+                    "Counted at full Rage ({rage:.0}) for Berserk, as none is set in Configuration."
+                ))
+                .color(MUTED),
+            );
+        }
+    }
+    if now != was {
+        o.set_recovery(now);
     }
 }
 
@@ -2988,8 +3089,12 @@ fn setup_words(o: &Optimizer, facts: &OptimizeInfo) -> SetupWords {
     };
     // The slider's place with the goal: it decides the results as much.
     let dps = o.balance();
+    let regen = match o.request().recovery_counted() {
+        Some(s) => format!(", life regen over {s:.0} s"),
+        None => String::new(),
+    };
     SetupWords {
-        goal: format!("{} {dps}%, EHP {}%", goal_short(o, facts), 100 - dps),
+        goal: format!("{} {dps}%, EHP {}%{regen}", goal_short(o, facts), 100 - dps),
         skill: skill.map(str::to_owned),
         rest: format!("for {whose} · {ticked}"),
     }
@@ -4341,14 +4446,18 @@ fn row(
                         );
                     }
                     if let Some(bought) = &m.listing {
-                        ui.horizontal_wrapped(|ui| {
-                            if !bought.seller().is_empty() {
-                                ui.label(
-                                    RichText::new(format!("sold by {}", bought.seller()))
-                                        .small()
-                                        .color(MUTED),
-                                );
-                            }
+                        // The seller on a line of its own, and the buttons
+                        // on one that doesn't wrap: in a wrapping line each
+                        // button (its own scope) got only the width left
+                        // over, and "Travel" ran down it a letter a line.
+                        if !bought.seller().is_empty() {
+                            ui.label(
+                                RichText::new(format!("sold by {}", bought.seller()))
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
+                        ui.horizontal(|ui| {
                             if stable(ui, ("optimizer-listing-open", at), |ui| {
                                 ui.small_button("Open on trade site")
                             })
@@ -4422,6 +4531,25 @@ fn row(
                         "DPS" => "What it adds to what you asked to go up, against the start",
                         _ => "What it adds to your EHP, against the start",
                     });
+                }
+                // Only where it does something: most changes don't, and a
+                // third "0" on every row would bury the two that count.
+                if let Some(v) = s.life_back.map(f64::round).filter(|v| *v != 0.0) {
+                    let colour = match v {
+                        _ if dim => MUTED,
+                        v if v < 0.0 => BAD,
+                        _ => RISING,
+                    };
+                    ui.label(
+                        RichText::new(format!("{v:+.0} life/s"))
+                            .strong()
+                            .color(colour),
+                    )
+                    .on_hover_text(
+                        "The life you get back each second while attacking, against \
+                             before this change: regeneration and leech, less what your \
+                             skill costs in life",
+                    );
                 }
             // Both weapon sets' gains added are no number of DPS: a share.
             } else if best.headline().is_some() && best.weapon_set2.is_none() {
@@ -4843,6 +4971,27 @@ mod tests {
         assert!(!o.request().slot_kinds.contains_key("Weapon 2"));
         o.build_now = Some(PathBuf::from("/b/other.xml"));
         assert!(o.request().slot_kinds.is_empty());
+    }
+
+    /// Life regen is looked for per build, kept, and asked for only where
+    /// the slider lets it count.
+    #[test]
+    fn life_regen_is_looked_for_per_build() {
+        let mut o = Optimizer::new();
+        o.build_now = Some("a.xml".into());
+        assert_eq!(o.request().recovery, None);
+        o.set_recovery(Some(10.0));
+        assert_eq!(o.request().recovery, Some(10.0));
+        o.set_balance(100);
+        assert_eq!(o.request().recovery, None, "nothing to add it to");
+        assert_eq!(o.recovery(), Some(10.0), "but still ticked");
+        o.set_balance(50);
+        o.build_now = Some("b.xml".into());
+        assert_eq!(o.request().recovery, None);
+        o.build_now = Some("a.xml".into());
+        assert_eq!(o.request().recovery, Some(10.0));
+        o.set_recovery(None);
+        assert!(o.kept.recovery.is_empty());
     }
 
     /// The DPS to EHP slider's place is the build's own, goes to the

@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::long_search::{Find, LongState};
-use crate::optimize::{Numbers, OptimizeRequest, balance_words};
+use crate::optimize::{Numbers, OptimizeRequest, RECOVERY_LABEL, balance_words};
 use crate::pob::{dps_number, thousands};
 
 /// One of the sidebar's stats, as the helper gives it.
@@ -213,6 +213,11 @@ pub fn score_words(label: &str, ask: &OptimizeRequest) -> String {
             balance_words(dps, goal)
         ),
     };
+    if let Some(seconds) = ask.recovery_counted() {
+        text.push_str(&format!(
+            " The life you get back in {seconds:.0} seconds counts as EHP."
+        ));
+    }
     if ask.weapon_sets.is_some() {
         text.push_str(" Both weapon sets are in it.");
     }
@@ -220,8 +225,10 @@ pub fn score_words(label: &str, ask: &OptimizeRequest) -> String {
 }
 
 /// A goal's own name, without what the search's weights add to it (the
-/// slider's place, or the survival weight of searches from before it).
+/// slider's place, the life recovery counted, or the survival weight of
+/// searches from before the slider).
 fn bare_goal(label: &str) -> &str {
+    let label = label.split(RECOVERY_LABEL).next().unwrap_or(label);
     let label = label
         .strip_prefix("EHP only (")
         .and_then(|l| l.strip_suffix(" not counted)"))
@@ -239,17 +246,25 @@ pub struct Side {
     pub name: String,
     pub before: f64,
     pub after: f64,
+    /// Told by how much it moved, not in percent: life a second, which may
+    /// start at nothing or at a loss, where a share means nothing.
+    pub amount: bool,
 }
 
 impl Side {
     /// In percent; none when the build has none of it (nothing to be a
-    /// share of).
+    /// share of), or it isn't told by a share.
     pub fn change(&self) -> Option<f64> {
-        (self.before.abs() > 1e-12).then_some((self.after / self.before - 1.0) * 100.0)
+        (!self.amount && self.before.abs() > 1e-12)
+            .then_some((self.after / self.before - 1.0) * 100.0)
     }
 
     /// `+30.7% Poison DPS`; `Poison DPS 1,234` when it was nothing before.
+    /// Life back is `+220 life/s`.
     pub fn text(&self) -> String {
+        if self.amount {
+            return format!("{:+.0} {}", self.moved(), self.name);
+        }
         match self.change() {
             // "-0.0%" is no loss.
             Some(c) if c.abs() < 0.05 => format!("+0.0% {}", self.name),
@@ -258,7 +273,15 @@ impl Side {
         }
     }
 
+    /// How far it moved, whole: "-0" is no loss.
+    fn moved(&self) -> f64 {
+        (self.after - self.before).round() + 0.0
+    }
+
     pub fn worse(&self) -> bool {
+        if self.amount {
+            return self.moved() < 0.0;
+        }
         self.change().is_some_and(|c| c <= -0.05)
     }
 }
@@ -280,6 +303,7 @@ pub fn sides(label: &str, ask: &OptimizeRequest, before: &Numbers, after: &Numbe
                 name,
                 before,
                 after,
+                amount: false,
             });
         }
     };
@@ -308,6 +332,15 @@ pub fn sides(label: &str, ask: &OptimizeRequest, before: &Numbers, after: &Numbe
     // search may have paid for them with set 2's.
     if let (Some(b), Some(a)) = (&before.set2, &after.set2) {
         add("weapon set 2 DPS".into(), b.dps, a.dps);
+    }
+    // Only there when the search counted it.
+    if let (Some(before), Some(after)) = (before.life_back, after.life_back) {
+        out.push(Side {
+            name: "life/s".to_owned(),
+            before,
+            after,
+            amount: true,
+        });
     }
     out
 }
@@ -364,6 +397,12 @@ pub fn short_rows(label: &str, before: &Numbers, after: &Numbers) -> Vec<Row> {
         add("DPS", before.dps, after.dps, false);
     }
     add("EHP", before.ehp, after.ehp, false);
+    add(
+        "Life back per second",
+        before.life_back,
+        after.life_back,
+        false,
+    );
     add("Life", before.life, after.life, false);
     add(
         "Energy shield",
@@ -502,8 +541,44 @@ mod tests {
             ),
             "The score goes by EHP alone."
         );
+        // The life recovery counted is said, and isn't in the goal's name.
+        let recovering = OptimizeRequest {
+            recovery: Some(10.0),
+            ..ask("PoisonDPS", Some(0.75))
+        };
+        let label = crate::optimize::balance_label("Poison DPS", &recovering);
+        assert_eq!(bare_goal(&label), "Poison DPS");
+        let words = score_words(&label, &recovering);
+        assert!(
+            words.ends_with("The life you get back in 10 seconds counts as EHP."),
+            "{words}"
+        );
         assert_eq!(bare_goal("Poison DPS, survival ×1.5"), "Poison DPS");
         assert_eq!(bare_goal("Poison DPS 75%, EHP 25%"), "Poison DPS");
+    }
+
+    /// Life back is told by how much it moved: it can start at a loss.
+    #[test]
+    fn life_back_is_told_by_the_amount() {
+        let numbers = |life_back| Numbers {
+            score: 100.0,
+            life_back,
+            ..Default::default()
+        };
+        let ask = OptimizeRequest::default();
+        let told = |b, a| {
+            let sides = sides("damage", &ask, &numbers(b), &numbers(a));
+            let last = sides.last().unwrap();
+            (last.text(), last.worse())
+        };
+        assert_eq!(
+            told(Some(-3.0), Some(217.0)),
+            ("+220 life/s".to_owned(), false)
+        );
+        assert_eq!(told(Some(5.0), Some(-3.0)), ("-8 life/s".to_owned(), true));
+        assert_eq!(told(Some(5.0), Some(4.8)), ("+0 life/s".to_owned(), false));
+        // Not counted by the search: not there.
+        assert_eq!(told(None, None).0, "+0.0% DPS");
     }
 
     /// DPS and EHP each by itself, however the score weighs them, the DPS

@@ -602,6 +602,13 @@ enum Command {
         /// more EHP). Not for the defence and both goals.
         #[arg(long, default_value_t = pricer_core::optimize::BALANCE_START, value_parser = clap::value_parser!(u32).range(0..=100))]
         balance: u32,
+        /// Count the life got back in this many seconds of a fight as EHP:
+        /// regeneration, leech and gains on hit, less what the main skill
+        /// costs in life (the window's "Look for life regen too"; it starts
+        /// at 10). Needs --balance under 100, as it's part of EHP's side. To
+        /// search for regeneration alone: --goal LifeRegen.
+        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..=60))]
+        recovery: Option<u32>,
         /// poe.ninja's unique prices from a file (as `--save-prices`
         /// writes), instead of asking poe.ninja.
         #[arg(long, value_name = "PATH")]
@@ -1525,6 +1532,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             slot_budget,
             slot_kind,
             balance,
+            recovery,
             skip_slot,
             prices,
             save_prices,
@@ -1595,6 +1603,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 slot_budgets: slot_budget.into_iter().collect(),
                 slot_kinds: slot_kind.into_iter().collect(),
                 balance: weighed.then(|| f64::from(balance) / 100.0),
+                // As the window: left out where it decides nothing.
+                recovery: recovery.filter(|_| weighed && balance < 100).map(f64::from),
                 skip_slots: skip_slot,
                 weapon_sets,
                 ..Default::default()
