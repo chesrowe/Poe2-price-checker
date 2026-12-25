@@ -3150,4 +3150,17 @@ fn free_weapon_masteries_are_no_points() {
         ",13437,46444",
     );
     assert_eq!(both, none);
+
+    // And the build goes to the game's Build Planner, whose file has no
+    // third set: the third's mastery is planned with a note, not refused
+    // (the friend's build couldn't be sent at all).
+    let made = calc.planner(None).unwrap();
+    assert_eq!(made.build.problem(), None);
+    let third: Vec<_> = made
+        .build
+        .passives
+        .iter()
+        .filter(|p| p.additional_text.as_deref() == Some("<b>{Weapon set 3}"))
+        .collect();
+    assert_eq!(third.len(), 1, "{:?}", made.build.passives);
 }

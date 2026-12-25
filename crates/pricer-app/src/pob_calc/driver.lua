@@ -2983,7 +2983,7 @@ function ops.planner(req)
 			else
 				local entry = { id = string_id }
 				local mode = tonumber(node.allocMode) or 0
-				if mode > 0 then entry.weapon_set = mode end
+				if mode == 1 or mode == 2 then entry.weapon_set = mode end
 				local override = spec.hashOverrides and spec.hashOverrides[id]
 				if (base.isAttribute or node.isAttribute) and override and override.dn then
 					entry.additional_text = "<b>{" .. planner_text(override.dn) .. "}"
@@ -2993,6 +2993,13 @@ function ops.planner(req)
 				local jewel = jewel_id and b.itemsTab.items[jewel_id]
 				if jewel then
 					entry.additional_text = "<b>{" .. planner_text(jewel.name) .. "}"
+				end
+				-- A Master at Arms's third set: GGG's docs end the index at
+				-- 2, and one past it made the app refuse the whole build.
+				-- Said in the hover note instead, so it's still planned.
+				if mode > 2 then
+					local note = entry.additional_text
+					entry.additional_text = (note and note .. "\n" or "") .. "<b>{Weapon set " .. mode .. "}"
 				end
 				passives[#passives + 1] = entry
 			end
