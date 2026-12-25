@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: two rotations made in the Skill rotation window are both offered as goals, by name (Ches, 2026-12-24); the one not picked there is picked here, which leaves that window's pick alone (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation.",
+  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: two rotations made in the Skill rotation window are both offered as goals, by name (Ches, 2026-12-24); the one not picked there is picked here, which leaves that window's pick alone (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation. (The wait names all of \"Best so far, still searching\": the harness minds no capitals, so \"Best so far\" is on the Stop button from the start, and the search was stopped before it had found anything, 2026-12-25.)",
   "needs": [
     "pob"
   ],
@@ -180,7 +180,7 @@
       }
     },
     {
-      "wait_for": "Best so far"
+      "wait_for": "Best so far, still searching"
     },
     "optimizer",
     {

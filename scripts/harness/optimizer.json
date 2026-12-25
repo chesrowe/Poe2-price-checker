@@ -155,7 +155,7 @@
       }
     },
     {
-      "wait_for": "Best so far"
+      "wait_for": "Best so far, still searching"
     },
     {
       "expect_state": {
@@ -202,7 +202,7 @@
     },
     "optimizer",
     {
-      "wait_for": "Best so far"
+      "wait_for": "Best so far, still searching"
     },
     {
       "expect_state": {
