@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: two rotations made in the Skill rotation window are both offered as goals, by name (Ches, 2026-12-24); the one not picked there is picked here, which leaves that window's pick alone (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation.",
+  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: two rotations made in the Skill rotation window are both offered as goals, by name (Ches, 2026-12-24); the one not picked there is picked here, which leaves that window's pick alone (the sentence names the rotation, the \"where the enemies stand\" picker shows), a passive search started and stopped, its best counted by the rotation. How long bosses last (Ches's die in about 10 s, 2026-12-25) is set beside the goal, on the rotation picked there: kept with it, told in the set-up's words, and the Skill rotation window's own pick left alone.",
   "needs": [
     "pob"
   ],
@@ -119,6 +119,43 @@
     },
     {
       "expect_text": "for the rotation \"Rotation\""
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/fight",
+        "equals": null
+      }
+    },
+    {
+      "click": {
+        "label": "My bosses die in about",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/fight",
+        "equals": 10.0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/name",
+        "equals": "Rotation 2"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/fight",
+        "equals": null
+      }
+    },
+    {
+      "shot": "optimizer-fight.png"
     },
     {
       "click": {

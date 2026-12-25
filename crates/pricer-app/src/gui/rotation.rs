@@ -207,6 +207,35 @@ impl RotationWindow {
         self.kept.with_steps(&crate::rotation::build_key(build))
     }
 
+    /// Sets how long the fight of `build`'s rotation `name` lasts, from the
+    /// optimizer's goal. Written to the rotation itself, so there is one
+    /// such number and everything that counts by it agrees: how long a
+    /// boss lives is a fact of the player's fights, not of one search.
+    pub fn set_fight(&mut self, build: &Path, name: &str, fight: Option<f64>) {
+        if self.build.as_deref() == Some(build) && self.rotation.shown_name() == name {
+            self.rotation.fight = fight;
+            self.edited();
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        // Read before writing, as `catch_up` does: something else may have
+        // kept a rotation since.
+        self.reread(store.clone());
+        if !self
+            .kept
+            .set_fight(&crate::rotation::build_key(build), name, fight)
+        {
+            return;
+        }
+        if let Err(e) = crate::rotation::write_kept(&store, &self.kept) {
+            tracing::warn!(error = format!("{e:#}"), "the fight's length not kept");
+        }
+        self.kept_changed = changed_at(&store);
+        self.kept_times += 1;
+    }
+
     /// The build in use: its kept rotation is shown.
     pub fn set_build(&mut self, path: &Path) {
         if self.build.as_deref() == Some(path) {
@@ -436,6 +465,7 @@ impl RotationWindow {
             "enemy_life": self.rotation.enemy_life,
             "tough": self.rotation.tough,
             "enemy": self.rotation.enemy,
+            "fight": self.rotation.fight,
             "typing": self.typing,
             "note": self.note.as_ref().map(|n| &n.text),
             "note_bad": self.note.as_ref().is_some_and(|n| n.bad),
@@ -451,6 +481,7 @@ impl RotationWindow {
                     v["first_cycle_dps"] = json!(r.first_cycle_dps);
                     v["cycle_seconds"] = json!(r.cycle_seconds);
                     v["waiting"] = json!(r.waiting);
+                    v["result_fight"] = json!(r.fight);
                     v["result_kills"] = json!(r.kills);
                     v["one_target"] = json!(r.one_target);
                     v["rows"] = json!(
@@ -1277,6 +1308,9 @@ fn fight_summary(r: &Rotation) -> String {
             parts.push(format!("a tougher one (x{t:.1} life)"));
         }
     }
+    if let Some(s) = r.fight_given() {
+        parts.push(format!("bosses die in about {s:.0} s"));
+    }
     if let Some(e) = r.enemy {
         parts.push(format!("against: {}", e.label().to_lowercase()));
     }
@@ -1325,6 +1359,47 @@ fn enemy_row(ui: &mut Ui, rotation: &mut Rotation) -> bool {
             );
     });
     rotation.enemy != before
+}
+
+/// How long the player's bosses last ([`Rotation::fight`]): here and with
+/// the optimizer's goal, the same number. True once a change is made: not
+/// at every step of a drag or key typed, as each is a round of PoB.
+pub fn fight_length(ui: &mut Ui, fight: &mut Option<f64>) -> bool {
+    use pricer_core::rotation::{FIGHT_RANGE, FIGHT_START};
+    let mut done = false;
+    ui.horizontal(|ui| {
+        let mut on = fight.is_some();
+        if ui
+            .checkbox(&mut on, "My bosses die in about")
+            .on_hover_text(
+                "On: damage is counted over a fight this long, from its first second. \
+                 Damage that comes late, like long poisons, counts only as far as it's dealt \
+                 before the boss dies. Fights a quarter shorter to a quarter longer are \
+                 averaged.\n\
+                 Off: damage is counted once everything has built up, as on a boss that lives \
+                 for minutes.\n\
+                 Kept with the rotation: everything that ranks by it follows.",
+            )
+            .changed()
+        {
+            *fight = on.then_some(FIGHT_START);
+            done = true;
+        }
+        if let Some(seconds) = fight {
+            let resp = ui.add(
+                egui::DragValue::new(seconds)
+                    .range(FIGHT_RANGE.0..=FIGHT_RANGE.1)
+                    .speed(0.1)
+                    .max_decimals(0)
+                    .update_while_editing(false)
+                    .suffix(" seconds"),
+            );
+            done |= (resp.changed() && !resp.dragged()) || resp.drag_stopped();
+        } else {
+            ui.label(RichText::new("(off: counted as a long fight)").color(MUTED));
+        }
+    });
+    done
 }
 
 /// "The fight": everything about the enemies and the time between steps,
@@ -1421,6 +1496,10 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
             }
         }
     });
+    // Enemies that die are fought from the start already.
+    if !r.rotation.kills && fight_length(ui, &mut r.rotation.fight) {
+        edited = true;
+    }
     // One tougher enemy (Ches, 2026-12-21: "set up a tanky
     // rare or boss there also, so I can compare the skill
     // rotation DPS on a pack vs single target"). Only with
@@ -1806,6 +1885,11 @@ fn grid(ui: &mut Ui, rotation: &Rotation, shown: Option<usize>, r: &RotationResu
 /// pack's DPS first (what mapping is about), then the main target's; how
 /// fast a pack dies, the tough one, and the same rotation on one target.
 fn headline(ui: &mut Ui, r: &RotationResult, working: bool) {
+    // What the numbers are over, said beside them.
+    let over = match r.fight {
+        Some(f) => format!("over a fight of about {:.0} s", f.seconds),
+        None => "once built up".to_owned(),
+    };
     let big = |text: String| RichText::new(text).size(20.0).strong().color(RISING);
     if r.pack > 1 {
         ui.horizontal_wrapped(|ui| {
@@ -1831,16 +1915,19 @@ fn headline(ui: &mut Ui, r: &RotationResult, working: bool) {
                     .strong()
                     .color(RISING),
             );
-            ui.label(RichText::new("on the main target, once built up").color(MUTED));
+            ui.label(RichText::new(format!("on the main target, {over}")).color(MUTED));
         });
     } else {
         ui.horizontal_wrapped(|ui| {
             ui.label(big(format!("{} DPS", dps_number(r.dps))));
-            ui.label(RichText::new("once built up").color(MUTED));
+            ui.label(RichText::new(over).color(MUTED));
             if working {
                 ui.spinner();
             }
         });
+    }
+    if let Some(long) = r.fight.and_then(|f| f.long_dps) {
+        ui.label(RichText::new(format!("{} DPS in a long fight", dps_number(long))).color(MUTED));
     }
     if let Some(k) = &r.kills {
         let what = match k.pack_seconds {
@@ -2106,6 +2193,18 @@ mod tests {
         assert_eq!(w.names().len(), 3);
         // The passive tree is told: one edit here, one write elsewhere.
         assert_eq!(w.kept_times(), 2);
+
+        // The optimizer sets a fight's length: of the one shown, and of
+        // another (picking neither), a write since the last look kept.
+        w.set_fight(build, "Third", Some(10.0));
+        assert_eq!(w.rotation.fight, Some(10.0));
+        elsewhere("Fourth", 30);
+        w.set_fight(build, "Mapping", Some(25.0));
+        let kept = crate::rotation::read_kept(&store);
+        assert_eq!(kept.names(&key)[0], "Fourth");
+        let of = |name: &str| kept.named(&key, Some(name)).unwrap().fight;
+        assert_eq!((of("Third"), of("Mapping")), (Some(10.0), Some(25.0)));
+        assert_eq!(of("Fourth"), None);
     }
 
     /// What was unfolded, picked or being renamed was the old build's

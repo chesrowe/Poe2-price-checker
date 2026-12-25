@@ -503,6 +503,10 @@ enum Command {
         /// --layout`; default: the rotation's own).
         #[arg(long, value_name = "LAYOUT[@SPACING]")]
         layout: Option<String>,
+        /// How long the rotation goal's boss fight lasts (as `rotation
+        /// --fight`; default: the rotation's own).
+        #[arg(long, value_name = "SECONDS|off")]
+        fight: Option<String>,
         /// The skill (default: the config's pob_skill, else the build's
         /// main skill).
         #[arg(long)]
@@ -743,6 +747,13 @@ enum Command {
         /// on all but `normal`.
         #[arg(long, value_name = "KIND")]
         enemy: Option<String>,
+        /// About how many seconds the boss lives (`--fight 10`): the DPS is
+        /// then over that fight from its first second, so damage that pays
+        /// late (long poisons) counts only as far as it's dealt by then. Or
+        /// `off` (the default): the long run, once all has built up. Of no
+        /// account with --kills.
+        #[arg(long, value_name = "SECONDS|off")]
+        fight: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -780,7 +791,7 @@ enum Command {
     /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
     /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
     /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off",
-    /// "tough":8|"off","enemy":"rare"}. Exits 1 if a variant
+    /// "tough":8|"off","enemy":"rare","fight":10|"off"}. Exits 1 if a variant
     /// failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: your character's, else the newest).
@@ -844,6 +855,9 @@ enum Command {
         /// As `rotation --enemy`.
         #[arg(long, value_name = "KIND")]
         enemy: Option<String>,
+        /// As `rotation --fight`.
+        #[arg(long, value_name = "SECONDS|off")]
+        fight: Option<String>,
         /// Only PoB's stats: leave the rotation out (quicker).
         #[arg(long, conflicts_with_all = ["step", "name"])]
         no_rotation: bool,
@@ -1486,6 +1500,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             rotation,
             pack,
             layout,
+            fight,
             skill,
             no_gems,
             no_items,
@@ -1596,6 +1611,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 rotation,
                 pack,
                 layout,
+                fight,
                 ask_file,
                 json,
             };
@@ -1629,6 +1645,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             kills,
             tough,
             enemy,
+            fight,
             name,
             copy,
             paste,
@@ -1651,6 +1668,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 kills,
                 tough,
                 enemy,
+                fight,
                 name,
                 copy,
                 paste,
@@ -1678,6 +1696,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             kills,
             tough,
             enemy,
+            fight,
             no_rotation,
             saved,
             json,
@@ -1705,6 +1724,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     kills,
                     tough,
                     enemy,
+                    fight,
                 },
                 no_rotation,
                 saved,

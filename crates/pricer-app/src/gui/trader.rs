@@ -1537,6 +1537,13 @@ fn rotation_picker(ui: &mut Ui, t: &mut Trader) {
                 RichText::new("its enemies die: this weighs how fast packs die, not a long fight")
                     .color(MUTED),
             );
+        } else if let Some(s) = shown.fight {
+            ui.label(
+                RichText::new(format!(
+                    "over a boss fight of about {s:.0} s, as the rotation is set"
+                ))
+                .color(MUTED),
+            );
         }
     });
 }

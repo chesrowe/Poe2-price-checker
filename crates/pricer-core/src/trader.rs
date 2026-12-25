@@ -303,13 +303,17 @@ pub fn rotation_choice() -> StatChoice {
 }
 
 /// One of the build's kept rotations, as the Trader offers it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RotationChoice {
     pub name: String,
     /// Its enemies die (the Skill rotation window's "Enemies die"): its
     /// DPS is a clear speed, averaged over a range of enemy lives. The
     /// window says so beside the pick.
     pub kills: bool,
+    /// Its DPS is over a boss fight of about so many seconds
+    /// ([`crate::rotation::Rotation::fight`]), said beside the pick too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fight: Option<f64>,
 }
 
 /// A stat and how much it counts in a search and in the scores.

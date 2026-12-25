@@ -878,7 +878,7 @@ fn alone_sets_each_skill_beside() {
         one(numbers(0.5, 10.0, vec![])),
         one(numbers(1.0, 30.0, vec![])),
     ];
-    let a = alone(&steps, &answers, Layout::from_pack(1));
+    let a = alone(&steps, &answers, Layout::from_pack(1), None);
     assert_eq!(a.len(), 2);
     assert!(close(a[0].1, 20.0) && close(a[1].1, 30.0));
 }
@@ -3278,7 +3278,7 @@ fn at_one_life(rotation: &Rotation, played: &Played, known: &[StepAnswer]) -> Ro
         rotation.life_given(),
         rotation.tough_given(),
         rotation.enemy,
-        90.0,
+        Length::Settled(90.0),
     )
     .unwrap()
 }
@@ -3536,7 +3536,7 @@ fn opening_fight(
         life,
         tough,
         enemy,
-        90.0,
+        Length::Settled(90.0),
     )
     .unwrap()
 }
@@ -3600,7 +3600,7 @@ fn each_enemy_of_a_pack_has_its_own_opening_blow() {
         Some(1000.0),
         None,
         None,
-        90.0,
+        Length::Settled(90.0),
     )
     .unwrap();
     // First cycle: 500, then 10 to the main target and 1,000 to each of
@@ -3645,7 +3645,7 @@ fn the_other_enemies_opening_blow_is_asked_for() {
         Some(1000.0),
         None,
         None,
-        90.0,
+        Length::Settled(90.0),
     )
     .unwrap();
     for i in [0, 1] {
@@ -4387,4 +4387,140 @@ fn intimidate_empowers_the_next_attacks_with_shockwaves() {
         .find(|s| s.label.contains(SHOCKWAVE))
         .unwrap();
     assert!(close(wave.uses_per_cycle, 2.0), "{}", wave.uses_per_cycle);
+}
+
+/// `skill` used over and over in a fight of about `fight` seconds (none:
+/// the long run).
+fn fought(n: StepNumbers, fight: Option<f64>) -> RotationResult {
+    let rotation = Rotation {
+        steps: vec![step("Strike")],
+        fight,
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&calc_build(&[]));
+    let all = vec![one(n); played.steps.len()];
+    simulate_rotation(&rotation, &played, &all).unwrap()
+}
+
+/// Ches's bosses die in about 10 s (2026-12-25): poison that would still
+/// be ticking then is damage a dead boss never took.
+#[test]
+fn a_short_fight_leaves_long_poisons_unpaid() {
+    let poisoned =
+        |dps: f64, seconds: f64| numbers(1.0, 0.0, vec![poison(1.0, dps, seconds, Some(100.0))]);
+    // The same damage a poison, one paying it out in 2 s, one in 20.
+    let (quick, slow) = (poisoned(100.0, 2.0), poisoned(10.0, 20.0));
+    let long = |n: &StepNumbers| fought(n.clone(), None).dps;
+    assert!(close(long(&quick), 200.0) && close(long(&slow), 200.0));
+    // By a fight's end T the slow one has dealt 10 x T²/2: over the
+    // fight 5 x T a second. A use lands as it begins, so half a use more.
+    let short = |n: &StepNumbers| fought(n.clone(), Some(10.0)).dps;
+    assert!((short(&slow) - 56.0).abs() < 2.0, "{}", short(&slow));
+    assert!((short(&quick) - 190.0).abs() < 2.0, "{}", short(&quick));
+    // A longer fight comes nearer the long run.
+    let longer = fought(slow.clone(), Some(100.0)).dps;
+    assert!(longer > 175.0 && longer < 200.0, "{longer}");
+}
+
+/// A use is counted as its time passes, not whole as it begins: a hit's
+/// rate over a fight is its rate, however slow the skill.
+#[test]
+fn a_slow_hit_isnt_counted_one_time_too_many_in_a_fight() {
+    for time in [0.3, 1.0, 3.0, 7.0] {
+        let r = fought(numbers(time, 100.0 * time, vec![]), Some(10.0));
+        assert!(close(r.dps, 100.0), "{time} s a use: {}", r.dps);
+        assert!(close(r.cycle_seconds, time), "{}", r.cycle_seconds);
+    }
+}
+
+/// A fight's parts add up to its whole, on a pack too, and it starts with
+/// everything ready: a cooldown's first use counts in full.
+#[test]
+fn a_fights_steps_add_up_and_its_opener_counts() {
+    let mut big = numbers(1.0, 3000.0, vec![poison(1.0, 50.0, 4.0, Some(5.0))]);
+    big.cooldown = Some(30.0);
+    let mut opener = step("Opener");
+    opener.targets = 0;
+    let rotation = Rotation {
+        steps: vec![opener, step("Strike")],
+        pack: 3,
+        fight: Some(10.0),
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&calc_build(&[]));
+    let known: Vec<StepAnswer> = played
+        .steps
+        .iter()
+        .map(|s| match s.skill.as_str() {
+            "Opener" => one(big.clone()),
+            _ => one(numbers(1.0, 100.0, vec![])),
+        })
+        .collect();
+    let r = simulate_rotation(&rotation, &played, &known).unwrap();
+    // 3,000 and its poison's 200 once in every fight of about 10 s, and
+    // 100 a second in the rest of its time.
+    assert!((r.dps - (3200.0 + 900.0) / 10.0).abs() < 1.0, "{}", r.dps);
+    assert!((r.pack_dps - (9600.0 + 900.0) / 10.0).abs() < 1.0);
+    let steps: f64 = r.steps.iter().map(|s| s.hit_dps + s.ailment_dps).sum();
+    assert!(close(steps, r.dps), "{steps} {}", r.dps);
+    let pack: f64 = r.steps.iter().map(|s| s.pack_dps).sum();
+    assert!(close(pack, r.pack_dps), "{pack} {}", r.pack_dps);
+    // In the long run the opener comes once in 30 s.
+    let long = Rotation {
+        fight: None,
+        ..rotation
+    };
+    let l = simulate_rotation(&long, &played, &known).unwrap();
+    assert!(l.dps < r.dps / 1.5, "{} {}", l.dps, r.dps);
+    assert_eq!(l.fight, None);
+}
+
+/// A cooldown coming up around the fight's end counts for the share of
+/// fights it is used in: a hair less cooldown isn't a whole use more.
+#[test]
+fn a_fight_doesnt_jump_as_a_cooldown_nears_its_end() {
+    let dps = |cooldown: f64| {
+        let mut n = numbers(1.0, 1000.0, vec![]);
+        n.cooldown = Some(cooldown);
+        fought(n, Some(10.0)).dps
+    };
+    let (before, after) = (dps(10.02), dps(9.98));
+    assert!((after / before - 1.0).abs() < 0.06, "{before} {after}");
+    assert!(dps(8.5) > before);
+}
+
+#[test]
+fn a_fights_length_is_the_rotations_and_not_for_enemies_that_die() {
+    let mut r = Rotation {
+        fight: Some(10.0),
+        ..Rotation::default()
+    };
+    assert_eq!(r.fight_given(), Some(10.0));
+    r.fight = Some(0.0);
+    assert_eq!(r.fight_given(), Some(FIGHT_RANGE.0));
+    r.kills = true;
+    assert_eq!(r.fight_given(), None);
+    // One kept before has none, and none is written: a long search's file
+    // is named by what it was asked, the rotation with it.
+    let old: Rotation = serde_json::from_str(r#"{"steps":[]}"#).unwrap();
+    assert_eq!(old.fight, None);
+    assert!(!serde_json::to_string(&old).unwrap().contains("fight"));
+}
+
+#[test]
+fn a_fights_length_is_set_by_name_wherever_the_rotation_is_kept() {
+    let named = |name: &str| Rotation {
+        name: name.into(),
+        ..Rotation::default()
+    };
+    let mut kept = Kept::default();
+    kept.builds.insert("b".into(), named("Bossing"));
+    kept.others.insert("b".into(), vec![named("Mapping")]);
+    assert!(kept.set_fight("b", "Mapping", Some(20.0)));
+    assert!(kept.set_fight("b", "Bossing", Some(10.0)));
+    assert!(!kept.set_fight("b", "Gone", Some(5.0)));
+    assert!(!kept.set_fight("other build", "Bossing", Some(5.0)));
+    assert_eq!(kept.builds["b"].fight, Some(10.0));
+    assert_eq!(kept.others["b"][0].fight, Some(20.0));
+    assert_eq!(kept.names("b"), ["Bossing", "Mapping"]);
 }

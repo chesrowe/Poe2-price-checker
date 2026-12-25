@@ -1107,7 +1107,14 @@ passives, ranks passives for single rare and unique enemies. With
 the enemy it lands on still has 65% of its life (a rare 90%, a boss 95%),
 each enemy by its own; a step's "Worked out with" says how many were. Against an
 enemy that never dies nothing counts as one: a boss is under 95% within a
-few hits. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+few hits. With "Enemies die" off, "My bosses die in about ... seconds"
+counts the damage over a boss fight that long (3 to 120 s), from its
+first second, rather than once everything has built up: damage that comes
+late, like long poisons, then counts only as far as it's dealt before the
+boss is dead. Fights a quarter shorter to a quarter longer are averaged,
+and the long fight's DPS stands beside it. It's kept with the rotation
+and everything that ranks by the rotation follows it; it starts off
+(`--fight 10` from the command line). Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New" starts another, "Rename" renames it and
 "Delete" drops it. The window follows the character you play,
@@ -1381,7 +1388,10 @@ each change worked out over all its steps (slower, as each try is
 several calculations). "Where the enemies stand" beside it starts at the
 rotation's own layout and can be changed for the search (with more than
 one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
-the command line). The slider under it weighs that against your EHP: all
+the command line). "My bosses die in about ... seconds" under it is the
+rotation's own (see the Skill rotation above): turn it on if your bosses
+die fast, or changes that only pay off in a long fight are overvalued.
+The slider under it weighs that against your EHP: all
 the way right is full DPS, all the way left full EHP, and between them the
 words under it say the trade ("1% more DPS counts as much as 3% more
 EHP", where it starts); its right end is whatever you picked, the skill
