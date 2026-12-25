@@ -376,6 +376,9 @@ pub struct RotationChange {
     /// Its enemies die: said beside the name, since that decides which
     /// passives look good (a longer poison is wasted on a dead enemy).
     pub kills: bool,
+    /// Its DPS is over a boss fight of about so many seconds, said for the
+    /// same reason.
+    pub fight: Option<f64>,
     /// The rotation's DPS as the build is.
     pub base: f64,
     /// Its DPS with this passive alone changed.
@@ -397,8 +400,12 @@ const WORTH: f64 = 0.05;
 impl RotationChange {
     /// `Skill rotation "Mapping" (enemies die):`
     pub fn heading(&self) -> String {
-        let kills = if self.kills { " (enemies die)" } else { "" };
-        format!("Skill rotation \"{}\"{kills}:", self.name)
+        let over = match self.fight {
+            _ if self.kills => " (enemies die)".to_owned(),
+            Some(s) => format!(" (a {s:.0} s fight)"),
+            None => String::new(),
+        };
+        format!("Skill rotation \"{}\"{over}:", self.name)
     }
 
     /// The changes to show under the heading, each with whether it is a
@@ -712,6 +719,12 @@ mod tests {
             change.heading(),
             "Skill rotation \"Mapping\" (enemies die):"
         );
+        let boss = RotationChange {
+            name: "Bossing".into(),
+            fight: Some(10.0),
+            ..RotationChange::default()
+        };
+        assert_eq!(boss.heading(), "Skill rotation \"Bossing\" (a 10 s fight):");
         assert_eq!(
             change.lines(),
             [

@@ -1,5 +1,5 @@
 {
-  "about": "The kind of enemy a rotation fights (Ches, 2026-12-22: Honed Blade, damage against Rare and Unique enemies, counted for nothing in his mapping rotation): \"Fighting:\" in The fight starts as the Configuration has it, a boss picked there is kept with the rotation and named in the fold's summary, and the rotation still works out; with \"Enemies die\" the unset choice says normal monsters.",
+  "about": "The kind of enemy a rotation fights (Ches, 2026-12-22: Honed Blade, damage against Rare and Unique enemies, counted for nothing in his mapping rotation): \"Fighting:\" in The fight starts as the Configuration has it, a boss picked there is kept with the rotation and named in the fold's summary, and the rotation still works out; with \"Enemies die\" the unset choice says normal monsters. How long bosses last: \"My bosses die in about\" counts the damage over a fight that long, the long run told beside it, and goes with \"Enemies die\" on.",
   "needs": [
     "pob"
   ],
@@ -100,6 +100,37 @@
     },
     {
       "click": {
+        "label": "My bosses die in about",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/fight",
+        "equals": 10.0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/result_fight/seconds",
+        "equals": 10.0
+      }
+    },
+    {
+      "expect_text": "over a fight of about 10 s"
+    },
+    {
+      "expect_text": "DPS in a long fight"
+    },
+    {
+      "shot": "rotation-fight.png"
+    },
+    {
+      "click": {
         "label": "Enemies die",
         "exact": true,
         "role": "CheckBox"
@@ -110,6 +141,12 @@
     },
     {
       "expect_text": "Normal monsters (as they die)"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/result_fight",
+        "equals": null
+      }
     }
   ]
 }

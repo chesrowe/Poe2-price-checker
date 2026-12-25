@@ -110,8 +110,25 @@ impl RotationWorked {
                         });
                     }
                 }
+                // A short fight's number beside the long run's, so what
+                // the ramp-up costs shows (and why the DPS isn't what the
+                // same rotation read before a length was set).
+                if let Some(fight) = &mut r.fight {
+                    let long = Rotation {
+                        fight: None,
+                        ..rotation.clone()
+                    };
+                    fight.long_dps = simulate_rotation(&long, &played, known)
+                        .ok()
+                        .map(|l| if l.pack > 1 { l.pack_dps } else { l.dps });
+                }
                 worked.result = Some(r);
-                worked.alone = alone(&played.steps, known, rotation.layout());
+                worked.alone = alone(
+                    &played.steps,
+                    known,
+                    rotation.layout(),
+                    rotation.fight_given(),
+                );
                 worked.numbers = known.to_vec();
             }
             Err(e) => worked.problem = Some(e),
@@ -173,7 +190,8 @@ pub struct StepResult {
 /// The rotation's outcome.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RotationResult {
-    /// Damage per second once ailments have built up, on the main target.
+    /// Damage per second once ailments have built up, on the main target;
+    /// with [`fight`](Self::fight), over that fight from its start.
     pub dps: f64,
     /// Enemies in the pack.
     pub pack: u32,
@@ -200,12 +218,30 @@ pub struct RotationResult {
     /// When the enemies die ([`Rotation::kills`]): how fast they do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kills: Option<Kills>,
+    /// Counted over a fight of this length ([`Rotation::fight`]), not in
+    /// the long run: every rate here is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fight: Option<FightResult>,
     /// On a pack: the same rotation on one enemy alone ([`OneTarget`]).
     /// Filled in for the window and the command line
     /// ([`RotationWorked::from_known`]), not by every play-out: the
     /// optimizer plays the rotation thousands of times and never shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub one_target: Option<OneTarget>,
+}
+
+/// The fight a rotation's outcome is counted over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FightResult {
+    /// About how long it lasts: ends a quarter sooner to a quarter later
+    /// are averaged.
+    pub seconds: f64,
+    /// What the damage per second (the pack's, on a pack) comes to in the
+    /// long run instead. Filled in as [`RotationResult::one_target`] is,
+    /// for whoever shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_dps: Option<f64>,
 }
 
 /// How fast a rotation whose enemies die kills them, over the same

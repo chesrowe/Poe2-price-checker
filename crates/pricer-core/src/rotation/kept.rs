@@ -146,6 +146,26 @@ impl Kept {
         rotation.name
     }
 
+    /// Sets how long the fight of the build's rotation `name` lasts
+    /// ([`Rotation::fight`]), wherever it's kept, leaving which one is
+    /// picked alone. False if there's none by that name.
+    pub fn set_fight(&mut self, key: &str, name: &str, fight: Option<f64>) -> bool {
+        let others = self.others.get_mut(key).into_iter().flatten();
+        match self
+            .builds
+            .get_mut(key)
+            .into_iter()
+            .chain(others)
+            .find(|r| r.shown_name() == name)
+        {
+            Some(r) => {
+                r.fight = fight;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The picked rotation goes; the first of the others is picked instead
     /// (none left: nothing is kept for the build).
     pub fn remove_picked(&mut self, key: &str) {
@@ -304,7 +324,35 @@ pub struct Rotation {
     /// with the build's Configuration left alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enemy: Option<Enemy>,
+    /// About how many seconds the boss lives: the damage per second is
+    /// then what the rotation deals from the fight's first second to its
+    /// end, over its time. None (the default, and every rotation kept
+    /// before 2026-12-25): once everything has built up, as on a boss that
+    /// lives for minutes.
+    ///
+    /// Ches's bosses "usually die within 10 seconds", and the long run
+    /// overvalues whatever pays late: 7 passives for longer poisons read
+    /// +12.8% there and were slower than his own tree in any fight under
+    /// 13 s, most of the added poison still to come when the boss was
+    /// dead. It's the rotation's, as the kind of enemy is, so everything
+    /// that ranks by a rotation follows it. Damage over a set time rather
+    /// than the time to a set life: nobody knows their bosses' life, but
+    /// anyone can say how long they last.
+    ///
+    /// No part of it when the enemies die ([`Rotation::kills`]): each
+    /// fresh pack is fought from the start there already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fight: Option<f64>,
 }
+
+/// The least and the most seconds [`Rotation::fight`] can be: under the
+/// least hardly one use lands, and by the most the damage is within a few
+/// percent of the long run's.
+pub const FIGHT_RANGE: (f64, f64) = (3.0, 120.0);
+
+/// What [`Rotation::fight`] starts at when it's turned on: a guess, to
+/// change (Ches's own bosses' time).
+pub const FIGHT_START: f64 = 10.0;
 
 /// The kinds of enemy a rotation can be worked out against
 /// ([`Rotation::enemy`]).
@@ -402,6 +450,14 @@ impl Rotation {
     pub fn life_given(&self) -> Option<f64> {
         self.enemy_life
             .filter(|l| self.kills && l.is_finite() && *l > 0.0)
+    }
+
+    /// How long the fight lasts ([`Rotation::fight`]), when the enemies
+    /// don't die and it's given a length.
+    pub fn fight_given(&self) -> Option<f64> {
+        self.fight
+            .filter(|s| !self.kills && s.is_finite())
+            .map(|s| s.clamp(FIGHT_RANGE.0, FIGHT_RANGE.1))
     }
 
     /// How many times the others' life the tough enemy has

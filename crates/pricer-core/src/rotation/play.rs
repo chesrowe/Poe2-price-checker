@@ -11,13 +11,85 @@ pub(super) struct Mark {
     pub(super) pack_ailments: Vec<f64>,
     pub(super) ailments: Vec<f64>,
     pub(super) kinds: BTreeMap<String, f64>,
-    pub(super) uses: Vec<u32>,
-    pub(super) poisoned: Vec<u32>,
+    /// Whole uses, but a fight's marks are averaged ([`Mark::average`]).
+    pub(super) uses: Vec<f64>,
+    pub(super) poisoned: Vec<f64>,
     pub(super) waited: f64,
     /// Enemies killed so far, with the share of its life each one still
     /// standing has lost (so a window's count isn't off by the enemy
     /// half dead at either end).
     pub(super) killed: f64,
+}
+
+impl Mark {
+    /// The mean of `marks` (of one play-out, so all of the same steps).
+    /// Every total here is a sum, so the mean of the marks over the mean
+    /// of their times is the damage of all those fights over all their
+    /// time, and the steps still add up to the whole.
+    fn average(marks: &[Mark]) -> Option<Mark> {
+        let n = marks.len() as f64;
+        let first = marks.first()?;
+        let each = |of: fn(&Mark) -> &Vec<f64>| -> Vec<f64> {
+            (0..of(first).len())
+                .map(|i| marks.iter().map(|m| of(m)[i]).sum::<f64>() / n)
+                .collect()
+        };
+        let mut kinds: BTreeMap<String, f64> = BTreeMap::new();
+        for (kind, d) in marks.iter().flat_map(|m| &m.kinds) {
+            *kinds.entry(kind.clone()).or_insert(0.0) += d / n;
+        }
+        Some(Mark {
+            hits: each(|m| &m.hits),
+            pack_hits: each(|m| &m.pack_hits),
+            pack_ailments: each(|m| &m.pack_ailments),
+            ailments: each(|m| &m.ailments),
+            kinds,
+            uses: each(|m| &m.uses),
+            poisoned: each(|m| &m.poisoned),
+            waited: marks.iter().map(|m| m.waited).sum::<f64>() / n,
+            killed: marks.iter().map(|m| m.killed).sum::<f64>() / n,
+        })
+    }
+}
+
+/// How long the rotation is played, and what of it is measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Length {
+    /// For at least so many seconds, measured over the second half: the
+    /// damage per second once the ailments have built up.
+    Settled(f64),
+    /// A fight of about so many seconds from its very start
+    /// ([`Rotation::fight`]): the damage dealt by its end, over its time.
+    Fight(f64),
+}
+
+/// How far from its length a fight's ends are spread, as a share of it.
+/// Nobody's bosses all die on the same second, and at one exact length a
+/// skill on a cooldown counts whole or not at all by whether it comes up
+/// just before the end: a point of cooldown recovery would read as a whole
+/// extra Ambush, or as nothing.
+const FIGHT_SPREAD: f64 = 0.25;
+
+/// How many ends, evenly apart. All are read off one play-out, so more of
+/// them cost next to nothing.
+const FIGHT_ENDS: usize = 21;
+
+/// When a fight of about `seconds` ends: every time it's looked at, the
+/// soonest first, `seconds` their mean.
+fn fight_ends(seconds: f64) -> Vec<f64> {
+    let last = (FIGHT_ENDS - 1) as f64;
+    (0..FIGHT_ENDS)
+        .map(|k| seconds * (1.0 - FIGHT_SPREAD + 2.0 * FIGHT_SPREAD * k as f64 / last))
+        .collect()
+}
+
+/// A use under way in a fight: when it began, how long it takes and what
+/// its hits came to by step, on the main target and on the pack.
+pub(super) struct UnderWay {
+    since: f64,
+    takes: f64,
+    hits: Vec<f64>,
+    pack_hits: Vec<f64>,
 }
 
 pub(super) fn use_time(n: &StepNumbers, step: &Step) -> f64 {
@@ -158,6 +230,12 @@ pub(super) struct Play<'a> {
     /// over ([`Play::after_use`]), but its kills are made out of Stealth
     /// (Shroud's reset, [`mechanics`]).
     pub(super) ending_stealth: bool,
+    /// The fight's ends still to come ([`Length::Fight`]; empty without
+    /// one), the soonest first, and the totals at those that have been.
+    pub(super) ends: std::collections::VecDeque<f64>,
+    pub(super) at_ends: Vec<Mark>,
+    /// The use whose time is passing, while a fight's ends are to come.
+    pub(super) under_way: Option<UnderWay>,
 }
 
 impl<'a> Play<'a> {
@@ -284,9 +362,7 @@ impl<'a> Play<'a> {
         {
             let (when, step) = self.later.remove(k);
             let when = when.max(at);
-            for e in &mut self.enemies {
-                e.pass(at, when);
-            }
+            self.tick(at, when);
             at = when;
             let was = self.now;
             self.now = when;
@@ -295,11 +371,46 @@ impl<'a> Play<'a> {
             self.use_step(step);
             self.now = was;
         }
+        self.tick(at, until);
+        self.each(|m, play| m.passed(play, until));
+        self.resolve_deaths(until);
+    }
+
+    /// The enemies' ailments tick from `from` to `until`, the totals taken
+    /// down at each of the fight's ends on the way.
+    fn tick(&mut self, from: f64, until: f64) {
+        let mut at = from;
+        while let Some(end) = self.ends.front().copied().filter(|&e| e <= until) {
+            self.ends.pop_front();
+            for e in &mut self.enemies {
+                e.pass(at, end);
+            }
+            at = at.max(end);
+            let mark = self.mark_at(end);
+            self.at_ends.push(mark);
+        }
         for e in &mut self.enemies {
             e.pass(at, until);
         }
-        self.each(|m, play| m.passed(play, until));
-        self.resolve_deaths(until);
+    }
+
+    /// The totals at `end`, part way through a use perhaps. The play-out
+    /// lands a use's hits as it begins, which makes no difference to a
+    /// rate over whole cycles, but over a short fight counts one hit too
+    /// many: a 3 s slam would land 4 times in 10 s. So of the use under
+    /// way only the share of its time that has passed counts.
+    fn mark_at(&self, end: f64) -> Mark {
+        let mut mark = self.mark();
+        if let Some(u) = &self.under_way {
+            let to_come = 1.0 - ((end - u.since) / u.takes).clamp(0.0, 1.0);
+            for (total, hit) in mark.hits.iter_mut().zip(&u.hits) {
+                *total -= hit * to_come;
+            }
+            for (total, hit) in mark.pack_hits.iter_mut().zip(&u.pack_hits) {
+                *total -= hit * to_come;
+            }
+        }
+        mark
     }
 
     /// A fresh enemy, at full life with nothing on it (and what the
@@ -491,6 +602,9 @@ impl<'a> Play<'a> {
         }
         let answer = &self.numbers[i];
         let now = self.now;
+        // The totals before it, to know what its own hits came to: only a
+        // fight asks ([`Play::mark_at`]), so nothing is copied otherwise.
+        let before = (!self.ends.is_empty()).then(|| (self.hits.clone(), self.pack_hits.clone()));
         self.uses_made += 1;
         let (settings, poisoned) = self.settings_for(i, now);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
@@ -545,7 +659,23 @@ impl<'a> Play<'a> {
         for j in released {
             self.set_off(j);
         }
-        self.pass(now, now + t);
+        // Not for a triggered use (it takes no time): one that happens
+        // while another use's time passes leaves that one under way.
+        if let Some((hits, pack_hits)) = before.filter(|_| t > 0.0) {
+            let since = |now: &[f64], was: Vec<f64>| -> Vec<f64> {
+                now.iter().zip(was).map(|(n, w)| n - w).collect()
+            };
+            self.under_way = Some(UnderWay {
+                since: now,
+                takes: t,
+                hits: since(&self.hits, hits),
+                pack_hits: since(&self.pack_hits, pack_hits),
+            });
+            self.pass(now, now + t);
+            self.under_way = None;
+        } else {
+            self.pass(now, now + t);
+        }
         self.now += t;
     }
 
@@ -938,8 +1068,8 @@ impl<'a> Play<'a> {
             pack_ailments,
             ailments,
             kinds,
-            uses: self.uses.clone(),
-            poisoned: self.poisoned_uses.clone(),
+            uses: self.uses.iter().map(|&n| f64::from(n)).collect(),
+            poisoned: self.poisoned_uses.iter().map(|&n| f64::from(n)).collect(),
             waited: self.waited,
             killed: self.killed as f64
                 + self
@@ -1028,7 +1158,7 @@ pub fn simulate_rotation(
     played: &Played,
     known: &[StepAnswer],
 ) -> Result<RotationResult, String> {
-    let at = |life: Option<f64>, seconds: f64| {
+    let at = |life: Option<f64>, length: Length| {
         simulate_enemies(
             &played.steps,
             known,
@@ -1040,12 +1170,12 @@ pub fn simulate_rotation(
             life,
             rotation.tough_given(),
             rotation.enemy,
-            seconds,
+            length,
         )
     };
     if !rotation.kills {
         // Life changes nothing on an enemy that never dies.
-        return at(None, SETTLED);
+        return at(None, rotation.length());
     }
     let life = rotation
         .life_given()
@@ -1057,7 +1187,9 @@ pub fn simulate_rotation(
                 .filter(|l| l.is_finite() && *l > 0.0)
         })
         .ok_or("the enemies die, but no life is given for them and Path of Building has none")?;
-    over_lives(life, |life, seconds| at(Some(life), seconds))
+    over_lives(life, |life, seconds| {
+        at(Some(life), Length::Settled(seconds))
+    })
 }
 
 /// [`simulate_fillers`], the enemies dying at `life` each (none: never).
@@ -1083,14 +1215,14 @@ pub(super) fn simulate_all(
         life,
         None,
         None,
-        SETTLED,
+        Length::Settled(SETTLED),
     )
 }
 
 /// [`simulate_all`], one enemy of each pack `tough` times as hard to kill
 /// ([`Rotation::tough`]; only counts with a `life`). Kept apart so the
 /// many callers that never have a tough enemy (the tests, the skills used
-/// alone) keep their arguments. Played for at least `seconds`.
+/// alone) keep their arguments. Played for `length`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn simulate_enemies(
     steps: &[Step],
@@ -1103,7 +1235,7 @@ pub(super) fn simulate_enemies(
     life: Option<f64>,
     tough: Option<f64>,
     enemy: Option<Enemy>,
-    seconds: f64,
+    length: Length,
 ) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
@@ -1191,6 +1323,12 @@ pub(super) fn simulate_enemies(
         killed: 0,
         mechanics: mechanics::build(steps, numbers, triggered),
         ending_stealth: false,
+        ends: match length {
+            Length::Fight(seconds) => fight_ends(seconds).into(),
+            Length::Settled(_) => Default::default(),
+        },
+        at_ends: Vec::new(),
+        under_way: None,
     };
     play.enemies = play.fresh_pack();
     // Cycles: until the ailments have long settled (`seconds`, and at
@@ -1210,7 +1348,15 @@ pub(super) fn simulate_enemies(
     // on Ches's PC, 2026-12-21, at 5x a stand-in build's life).
     let tough_pending =
         |play: &Play| play.tough.is_some() && play.pack_starts.len() < 3 && play.now < 1800.0;
-    while (cycles < 6 || play.now < seconds || tough_pending(&play)) && cycles < 1000 {
+    // A fight is played until its last end, however many cycles of a quick
+    // skill that takes: its numbers are read at those ends, not by cycles.
+    let goes_on = |play: &Play, cycles: usize| match length {
+        Length::Fight(_) => !play.ends.is_empty() && cycles < 100_000,
+        Length::Settled(seconds) => {
+            (cycles < 6 || play.now < seconds || tough_pending(play)) && cycles < 1000
+        }
+    };
+    while goes_on(&play, cycles) {
         let cycle_began = play.now;
         for (i, step) in steps[..cycle].iter().enumerate() {
             for _ in 0..step.times.max(1) {
@@ -1245,11 +1391,31 @@ pub(super) fn simulate_enemies(
                 }
             });
     }
-    let from = cycles / 2;
-    let span = cycle_starts[cycles] - cycle_starts[from];
+    // What's measured: from one mark to another, `span` seconds apart,
+    // `measured` cycles long.
+    let settled = cycles / 2;
+    let at_ends = Mark::average(&play.at_ends).filter(|_| play.ends.is_empty());
+    let (began, ended, from, span) = match length {
+        Length::Settled(_) => (
+            &marks[settled],
+            &marks[cycles],
+            cycle_starts[settled],
+            cycle_starts[cycles] - cycle_starts[settled],
+        ),
+        // The whole fight, the ramp-up with it. Its ends never came:
+        // nothing takes any time.
+        Length::Fight(seconds) => match &at_ends {
+            Some(ended) => (&marks[0], ended, 0.0, seconds),
+            None => return Err("the rotation takes no time".into()),
+        },
+    };
     if span <= 0.0 {
         return Err("the rotation takes no time".into());
     }
+    let measured = match length {
+        Length::Settled(_) => (cycles - settled) as f64,
+        Length::Fight(_) => span * cycles as f64 / cycle_starts[cycles],
+    };
     let Mark {
         hits: h1,
         pack_hits: ph1,
@@ -1260,7 +1426,7 @@ pub(super) fn simulate_enemies(
         poisoned: p1,
         waited: w1,
         killed: kill1,
-    } = &marks[cycles];
+    } = ended;
     let Mark {
         hits: h0,
         pack_hits: ph0,
@@ -1271,8 +1437,7 @@ pub(super) fn simulate_enemies(
         poisoned: p0,
         waited: w0,
         killed: kill0,
-    } = &marks[from];
-    let measured = (cycles - from) as f64;
+    } = began;
     let mut result = RotationResult {
         pack: pack as u32,
         layout: grid.then_some(layout),
@@ -1280,6 +1445,13 @@ pub(super) fn simulate_enemies(
         waiting: (w1 - w0) / measured,
         first_cycle_dps: first_cycle_damage / cycle_starts[1].max(1e-9),
         poisons_at_end: end_poisons,
+        fight: match length {
+            Length::Fight(seconds) => Some(FightResult {
+                seconds,
+                long_dps: None,
+            }),
+            Length::Settled(_) => None,
+        },
         ..RotationResult::default()
     };
     for (kind, total) in k1 {
@@ -1289,8 +1461,12 @@ pub(super) fn simulate_enemies(
         }
     }
     for (i, (step, answer)) in steps.iter().zip(numbers).enumerate() {
-        let used = (u1[i] - u0[i]).max(1);
-        let share = (p1[i] - p0[i]) as f64 / used as f64;
+        let used = u1[i] - u0[i];
+        let share = if used > 0.0 {
+            (p1[i] - p0[i]) / used
+        } else {
+            0.0
+        };
         let (most, mut conditions) = match play.used_under[i].values().max_by_key(|(n, _)| *n) {
             Some((_, settings)) => (
                 answer.closest(settings),
@@ -1338,14 +1514,14 @@ pub(super) fn simulate_enemies(
             // Plague Burst's own numbers have no hit (its damage is of the
             // Plague on each enemy that died): its average burst instead.
             hit: if Some(i) == burst && u1[i] > u0[i] {
-                (h1[i] - h0[i]) / (u1[i] - u0[i]) as f64
+                (h1[i] - h0[i]) / used
             } else {
                 most.hit.unwrap_or(0.0)
             },
             hit_dps: (h1[i] - h0[i]) / span,
             ailment_dps: (a1[i] - a0[i]) / span,
             poisoned_share: share,
-            uses_per_cycle: (u1[i] - u0[i]) as f64 / measured,
+            uses_per_cycle: used / measured,
             pack_dps: (ph1[i] - ph0[i] + pa1[i] - pa0[i]) / span,
             conditions,
             reached: play.reached[i] / play.uses[i].max(1) as f64,
@@ -1362,11 +1538,10 @@ pub(super) fn simulate_enemies(
         // The tough ones that died in the measured stretch: their
         // average time from their pack standing fresh. One that died
         // before it began belongs to the ramp-up, as the DPS's does.
-        let from_time = cycle_starts[from];
         let mut tough_times: Vec<f64> = play
             .tough_deaths
             .iter()
-            .filter(|(when, _)| *when >= from_time)
+            .filter(|(when, _)| *when >= from)
             .map(|(_, took)| *took)
             .collect();
         // A boss needing minutes may die only before the measured half:
@@ -1399,7 +1574,7 @@ pub(super) fn simulate_enemies(
                 (packs > 0.0).then_some(span / packs)
             },
             bursts_per_pack: (packs > 0.0).then(|| match burst {
-                Some(b) => (u1[b] - u0[b]) as f64 / packs,
+                Some(b) => (u1[b] - u0[b]) / packs,
                 None => 0.0,
             }),
             tough_life: play.tough.map(|(_, t)| life * t),
@@ -1445,14 +1620,28 @@ pub(super) fn simulate_enemies(
     Ok(result)
 }
 
+impl Rotation {
+    /// How long it's played out when its enemies never die.
+    fn length(&self) -> Length {
+        self.fight_given()
+            .map_or(Length::Settled(SETTLED), Length::Fight)
+    }
+}
+
 /// Steps of one skill share its cooldown.
 pub(super) fn step_key(step: &Step) -> String {
     step.skill.clone()
 }
 
 /// Each step's skill used alone, over and over: its damage per second as
-/// the same timeline has it, to set beside the rotation's.
-pub fn alone(steps: &[Step], numbers: &[StepAnswer], layout: Layout) -> Vec<(String, f64, f64)> {
+/// the same timeline has it, to set beside the rotation's: over the same
+/// `fight` when the rotation has one ([`Rotation::fight_given`]).
+pub fn alone(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    layout: Layout,
+    fight: Option<f64>,
+) -> Vec<(String, f64, f64)> {
     let mut out: Vec<(String, f64, f64)> = Vec::new();
     for (step, answer) in steps.iter().zip(numbers) {
         if step.free || out.iter().any(|(s, _, _)| *s == step.skill) {
@@ -1468,12 +1657,18 @@ pub fn alone(steps: &[Step], numbers: &[StepAnswer], layout: Layout) -> Vec<(Str
             effects: Vec::new(),
             ..step.clone()
         };
-        if let Ok(r) = simulate_on(
+        if let Ok(r) = simulate_enemies(
             std::slice::from_ref(&one),
             std::slice::from_ref(answer),
             1,
             None,
+            None,
             layout,
+            &[],
+            None,
+            None,
+            None,
+            fight.map_or(Length::Settled(SETTLED), Length::Fight),
         ) {
             out.push((step.skill.clone(), r.dps, r.pack_dps));
         }

@@ -252,6 +252,11 @@ fn check(r: &Rotation) -> Result<(), String> {
     if r.tough.is_some_and(|t| !within(t, 1.0, 1000.0)) {
         return Err("its tougher enemy's life is out of range".into());
     }
+    if r.fight
+        .is_some_and(|s| !within(s, FIGHT_RANGE.0, FIGHT_RANGE.1))
+    {
+        return Err("its fight's length is out of range".into());
+    }
     for name in r.filler.iter().chain(&r.filler_unpoisoned) {
         skill(name)?;
     }
@@ -397,6 +402,7 @@ mod tests {
             enemy_life: Some(12345.0),
             tough: Some(7.3),
             enemy: Some(Enemy::Pinnacle),
+            fight: Some(12.5),
         }
     }
 
@@ -475,7 +481,14 @@ mod tests {
             "33kowuzyln7yxybrrskricte22liu4f6lkx5kmagfgwk35q755s4qqncwmmmddny",
             "e3ulzkhulwy",
         );
-        assert_eq!(Rotation::from_code(code), Ok(full()));
+        assert_eq!(
+            Rotation::from_code(code),
+            Ok(Rotation {
+                // Sent before fights had a length.
+                fight: None,
+                ..full()
+            })
+        );
     }
 
     #[test]
@@ -557,6 +570,8 @@ mod tests {
             ),
             ("/enemy_life", json!(-5.0)),
             ("/tough", json!(1e9)),
+            ("/fight", json!(0.0)),
+            ("/fight", json!(1e9)),
         ] {
             let read = with(at, value.clone());
             assert!(

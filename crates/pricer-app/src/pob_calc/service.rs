@@ -362,6 +362,7 @@ pub fn rotation_choices(
             Some(pricer_core::trader::RotationChoice {
                 name,
                 kills: r.kills,
+                fight: r.fight_given(),
             })
         })
         .collect()

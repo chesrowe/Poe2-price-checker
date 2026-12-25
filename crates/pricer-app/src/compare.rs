@@ -110,6 +110,9 @@ pub struct VariantSpec {
     /// As `rotation --enemy`.
     #[serde(default)]
     pub enemy: Option<String>,
+    /// As `rotation --fight`: seconds, or `"off"`.
+    #[serde(default)]
+    pub fight: Option<Value>,
 }
 
 impl VariantSpec {
@@ -136,6 +139,10 @@ impl VariantSpec {
                 other => other.to_string(),
             }),
             enemy: self.enemy.clone(),
+            fight: self.fight.as_ref().map(|v| match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            }),
         }
     }
 }
@@ -168,6 +175,7 @@ pub fn parse_variant_arg(arg: &str) -> Result<VariantSpec> {
             kills: None,
             tough: None,
             enemy: None,
+            fight: None,
         },
         Value::Object(mut map) => {
             map.entry("name")
@@ -235,6 +243,12 @@ pub struct RotationOut {
     pub pack_dps: Option<f64>,
     pub first_cycle_dps: Option<f64>,
     pub cycle_seconds: Option<f64>,
+    /// Counted over a fight of about so many seconds (`fight`), and what
+    /// the DPS comes to in the long run instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fight_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_dps: Option<f64>,
     /// When the enemies die (`kills`): seconds to kill a whole pack, and
     /// Plague Bursts a pack.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,6 +403,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         kills: None,
         tough: None,
         enemy: None,
+        fight: None,
     };
     let all =
         std::iter::once((&base_spec, rotations.clone())).chain(specs.iter().zip(variant_rotations));
@@ -577,6 +592,8 @@ fn work_variant(
                     pack_dps: Some(res.pack_dps),
                     first_cycle_dps: Some(res.first_cycle_dps),
                     cycle_seconds: Some(res.cycle_seconds),
+                    fight_seconds: res.fight.map(|f| f.seconds),
+                    long_dps: res.fight.and_then(|f| f.long_dps),
                     pack_seconds: res.kills.as_ref().and_then(|k| k.pack_seconds),
                     bursts_per_pack: res.kills.as_ref().and_then(|k| k.bursts_per_pack),
                     tough_seconds: res.kills.as_ref().and_then(|k| k.tough_seconds),

@@ -779,6 +779,12 @@ impl App {
         // Every rotation of the build's is a goal the optimizer offers.
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));
+        // Before they're read, so this frame's have the length just set.
+        if let Some((name, fight)) = self.optimizer.take_fight()
+            && let Some(build) = self.pob.path()
+        {
+            self.rotation.set_fight(build, &name, fight);
+        }
         let rotations = self
             .pob
             .path()

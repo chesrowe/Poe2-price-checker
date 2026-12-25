@@ -1229,6 +1229,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       by that rotation offers passives against Rare and Unique enemies.
       Not checked against the game: a rare has a normal monster's armour
       and resistances here (Path of Building has none of its own for it).
+- [ ] How long bosses last (2026-12-25): with the rotation goal in the
+      build optimizer, "My bosses die in about" ticked and its number
+      dragged or typed (the keys must not reach the game) shows the same
+      number in the Skill rotation window's "The fight", for that rotation
+      only. A longer poison duration then gains less than with it off.
 - [ ] Opening Blows (2026-12-22): in the Skill rotation window with
       "Enemies die", a clicked step's "Worked out with" says "Opening
       Blow" or "Opening Blow on N% of enemies hit", and Next passives ranked by

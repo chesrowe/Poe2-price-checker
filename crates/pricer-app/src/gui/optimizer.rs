@@ -351,6 +351,15 @@ pub struct Optimizer {
     /// so a later change of the rotation's still shows here until this one
     /// is set. (A pack size until the pack layout, 2026-12-20.)
     layout: Option<pricer_core::pack_layout::Layout>,
+    /// The length of the rotation goal's fight while it's dragged: the
+    /// rotation's own ([`Rotation::fight`]) is set once it's let go of,
+    /// and is read again every frame.
+    fight_dragged: Option<f64>,
+    /// The rotation (by name) whose fight's length was just set here, for
+    /// the app to write to it ([`Optimizer::take_fight`]). Unlike the
+    /// layout it isn't this search's alone: a layout is tried out, how long
+    /// bosses last is a fact to say once.
+    fight_set: Option<(String, Option<f64>)>,
     /// The long searches.
     pub long: long::LongPage,
     /// The set-up's last step: keep searching (a long search) rather than
@@ -451,6 +460,8 @@ impl Optimizer {
             rotations: Vec::new(),
             rotation_picked: None,
             layout: None,
+            fight_dragged: None,
+            fight_set: None,
             long: long::LongPage::default(),
             keep_searching: false,
             view: None,
@@ -965,6 +976,11 @@ impl Optimizer {
         self.focus.take()
     }
 
+    /// The rotation whose fight's length was set, and the length, once.
+    pub fn take_fight(&mut self) -> Option<(String, Option<f64>)> {
+        self.fight_set.take()
+    }
+
     /// The phase to skip, once: the app hands it to the running search.
     pub fn take_skip(&mut self) -> Option<String> {
         self.skip.take()
@@ -1352,6 +1368,7 @@ impl Optimizer {
             "rotation": self.rotation().map(Rotation::shown_name),
             "rotations": self.rotations.iter().map(Rotation::shown_name).collect::<Vec<_>>(),
             "pack": self.pack_shown(),
+            "fight": self.rotation().and_then(Rotation::fight_given),
             "weapon_sets": self.ask.weapon_sets,
         });
         // The slots' budgets are set after the macro, not inside it: one
@@ -1870,6 +1887,7 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                         }
                     });
             });
+            fight_row(ui, o);
         }
         balance_row(ui, o, facts);
         weapon_sets_line(ui, o, facts);
@@ -1877,6 +1895,28 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
             ui.label(RichText::new(now).color(MUTED));
         }
     });
+}
+
+/// How long the bosses of the rotation picked last, set on the rotation
+/// itself. Not for one whose enemies die: it's played from the start of
+/// each pack already.
+fn fight_row(ui: &mut Ui, o: &mut Optimizer) {
+    let Some((name, kept)) = o
+        .rotation()
+        .filter(|r| !r.kills)
+        .map(|r| (r.shown_name(), r.fight))
+    else {
+        o.fight_dragged = None;
+        return;
+    };
+    let was = o.fight_dragged.or(kept);
+    let mut fight = was;
+    if super::rotation::fight_length(ui, &mut fight) {
+        o.fight_dragged = None;
+        o.fight_set = Some((name, fight));
+    } else if fight != was {
+        o.fight_dragged = fight;
+    }
 }
 
 /// The goal's name beside EHP, short: "DPS", "rotation DPS", "Poison DPS".
@@ -2933,7 +2973,10 @@ fn setup_words(o: &Optimizer, facts: &OptimizeInfo) -> SetupWords {
         .flatten();
     let skill = facts.build.main_name().filter(|_| rotation.is_none());
     let whose = match rotation {
-        Some(r) => format!("\"{}\"", r.shown_name()),
+        Some(r) => match r.fight_given() {
+            Some(s) => format!("\"{}\" in a {s:.0} s fight", r.shown_name()),
+            None => format!("\"{}\"", r.shown_name()),
+        },
         None => skill.unwrap_or("the main skill").to_owned(),
     };
     let ticked = if ticked.is_empty() {
