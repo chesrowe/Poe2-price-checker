@@ -1,7 +1,8 @@
 //! How many support sockets each skill gem of a build's character has,
 //! kept beside the builds (cache `pob-calc/gem-sockets.json`, by build
 //! file): the character import writes it, the optimizer reads it to know
-//! which sockets are empty. A file of the app's own because Path of
+//! which sockets are empty. With them, what the supports Path of Building
+//! doesn't know need, for the build's requirements. A file of the app's own because Path of
 //! Building's build has no place for the number, and drops what it doesn't
 //! know when it saves. A build never imported into has none, and the
 //! optimizer then only swaps the supports it finds.
@@ -68,6 +69,11 @@ mod tests {
         let three = vec![GemSockets {
             name: "Viper Strike".into(),
             sockets: 3,
+            unknown_needs: pricer_core::account::Needs {
+                str: 0,
+                dex: 5,
+                int: 0,
+            },
         }];
         keep(cache.path(), build, three.clone()).unwrap();
         keep(cache.path(), Path::new("b.xml"), Vec::new()).unwrap();

@@ -429,6 +429,14 @@ pub fn import(req: &Request) -> Result<Outcome> {
     .context("the import")?;
     drop(calc);
 
+    // For the optimizer to fill the empty ones, and for what the gems left
+    // out need. Before the build is saved: the overlay loads it again as
+    // soon as it changes, and would load it with the last import's. The
+    // build doesn't depend on it, so a failure only leaves them unknown.
+    let sockets = account::gem_sockets(&character, &imported.skipped);
+    if let Err(e) = crate::gem_sockets::keep(&req.cache_dir, target.path(), sockets) {
+        tracing::warn!(error = format!("{e:#}"), "keeping the skill gems' sockets");
+    }
     let backup = match &target {
         Target::Existing {
             path,
@@ -457,12 +465,6 @@ pub fn import(req: &Request) -> Result<Outcome> {
             None
         }
     };
-    // For the optimizer to fill the empty ones. The import itself is done,
-    // so a failure here only leaves them unknown.
-    let sockets = account::gem_sockets(&character, &imported.skipped);
-    if let Err(e) = crate::gem_sockets::keep(&req.cache_dir, target.path(), sockets) {
-        tracing::warn!(error = format!("{e:#}"), "keeping the skill gems' sockets");
-    }
     Ok(Outcome {
         build: target.path().to_owned(),
         character: summary.name,

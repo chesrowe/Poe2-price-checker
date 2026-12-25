@@ -184,6 +184,7 @@ fn the_optimizer_fills_empty_support_sockets_on_a_rotations_skills() {
     let known = sockets.map(|(name, sockets)| GemSockets {
         name: name.into(),
         sockets,
+        unknown_needs: Default::default(),
     });
     crate::gem_sockets::keep(cache.path(), &build, known.to_vec()).unwrap();
     let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();

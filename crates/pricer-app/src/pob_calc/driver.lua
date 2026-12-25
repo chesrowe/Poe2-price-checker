@@ -944,6 +944,9 @@ function ops.load(req)
 	-- ever will here: clear it, or every load after would fail with it.
 	__mainObject__.promptMsg = nil
 	__mainObject__.promptFunc = nil
+	-- This build's (patches/unknown_gems.lua), before its first
+	-- calculation; a new build has none, and never the last one's.
+	POE2_PRICER_UNKNOWN_NEEDS = req.unknown_needs
 	__mainObject__.main:SetMode("BUILD", false, req.name or (req.new and "Unnamed build") or "", xml)
 	runCallback("OnFrame")
 	if __mainObject__.promptMsg then

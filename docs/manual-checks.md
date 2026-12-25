@@ -1827,6 +1827,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The optimizer's support gems
 
+- [ ] With a support gem Path of Building doesn't know yet socketed (its
+      name is in the import's line in Settings), the Character window's
+      attributes required match the game's sheet, and it warns when you're
+      short of one.
 - [ ] After a character import, `pob-calc\gem-sockets.json` in the cache
       gives each skill gem as many sockets as the game's Skills panel shows
       support sockets for it (full and empty).
