@@ -401,6 +401,19 @@ impl OptimizeRequest {
             || (self.rares && self.rares_from == RareSource::Trade)
     }
 
+    /// Whether the search may ask the trade site anything: listings of
+    /// rares to buy, or of the copy of a unique it means (a unique's
+    /// copies can differ: Pale Sovereign's Demand's affinities), so what
+    /// runs it knows to have the site at hand.
+    pub fn asks_the_trade_site(&self) -> bool {
+        self.items || self.flasks || self.jewels || self.buys_rares()
+    }
+
+    /// Whether rares are to be bought on the trade site (not crafted).
+    pub fn buys_rares(&self) -> bool {
+        self.rares && self.rares_from == RareSource::Trade
+    }
+
     /// Whether anything is to be searched.
     pub fn searches_anything(&self) -> bool {
         self.gems
@@ -1173,6 +1186,15 @@ pub fn words<'a>(moves: &[Move], m: &'a Move) -> Cow<'a, str> {
 }
 
 impl Move {
+    /// Whether it's something to buy whole: a unique (gear, a flask or
+    /// charm, a jewel) or a bought rare. Not one of the build's own jewels
+    /// moved to another socket, nor a crafted rare (no price is known).
+    pub fn is_bought(&self) -> bool {
+        self.listing.is_some()
+            || (matches!(self.kind.as_str(), "item" | "jewel" | "flask")
+                && matches!(self.change, Change::AddItem { .. }))
+    }
+
     /// A jewel's name, from its row's words ("Megalomaniac in a new jewel
     /// socket 60735", "Test Spark (from the build's items) in ...", "Test
     /// Spark moved to ..."): one of the build's own is only an id in the
@@ -1468,14 +1490,13 @@ impl OptimizeInfo {
         tree_changes.into_iter().chain(others).collect()
     }
 
-    /// What the uniques picked cost, added (those with a price), and how
-    /// many have none.
+    /// What the uniques picked cost (gear, flasks, charms and jewels),
+    /// added (those with a price), and how many have none. Jewels weren't
+    /// counted until 2026-12-24, nor was their price shown on their rows: a
+    /// friend of Ches found out on the trade site that one cost 10 divines.
     pub fn uniques_cost(&self) -> (f64, usize) {
         // Bought rares cost too (their price is in the same currency).
-        let items = self
-            .moves
-            .iter()
-            .filter(|m| m.kind == "item" || m.listing.is_some());
+        let items = self.moves.iter().filter(|m| m.is_bought());
         let cost = items.clone().filter_map(|m| m.price).sum();
         (cost, items.filter(|m| m.price.is_none()).count())
     }

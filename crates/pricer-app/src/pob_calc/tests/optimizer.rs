@@ -1377,6 +1377,173 @@ fn a_flask_counted_as_kept_up_is_undone_with_it() {
     assert!((redone - on).abs() <= 1e-6 * on, "{redone} vs {on}");
 }
 
+/// No second copy of a charm already worn (a friend of Ches's,
+/// 2026-12-24: the optimizer asked for two For Utopia), on PoB's own
+/// source. An imported charm's slot isn't ticked, so PoB counts it as
+/// nothing, and a second copy, tried as kept up, read as the full gain of
+/// the first. In the game the two never act together: one waits for the
+/// other to end. Nor is a worn charm swapped for a worse one, which its
+/// being counted as nothing made look better.
+#[test]
+#[ignore]
+fn the_optimizer_buys_no_second_copy_of_a_worn_charm() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::{Change, NewItem};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    // The fixture has no charm slots: a belt with three.
+    let belt = Change::AddItem {
+        item: NewItem::Text {
+            item: "Rarity: RARE\nTest Cord\nRawhide Belt\nImplicits: 2\n\
+                   Has 3 Charm Slot\n30% increased Life Recovery from Flasks\n"
+                .into(),
+        },
+        wear: true,
+        slot: Some("Belt".into()),
+        active: false,
+    };
+    let ask = OptimizeRequest {
+        gems: false,
+        items: false,
+        anoints: false,
+        passives: false,
+        jewels: false,
+        socketables: false,
+        rares: false,
+        flasks: true,
+        goal: "defence".into(),
+        ..OptimizeRequest::default()
+    };
+    // The unique charms an answer puts on, with their slots.
+    let charms = |info: &pricer_core::optimize::OptimizeInfo| -> Vec<(NewItem, String)> {
+        info.moves
+            .iter()
+            .filter_map(|m| match &m.change {
+                Change::AddItem {
+                    item,
+                    slot: Some(slot),
+                    ..
+                } if slot.starts_with("Charm") => Some((item.clone(), slot.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    calc.load(&build).unwrap();
+    calc.edit(&belt, None).unwrap();
+    let first = charms(&calc.optimize(&ask, None, &mut |_| {}).unwrap());
+    println!("nothing worn: {first:?}");
+    let (best, best_slot) = first.first().expect("a charm that helps").clone();
+
+    // The best one worn, its slot not ticked, as an import leaves it.
+    calc.load(&build).unwrap();
+    calc.edit(&belt, None).unwrap();
+    calc.edit(
+        &Change::AddItem {
+            item: best.clone(),
+            wear: true,
+            slot: Some(best_slot.clone()),
+            active: false,
+        },
+        None,
+    )
+    .unwrap();
+    let again = charms(&calc.optimize(&ask, None, &mut |_| {}).unwrap());
+    println!("{best:?} worn in {best_slot}: {again:?}");
+    assert!(
+        again.iter().all(|(item, _)| *item != best),
+        "a second copy: {again:?}"
+    );
+    assert!(
+        again.iter().all(|(_, slot)| *slot != best_slot),
+        "the best charm swapped for a worse one: {again:?}"
+    );
+}
+
+/// No second copy of a jewel past its "Limited to", on PoB's own source.
+/// PoB counts only the first of them in its slots' order, so a better
+/// roll in an earlier socket read as a gain while the copy already worn
+/// went dead.
+#[test]
+#[ignore]
+fn the_optimizer_buys_no_jewel_past_its_limit() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::Change;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let ask = OptimizeRequest {
+        gems: false,
+        items: false,
+        anoints: false,
+        passives: false,
+        jewels: true,
+        socketables: false,
+        rares: false,
+        flasks: false,
+        goal: "defence".into(),
+        // (Mana: see the_optimizer_tries_jewels_and_socketables.)
+        keep_mana: false,
+        // The only jewel with a price, so the only one tried.
+        prices: [("The Adorned".to_string(), 1.0)].into_iter().collect(),
+        slot_budgets: [("Jewels".to_string(), 1.0)].into_iter().collect(),
+        ..OptimizeRequest::default()
+    };
+    // The Adorned (limited to 1) makes corrupted magic jewels stronger:
+    // one of those, and the worst roll of The Adorned there is, so PoB's
+    // own copy (the middle of the rolls) is an upgrade. The third socket
+    // is empty. Both ways round: which copy PoB counts goes by the order.
+    let magic = "Rarity: MAGIC\nTest Ruby\nRuby\nImplicits: 0\n\
+                 40% increased Armour\n40% increased Evasion Rating\nCorrupted\n";
+    let adorned = "Rarity: UNIQUE\nThe Adorned\nDiamond\nLimited to: 1\nImplicits: 0\n\
+                   13% increased Effect of Jewel Socket Passive Skills \
+                   containing Corrupted Magic Jewels\n";
+    for (worn, empty) in [(61419, 61834), (61834, 61419)] {
+        calc.load(&build).unwrap();
+        for node in [60735, worn, empty] {
+            // (One may lie on the way to another.)
+            if calc.tree_alloc(None).unwrap().alloc.contains(&node) {
+                continue;
+            }
+            calc.edit(
+                &Change::Alloc {
+                    node,
+                    attribute: None,
+                    weapon_set: None,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        for (node, item) in [(60735, magic), (worn, adorned)] {
+            calc.edit(
+                &Change::Equip {
+                    slot: format!("Jewel {node}"),
+                    item: item.into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("worn in {worn}: {} {}", m.text, m.gain);
+        }
+        let second = format!("The Adorned in the jewel socket {empty}");
+        assert!(
+            info.moves.iter().all(|m| m.text != second),
+            "a second Adorned: {:?}",
+            info.moves
+        );
+    }
+}
+
 /// The optimizer's jewels and socketables on PoB's own source: a unique
 /// jewel in an allocated socket, runes in the gloves' empty sockets;
 /// the edits it gives make the same numbers in the plan.
@@ -2690,6 +2857,179 @@ fn the_optimizer_buys_the_kinds_a_weapon_slot_may_take() {
     }
     // The trade site's limits: never every kind there is.
     assert!(any.len() <= 5, "{any:?}");
+}
+
+/// A unique whose copies differ says which copy PoB's numbers are of, and
+/// is priced as that copy. Ches's friend was told to buy a "Pale
+/// Sovereign's Demand" (2026-12-24): its affinities differ from copy to
+/// copy, the search had worked out one pair of them and didn't say which,
+/// and the price it knew was the cheapest copy's whatever its affinities,
+/// where the one worked out cost 10 to 40 divines.
+#[test]
+#[ignore]
+fn the_optimizer_says_and_prices_the_copy_of_a_unique_it_means() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::Change;
+    use pricer_core::trade::FetchResult;
+    const NAME: &str = "Pale Sovereign's Demand";
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&build).unwrap();
+    // Everything else is unpriced, so under a budget only this one is
+    // tried: poe.ninja has it for 1, the copy meant is listed for more.
+    let ask = |budget: f64, points: u32| OptimizeRequest {
+        gems: false,
+        items: false,
+        rares: false,
+        anoints: false,
+        socketables: false,
+        flasks: false,
+        passives: points > 0,
+        jewels: true,
+        points,
+        respec: 0,
+        keep_mana: false,
+        prices: [(NAME.to_owned(), 1.0)].into(),
+        slot_budgets: [("Jewels".to_owned(), budget)].into(),
+        ..OptimizeRequest::default()
+    };
+    let copy: FetchResult = serde_json::from_value(json!({
+        "id": "copy",
+        "listing": {
+            "account": { "name": "seller" },
+            "price": { "amount": 12.0, "currency": "divine", "type": "~price" },
+        },
+        "item": {
+            "name": NAME, "typeLine": "Diamond", "baseType": "Diamond",
+            "rarity": "Unique", "ilvl": 80, "identified": true,
+        },
+    }))
+    .unwrap();
+    let socket = |calc: &mut Calc, alloc: bool| {
+        let change = if alloc {
+            Change::Alloc {
+                node: 60735,
+                attribute: None,
+                weapon_set: None,
+            }
+        } else {
+            Change::Dealloc { node: 60735 }
+        };
+        calc.edit(&change, None).unwrap();
+    };
+    socket(&mut calc, true);
+    // An affinity counts by the items worn with a mod of its kind: PoB's
+    // copy has Agility's, so a ring with attack speed gives it a gain.
+    calc.edit(
+        &Change::AddItem {
+            item: pricer_core::pob::NewItem::Text {
+                item: "Rarity: RARE\nTest Loop\nIron Ring\nImplicits: 0\n\
+                       {tags:attack,speed}5% increased Attack Speed\n"
+                    .into(),
+            },
+            wear: true,
+            slot: Some("Ring 2".into()),
+            active: false,
+        },
+        None,
+    )
+    .unwrap();
+    let run = |calc: &mut Calc, ask: &OptimizeRequest, sold: bool| {
+        let mut asked: Vec<Value> = Vec::new();
+        let mut search = |q: &Value, _: Option<f64>| {
+            asked.push(q.clone());
+            Ok(RareListings {
+                listings: if sold {
+                    vec![(copy.clone(), Some(12.0))]
+                } else {
+                    vec![]
+                },
+                url: "https://example.invalid/copy".into(),
+            })
+        };
+        let info = calc
+            .optimize_with(ask, None, &mut |_| {}, Some(&mut search))
+            .unwrap();
+        println!("{:#?}\n{:?}\n{asked:?}", info.moves, info.notes);
+        (info, asked)
+    };
+    // Room for the copy: bought, its affinities named, its price the
+    // listing's and the listing with it.
+    let (info, asked) = run(&mut calc, &ask(20.0, 0), true);
+    let m = info.moves.first().expect("the jewel");
+    assert!(
+        m.text.starts_with("Pale Sovereign's Demand (Lesser ")
+            && m.text.contains(" Affinity, Moderate "),
+        "{}",
+        m.text
+    );
+    assert_eq!(m.price, Some(12.0));
+    assert_eq!(
+        m.listing.as_ref().map(|b| b.result.id.as_str()),
+        Some("copy")
+    );
+    assert_eq!(info.uniques_cost(), (12.0, 0));
+    // Looked up once, by its own affinities.
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let of = &asked[0]["copy_of"];
+    assert_eq!(of["name"], NAME);
+    assert_eq!(of["base"], "Diamond");
+    let traits = of["traits"].as_array().unwrap();
+    assert_eq!(traits.len(), 2, "{traits:?}");
+    assert!(
+        traits
+            .iter()
+            .all(|t| t.as_str().unwrap().starts_with("Grants ")),
+        "{traits:?}"
+    );
+    // The cheapest copy is within the budget, the one meant isn't: left
+    // out, as one nobody sells is (it may cost anything).
+    for (budget, sold) in [(5.0, true), (20.0, false)] {
+        let (info, asked) = run(&mut calc, &ask(budget, 0), sold);
+        assert!(info.moves.is_empty(), "{:#?}", info.moves);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(
+            info.notes.iter().any(|n| n.contains(NAME)),
+            "{:?}",
+            info.notes
+        );
+    }
+    // The same in a socket the search buys with passive points (another
+    // part of the search): the way there taken, the socket itself not.
+    socket(&mut calc, false);
+    // (For attack speed, which the ways past it have none of.)
+    let reach = |budget: f64| OptimizeRequest {
+        goal: "Speed".into(),
+        ..ask(budget, 1)
+    };
+    let (info, _) = run(&mut calc, &reach(20.0), true);
+    let m = info
+        .moves
+        .iter()
+        .find(|m| m.kind == "jewel")
+        .expect("the jewel");
+    assert!(m.text.contains("in a new jewel socket"), "{}", m.text);
+    assert_eq!(m.price, Some(12.0));
+    // Its mods, for the row's tooltip.
+    assert!(m.item_text.as_ref().is_some_and(|t| t.contains("Moderate")));
+    // The socket's row names the copy too, as it's shown.
+    let row = info
+        .moves
+        .iter()
+        .find(|s| s.text.contains("for the jewel below"))
+        .unwrap();
+    let shown = pricer_core::optimize::words(&info.moves, row);
+    assert!(shown.contains("(Lesser "), "{shown}");
+    let (info, _) = run(&mut calc, &reach(5.0), true);
+    assert!(
+        info.moves.iter().all(|m| m.kind != "jewel"),
+        "{:#?}",
+        info.moves
+    );
 }
 
 /// A friend of Ches's followed a plan that sold his armour, life and stun
