@@ -278,6 +278,58 @@ fn a_copy_of_pobs_source_stacks_necrotic_poison_with_the_patch() {
     assert!((off - plain).abs() < 0.01, "{plain} {off}");
 }
 
+/// The Character window tells the Energy Shield and Evasion of the game's
+/// own window in town, where there's no Killstreak yet (Ches, 2026-12-25:
+/// 3,511 here, 3,053 in the game): the number PoB has with the option at
+/// 0. Nothing is told when no Killstreak counts.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_tells_energy_shield_before_a_killstreak() {
+    use pricer_core::pob::CustomModGroup;
+    use pricer_core::sheet::plain;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, cache.path()).unwrap();
+    calc.load(&build).unwrap();
+    // Each stat's number, and the line under it when it's the note.
+    let mut look = |text: &str, streak: Option<Value>| {
+        let mods = Change::CustomMods {
+            groups: vec![CustomModGroup {
+                title: "Test".into(),
+                enabled: true,
+                text: format!("+1000 to maximum Energy Shield\n+1000 to Evasion Rating\n{text}"),
+            }],
+        };
+        calc.edit(&mods, None).unwrap();
+        let config = Change::Config {
+            var: "multiplierKillstreak".into(),
+            value: streak,
+        };
+        calc.edit(&config, None).unwrap();
+        let sheet = calc.sheet(None).unwrap();
+        ["Energy Shield:", "Evasion rating:"].map(|label| {
+            let lines = &sheet.lines;
+            let at = lines.iter().position(|l| plain(&l.label) == label).unwrap();
+            let note = lines.get(at + 1).map(|l| plain(&l.label));
+            let note = note.filter(|n| n.ends_with("in town, before a Killstreak"));
+            (plain(lines[at].value.as_deref().unwrap()), note)
+        })
+    };
+    let killstreak = "Gain 1 Killstreak per Power of slain enemies";
+    let counted = look(killstreak, None);
+    let town = look(killstreak, Some(json!(0)));
+    for ((value, note), (town, none)) in counted.iter().zip(&town) {
+        assert_ne!(value, town);
+        let told = format!("{town} in town, before a Killstreak");
+        assert_eq!(note.as_deref(), Some(told.as_str()));
+        assert_eq!(*none, None);
+    }
+    assert!(look("", None).iter().all(|(_, note)| note.is_none()));
+}
+
 /// The Character window's "Elemental DPS", checked against PoB itself:
 /// PoB's Hit DPS once the build can "Deal no Non-Elemental Damage" is
 /// the elemental part of the hits, whatever way we split them. With one

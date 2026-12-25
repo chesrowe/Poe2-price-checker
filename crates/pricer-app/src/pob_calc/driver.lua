@@ -467,6 +467,30 @@ local function patch_ConfigTab(class)
 	end
 end
 
+-- Uniques whose granted skill reserves no Spirit, though the gem's own
+-- would: PoB 0.28 knows it only of sceptres and amulets, and took 30 more
+-- Spirit for Cospri's Will than the game does. Read from GGG's own answers
+-- for characters wearing them (poe.ninja's character pages, 2026-12-25): a
+-- gem's skill lists "Reservation", these uniques' never do. A list, not a
+-- rule, because it isn't so for all: The Thaumic Draw's Archmage lists 100.
+-- Supports socketed in the skill still reserve theirs, as PoB counts them.
+local RESERVE_NOTHING = {
+	["Cospri's Will"] = true,
+	["The Coming Calamity"] = true,
+	["Sands of Silk"] = true,
+	["Powertread"] = true,
+}
+local function patch_Item(class)
+	local raw = class.BuildModList
+	function class:BuildModList(...)
+		local r = raw(self, ...)
+		if RESERVE_NOTHING[self.title or ""] then
+			for _, skill in ipairs(self.grantedSkills or {}) do skill.noReservation = true end
+		end
+		return r
+	end
+end
+
 -- A saved tree put back leaves the saved copy as it was. PoB hands the
 -- copy's own table of picks (attributes, and the "one of two" passives: a
 -- quest's reward, an ascendancy's) to the tree it restores, and its next
@@ -498,6 +522,8 @@ function LoadModule(name, ...)
 		preload_patched_modules()
 	elseif name == "Classes/ConfigTab.lua" and common.classes.ConfigTab then
 		patch_ConfigTab(common.classes.ConfigTab)
+	elseif name == "Classes/Item.lua" and common.classes.Item then
+		patch_Item(common.classes.Item)
 	elseif name == "Classes/PassiveSpec.lua" and common.classes.PassiveSpec then
 		patch_PassiveSpec(common.classes.PassiveSpec)
 	elseif name == "Data/SkillStatMap.lua" and type(r[1]) == "function" then
@@ -1202,6 +1228,83 @@ local function import_coins(tab)
 	return function() tab.ImportItem = nil end
 end
 
+-- A skill an item grants, joined with the same skill as GGG lists it.
+--
+-- GGG's answer has an item's granted skill twice: on the item ("Grants
+-- Skill: Level 16 Withering Presence", Cospri's Will) and among the
+-- character's skills, with the supports socketed in it. PoB makes a group
+-- of each and joins them only for skills no gem gives (its `fromItem`),
+-- so one a gem gives too stayed in the build twice: the aura counted
+-- twice and reserved Spirit twice (Ches, 2026-12-25: -57 of 100 Spirit
+-- left, which the game never allows).
+--
+-- The list's group is the one kept (it has the supports): given the item
+-- as its source, PoB takes it for the item's from then on, also when the
+-- saved build is loaded. The character may have the gem as well, so the
+-- level must be the item's (`sourceLevel`: PoB lowers the group's own for
+-- attributes the character lacks), and of two that fit, the one GGG lists
+-- with no Reservation is the item's: a gem's own line has it.
+local function join_granted_skills(b, char)
+	local list = b.skillsTab.socketGroupList or {}
+	-- The skills GGG lists with a Reservation (a gem's), by name, level and
+	-- supports: the gem and the item's skill can be of one level.
+	local reserving = {}
+	for _, skill in pairs(char.skills or {}) do
+		local level, reserves
+		for _, p in pairs(skill.properties or {}) do
+			local value = type(p.values) == "table" and p.values[1] and tostring(p.values[1][1]) or ""
+			if p.name == "Level" then level = value:match("%d+") end
+			-- With "+1 to Level of..." the gem's own level is a line after.
+			level = value:match("^(%d+) Levels? from Gem") or level
+			if p.name == "Reservation" then reserves = true end
+		end
+		if reserves then
+			local key = { tostring(skill.typeLine), tostring(level) }
+			for _, support in ipairs(skill.socketedItems or {}) do key[#key + 1] = tostring(support.typeLine) end
+			reserving[table.concat(key, "|"):lower()] = true
+		end
+	end
+	local function lead(group) return group.gemList and group.gemList[1] end
+	local function is_reserving(group)
+		local key = {}
+		for i, gem in ipairs(group.gemList) do
+			key[#key + 1] = tostring(gem.nameSpec)
+			if i == 1 then key[#key + 1] = tostring(gem.level) end
+		end
+		return reserving[table.concat(key, "|"):lower()]
+	end
+	for i = #list, 1, -1 do
+		local granted = list[i]
+		local gem = lead(granted)
+		-- An item's own group, still with nothing in it but the skill.
+		if gem and #granted.gemList == 1 and tostring(granted.source or ""):match("^Item:") then
+			local found, found_reserves
+			for _, group in ipairs(list) do
+				local other = lead(group)
+				if group ~= granted and not group.source and other
+					and other.skillId == gem.skillId and other.level == (gem.sourceLevel or gem.level) then
+					local reserves = is_reserving(group)
+					if not found or found_reserves and not reserves then
+						found, found_reserves = group, reserves
+					end
+				end
+			end
+			if found then
+				found.source, found.slot = granted.source, granted.slot
+				-- The main skill is kept by its place in the list.
+				local main = list[tonumber(b.mainSocketGroup) or 0]
+				if main == granted then main = found end
+				table.remove(list, i)
+				for at, group in ipairs(list) do
+					if group == main then b.mainSocketGroup = at end
+				end
+				if b.skillsTab.displayGroup == granted then b.skillsTab.displayGroup = nil end
+				b.buildFlag = true
+			end
+		end
+	end
+end
+
 -- PoB's Import tab, as its two buttons do it with their default ticks:
 -- items and skills (the old ones cleared, the weapon swap kept), then the
 -- passive tree and jewels when asked.
@@ -1259,6 +1362,7 @@ function ops.import(req)
 		end
 		char.skills = char.skills or {}
 		tab:ImportItemsAndSkills(char)
+		join_granted_skills(b, char)
 		give_sets_back(b, taken)
 	end)
 	main.OpenMessagePopup = raw_popup
@@ -3236,6 +3340,31 @@ local function sidebar_rows(b)
 	return rows
 end
 
+-- What Energy Shield and Evasion are before a Killstreak (Soul Collector),
+-- as the game shows them in town, for a line under each; nil when no
+-- Killstreak counts in it. The app counts a map's streak by default
+-- (patches/killstreak.lua), which is right for a fight, but beside the
+-- game's own number it looked like a mistake (Ches, 2026-12-25: 3,511 here,
+-- 3,053 in his hideout). Those lines are "more" multipliers, so dividing
+-- by them gives the number without.
+local BEFORE_KILLSTREAK = { EnergyShield = true, Evasion = true }
+local function before_killstreak(b, actor, stat)
+	local env = b.calcsTab.mainEnv and b.calcsTab.mainEnv[actor]
+	local value = env and env.output and env.output[stat]
+	if type(value) ~= "number" or value <= 0 or not env.modDB then return nil end
+	local more = 1
+	for _, entry in ipairs(env.modDB:Tabulate("MORE", nil, stat)) do
+		for _, tag in ipairs(entry.mod) do
+			if tag.var == "Killstreak" then
+				more = more * (1 + entry.value / 100)
+				break
+			end
+		end
+	end
+	if more == 1 then return nil end
+	return (formatNumSep(string.format("%d", round(value / more))))
+end
+
 -- PoB's sidebar: the stats it lists under the build (BuildDisplayStats,
 -- as Build.lua's RefreshStatList draws them), with its colour codes left
 -- in for the app, and its warnings. Each line names the breakdown behind
@@ -3262,6 +3391,14 @@ function ops.stats(req)
 			}
 		elseif #lines > 0 and not lines[#lines].gap then
 			lines[#lines + 1] = { gap = true }
+		end
+		local before = BEFORE_KILLSTREAK[r.stat] and before_killstreak(b, r.actor, r.stat)
+		if before then
+			lines[#lines + 1] = {
+				label = before .. " in town, before a Killstreak",
+				centred = true,
+				actor = r.actor,
+			}
 		end
 		if elemental_at[r.actor] == i then
 			local e = elemental_dps(b, r.actor)

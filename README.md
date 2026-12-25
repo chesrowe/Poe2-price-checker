@@ -1220,7 +1220,9 @@ Into the Shadows' Elusive Shade (every hit Deflected while "Are you in
 Stealth?" is ticked); Soul Collector's Killstreak (a "Killstreak" option,
 empty counting 250: 15% more Evasion and Energy Shield from 25, 30%
 increased Damage from 150, 8% Skill Speed from 250, 10% Movement Speed
-from 450, Culling Strike on Unique enemies from 1000); Jagged Edge
+from 450, Culling Strike on Unique enemies from 1000; while it counts,
+the Character window tells your Energy Shield and Evasion in town too, the
+numbers the game shows you before a Killstreak); Jagged Edge
 (each shard's added Physical damage to Melee attacks; "# of Jagged Edge
 shards", empty counting the maximum when the build can Impale, else none);
 and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
