@@ -779,6 +779,10 @@ fn a_long_search_buys_rares_around_the_uniques_it_tries() {
         keep_resists: false,
         keep_speed: false,
         keep_mana: false,
+        // The pair with the ring in hand is stunned 13% more easily than
+        // the fixture (less life and resistance), so the stun rule rightly
+        // refuses it. This test is about slots, not guards.
+        keep_stuns: false,
         prices: [
             ("Doedre's Damning".to_owned(), 1.0),
             ("Candlemaker".to_owned(), 1.0),
@@ -953,6 +957,10 @@ fn a_long_searchs_finds_hold_for_both_weapon_sets() {
         keep_resists: false,
         keep_speed: false,
         keep_mana: false,
+        // Both uniques cost the fixture resistance the ones worn give, so
+        // it's stunned more easily: the stun rule rightly refuses them.
+        // This test is about supports, not guards.
+        keep_stuns: false,
         prices: [
             ("Andvarius".to_owned(), 1.0),
             ("Painter's Servant".to_owned(), 1.0),
