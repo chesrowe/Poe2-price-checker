@@ -384,6 +384,17 @@ local function patch_stat_map(make)
 					if map[stat] == nil then map[stat] = entry end
 				end
 			end
+			-- One mod more on a stat PoB maps already, its own kept.
+			if active(patch) and patch.skill_stats_beside then
+				for stat, more in pairs(patch.skill_stats_beside(mod, flag, skill)) do
+					local entry = map[stat]
+					if entry == nil then
+						map[stat] = { more }
+					else
+						entry[#entry + 1] = more
+					end
+				end
+			end
 		end
 		return map
 	end
@@ -11940,6 +11951,31 @@ rotation_numbers_of = function(env, out)
 		local share = mods:Sum("BASE", cfg, "SerpentAilmentThresholdPercent")
 		local threshold = num(out.EnemyAilmentThreshold)
 		if share > 0 and threshold then facts.serpent_threshold = share / 100 * threshold end
+	end)
+	-- Rage (patches/rage.lua): the build's maximum and loss, and what a
+	-- warcry with Raging Cry grants for the Power it counts
+	-- (rotation/mechanics/rage.rs).
+	pcall(function()
+		local you = env.player.output
+		if not num(you.MaximumRage) then return end
+		local db = env.player.modDB
+		local power = 1
+		if env.enemyDB:Flag(nil, "Condition:Unique") then
+			power = 20
+		elseif env.enemyDB:Flag(nil, "Condition:RareOrUnique") then
+			power = 5
+		end
+		facts.rage = {
+			max = num(you.MaximumRage),
+			loss = num(you.InherentRageLoss) or 0,
+			delay = num(you.InherentRageLossDelay) or 0,
+			typed = (num(env.configInput.multiplierRage) or 0) > 0,
+			per_5_power = mods:Sum("BASE", cfg, "WarcryRagePer5Power"),
+			enemy_power = power,
+			power_times = mods:More(cfg, "SupportedWarcryPower")
+				* (1 + db:Sum("INC", nil, "WarcryPower") / 100),
+			power_set = num(db:Override(nil, "WarcryPower")),
+		}
 	end)
 	-- Impale (patches/impale.lua; PoB-PoE2 has none of its own). A skill
 	-- that Impales: each hit that lands Impales the "X times" its gem

@@ -1906,3 +1906,104 @@ fn a_copy_of_pobs_source_counts_missing_life_recovered_before_hits() {
     assert!(small[4] < small[3] * 0.25);
     assert!(small[0] < small_plain[0] + 10.0);
 }
+
+/// Raging Cry's Rage in the skill rotation, and how fast Rage is lost (the
+/// `rage` patch). A warcry with Raging Cry and Echoing Cry beside a boss:
+/// 20 Power, halved, is 8 Rage, 8% more damage for the attacks after it.
+/// Before the patch the support was worth nothing (Ches's Whispers of the
+/// Damned, 2026-12-25), and PoB lost Rage twice as fast and twice as soon
+/// as the game.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_counts_the_rage_a_warcry_grants() {
+    use pricer_core::rotation::{Enemy, RAGE, Rotation, Step};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    // The rotation of a cry and an attack; `typed`: the
+    // Rage in the Configuration.
+    let run = |off: &[&str], typed: Option<u32>| {
+        set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        // The cry and Viper Strike both need a dagger, which the
+        // fixture's crossbow isn't (PoB then leaves them out).
+        let dagger = Change::Equip {
+            slot: "Weapon 1".into(),
+            item: "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n".into(),
+        };
+        calc.edit(&dagger, None).unwrap();
+        let viper = Change::AddGem {
+            group: 0,
+            name: "Viper Strike".into(),
+            replace: None,
+        };
+        calc.edit(&viper, None).unwrap();
+        // A socket group of its own for the cry, its supports in it.
+        let mut group = 0;
+        for gem in ["Whispers of the Damned", "Raging Cry", "Echoing Cry"] {
+            let change = Change::AddGem {
+                group,
+                name: gem.into(),
+                replace: None,
+            };
+            let b = calc.edit(&change, None).unwrap().build;
+            group = b.skill_named("Whispers of the Damned").unwrap().group;
+        }
+        let change = Change::Config {
+            var: RAGE.into(),
+            value: typed.map(|n| json!(n)),
+        };
+        let b = calc.edit(&change, None).unwrap().build;
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("Whispers of the Damned"),
+                Step::new("Viper Strike"),
+            ],
+            enemy: Some(Enemy::Boss),
+            ..Rotation::default()
+        };
+        let w = calc.work_rotation(&b, &rotation, None).unwrap();
+        set_patches_off(&[]);
+        // The hits alone: this level 1 Viper Strike's poisons, one at a time
+        // on the enemy, go by which is the strongest, not by the Rage.
+        let steps = &w.result.as_ref().unwrap().steps;
+        let dps: f64 = steps.iter().map(|s| s.hit_dps).sum();
+        (w.numbers, dps)
+    };
+    let (on, on_dps) = run(&[], None);
+    let cry = on[0].variants[0].rage.clone().expect("Rage");
+    assert_eq!(
+        (cry.per_5_power, cry.enemy_power, cry.power_times),
+        (4.0, 20.0, 0.5),
+        "{cry:?}"
+    );
+    assert_eq!((cry.max, cry.loss, cry.delay), (30.0, 5.0, 4.0), "{cry:?}");
+    // The attack was asked for with the cry's 8, and is worth 8% more.
+    let attack = &on[1];
+    let hit = |rage: Option<i64>| {
+        attack
+            .asked
+            .iter()
+            .zip(&attack.variants)
+            .filter(|(s, _)| s.get(RAGE).and_then(|v| v.as_i64()) == rage)
+            .filter_map(|(_, n)| n.hit)
+            .fold(0.0, f64::max)
+    };
+    let more = hit(Some(8)) / hit(None);
+    assert!((more - 1.08).abs() < 0.02, "{more}");
+    // Without the patch: PoB's own loss, and no Rage in the rotation.
+    let (off, off_dps) = run(&["rage"], None);
+    let theirs = off[0].variants[0].rage.clone().expect("Rage");
+    assert_eq!(
+        (theirs.per_5_power, theirs.loss, theirs.delay),
+        (0.0, 10.0, 2.0)
+    );
+    assert!(on_dps > off_dps * 1.02, "{} {}", on_dps, off_dps);
+    // A number typed in the Configuration stands: nothing else is asked.
+    let (typed, typed_dps) = run(&[], Some(20));
+    assert!(typed[1].asked.iter().all(|s| !s.contains_key(RAGE)));
+    assert!(typed_dps > on_dps, "{} {}", typed_dps, on_dps);
+}

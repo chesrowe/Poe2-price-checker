@@ -167,6 +167,33 @@ pub struct DarknessFacts {
     pub cost: Option<f64>,
 }
 
+/// Rage: the build's maximum and how it is lost, and what a use of the
+/// step's skill grants. None: the build has no Rage at all, or the app's
+/// `rage` patch is off.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RageFacts {
+    /// Maximum Rage (30 and what the build adds).
+    pub max: f64,
+    /// Rage lost a second once it starts to run out (5).
+    pub loss: f64,
+    /// Seconds without gaining any before it does (4).
+    pub delay: f64,
+    /// Rage was typed in the Configuration: that number stands.
+    pub typed: bool,
+    /// Rage a use grants for each 5 Power of the enemies in its area
+    /// (Raging Cry: 4). 0: a skill that grants none this way.
+    pub per_5_power: f64,
+    /// The Power of the enemy the numbers are for, by its rarity: 1, 5
+    /// for a rare one, 20 for a boss.
+    pub enemy_power: f64,
+    /// What the Power counted is multiplied by (Echoing Cry: half).
+    pub power_times: f64,
+    /// The Power counted, where it is set outright.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_set: Option<f64>,
+}
+
 /// PoB's numbers for one step's skill under one variant's settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -258,6 +285,9 @@ pub struct StepNumbers {
     /// ([`DarknessFacts`]). None: the darkness patch is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub darkness: Option<DarknessFacts>,
+    /// Rage: the build's, and what this skill's use grants ([`RageFacts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rage: Option<RageFacts>,
     /// Bursting Plague on this skill: how its poisons build Plague on the
     /// enemies they're on ([`PlagueFacts`], the plague patch). None: the
     /// skill isn't supported by it (or the patch is off, when the
