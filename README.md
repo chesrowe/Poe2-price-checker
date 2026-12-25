@@ -988,7 +988,9 @@ hit (what Arakaali's Lust deals more damage by, and what "targets that
 are not Poisoned" asks), the Combo a melee skill has built (one from each
 other melee attack you use, up to 10, all expended when it's used, lost
 after 6 seconds without gaining any or on a weapon swap: what Culmination
-deals more damage by) and
+deals more damage by), the Rage your warcries grant (Raging Cry: by the
+Power of the enemies in reach, held for 4 seconds, then lost at 5 a
+second; a Rage number typed in the Configuration stands instead) and
 Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as

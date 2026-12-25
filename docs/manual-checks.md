@@ -1253,6 +1253,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       counted: skills that need a set Combo to be used (Tempest Bell,
       Combo Finisher), and lines for more Combo or keeping it across
       weapon sets.
+- [ ] Rage from warcries (2026-12-25): with Raging Cry on a warcry in the
+      rotation, the steps after it show "N Rage on average" and deal about
+      1% more for each, and the Calcs window's Rage Loss Delay and Inherent
+      Rage Loss read 4 s and 5 a second, as the game's character sheet
+      does. Not checked against the game: whether Echoing Cry's echoes
+      grant Rage too (not counted). Not counted either: Rage from anything
+      but a warcry, and being hit holding it up. The optimizer and the gem
+      suggestions show no gain for adding a first Raging Cry.
 - [ ] Tough enemy and one target alone (2026-12-21): in the Skill rotation
       window with Boss + adds and "Enemies die", "The boss is tougher"
       with x5 draws the boss large and yellow, says "The boss dies N s
