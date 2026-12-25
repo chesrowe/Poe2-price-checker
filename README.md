@@ -1401,7 +1401,8 @@ EHP: regeneration, leech and life gained on hit (Energy Shield too), less
 what your skill costs in life and what drains you (Berserk). It says
 where your build stands now as a sum, and each change then shows its
 life per second. The seconds beside it (10 to start with) say how much
-it's worth: longer counts regeneration for more. Flasks, life recouped
+it's worth: longer counts regeneration for more. With Berserk and
+no Rage set in Configuration, it counts full Rage, and says so. Flasks, life recouped
 and Energy Shield recharge aren't in it. Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it, and the skill gem's empty support

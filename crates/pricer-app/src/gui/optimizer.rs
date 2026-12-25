@@ -2051,15 +2051,15 @@ fn recovery_row(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         if let Some(back) = &facts.life_back {
             ui.label(RichText::new(back.words()).color(MUTED));
         }
-        if facts.rage_unset {
-            // Not set for the user: Rage changes the damage every window
-            // shows too, so it's theirs to say.
+        // Said, as the search's damage is then higher than the other
+        // windows show, which go by the Rage set (none).
+        if let Some(rage) = facts.rage_assumed {
             super::gem_icons::skill_label(
                 ui,
                 "Berserk",
-                RichText::new(
-                    "Berserk's drain isn't in this yet: set your usual Rage in Configuration.",
-                )
+                RichText::new(format!(
+                    "Counted at full Rage ({rage:.0}) for Berserk, as none is set in Configuration."
+                ))
                 .color(MUTED),
             );
         }

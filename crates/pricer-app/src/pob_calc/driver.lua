@@ -1498,16 +1498,6 @@ local function life_back(output)
 	return back
 end
 
--- Whether Berserk is among the build's skills turned on.
-local function has_berserk(b)
-	for _, group in ipairs(b.skillsTab.socketGroupList or {}) do
-		for _, gem in ipairs(group.enabled and group.gemList or {}) do
-			if gem.enabled and gem.skillId == "BerserkPlayer" then return true end
-		end
-	end
-	return false
-end
-
 -- EHP with the life a build gets back over `seconds` of a fight in it: EHP
 -- is what the pool can take before it's empty, so life back is so much
 -- more pool. This puts recovery in EHP's own units instead of giving it a
@@ -6025,7 +6015,73 @@ make_rotation_dps = function(b, rot_steps)
 	end
 end
 
+-- Full Rage for a build with Berserk that has none set, while life back is
+-- looked at. Berserk drains life by the Rage there is, and PoB has none
+-- until its Rage option is set, which most people don't know to do: the
+-- answer would hide the very loss they tick "Look for life regen" for (a
+-- friend of Ches's, 2026-12-25: 87 life a second of it, left out). Full,
+-- because the drain runs for as long as Rage isn't being lost, which is a
+-- whole fight. The damage and leech Rage gives count with it: the drain
+-- alone would be as wrong the other way.
+-- Put on for one request only, never written to the build. `on` while it is.
+local full_rage = { on = false }
+
+-- Whether there is any to assume: Berserk turned on, and no Rage set or had.
+local function lacks_rage(b)
+	if (tonumber(b.configTab.input.multiplierRage) or 0) > 0 then return false end
+	if (tonumber((b.calcsTab.mainOutput or {}).Rage) or 0) > 0 then return false end
+	for _, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		for _, gem in ipairs(group.enabled and group.gemList or {}) do
+			if gem.enabled and gem.skillId == "BerserkPlayer" then return true end
+		end
+	end
+	return false
+end
+
+-- `fn` with full Rage where it's lacking; not run at all where it isn't,
+-- unless `anyway`.
+function full_rage.during(b, fn, anyway)
+	if not lacks_rage(b) then return anyway and fn() or nil end
+	local input = b.configTab.input
+	full_rage.was, full_rage.on = input.multiplierRage, true
+	-- PoB holds it to the build's maximum, whatever a try makes that.
+	full_rage.most = 999
+	input.multiplierRage = full_rage.most
+	local ok, got = pcall(function()
+		b.configTab:BuildModList()
+		recalc(b)
+		return fn()
+	end)
+	input.multiplierRage, full_rage.on = full_rage.was, false
+	b.configTab:BuildModList()
+	recalc(b)
+	if not ok then error(got, 0) end
+	return got
+end
+
+-- The skill rotation plays Rage out itself, and takes a number set as the
+-- user's own word for it: it must see the build as it is set, or its DPS
+-- wouldn't be the Skill rotation window's.
+function full_rage.without(b, fn)
+	if not full_rage.on then return fn end
+	return function(...)
+		local input = b.configTab.input
+		input.multiplierRage = full_rage.was
+		b.configTab:BuildModList()
+		local ok, got, more = pcall(fn, ...)
+		input.multiplierRage = full_rage.most
+		b.configTab:BuildModList()
+		if not ok then error(got, 0) end
+		return got, more
+	end
+end
+
 function ops.optimize(req)
+	if req.dry or not req.balance or (tonumber(req.recovery) or 0) <= 0 then return full_rage.optimize(req) end
+	return full_rage.during(build(), function() return full_rage.optimize(req) end, true)
+end
+
+function full_rage.optimize(req)
 	-- Helpers of the optimizer's rare and long searches, kept as fields
 	-- of one table rather than as locals of their own: Lua refuses a
 	-- function with more than 200 local variables ("function at line ...
@@ -6063,12 +6119,19 @@ function ops.optimize(req)
 		level = b.characterLevel, edits = edit_state(),
 		-- For the window to say beside "count it": where it stands now.
 		life_back = life_back(calcBase),
-		-- Berserk drains life by the Rage there is, and PoB has none until
-		-- its Rage option is set: the sum would look better than it is, so
-		-- the window says to set it.
-		rage_unset = (tonumber(calcBase.Rage) or 0) <= 0 and has_berserk(b) or nil,
+		-- The Rage that stands on where the build gave none (nil: none
+		-- had to be assumed).
+		rage_assumed = full_rage.on and tonumber(calcBase.Rage) or nil,
 	})
 	if req.dry then
+		if not full_rage.on then
+			-- What's lost at full Rage, for the window's sum, though the
+			-- rest of these facts are the build's as it is set.
+			full_rage.during(b, function()
+				local _, out = b.calcsTab:GetMiscCalculator()
+				facts.life_back, facts.rage_assumed = life_back(out), tonumber(out.Rage) or nil
+			end)
+		end
 		-- The passives that can be asked for (always had).
 		local list = setmetatable({}, { __jsontype = "array" })
 		for id, node in pairs(b.spec.nodes) do
@@ -6712,7 +6775,7 @@ function ops.optimize(req)
 	--   took a skill away (its granting support replaced) the step would
 	--   quietly work out the group's first skill instead. The name check
 	--   below catches that and counts the step as dealing nothing.
-	local rotation_dps = rot_steps and make_rotation_dps(b, rot_steps)
+	local rotation_dps = rot_steps and full_rage.without(b, make_rotation_dps(b, rot_steps))
 	-- The weapon sets the goal's skills are used in: the main skill's
 	-- (PoB works the main skill out in its group's set, so a skill locked
 	-- to weapon set 2 is told by set 2's weapons and passives), and each
@@ -7181,6 +7244,10 @@ function ops.optimize(req)
 		end
 	end
 	local notes = setmetatable({}, { __jsontype = "array" })
+	if facts.rage_assumed then
+		notes[#notes + 1] = string.format("Your Rage isn't set in Configuration, so this counts full Rage (%d):"
+			.. " Berserk's drain, and the damage and leech Rage gives.", facts.rage_assumed)
+	end
 	if W.set2_empty then
 		notes[#notes + 1] = "Weapon set 2 has no weapon: the search looks for one among the uniques"
 			.. (req.rares and " and rares" or "") .. ", judged on set 2's goal."

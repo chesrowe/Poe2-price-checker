@@ -530,10 +530,11 @@ pub struct OptimizeInfo {
     /// shown where the set-up asks whether to look for it.
     #[serde(default)]
     pub life_back: Option<LifeBack>,
-    /// Berserk drains life by the Rage there is, and the build's Rage
-    /// option isn't set: `life_back` misses that drain.
+    /// The Rage `life_back` (and a search that counts it) assumes: the most
+    /// the build can have, when it has Berserk, which drains life by it,
+    /// and no Rage set. None: nothing assumed.
     #[serde(default)]
-    pub rage_unset: bool,
+    pub rage_assumed: Option<f64>,
     /// EHP is shown beside the goal, on every move and in the headline:
     /// the search was asked with the DPS to EHP slider, wherever it stood
     /// (at full DPS what the damage cost in EHP matters most of all).

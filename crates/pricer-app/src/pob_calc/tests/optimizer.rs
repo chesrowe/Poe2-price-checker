@@ -2402,6 +2402,29 @@ fn the_optimizer_looks_for_life_regen() {
     // None of it, and yet it can be asked for by name.
     assert!(facts.goals.iter().any(|g| g.stat == "LifeRegen"));
 
+    // Berserk with no Rage set: its drain counts all the same, at full
+    // Rage, for the asking only; the build stays as it was set.
+    // (A build with no way to gain Rage has none to assume.)
+    ring(&mut calc, "Gain 5 Rage on Melee Hit");
+    let dps = calc.optimize_facts(None).unwrap().build.dps;
+    calc.edit(
+        &Change::AddGem {
+            group: 0,
+            name: "Berserk".into(),
+            replace: None,
+        },
+        None,
+    )
+    .unwrap();
+    let raging = calc.optimize_facts(None).unwrap();
+    println!("{:?} at {:?}", raging.life_back, raging.rage_assumed);
+    assert!(raging.rage_assumed.unwrap() >= 30.0);
+    assert!(raging.life_back.unwrap().drain > 1.0);
+    let again = calc.optimize_facts(None).unwrap();
+    assert_eq!(again.build.dps, dps, "put back");
+    calc.undo(None).unwrap();
+    assert!(calc.optimize_facts(None).unwrap().rage_assumed.is_none());
+
     ring(&mut calc, "+1 to Strength");
     let mut at = |recovery: Option<f64>| -> OptimizeInfo {
         // The same quick search as the_balance_trades_damage_for_ehp's.
