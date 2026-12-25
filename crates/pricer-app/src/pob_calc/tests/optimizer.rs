@@ -1597,14 +1597,35 @@ fn the_optimizer_tries_jewels_and_socketables() {
         None,
     )
     .unwrap();
+    // The one that helps this build is a Heart of the Well, suggested only
+    // while somebody sells it: the trade site here has whatever is asked.
+    let sold: pricer_core::trade::FetchResult = serde_json::from_value(json!({
+        "id": "sold",
+        "listing": {
+            "account": { "name": "seller" },
+            "price": { "amount": 5.0, "currency": "exalted", "type": "~price" },
+        },
+        "item": {
+            "name": "Sold", "typeLine": "Diamond", "baseType": "Diamond",
+            "rarity": "Unique", "ilvl": 80, "identified": true,
+        },
+    }))
+    .unwrap();
+    let mut search = |_: &Value, _: Option<f64>| {
+        Ok(RareListings {
+            listings: vec![(sold.clone(), Some(5.0))],
+            url: "https://example.invalid/sold".into(),
+        })
+    };
     let info = calc
-        .optimize(
+        .optimize_with(
             &OptimizeRequest {
                 jewels: true,
                 ..only.clone()
             },
             None,
             &mut |_| {},
+            Some(&mut search),
         )
         .unwrap();
     println!("{:#?} {:?}", info.moves, info.notes);
@@ -3164,4 +3185,142 @@ fn free_weapon_masteries_are_no_points() {
         .filter(|p| p.additional_text.as_deref() == Some("<b>{Weapon set 3}"))
         .collect();
     assert_eq!(third.len(), 1, "{:?}", made.build.passives);
+}
+
+/// A unique is only tried as a copy the game can drop. PoB's own Heart of
+/// the Well has a critical hit chance its table gives a weight of 0, and a
+/// find of Ches's (2026-12-25) counted some 10% of damage from that jewel,
+/// priced as any Heart. Now its mods are ones that roll and that the build
+/// gains from, fewer when nobody sells them all together, and the plan
+/// gets that copy, not PoB's.
+#[test]
+#[ignore]
+fn the_optimizer_tries_only_copies_of_a_unique_that_can_exist() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::Change;
+    use pricer_core::trade::FetchResult;
+    const NAME: &str = "Heart of the Well";
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&build).unwrap();
+    calc.edit(
+        &Change::Alloc {
+            node: 60735,
+            attribute: None,
+            weapon_set: None,
+        },
+        None,
+    )
+    .unwrap();
+    // Only the Heart is priced, so under a budget only it is tried.
+    let ask = OptimizeRequest {
+        gems: false,
+        items: false,
+        rares: false,
+        anoints: false,
+        socketables: false,
+        flasks: false,
+        passives: false,
+        jewels: true,
+        points: 0,
+        respec: 0,
+        keep_mana: false,
+        prices: [(NAME.to_owned(), 1.0)].into(),
+        slot_budgets: [("Jewels".to_owned(), 20.0)].into(),
+        ..OptimizeRequest::default()
+    };
+    let copy: FetchResult = serde_json::from_value(json!({
+        "id": "copy",
+        "listing": {
+            "account": { "name": "seller" },
+            "price": { "amount": 12.0, "currency": "divine", "type": "~price" },
+        },
+        "item": {
+            "name": NAME, "typeLine": "Diamond", "baseType": "Diamond",
+            "rarity": "Unique", "ilvl": 80, "identified": true,
+        },
+    }))
+    .unwrap();
+    // Copies with `most` of the mods asked for at once are sold, no more.
+    let run = |calc: &mut Calc, most: usize| {
+        let mut asked: Vec<Vec<String>> = Vec::new();
+        let mut search = |q: &Value, _: Option<f64>| {
+            let traits: Vec<String> =
+                serde_json::from_value(q["copy_of"]["traits"].clone()).unwrap();
+            let sold = traits.len() <= most;
+            asked.push(traits);
+            Ok(RareListings {
+                listings: if sold {
+                    vec![(copy.clone(), Some(12.0))]
+                } else {
+                    vec![]
+                },
+                url: "https://example.invalid/copy".into(),
+            })
+        };
+        let info = calc
+            .optimize_with(&ask, None, &mut |_| {}, Some(&mut search))
+            .unwrap();
+        println!("{:#?}\n{:?}\n{asked:#?}", info.moves, info.notes);
+        (info, asked)
+    };
+    let (info, asked) = run(&mut calc, 1);
+    // Asked for with everything that helps, then without the weakest.
+    assert!(asked.len() > 1, "{asked:?}");
+    assert!(asked.iter().all(|t| t.len() <= 4), "{asked:?}");
+    assert!(
+        asked
+            .windows(2)
+            .all(|w| w[1].len() + 1 == w[0].len() && w[1].iter().all(|m| w[0].contains(m))),
+        "{asked:?}"
+    );
+    // None of them a mod the game never rolls.
+    for t in asked.iter().flatten() {
+        assert!(
+            !t.ends_with("% increased Critical Hit Chance")
+                && !t.contains("chance to Poison")
+                && !t.contains("chance to inflict Bleeding")
+                && !t.contains("Critical Spell Damage")
+                && !t.contains("Leech is Instant"),
+            "{t}"
+        );
+    }
+    let m = info.moves.first().expect("the jewel");
+    let last = asked.last().unwrap();
+    assert_eq!(
+        m.text,
+        format!("{NAME} ({}) in the jewel socket 60735", last[0])
+    );
+    assert_eq!(m.price, Some(12.0));
+    assert!(m.listing.is_some());
+    // The copies nobody sells aren't what's suggested, so aren't told of.
+    assert!(
+        !info.notes.iter().any(|n| n.contains("no copy")),
+        "{:?}",
+        info.notes
+    );
+    // In the plan, the build is what the search said, by that copy.
+    let after = info.after.as_ref().unwrap().dps.unwrap();
+    for change in info.changes() {
+        calc.edit(&change, None).unwrap();
+    }
+    let (again, _) = run(&mut calc, 0);
+    let now = again.before.unwrap().dps.unwrap();
+    assert!((now / after - 1.0).abs() < 1e-6, "{now} vs {after}");
+    calc.undo(None).unwrap();
+    // Not sold with even one of them: not suggested.
+    let (info, _) = run(&mut calc, 0);
+    assert!(info.moves.is_empty(), "{:#?}", info.moves);
+    assert!(
+        info.notes.iter().any(|n| n.contains(NAME)),
+        "{:?}",
+        info.notes
+    );
+    // Nor with no trade site to ask: nobody knows of one for sale.
+    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    assert!(info.moves.is_empty(), "{:#?}", info.moves);
 }
