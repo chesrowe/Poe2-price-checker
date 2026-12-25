@@ -765,8 +765,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       client), then "Import now": the build is saved with the character's
       items, skills and tree, the old one is in `pob-import\backups`, and
       the next price check compares with the new gear. With the overlay
-      running, an import happens at start and on a price check after
-      `pob_import_minutes`. Automated: the sign-in's redirect, the token and
+      running, an import happens at start and then every
+      `pob_import_minutes` while the game is open, with no price check
+      needed (the log's "imported the character" lines show it). Automated: the sign-in's redirect, the token and
       character requests and their 429 handling (stand-ins), PoB's import
       of a hand-written character (`the_installed_pob_imports_a_character`,
       ignored, with PoB installed). The real sign-in needs a person.

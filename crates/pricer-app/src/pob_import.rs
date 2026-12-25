@@ -9,7 +9,7 @@
 //!
 //! The sign-in is kept encrypted with DPAPI in `account.dat` beside the
 //! cache, never in the config or a log. Requests go only when asked: a
-//! sign-in, an import (by hand, or at most every `pob_import_minutes`).
+//! sign-in, an import (by hand, or every `pob_import_minutes` in the game).
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -551,6 +551,11 @@ pub fn run(req: &Request, sign_in_first: bool, sign_out_only: bool) -> Result<()
     Ok(())
 }
 
+/// How long after a look that found an import due, but having to wait, the
+/// overlay looks again: soon enough to follow the game being started or a
+/// panel closed, and next to nothing to do.
+pub const LOOK_EVERY: Duration = Duration::from_secs(60);
+
 /// What the overlay's importer finished.
 enum Done {
     SignedIn(Result<Option<String>, String>),
@@ -563,6 +568,8 @@ pub struct Importer {
     running: Option<std::sync::mpsc::Receiver<Done>>,
     /// When an import was last started (by hand or by itself).
     last_import: Option<Instant>,
+    /// When [`Self::look`] last said to look whether an import is due.
+    last_look: Option<Instant>,
     /// The sign-in's account, when signed in (`Some("")`: name unknown).
     pub account: Option<String>,
     /// The sign-in may search the trade site (the Trader); a sign-in kept
@@ -581,6 +588,7 @@ impl Importer {
         Importer {
             running: None,
             last_import: None,
+            last_look: None,
             account,
             can_trade,
             status: String::new(),
@@ -600,6 +608,35 @@ impl Importer {
             && self
                 .last_import
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(minutes) * 60))
+    }
+
+    /// How long until the overlay should look by itself whether an import
+    /// is due; zero: now (and it is taken as looked). None: no clock is
+    /// needed, as imports are by hand only, nobody is signed in, or one is
+    /// running (its end draws a frame, which asks again).
+    ///
+    /// It exists because the overlay draws no frames while nothing is on
+    /// screen. Imports used to be looked for only on a price check, so
+    /// gear put on and played for half an hour without one never reached
+    /// the build (Ches, 2026-12-25), though Settings say "every 15
+    /// minutes". A look may find the import has to wait (a plan on the
+    /// build, a price panel open, the game closed): the next is then
+    /// [`LOOK_EVERY`] later, not on every frame.
+    pub fn look(&mut self, minutes: u32, now: Instant) -> Option<Duration> {
+        if minutes == 0 || self.account.is_none() || self.busy() {
+            return None;
+        }
+        let left = |since: Option<Instant>, every: Duration| {
+            since.map_or(Duration::ZERO, |t| {
+                every.saturating_sub(now.saturating_duration_since(t))
+            })
+        };
+        let every = Duration::from_secs(u64::from(minutes) * 60);
+        let wait = left(self.last_import, every).max(left(self.last_look, LOOK_EVERY));
+        if wait.is_zero() {
+            self.last_look = Some(now);
+        }
+        Some(wait)
     }
 
     fn spawn(
@@ -764,6 +801,38 @@ mod tests {
             token_file_for(cache, "https://www.pathofexile.com/", account::API_URL),
             real
         );
+    }
+
+    /// Ches, 2026-12-25: new gear wasn't in the build half an hour later, as
+    /// only a price check looked whether an import was due. The clock says
+    /// when to look with nothing else going on.
+    #[test]
+    fn an_import_comes_due_with_no_price_check() {
+        let start = Instant::now();
+        let min = |m: u64| Duration::from_secs(m * 60);
+        let mut importer = Importer::new(None);
+        // Signed out: never.
+        assert_eq!(importer.look(15, start), None);
+        importer.account = Some(String::new());
+        // By hand only: never.
+        assert_eq!(importer.look(0, start), None);
+
+        importer.last_import = Some(start);
+        assert_eq!(importer.look(15, start), Some(min(15)));
+        assert_eq!(importer.look(15, start + min(10)), Some(min(5)));
+        // Due: look now. Nothing imported (it had to wait): a minute on,
+        // not on every frame till then.
+        assert_eq!(importer.look(15, start + min(15)), Some(Duration::ZERO));
+        assert_eq!(importer.look(15, start + min(15)), Some(LOOK_EVERY));
+        assert_eq!(importer.look(15, start + min(16)), Some(Duration::ZERO));
+        // Imported (here or by a price check): the whole wait again.
+        importer.last_import = Some(start + min(16));
+        assert_eq!(importer.look(15, start + min(17)), Some(min(14)));
+
+        // One running: its end asks again.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        importer.running = Some(rx);
+        assert_eq!(importer.look(15, start + min(60)), None);
     }
 
     #[test]

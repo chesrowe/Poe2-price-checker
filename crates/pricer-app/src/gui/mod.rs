@@ -1520,6 +1520,34 @@ impl App {
         self.importer.import(req, move || waker.request_repaint());
     }
 
+    /// Has an import looked for every `pob_import_minutes` with no price
+    /// check to set it off, by asking for a frame then (`Importer::look`).
+    /// Only while the game is open: an overlay left running overnight has
+    /// nothing new to ask GGG for. Not under an open price panel, whose
+    /// comparison would start again while it is being read: the clock
+    /// looks again a minute later.
+    fn import_on_time(&mut self, ctx: &egui::Context) {
+        // A scripted run is never signed in; it must not wake itself either.
+        if self.harness.is_some() || self.preview.is_some() {
+            return;
+        }
+        let config = self.config();
+        let Some(wait) = self
+            .importer
+            .look(config.pob_import_minutes, std::time::Instant::now())
+        else {
+            return;
+        };
+        if wait.is_zero() {
+            if self.open.is_none() && win::is_open(&config.window_title) {
+                self.import_if_due(ctx, &config);
+            }
+            ctx.request_repaint_after(crate::pob_import::LOOK_EVERY);
+        } else {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
     /// Imports the character into the PoB build by itself, when signed in
     /// and `pob_import_minutes` have passed since the last (never in a
     /// scripted run, which is never signed in).
@@ -2484,6 +2512,7 @@ impl eframe::App for App {
             open.pob_saved = None;
             open.pob = None;
         }
+        self.import_on_time(&ctx);
         if let Some(s) = self.settings.as_mut() {
             s.pob_account.clone_from(&self.importer.account);
             s.pob_can_trade = self.importer.can_trade;

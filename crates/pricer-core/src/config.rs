@@ -126,8 +126,8 @@ pub struct Config {
     /// is called a good base.
     pub good_base_min: u32,
     /// Import the character into the PoB build by itself (once signed in
-    /// to GGG, as Path of Building does): at start and before a price check
-    /// at most this often, in minutes; 0 = only when asked.
+    /// to GGG, as Path of Building does): at start and
+    /// this often while the game is open, in minutes; 0 = only when asked.
     pub pob_import_minutes: u32,
     /// The skill Path of Building's numbers are for (picked on the price
     /// panel); empty = the build's own main skill.

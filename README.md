@@ -838,8 +838,8 @@ window opened with no build yet has the same button. From then on the app import
 character into the build it uses, as PoB's Import tab does ("Import items
 and skills" and "Import passive tree and jewels", old items and skills
 cleared), with PoB's own import code run without its window, and saves the
-build. It does that when the overlay starts and, when you price an item, if
-`pob_import_minutes` (15) have passed; "Import now" in Settings, or
+build. It does that when the overlay starts and then every
+`pob_import_minutes` (15) while the game is open; "Import now" in Settings, or
 "Import from game" beside the build's name in the price panel, does it at
 once (the panel then compares with the new gear). The
 character is the one you're playing (as the game's
@@ -2008,7 +2008,7 @@ key (`alert_move_pct: invalid type …`).
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
-| `pob_import_minutes` | `15` | Once signed in, import the character at start and, on a price check, this often; 0 = only "Import now" |
+| `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
