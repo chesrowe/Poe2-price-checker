@@ -368,6 +368,60 @@ fn a_copy_of_pobs_source_names_the_supports_an_import_skipped() {
     assert_eq!(sockets[0].sockets, 2, "one of the three is full");
 }
 
+/// Ches, 2026-12-25: a support PoB didn't know (Toxic Residue) needed 5
+/// Dexterity, his build was 3 short for it, and the app said nothing. What
+/// it needs is on PoB's own number and in PoB's own warning, for the build
+/// and for a scratch copy of it, and for no other build.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_counts_what_an_unknown_support_needs() {
+    use pricer_core::account::{GemSockets, Needs};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let cache = tempfile::tempdir().unwrap();
+    let theirs = cache.path().join("theirs.xml");
+    let other = cache.path().join("other.xml");
+    std::fs::copy(&fixture, &theirs).unwrap();
+    std::fs::copy(&fixture, &other).unwrap();
+    // Far more than the fixture has, so the supports' total is what counts.
+    let skill = GemSockets {
+        name: "Poison Trap".into(),
+        sockets: 1,
+        unknown_needs: Needs {
+            str: 0,
+            dex: 900,
+            int: 0,
+        },
+    };
+    crate::gem_sockets::keep(cache.path(), &theirs, vec![skill]).unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let needed = |calc: &mut Calc, build: &Path| {
+        calc.load(build).unwrap();
+        let (_, v) = calc.output(&["ReqDex".to_owned()], false, None).unwrap();
+        let warned = calc
+            .sheet(None)
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|w| w.contains("Dexterity support gems"));
+        (v["ReqDex"].as_f64().unwrap(), warned)
+    };
+    let (plain, plain_warned) = needed(&mut calc, &other);
+    assert!(plain < 900.0 && !plain_warned, "{plain}");
+    let (dex, warned) = needed(&mut calc, &theirs);
+    assert!((900.0..1000.0).contains(&dex) && warned, "{dex} {warned}");
+    assert_eq!(
+        needed(&mut calc, &other),
+        (plain, false),
+        "the last build's"
+    );
+    calc.copy_of(&theirs);
+    calc.reload(&other).unwrap();
+    assert_eq!(needed(&mut calc, &other), (dex, true), "a copy of theirs");
+}
+
 /// The Prospero's Coins a character wears come into the build (Ches,
 /// 2026-12-24: "Both slots are full", and both were empty after every
 /// import). GGG sends both as inventory "AssassinCoins", told apart by

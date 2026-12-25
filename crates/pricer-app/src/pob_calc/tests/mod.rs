@@ -522,6 +522,7 @@ fn dead_helper(install: &Path) -> Calc {
         edits: Edits::default(),
         patches_off: String::new(),
         scratch: false,
+        copy_of: None,
         settled: None,
         unwanted: None,
     }

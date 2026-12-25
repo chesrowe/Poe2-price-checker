@@ -369,6 +369,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
     let start = || -> Result<Calc> {
         let mut calc = Calc::start(&dir, &calc_dir)?;
         calc.scratch();
+        calc.copy_of(&path);
         Ok(calc)
     };
     let mut calc = start()?;

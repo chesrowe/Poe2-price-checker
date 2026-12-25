@@ -323,6 +323,65 @@ pub fn character_path(name: &str) -> String {
 pub struct GemSockets {
     pub name: String,
     pub sockets: u32,
+    /// What its supports the import left out need (see [`gem_sockets`]).
+    /// Not in files kept before 2026-12-25.
+    #[serde(default, skip_serializing_if = "Needs::is_none")]
+    pub unknown_needs: Needs,
+}
+
+/// Attributes that support gems need. The game adds up what every support
+/// socketed needs, each attribute apart, and wants the total.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needs {
+    pub str: u32,
+    pub dex: u32,
+    pub int: u32,
+}
+
+impl Needs {
+    pub fn is_none(&self) -> bool {
+        *self == Needs::default()
+    }
+
+    /// What one support adds, as GGG's `supportGemRequirements` says it:
+    /// `"+5 [Dexterity|Dex]"`, a line an attribute (read from characters
+    /// on poe.ninja, 2026-12-25). Any other line is left out.
+    fn of_support(gem: &serde_json::Value) -> Needs {
+        let mut needs = Needs::default();
+        for line in gem["supportGemRequirements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let name = line["name"].as_str().unwrap_or_default();
+            let digits: String = name
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(char::is_ascii_digit)
+                .collect();
+            let amount = digits.parse().unwrap_or(0);
+            for (word, into) in [
+                ("Strength", &mut needs.str),
+                ("Dexterity", &mut needs.dex),
+                ("Intelligence", &mut needs.int),
+            ] {
+                if name.contains(word) {
+                    *into += amount;
+                }
+            }
+        }
+        needs
+    }
+}
+
+impl std::iter::Sum for Needs {
+    fn sum<I: Iterator<Item = Needs>>(all: I) -> Needs {
+        all.fold(Needs::default(), |a, b| Needs {
+            str: a.str + b.str,
+            dex: a.dex + b.dex,
+            int: a.int + b.int,
+        })
+    }
 }
 
 /// Each skill gem's sockets, from the character's answer: GGG's
@@ -334,7 +393,10 @@ pub struct GemSockets {
 /// `skipped` names the gems the import left out of the build because Path
 /// of Building doesn't know them. The socket of such a support isn't
 /// counted: it's full in the game, though nothing in the build says so, and
-/// the optimizer would put another gem in it.
+/// the optimizer would put another gem in it. What such a support needs is
+/// noted too: the game counts it, and nothing in the build does. Under a
+/// skill gem that was itself left out, that is every support: the import
+/// drops them with it (and names the skill `"X (and 2 socketed supports)"`).
 pub fn gem_sockets(character: &serde_json::Value, skipped: &[String]) -> Vec<GemSockets> {
     let length = |v: &serde_json::Value| v.as_array().map(Vec::len);
     character["skills"]
@@ -344,19 +406,26 @@ pub fn gem_sockets(character: &serde_json::Value, skipped: &[String]) -> Vec<Gem
         .filter_map(|skill| {
             let sockets = length(&skill["gemSockets"])?;
             let filled = length(&skill["socketedItems"]).unwrap_or(0);
-            let unknown = skill["socketedItems"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|gem| gem["typeLine"].as_str())
-                .filter(|name| skipped.iter().any(|s| s == name))
-                .count();
             let name = ["typeLine", "baseType"]
                 .iter()
                 .find_map(|k| skill[*k].as_str().filter(|n| !n.is_empty()))?;
+            let was_skipped = |name: &str| skipped.iter().any(|s| s == name);
+            let skill_skipped = skipped.iter().any(|s| {
+                s.strip_prefix(name)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(" (and "))
+            });
+            let gems = || skill["socketedItems"].as_array().into_iter().flatten();
+            let unknown = gems()
+                .filter(|gem| gem["typeLine"].as_str().is_some_and(was_skipped))
+                .count();
+            let unknown_needs = gems()
+                .filter(|gem| skill_skipped || gem["typeLine"].as_str().is_some_and(was_skipped))
+                .map(Needs::of_support)
+                .sum();
             (sockets >= filled).then(|| GemSockets {
                 name: name.to_owned(),
                 sockets: (sockets - unknown) as u32,
+                unknown_needs,
             })
         })
         .collect()
@@ -540,7 +609,8 @@ mod tests {
             gem_sockets(&c, &[]),
             [GemSockets {
                 name: "Viper Strike".into(),
-                sockets: 3
+                sockets: 3,
+                unknown_needs: Needs::default(),
             }]
         );
         assert!(gem_sockets(&serde_json::json!({}), &[]).is_empty());
@@ -559,6 +629,59 @@ mod tests {
         let sockets = gem_sockets(&c, &["Toxic Residue".into()]);
         assert_eq!(sockets[0].sockets, 2);
         assert_eq!(sockets[1].sockets, 2);
+    }
+
+    /// Ches, 2026-12-25: 3 Dexterity short in the game, and the app said
+    /// every requirement was met. Toxic Residue, which PoB didn't know,
+    /// needs 5. The lines are GGG's own (other gems', from poe.ninja).
+    #[test]
+    fn what_a_skipped_support_needs_is_noted() {
+        let gem = |name: &str, needs: &[&str]| {
+            let needs: Vec<_> = needs
+                .iter()
+                .map(|n| serde_json::json!({ "name": n, "values": [["(5)", 0]], "type": 64 }))
+                .collect();
+            serde_json::json!({ "typeLine": name, "support": true, "supportGemRequirements": needs })
+        };
+        let c = serde_json::json!({ "skills": [
+            { "typeLine": "Poison Trap", "gemSockets": ["W", "W"], "socketedItems": [
+                gem("Deadly Poison II", &["+5 [Dexterity|Dex]"]),
+                gem("Toxic Residue", &["+5 [Dexterity|Dex]"]) ] },
+            // A skill left out takes its supports with it.
+            { "typeLine": "New Skill", "gemSockets": ["W", "W"], "socketedItems": [
+                gem("Brutality II", &["+5 [Strength|Str]"]),
+                gem("Chaos Mastery", &["+5 [Intelligence|Int]"]) ] },
+        ]});
+        let skipped = [
+            "Toxic Residue".to_owned(),
+            "New Skill (and 2 socketed supports)".to_owned(),
+        ];
+        let sockets = gem_sockets(&c, &skipped);
+        assert_eq!(
+            sockets[0].unknown_needs,
+            Needs {
+                str: 0,
+                dex: 5,
+                int: 0
+            }
+        );
+        assert_eq!(
+            sockets[1].unknown_needs,
+            Needs {
+                str: 5,
+                dex: 0,
+                int: 5
+            }
+        );
+        // PoB knows them all: it counts them itself.
+        assert!(
+            gem_sockets(&c, &[])
+                .iter()
+                .all(|s| s.unknown_needs.is_none())
+        );
+        // A file kept by an older version still reads.
+        let old: GemSockets = serde_json::from_str(r#"{"name":"Shroud","sockets":2}"#).unwrap();
+        assert!(old.unknown_needs.is_none());
     }
 
     #[test]

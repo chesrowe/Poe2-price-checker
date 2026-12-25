@@ -72,6 +72,8 @@ pub struct Calc {
     pub(super) patches_off: String,
     /// Edits are never kept as a plan on disk ([`Calc::scratch`]).
     pub(super) scratch: bool,
+    /// The build its files are copies of ([`Calc::copy_of`]).
+    pub(super) copy_of: Option<PathBuf>,
     /// The rotation last settled on the build as it is, kept while only
     /// asks in [`KEEPS_SETTLED`] follow: settling takes PoB a few rounds,
     /// which each passive hovered would otherwise wait for again.
@@ -185,6 +187,7 @@ impl Calc {
             edits: Edits::default(),
             patches_off: patches_off.clone(),
             scratch: false,
+            copy_of: None,
             settled: None,
             unwanted: None,
         };
@@ -307,9 +310,17 @@ impl Calc {
                 None => std::fs::read_to_string(path)
                     .with_context(|| format!("reading {}", path.display()))?,
             };
+            // What the gems the import left out need: the build doesn't
+            // say, and the game counts it (patches/unknown_gems.lua).
+            let unknown_needs: pricer_core::account::Needs =
+                crate::gem_sockets::of(&self.calc_dir, self.copy_of.as_deref().unwrap_or(path))
+                    .iter()
+                    .map(|s| s.unknown_needs)
+                    .sum();
             let answer = self
                 .ask(
-                    json!({ "op": "load", "path": plain(path), "xml": xml, "name": name, "planned": planned }),
+                    json!({ "op": "load", "path": plain(path), "xml": xml, "name": name,
+                        "planned": planned, "unknown_needs": unknown_needs }),
                     LOAD_TIMEOUT,
                 )
                 .and_then(|v| serde_json::from_value(v).context("PoB's build answer"));
@@ -1506,6 +1517,13 @@ impl Calc {
     /// file's path in the cache, never cleaned up.
     pub fn scratch(&mut self) {
         self.scratch = true;
+    }
+
+    /// The files loaded from now on are copies of `build`: what the app
+    /// keeps about a build by its file (what the gems its import left out
+    /// need) is looked up under that one.
+    pub fn copy_of(&mut self, build: &Path) {
+        self.copy_of = Some(build.to_owned());
     }
 
     /// Loads the build file afresh, dropping the edits held in memory (a
