@@ -33,6 +33,11 @@ pub const NECROTIC_ALL: &str = "necroticFromVipersBite";
 /// this on each Ambushing use to what it had.
 pub const DARKNESS_EXPENDED: &str = "darknessExpended";
 
+/// PoB's "Rage:": how much you have, 1% more attack damage each. Empty, PoB
+/// counts none. The rotation keeps what its warcries grant ([`RageFacts`])
+/// and sets this on each use that deals damage.
+pub const RAGE: &str = "multiplierRage";
+
 /// "Plague on the enemy (Plague Burst):" (the app's `plague` patch): the
 /// Plague Plague Burst is worked out for. The driver works the burst out
 /// at 20% of a normal monster's life (where Plague nearly always is by

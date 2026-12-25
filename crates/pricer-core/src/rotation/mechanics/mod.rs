@@ -55,6 +55,7 @@ mod herald;
 mod impale;
 mod on_hit;
 mod plague;
+mod rage;
 mod recently;
 mod serpent;
 mod shroud_reset;
@@ -253,6 +254,9 @@ pub(super) fn build(
     }
     if let Some(d) = darkness::Darkness::new(numbers) {
         list.push(Box::new(d));
+    }
+    if let Some(r) = rage::Rage::new(numbers) {
+        list.push(Box::new(r));
     }
     if let Some(t) = traps::Traps::new(steps, numbers) {
         list.push(Box::new(t));

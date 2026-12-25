@@ -58,6 +58,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("multitrap", include_str!("patches/multitrap.lua")),
     ("missing_life", include_str!("patches/missing_life.lua")),
     ("unknown_gems", include_str!("patches/unknown_gems.lua")),
+    ("rage", include_str!("patches/rage.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:

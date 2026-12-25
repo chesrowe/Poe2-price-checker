@@ -155,7 +155,7 @@ crates/
                                        played out over time (play.rs: cooldowns, poison limit,
                                        Necrotic, deaths); mechanics/: one plug-in per mechanic
                                        (Darkness, traps, Impale, Plague Burst, Herald of Plague,
-                                       Whispers...) behind the Mechanic trait's hooks
+                                       Whispers, warcries' Rage...) behind the Mechanic trait's hooks
                                        (opening.rs: Opening Blows, by each enemy's life;
                                        lives.rs: enemies that die, averaged over a range of lives)
     build_compare.rs                   a build against itself with a search's changes: every
@@ -242,7 +242,7 @@ crates/
                                        tests/: its tests, a file per subject (most need a clone
                                        of PoB and are `--ignored`);
                                        patches/*.lua: lines PoB doesn't read yet
-                                       (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
+                                       (ambush, Darkness, Shades, Necrotic Poison, Rage), each stepping aside
                                        once PoB reads them (`pob_patches_off`)
     gem_sockets.rs                     each build's skill gems' support sockets, noted by the
                                        import for the optimizer (cache pob-calc/gem-sockets.json),

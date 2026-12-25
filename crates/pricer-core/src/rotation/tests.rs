@@ -31,6 +31,7 @@ fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumber
         trap: false,
         crit_chance: None,
         darkness: None,
+        rage: None,
         plague: None,
         plague_burst: None,
         enemy_life: None,
@@ -2972,6 +2973,92 @@ fn whispers_of_the_damned_shares_the_poison_on_one_linked_enemy() {
         (shared - 0.2 * main_poison).abs() < 0.05 * main_poison,
         "{shared} vs {main_poison}"
     );
+}
+
+/// A warcry with Raging Cry (4 Rage per 5 Power, 10 m round you), and an
+/// attack of `use_time` seconds dealing 100, 1% more for each of the Rage
+/// amounts PoB has been asked for.
+fn raging_cry(use_time: f64, cooldown: f64, facts: RageFacts) -> ([Step; 2], [StepAnswer; 2]) {
+    let mut cry = numbers(0.5, 0.0, vec![]);
+    cry.hit = None;
+    cry.cooldown = Some(cooldown);
+    cry.radius = Some(10.0);
+    cry.rage = Some(facts.clone());
+    let steps = [step("Cry"), step("A")];
+    let mut attack = StepAnswer::default();
+    for rage in 0..=30 {
+        for settings in steps[1].variants() {
+            let mut settings = settings;
+            let mut n = numbers(use_time, 100.0 + f64::from(rage), vec![]);
+            n.rage = Some(RageFacts {
+                per_5_power: 0.0,
+                ..facts.clone()
+            });
+            if rage > 0 {
+                settings.insert(RAGE.into(), rage.into());
+                // As the driver reads back what the rotation told it.
+                n.rage.as_mut().unwrap().typed = true;
+            }
+            attack.asked.push(settings);
+            attack.variants.push(n);
+        }
+    }
+    (steps, [one(cry), attack])
+}
+
+fn rage_facts(enemy_power: f64, power_times: f64) -> RageFacts {
+    RageFacts {
+        max: 30.0,
+        loss: 5.0,
+        delay: 4.0,
+        typed: false,
+        per_5_power: 4.0,
+        enemy_power,
+        power_times,
+        power_set: None,
+    }
+}
+
+#[test]
+fn a_warcrys_rage_adds_to_the_attacks_after_it() {
+    // One boss (20 Power), Echoing Cry halving it: 8 Rage from each cry,
+    // every 5 s; the attacks between are all within its 4 s and the one
+    // second it takes to lose the first 4 or so.
+    let hits = |facts: RageFacts, cooldown: f64| {
+        let (steps, n) = raging_cry(0.5, cooldown, facts);
+        let r = simulate_on(&steps, &n, 2, Some(1), Layout::of(Preset::BossAlone)).unwrap();
+        let a = &r.steps[1];
+        (r.dps, a.conditions.join(", "))
+    };
+    // A cry every 3 s never lets it run out: it only grows, to the most
+    // there is.
+    let (dps, notes) = hits(rage_facts(20.0, 0.5), 3.0);
+    assert!(notes.contains("29 Rage on average"), "{notes}");
+    let (none, notes) = hits(rage_facts(1.0, 1.0), 3.0);
+    assert!(
+        !notes.contains("Rage"),
+        "one normal monster is no 5 Power: {notes}"
+    );
+    assert!((dps / none - 1.30).abs() < 0.02, "{dps} vs {none}");
+    // A cry every 20 s: 16 Rage for 4 s, then gone in 3.2 s more.
+    let (none, _) = hits(rage_facts(1.0, 1.0), 20.0);
+    let (rare, _) = hits(rage_facts(20.0, 1.0), 20.0);
+    let expected = 1.0 + 0.16 * (4.0 + 1.6) / 20.0;
+    assert!(
+        (rare / none - expected).abs() < 0.015,
+        "{rare} vs {none}, {expected}"
+    );
+}
+
+#[test]
+fn rage_typed_in_the_configuration_stands() {
+    let mut facts = rage_facts(20.0, 1.0);
+    facts.typed = true;
+    let (steps, n) = raging_cry(0.5, 3.0, facts);
+    let r = simulate_on(&steps, &n, 2, Some(1), Layout::of(Preset::BossAlone)).unwrap();
+    let told = r.missing.iter().any(|(_, s)| s.contains_key(RAGE));
+    assert!(!told, "{:?}", r.missing);
+    assert!(!r.steps[1].conditions.join(",").contains("Rage"));
 }
 
 /// Viper's Bite's serpent on a line of enemies `gap` metres apart, each
