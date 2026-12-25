@@ -1744,6 +1744,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character: the summary's "Mana attacking nonstop" line
       is about how long you can keep attacking in game; with "Mana may not
       run out sooner" ticked the after is no shorter than the before.
+- [ ] On your own character: with "Stun protection may not drop" ticked, a
+      plan followed in game doesn't get you stunned more often; unticked,
+      the summary's "Stuns" line says what a plan gave up.
+- [ ] On a Master at Arms with every passive point spent: "Spend" counts no
+      more points than the game shows unspent.
 - [ ] (Harness, `optimizer`) "Show on tree" shows the search's tree in the
       passive tree window; "Back to your build" shows the build's again.
 - [ ] (Harness, `optimizer_weapon_sets`) "Weapon set 2 too" shows set 2's

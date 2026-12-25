@@ -176,6 +176,15 @@ pub struct OptimizeRequest {
     /// if not the pool may not run dry sooner.
     #[serde(default = "yes")]
     pub keep_mana: bool,
+    /// Enemy hits may not stun more easily (the stun threshold against
+    /// what a hit deals after armour, and the chance to avoid stuns).
+    /// EHP knows nothing of stuns, so a friend of Ches's traded his
+    /// protection for damage unasked and was stunned out of every
+    /// Cyclone; Ches chose on 2026-12-24 that it's kept unless unticked.
+    /// Written only when off, for the reason `deep_passives` is: a long
+    /// search kept from before goes on, with it.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub keep_stuns: bool,
     /// Gems and uniques above the character's level are tried too.
     pub higher_level: bool,
     /// Stop after this long, in seconds (0: when nothing gains, or when
@@ -348,6 +357,7 @@ impl Default for OptimizeRequest {
             keep_resists: true,
             keep_speed: true,
             keep_mana: true,
+            keep_stuns: true,
             higher_level: false,
             seconds: 0,
             prices: BTreeMap::new(),
@@ -800,6 +810,16 @@ pub struct Numbers {
     /// How long the mana lasts attacking nonstop (none: it keeps up).
     #[serde(default)]
     pub mana_seconds: Option<f64>,
+    /// PoB's stun threshold (none: an answer from before it was sent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stun_threshold: Option<f64>,
+    /// How often the build's configured enemy stuns with an average hit,
+    /// in percent (PoB's own number: nothing when under 15%).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stun_chance: Option<f64>,
+    /// It can't be stunned at all (Unwavering Stance and the like).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stun_immune: bool,
     /// Weapon set 2's numbers, when both sets were searched: its goal's
     /// value, its skill's damage, and its defences (its weapons give
     /// their own resistances).
@@ -815,6 +835,18 @@ impl Numbers {
             Some(s) => format!("lasts {s:.0}s ({net:+.1}/s)"),
             None => format!("keeps up ({net:+.1}/s)"),
         })
+    }
+
+    /// `can't be stunned`, `threshold 3,518 (24% of average hits stun)`.
+    pub fn stun_text(&self) -> Option<String> {
+        if self.stun_immune {
+            return Some("can't be stunned".into());
+        }
+        let threshold = thousands(self.stun_threshold?);
+        Some(format!(
+            "threshold {threshold} ({:.0}% of average hits stun)",
+            self.stun_chance.unwrap_or(0.0)
+        ))
     }
 }
 
@@ -1267,6 +1299,13 @@ impl OptimizeInfo {
         if let (Some(mb), Some(ma)) = (b.mana_text(), a.mana_text()) {
             lines.push(format!("Mana attacking nonstop: {mb}, then {ma}"));
         }
+        // Said only when it changed: most plans leave it alone, and the
+        // summary is to stay short.
+        let stuns = |b: &Numbers, a: &Numbers| match (b.stun_text(), a.stun_text()) {
+            (Some(b), Some(a)) if b != a => Some(format!("Stuns: {b}, then {a}")),
+            _ => None,
+        };
+        lines.extend(stuns(b, a));
         // Both weapon sets: each set's own lines, named (set 2's goal,
         // its skill's damage, its EHP: its weapons give their own).
         if let (Some(b2), Some(a2)) = (&b.set2, &a.set2) {
@@ -1299,6 +1338,7 @@ impl OptimizeInfo {
                 thousands(ehp(a2)),
                 pct(ehp(b2), ehp(a2))
             ));
+            lines.extend(stuns(b2, a2).map(|line| format!("Set 2: {line}")));
         }
         lines
     }
@@ -1676,6 +1716,54 @@ mod tests {
             info.summary().last().unwrap(),
             "Mana attacking nonstop: keeps up (+2.1/s), then lasts 14s (-3.5/s)"
         );
+    }
+
+    /// The summary says what a plan does to stuns, only when it changes it.
+    #[test]
+    fn what_a_plan_does_to_stuns_reads_plainly() {
+        let mut info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let says = |info: &OptimizeInfo| {
+            info.summary()
+                .into_iter()
+                .find(|line| line.contains("Stuns"))
+        };
+        assert_eq!(says(&info), None, "an answer from before the numbers");
+        let b = info.before.as_mut().unwrap();
+        b.stun_threshold = Some(5506.6);
+        b.stun_chance = Some(0.0);
+        let a = info.after.as_mut().unwrap();
+        a.stun_threshold = Some(3518.0);
+        a.stun_chance = Some(24.3);
+        assert_eq!(
+            says(&info).unwrap(),
+            "Stuns: threshold 5,507 (0% of average hits stun), \
+             then threshold 3,518 (24% of average hits stun)"
+        );
+        info.after.as_mut().unwrap().stun_immune = true;
+        assert_eq!(
+            says(&info).unwrap(),
+            "Stuns: threshold 5,507 (0% of average hits stun), then can't be stunned"
+        );
+        info.after = info.before.clone();
+        assert_eq!(says(&info), None, "unchanged: not said");
+    }
+
+    /// The stun rule is on unless turned off, and only written when off:
+    /// a long search's file is named by its set-up, so one kept from
+    /// before the rule must still read as the same search.
+    #[test]
+    fn stun_protection_is_kept_unless_turned_off() {
+        let text = serde_json::to_string(&OptimizeRequest::default()).unwrap();
+        assert!(!text.contains("keep_stuns"), "{text}");
+        let back: OptimizeRequest = serde_json::from_str(&text).unwrap();
+        assert!(back.keep_stuns);
+        let off = OptimizeRequest {
+            keep_stuns: false,
+            ..back
+        };
+        let text = serde_json::to_string(&off).unwrap();
+        let back: OptimizeRequest = serde_json::from_str(&text).unwrap();
+        assert!(!back.keep_stuns);
     }
 
     /// "Allocate Jewel Socket, for the jewel below", in a list with no

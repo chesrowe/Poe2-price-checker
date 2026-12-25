@@ -562,6 +562,9 @@ enum Command {
         /// Let mana run out sooner while attacking nonstop.
         #[arg(long)]
         any_mana: bool,
+        /// Let enemy hits stun more easily.
+        #[arg(long)]
+        any_stun: bool,
         /// Try gems and uniques above the character's level too.
         #[arg(long)]
         higher_level: bool,
@@ -1500,6 +1503,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             any_resists,
             any_speed,
             any_mana,
+            any_stun,
             higher_level,
             seconds,
             budget,
@@ -1569,6 +1573,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 keep_resists: !any_resists,
                 keep_speed: !any_speed,
                 keep_mana: !any_mana,
+                keep_stuns: !any_stun,
                 higher_level,
                 seconds,
                 budget: budget.unwrap_or(0.0),

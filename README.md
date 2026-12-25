@@ -1439,7 +1439,10 @@ that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
-says how long it lasts, before and after). Nothing else holds damage or
+says how long it lasts, before and after), nor may enemy hits stun you more
+easily (your stun threshold against what a hit deals after armour, and your
+chance to avoid stuns; a build that can't be stunned stays that way, and
+the summary says when a plan changes it). Nothing else holds damage or
 EHP up: the slider alone weighs them. Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
 [skill]" with the goal's value now (every gain is measured from it),

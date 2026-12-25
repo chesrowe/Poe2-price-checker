@@ -2169,8 +2169,8 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     });
 }
 
-/// The Rules folded: "keeps resists, speed and mana · uniques
-/// up to 50 ex · 2 passives kept · stops when nothing gains".
+/// The Rules folded: "keeps resists, speed, mana and stun protection ·
+/// 2 passives always kept · stops when nothing gains".
 fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     let mut keeps = Vec::new();
     if o.ask.keep_resists {
@@ -2181,6 +2181,9 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     }
     if o.ask.keep_mana {
         keeps.push("mana".to_owned());
+    }
+    if o.ask.keep_stuns {
+        keeps.push("stun protection".to_owned());
     }
     let mut parts = Vec::new();
     if !keeps.is_empty() {
@@ -2267,6 +2270,12 @@ fn keep_rules(ui: &mut Ui, o: &mut Optimizer) {
             "Attacking nonstop with the skill (its cost against mana regeneration, \
              leech and gains on hit): if your mana keeps up it must still, and if \
              not it may not run dry sooner",
+        );
+    ui.checkbox(&mut o.ask.keep_stuns, "Stun protection may not drop")
+        .on_hover_text(
+            "Enemy hits may not stun you more easily: your stun threshold, against \
+             what a hit still deals after your armour, and your chance to avoid \
+             stuns. A stun stops whatever you are doing, and EHP doesn't count it",
         );
     ui.checkbox(
         &mut o.ask.higher_level,
