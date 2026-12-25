@@ -44,7 +44,7 @@ pub const RECOVERY_RANGE: (f64, f64) = (1.0, 60.0);
 
 /// What [`balance_label`] adds for life recovery, before the seconds: the
 /// goal's own name is read back from the label without it.
-pub(crate) const RECOVERY_LABEL: &str = ", life recovery over ";
+pub(crate) const RECOVERY_LABEL: &str = ", life regen over ";
 
 /// A search's goal with the DPS to EHP slider's place in it ("Poison DPS
 /// 75%, EHP 25%"): a long search's finds are shown under it, and two
@@ -1759,7 +1759,7 @@ mod tests {
         };
         assert_eq!(
             balance_label("DPS", &ask(Some(0.75), Some(10.0))),
-            "DPS 75%, EHP 25%, life recovery over 10 s"
+            "DPS 75%, EHP 25%, life regen over 10 s"
         );
         // At full DPS EHP isn't counted, nor what's added to it.
         assert_eq!(balance_label("DPS", &ask(Some(1.0), Some(10.0))), "DPS");

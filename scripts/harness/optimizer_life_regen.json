@@ -3,7 +3,7 @@
   "steps": [
     "optimizer",
     {"wait": "ready"},
-    {"expect_state": {"path": "/optimizer/recovery", "equals": null}},
+    {"expect_state": {"path": "/optimizer/recovery", "exists": false}},
     {"expect_no_text": "Right now: 0 regeneration"},
     {"click": {"label": "Look for life regen too", "role": "CheckBox", "exact": true}},
     {"expect_state": {"path": "/optimizer/recovery", "equals": 10.0}},

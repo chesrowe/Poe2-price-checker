@@ -1392,7 +1392,6 @@ impl Optimizer {
             "typing": self.typing,
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "balance": self.balance(),
-            "recovery": self.recovery(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation().map(Rotation::shown_name),
@@ -1414,6 +1413,11 @@ impl Optimizer {
             RowId::Find((_, at, _)) => format!("find {at}"),
         }));
         v["rows_closed"] = json!(self.rows_closed);
+        // Only while it's ticked, as a harness check can ask whether it's
+        // there, not whether it's null.
+        if let Some(seconds) = self.recovery() {
+            v["recovery"] = json!(seconds);
+        }
         v["slot_budgets"] = json!(self.kept.slot_budgets);
         v["budget_currency"] = json!(self.budget_currency());
         v["skip_slots"] = json!(self.kept.skip_slots);
