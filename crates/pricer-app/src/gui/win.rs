@@ -129,6 +129,16 @@ pub fn find(title: &str) -> Option<Window> {
     }
 }
 
+/// Whether any program has a top-level window with this exact title (the
+/// game, behind other windows or not). [`find`] is for this program's own.
+pub fn is_open(title: &str) -> bool {
+    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    // SAFETY: `wide` ends in a NUL and outlives the call; a window is only
+    // looked for, nothing is sent to it.
+    unsafe { FindWindowExW(None, None, None, windows::core::PCWSTR(wide.as_ptr())) }
+        .is_ok_and(|hwnd| !hwnd.is_invalid())
+}
+
 /// The foreground window and its title.
 pub fn foreground() -> Option<(Window, String)> {
     // SAFETY: plain Win32 queries with valid buffers.

@@ -341,7 +341,7 @@ pub(super) fn contents(
             ui.end_row();
             ui.label("Import every").on_hover_text(
                 "Once signed in below, your character is imported at \
-                 start and, when you price an item, if this many minutes have passed. \
+                 start and then this often while the game is open. \
                  0: only when you press Import now",
             );
             ui.horizontal(|ui| {
