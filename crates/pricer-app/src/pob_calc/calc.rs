@@ -714,6 +714,7 @@ impl Calc {
         let about = RotationChange {
             name: rotation.shown_name(),
             kills: rotation.kills,
+            fight: rotation.fight_given(),
             ..RotationChange::default()
         };
         let mut work = || -> Result<Option<RotationChange>> {

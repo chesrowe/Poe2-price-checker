@@ -139,6 +139,8 @@ pub fn run(req: Request) -> Result<()> {
                 .map(|r| {
                     if r.kills {
                         format!("{} (enemies die)", r.name)
+                    } else if let Some(s) = r.fight {
+                        format!("{} (a {s:.0} s fight)", r.name)
                     } else {
                         r.name.clone()
                     }

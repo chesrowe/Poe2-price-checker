@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use pricer_core::Config;
 use pricer_core::pob::dps_number;
-use pricer_core::rotation::{Kept, Rotation, RotationWorked, Step};
+use pricer_core::rotation::{FIGHT_RANGE, Kept, Rotation, RotationWorked, Step};
 
 /// Where each build's rotation is kept.
 pub fn store(cache_dir: &Path) -> PathBuf {
@@ -79,6 +79,8 @@ pub struct Request {
     pub tough: Option<String>,
     /// The kind of enemy ([`Overrides::enemy`]).
     pub enemy: Option<String>,
+    /// How long the fight lasts ([`Overrides::fight`]).
+    pub fight: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -106,6 +108,7 @@ impl Request {
             kills: self.kills.clone(),
             tough: self.tough.clone(),
             enemy: self.enemy.clone(),
+            fight: self.fight.clone(),
         }
     }
 
@@ -233,6 +236,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.kills.is_some()
         || req.tough.is_some()
         || req.enemy.is_some()
+        || req.fight.is_some()
         || req.no_triggers;
     let changed = changed || picked_other || pasted.is_some();
     if req.save && pasted.is_some() {
@@ -288,6 +292,9 @@ pub struct Overrides {
     /// The kind of enemy (Rotation::enemy): `normal`, `rare`, `boss`,
     /// `pinnacle`, or `config` for the build's Configuration.
     pub enemy: Option<String>,
+    /// About how many seconds the boss lives (Rotation::fight), or `off`:
+    /// the long run. Of no account when the enemies die.
+    pub fight: Option<String>,
 }
 
 impl Overrides {
@@ -375,6 +382,25 @@ impl Overrides {
                 })?)
             };
         }
+        if let Some(f) = &self.fight {
+            rotation.fight = match f.trim().to_ascii_lowercase().as_str() {
+                "off" | "no" | "none" | "long" => None,
+                n => Some(
+                    n.trim_end_matches('s')
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|s: &f64| (FIGHT_RANGE.0..=FIGHT_RANGE.1).contains(s))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "--fight: how many seconds the boss lives ({} to {}), or off",
+                                FIGHT_RANGE.0,
+                                FIGHT_RANGE.1
+                            )
+                        })?,
+                ),
+            };
+        }
         if let Some(n) = &self.serpent_targets {
             rotation.serpent_targets = match n.trim() {
                 "all" | "pack" => 0,
@@ -440,9 +466,13 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     if let Some(e) = rotation.enemy {
         let _ = writeln!(out, "  against: {}", e.label());
     }
+    let when = match r.fight {
+        Some(f) => format!("over a fight of about {:.0} s", f.seconds),
+        None => "once built up".into(),
+    };
     let _ = writeln!(
         out,
-        "  {} DPS once built up (first cycle {}), a cycle every {:.2} s{}",
+        "  {} DPS {when} (first cycle {}), a cycle every {:.2} s{}",
         dps_number(r.dps),
         dps_number(r.first_cycle_dps),
         r.cycle_seconds,
@@ -452,6 +482,9 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             String::new()
         }
     );
+    if let Some(long) = r.fight.and_then(|f| f.long_dps) {
+        let _ = writeln!(out, "  {} DPS in the long run", dps_number(long));
+    }
     if r.pack > 1 {
         let _ = writeln!(
             out,

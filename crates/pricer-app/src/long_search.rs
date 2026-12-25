@@ -1941,6 +1941,7 @@ mod tests {
             rotation: None,
             pack: None,
             layout: None,
+            fight: None,
             ask_file: None,
             json: false,
         };
@@ -2040,6 +2041,7 @@ mod tests {
             rotation: None,
             pack: None,
             layout: None,
+            fight: None,
             ask_file: None,
             json: false,
         };
@@ -2173,6 +2175,7 @@ mod tests {
             rotation: None,
             pack: None,
             layout: None,
+            fight: None,
             ask_file: None,
             json: false,
         };
@@ -2273,6 +2276,7 @@ mod tests {
             rotation: None,
             pack: None,
             layout: None,
+            fight: None,
             ask_file: None,
             json: false,
         };
