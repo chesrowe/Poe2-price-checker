@@ -853,7 +853,7 @@ pub struct LifeBack {
 }
 
 impl LifeBack {
-    /// `Right now: 0 regeneration + 73 leech - 76 skill cost = -3 life per
+    /// `While attacking: 0 regeneration + 73 leech - 76 skill cost = -3 life per
     /// second`: the sum, so what's missing is seen at a glance. The cost
     /// and the drain only where there are any (most skills cost mana).
     pub fn words(&self) -> String {
@@ -872,7 +872,7 @@ impl LifeBack {
             "life"
         };
         format!(
-            "Right now: {regen} regeneration + {leech} leech{lost} = {} {of} per second.",
+            "While attacking: {regen} regeneration + {leech} leech{lost} = {} {of} per second.",
             regen + leech - cost - drain
         )
     }
@@ -1782,7 +1782,7 @@ mod tests {
         };
         assert_eq!(
             back.words(),
-            "Right now: 0 regeneration + 73 leech - 76 skill cost = -3 life per second."
+            "While attacking: 0 regeneration + 73 leech - 76 skill cost = -3 life per second."
         );
         back.drain = 87.4;
         assert!(
@@ -1793,7 +1793,7 @@ mod tests {
         back.with_es = true;
         assert_eq!(
             back.words(),
-            "Right now: 0 regeneration + 73 leech = 73 life and Energy Shield per second."
+            "While attacking: 0 regeneration + 73 leech = 73 life and Energy Shield per second."
         );
     }
 

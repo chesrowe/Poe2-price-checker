@@ -1740,7 +1740,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       spent now, and the results show life/s.
 - [ ] The same tick with the slider at full DPS says it isn't counted.
 - [ ] In game, on a build that pays life for its skill (Blood Magic) or
-      runs Berserk: the "Right now" sum's sign matches your life while you
+      runs Berserk: the "While attacking" sum's sign matches your life while you
       hit a boss without being hit.
 - [ ] On your own character (goal: your skill rotation): the slider all
       the way right, in the middle and all the way left: each step left

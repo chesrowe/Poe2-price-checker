@@ -4446,14 +4446,18 @@ fn row(
                         );
                     }
                     if let Some(bought) = &m.listing {
-                        ui.horizontal_wrapped(|ui| {
-                            if !bought.seller().is_empty() {
-                                ui.label(
-                                    RichText::new(format!("sold by {}", bought.seller()))
-                                        .small()
-                                        .color(MUTED),
-                                );
-                            }
+                        // The seller on a line of its own, and the buttons
+                        // on one that doesn't wrap: in a wrapping line each
+                        // button (its own scope) got only the width left
+                        // over, and "Travel" ran down it a letter a line.
+                        if !bought.seller().is_empty() {
+                            ui.label(
+                                RichText::new(format!("sold by {}", bought.seller()))
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
+                        ui.horizontal(|ui| {
                             if stable(ui, ("optimizer-listing-open", at), |ui| {
                                 ui.small_button("Open on trade site")
                             })
