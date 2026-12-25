@@ -365,7 +365,7 @@ fn a_quick_search_keeps_to_what_its_told_then_goes_on() {
     let (wake_tx, wake_rx) = channel();
     let run = OptimizeRun::start(
         cache.path().join("pob-calc"),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
+        usable_fixture(cache.path()),
         String::new(),
         OptimizeRequest {
             points: 12,
@@ -866,7 +866,7 @@ fn the_optimizer_swaps_passives() {
     let pob = find(&dir).unwrap();
     let cache = tempfile::tempdir().unwrap();
     let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
-    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let build = usable_fixture(cache.path());
     calc.load(&build).unwrap();
     let only_passives = OptimizeRequest {
         gems: false,
@@ -959,7 +959,7 @@ fn a_passive_swaps_rows_add_up_to_what_it_gained() {
     let pob = find(&dir).unwrap();
     let cache = tempfile::tempdir().unwrap();
     let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
-    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let build = usable_fixture(cache.path());
     calc.load(&build).unwrap();
     let only_passives = OptimizeRequest {
         gems: false,
@@ -1078,7 +1078,7 @@ fn the_optimizer_anoints_the_amulet() {
         serde_json::to_vec(&recipes).unwrap(),
     )
     .unwrap();
-    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let build = usable_fixture(cache.path());
     let mut calc = Calc::start(&pob, &calc_dir).unwrap();
     calc.load(&build).unwrap();
     let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
@@ -3164,4 +3164,347 @@ fn free_weapon_masteries_are_no_points() {
         .filter(|p| p.additional_text.as_deref() == Some("<b>{Weapon set 3}"))
         .collect();
     assert_eq!(third.len(), 1, "{:?}", made.build.passives);
+}
+
+/// The fixture with what its gems and crossbow need met, for a test of
+/// something else. As it is, it's 53 Strength and 74 Dexterity short, which
+/// the search makes up for before anything else, with the points the test
+/// means to be spent on what it's about.
+fn usable_fixture(dir: &Path) -> PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let xml = std::fs::read_to_string(fixture).unwrap();
+    // On a ring it wears.
+    let line = "+29 to Strength\n";
+    assert!(xml.contains(line));
+    let build = dir.join("usable.xml");
+    let more = format!("{line}+100 to all Attributes\n");
+    std::fs::write(&build, xml.replacen(line, &more, 1)).unwrap();
+    build
+}
+
+/// The attributes `build` has and those its gems and gear need, by PoB.
+fn attributes(calc: &mut Calc) -> [(f64, f64); 3] {
+    let names = ["Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt"].map(str::to_owned);
+    let (_, v) = calc.output(&names, false, None).unwrap();
+    let of = |n: &str| v.get(n).and_then(Value::as_f64).unwrap_or(0.0);
+    ["Str", "Dex", "Int"].map(|a| (of(a), of(&format!("Req{a}"))))
+}
+
+/// An amulet that gives `line` and nothing else, worn.
+fn wear_amulet(calc: &mut Calc, line: &str) {
+    calc.edit(
+        &pricer_core::pob::Change::AddItem {
+            item: pricer_core::pob::NewItem::Text {
+                item: format!("Rarity: RARE\nTest Choker\nStellar Amulet\nImplicits: 0\n{line}\n"),
+            },
+            wear: true,
+            slot: Some("Amulet".into()),
+            active: false,
+        },
+        None,
+    )
+    .unwrap();
+}
+
+/// The fixture's Mercenary with a tree of 20 points, every attribute
+/// passive on it giving Strength, and an amulet that leaves it 3 Dexterity
+/// short of what it needs: Ches's own build on 2026-12-25 (107 of 110).
+/// Says how many attribute passives the tree has.
+fn three_dexterity_short(calc: &mut Calc) -> usize {
+    use pricer_core::optimize::OptimizeRequest;
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&build).unwrap();
+    let spent = calc
+        .optimize(
+            &OptimizeRequest {
+                points: 20,
+                respec: 0,
+                ..only_the_tree()
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+    for change in spent.changes() {
+        calc.edit(&change, None).unwrap();
+    }
+    let picked: Vec<u32> = calc.tree_alloc(None).unwrap().chosen.into_keys().collect();
+    for node in &picked {
+        calc.edit(
+            &pricer_core::pob::Change::Alloc {
+                node: *node,
+                attribute: Some("Strength".into()),
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+    }
+    wear_amulet(calc, "+0 to Dexterity");
+    let (has, needs) = attributes(calc)[1];
+    wear_amulet(
+        calc,
+        &format!(
+            "{:+} to Dexterity\n+100 to Strength\n+100 to Intelligence",
+            needs - has - 3.0
+        ),
+    );
+    let (has, needs) = attributes(calc)[1];
+    assert_eq!(needs - has, 3.0, "{has} of {needs}");
+    picked.len()
+}
+
+/// A search of the passive tree alone.
+fn only_the_tree() -> pricer_core::optimize::OptimizeRequest {
+    pricer_core::optimize::OptimizeRequest {
+        gems: false,
+        items: false,
+        anoints: false,
+        jewels: false,
+        socketables: false,
+        flasks: false,
+        rares: false,
+        ..Default::default()
+    }
+}
+
+/// Ches, 2026-12-25: "Maybe it could be made to keep all the requirements
+/// for the gems and items it picks". His build was 3 Dexterity short, and
+/// the search only kept a build from falling further short than it was, so
+/// everything it found left one of his supports switched off. A build
+/// that starts short is brought up to what it needs first, and stays there.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn the_optimizer_meets_requirements_the_build_falls_short_of() {
+    use pricer_core::optimize::OptimizeRequest;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let picks = three_dexterity_short(&mut calc);
+    assert!(picks > 0);
+    let tree = calc.tree_alloc(None).unwrap();
+    let ask = OptimizeRequest {
+        points: 0,
+        respec: 4,
+        ..only_the_tree()
+    };
+    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    let short = |n: &Option<pricer_core::optimize::Numbers>| n.as_ref().unwrap().short_text();
+    assert_eq!(short(&info.before).as_deref(), Some("3 Dexterity"));
+    assert_eq!(short(&info.after), None);
+    // The build is as it was: its attribute passives give what they did.
+    let now = calc.tree_alloc(None).unwrap();
+    assert_eq!((now.alloc, now.chosen), (tree.alloc, tree.chosen));
+    // In the plan, PoB says every requirement is met.
+    for change in info.changes() {
+        calc.edit(&change, None).unwrap();
+    }
+    for (has, needs) in attributes(&mut calc) {
+        assert!(has >= needs, "{has} of {needs}");
+    }
+
+    // Nothing it may change can help: said, not passed over.
+    three_dexterity_short(&mut calc);
+    let nothing = OptimizeRequest { respec: 0, ..ask };
+    let info = calc.optimize(&nothing, None, &mut |_| {}).unwrap();
+    assert_eq!(short(&info.after).as_deref(), Some("3 Dexterity"));
+    assert!(
+        info.notes.iter().any(|n| n.contains("3 Dexterity short")),
+        "{:?}",
+        info.notes
+    );
+}
+
+/// The same for the long search's whole passive trees, which are put
+/// together from the build's own tree and not from where the greedy
+/// search stands (Ches's find of 2026-12-25, 34 passives moved).
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn whole_trees_meet_requirements_the_build_falls_short_of() {
+    use pricer_core::long_search::LongAsk;
+    use pricer_core::optimize::OptimizeRequest;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    three_dexterity_short(&mut calc);
+    let ask = OptimizeRequest {
+        points: 0,
+        respec: 4,
+        ..only_the_tree()
+    };
+    let long = LongAsk {
+        workers: 1,
+        ..LongAsk::default()
+    };
+    let mut finds = Vec::new();
+    let started = std::time::Instant::now();
+    calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+        LongEvent::Find(f) => {
+            finds.push(*f);
+            true
+        }
+        LongEvent::TriedAgain(_) => true,
+        LongEvent::Tick { .. } => {
+            finds.iter().filter(|f| f.stage == "trees").count() < 3
+                && started.elapsed().as_secs() < 240
+        }
+    })
+    .unwrap();
+    assert!(finds.iter().any(|f| f.stage == "trees"), "no whole tree");
+    for f in &finds {
+        println!("{} {}", f.stage, f.score);
+        assert_eq!(f.after.as_ref().unwrap().short_text(), None, "{f:#?}");
+        let changes = f.info().changes();
+        for c in &changes {
+            calc.edit(c, None).unwrap();
+        }
+        for (has, needs) in attributes(&mut calc) {
+            assert!(has >= needs, "{}: {has} of {needs}", f.stage);
+        }
+        for _ in &changes {
+            calc.undo(None).unwrap();
+        }
+    }
+}
+
+/// With no passive to change, a support that needs what's missing makes
+/// way for one that doesn't: the way back Ches was told of by hand (Mana
+/// Leech, blue, for Culmination, green), at the least cost.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_support_makes_way_for_one_the_build_can_use() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::Change;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&build).unwrap();
+    for name in ["Rapid Attacks I", "Pierce I"] {
+        calc.edit(
+            &Change::AddGem {
+                group: 1,
+                name: name.into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+    }
+    // Only the supports need anything (5 Dexterity each, both green), and
+    // there's enough for one of them.
+    let free = "Equipment and Skill Gems have 100% reduced Attribute Requirements";
+    wear_amulet(&mut calc, free);
+    let (has, needs) = attributes(&mut calc)[1];
+    assert_eq!(needs, 10.0);
+    wear_amulet(
+        &mut calc,
+        &format!(
+            "{free}\n{:+} to Dexterity\n+100 to Strength\n+100 to Intelligence",
+            7.0 - has
+        ),
+    );
+    let ask = OptimizeRequest {
+        gems: true,
+        passives: false,
+        ..only_the_tree()
+    };
+    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    println!("{:#?} {:?}", info.moves, info.notes);
+    let short = |n: &Option<pricer_core::optimize::Numbers>| n.as_ref().unwrap().short_text();
+    assert_eq!(short(&info.before).as_deref(), Some("3 Dexterity"));
+    assert_eq!(short(&info.after), None);
+    for change in info.changes() {
+        calc.edit(&change, None).unwrap();
+    }
+    let (has, needs) = attributes(&mut calc)[1];
+    assert!(has >= needs, "{has} of {needs}");
+}
+
+/// The weapon in the other weapon set must still be usable: PoB counts what
+/// the set in use needs, so a search of set 1 could sell the Dexterity set
+/// 2's weapon is held with (Ches throws his traps from there).
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn the_other_weapon_sets_weapon_can_still_be_used() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::{Change, NewItem};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let run = |calc: &mut Calc, bow: bool| {
+        calc.reload(&build).unwrap();
+        // What set 1 needs comes from a ring no search here may change.
+        let mut worn = vec![(
+            "Ring 1",
+            "Rarity: RARE\nTest Loop\nIron Ring\nImplicits: 0\n+100 to Dexterity\n+100 to Strength\n",
+        )];
+        if bow {
+            worn.push((
+                "Weapon 1 Swap",
+                "Rarity: RARE\nTest Song\nGemini Bow\nImplicits: 0\n",
+            ));
+        }
+        for (slot, item) in worn {
+            calc.edit(
+                &Change::AddItem {
+                    item: NewItem::Text { item: item.into() },
+                    wear: true,
+                    slot: Some(slot.into()),
+                    active: false,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        wear_amulet(calc, "+200 to Dexterity");
+        let ask = OptimizeRequest {
+            items: true,
+            passives: false,
+            keep: 0.0,
+            keep_resists: false,
+            keep_speed: false,
+            keep_mana: false,
+            keep_stuns: false,
+            skip_slots: [
+                "Helmet",
+                "Body Armour",
+                "Gloves",
+                "Boots",
+                "Belt",
+                "Ring 1",
+                "Ring 2",
+                "Weapon 1",
+                "Weapon 2",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            ..only_the_tree()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        for change in info.changes() {
+            calc.edit(&change, None).unwrap();
+        }
+        println!(
+            "{bow}: {:?}",
+            info.moves.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+        attributes(calc)[1]
+    };
+    let (has, needs) = run(&mut calc, false);
+    assert!(
+        has >= needs && has < 200.0,
+        "sold when nothing needs it: {has}"
+    );
+    let (has, _) = run(&mut calc, true);
+    assert!(has >= 200.0, "{has} left for the bow");
 }

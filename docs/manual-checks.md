@@ -1771,6 +1771,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character: with "Stun protection may not drop" ticked, a
       plan followed in game doesn't get you stunned more often; unticked,
       the summary's "Stuns" line says what a plan gave up.
+- [ ] On your own character while short of an attribute: a result's first
+      changes make up for it ("to meet requirements"), and with the plan
+      followed in game no gem or item is switched off.
 - [ ] On a Master at Arms with every passive point spent: "Spend" counts no
       more points than the game shows unspent.
 - [ ] (Harness, `optimizer`) "Show on tree" shows the search's tree in the
