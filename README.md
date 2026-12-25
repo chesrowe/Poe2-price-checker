@@ -1459,7 +1459,11 @@ the finished plan, since its own number counts from where the refunds
 before it left the build).
 Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
-met, resistances and movement speed may not drop (untick to allow
+met (the weapon in your other weapon set included), and a build that starts
+short of one is brought up to it first: an attribute passive gives the missing
+attribute, one close by is taken, or a support makes way for one you can use.
+If nothing it may change makes up for it, the result says how much is
+short. Resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
 says how long it lasts, before and after), nor may enemy hits stun you more

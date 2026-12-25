@@ -1292,6 +1292,21 @@ fn find_body(
         }
         _ => Err("no build yet".to_owned()),
     };
+    // Its numbers count gems and gear that won't work until this is made
+    // up for: said on the find itself, before the button that takes it.
+    let after = find.after.as_ref();
+    let short = after.and_then(|n| {
+        n.short_text()
+            .or_else(|| n.set2.as_ref().and_then(|two| two.short_text()))
+    });
+    if let Some(short) = short {
+        ui.label(
+            RichText::new(format!(
+                "{short} short: a gem or item stays switched off until you make up for it."
+            ))
+            .color(PRICE),
+        );
+    }
     ui.horizontal_wrapped(|ui| {
         let info = find.info();
         let busy = o.editing > 0 || !o.edits.is_empty();

@@ -833,6 +833,10 @@ pub struct Numbers {
     /// It can't be stunned at all (Unwavering Stance and the like).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stun_immune: bool,
+    /// How many points of each attribute (`Str`, `Dex`, `Int`) it is short
+    /// of what its gems and gear need; those it has enough of aren't in it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub short: BTreeMap<String, f64>,
     /// Weapon set 2's numbers, when both sets were searched: its goal's
     /// value, its skill's damage, and its defences (its weapons give
     /// their own resistances).
@@ -841,6 +845,20 @@ pub struct Numbers {
 }
 
 impl Numbers {
+    /// `3 Dexterity`, `3 Dexterity and 10 Intelligence`: what's missing for
+    /// its gems and gear to work (none: every requirement is met).
+    pub fn short_text(&self) -> Option<String> {
+        let parts: Vec<String> = [
+            ("Str", "Strength"),
+            ("Dex", "Dexterity"),
+            ("Int", "Intelligence"),
+        ]
+        .iter()
+        .filter_map(|(id, name)| Some(format!("{} {name}", self.short.get(*id)?.ceil())))
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" and "))
+    }
+
     /// `keeps up (+2.1/s)`, `lasts 14s (-3.5/s)`.
     pub fn mana_text(&self) -> Option<String> {
         let net = self.mana_net?;
@@ -907,6 +925,11 @@ pub struct Move {
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
+    /// One of the build's own attribute passives that gives another
+    /// attribute now, for what the gems and gear need: in the tree before
+    /// and after, unlike any other passive's row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switched: bool,
     /// A rare the search made: its base and mods, as rolled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rare: Option<Rare>,
@@ -1240,9 +1263,18 @@ impl OptimizeInfo {
         let Some(node) = self.moves.get(at).and_then(|m| passive(&m.change)) else {
             return false;
         };
+        // One switched to another attribute was there all along: undone only
+        // if the tree gave it up after (its refund tells that).
+        if self.moves[at].switched {
+            return self.moves[at + 1..]
+                .iter()
+                .any(|m| matches!(m.change, Change::Dealloc { node: n } if n == node))
+                && !self.tree_alloc.contains(&node);
+        }
         let mine: Vec<&Change> = self
             .moves
             .iter()
+            .filter(|m| !m.switched)
             .map(|m| &m.change)
             .filter(|c| passive(c) == Some(node))
             .collect();
@@ -1328,6 +1360,11 @@ impl OptimizeInfo {
             _ => None,
         };
         lines.extend(stuns(b, a));
+        // The same for what it was short of. (Still short: the search's
+        // notes say so, and what it means.)
+        if let (Some(short), None) = (b.short_text(), a.short_text()) {
+            lines.push(format!("Requirements: was {short} short, now met"));
+        }
         // Both weapon sets: each set's own lines, named (set 2's goal,
         // its skill's damage, its EHP: its weapons give their own).
         if let (Some(b2), Some(a2)) = (&b.set2, &a.set2) {
@@ -1824,6 +1861,45 @@ mod tests {
         assert_eq!(words(&moves, &moves[4]), moves[4].text);
     }
 
+    /// A build that starts short of what its gear needs says so, and that
+    /// the plan makes up for it; one that isn't says nothing.
+    #[test]
+    fn what_a_build_is_short_of_in_words() {
+        let mut info: OptimizeInfo = serde_json::from_value(serde_json::json!({
+            "goal": "damage",
+            "before": {"score": 1.0, "short": {"Dex": 2.5, "Str": 10}},
+            "after": {"score": 1.0},
+        }))
+        .unwrap();
+        let said = |info: &OptimizeInfo| info.summary().pop().unwrap();
+        assert_eq!(
+            said(&info),
+            "Requirements: was 10 Strength and 3 Dexterity short, now met"
+        );
+        info.after = info.before.clone();
+        assert!(!said(&info).starts_with("Requirements"));
+    }
+
+    /// An attribute passive switched to another attribute isn't bought: its
+    /// row stands while the passive does, and a refund after it still shows.
+    #[test]
+    fn a_switched_passive_is_no_purchase() {
+        let mut info: OptimizeInfo = serde_json::from_value(serde_json::json!({
+            "moves": [
+                {"kind": "passive", "text": "Change", "gain": "", "switched": true,
+                 "change": {"kind": "alloc", "node": 1, "attribute": "Dexterity"}},
+                {"kind": "respec", "text": "Refund", "gain": "",
+                 "change": {"kind": "dealloc", "node": 1}},
+            ],
+            "tree_alloc": [2],
+        }))
+        .unwrap();
+        assert!(info.undone(0) && !info.undone(1));
+        info.moves.truncate(1);
+        info.tree_alloc = vec![1, 2];
+        assert!(!info.undone(0));
+    }
+
     #[test]
     fn a_refund_taken_back_later_is_undone() {
         let mv = |change: Change| Move {
@@ -1838,6 +1914,7 @@ mod tests {
             net: None,
             way: Vec::new(),
             wanted: false,
+            switched: false,
             rare: None,
             trade_ref: None,
             listing: None,
@@ -2309,6 +2386,7 @@ mod tests {
                 net: None,
                 way: Vec::new(),
                 wanted: false,
+                switched: false,
                 rare: None,
                 trade_ref: None,
                 listing: None,

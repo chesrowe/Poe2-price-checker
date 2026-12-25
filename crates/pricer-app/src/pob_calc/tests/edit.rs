@@ -880,6 +880,11 @@ fn a_copy_of_pobs_source_lays_out_and_allocates_the_tree() {
     let on_path: Vec<&String> = path.iter().filter_map(|id| a.chosen.get(id)).collect();
     assert!(on_path.len() > 1, "{path:?} {:?}", a.chosen);
     assert!(on_path.iter().all(|c| *c == "Dexterity"), "{:?}", a.chosen);
+    let mut int = || {
+        let (_, v) = calc.output(&["Int".to_owned()], false, None).unwrap();
+        v["Int"].as_f64().unwrap()
+    };
+    let int_before = int();
     calc.edit(
         &Change::Alloc {
             node: attr,
@@ -894,6 +899,10 @@ fn a_copy_of_pobs_source_lays_out_and_allocates_the_tree() {
         a.chosen.get(&attr).map(String::as_str),
         Some("Intelligence")
     );
+    // Counted at once, not from the next edit on (until 2026-12-25 only
+    // the pick changed).
+    let (_, v) = calc.output(&["Int".to_owned()], false, None).unwrap();
+    assert_eq!(v["Int"].as_f64().unwrap(), int_before + 5.0);
 
     // A jewel socket: allocated, a jewel put in it, its radius ring.
     assert!(a.sockets.is_empty(), "{:?}", a.sockets);

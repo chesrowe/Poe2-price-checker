@@ -23,6 +23,7 @@
     {"wait_ms": 500},
     {"shot": "optimizer-anoints-none.png"},
     {"expect_text": "Finished without trying anything"},
-    {"expect_state": {"path": "/optimizer/notes/0", "equals": "Anoints weren't tried: the build wears no amulet to anoint."}}
+    {"expect_state": {"path": "/optimizer/notes/0", "contains": "short of what your gems and gear need"}},
+    {"expect_state": {"path": "/optimizer/notes/1", "equals": "Anoints weren't tried: the build wears no amulet to anoint."}}
   ]
 }

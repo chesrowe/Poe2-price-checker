@@ -20,7 +20,7 @@
     {"expect_text": "set 2 counts 50%"},
     {"shot": "optimizer-weapon-sets-setup.png"},
     {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
-    {"wait_for": "Best so far"},
+    {"wait_for": "Best so far, still searching"},
     {"wait_ms": 15000},
     {"click": {"label": "Stop and keep the best so far", "role": "Button", "exact": true}},
     {"wait": "ready"},

@@ -2234,6 +2234,8 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
             format!("keeps {} and {last}", keeps.join(", "))
         });
     }
+    // (No tick for it: a gem or item you can't use does nothing.)
+    parts.push("requirements always met".into());
     if o.ask.passives {
         let kept = o.always().len();
         if kept > 0 {
