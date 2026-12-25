@@ -466,6 +466,87 @@ fn a_copy_of_pobs_source_imports_the_prosperos_coins_worn() {
     }
 }
 
+/// A skill an item grants is in the build once, and reserves what the
+/// game says (Ches, 2026-12-25: "-57" Spirit left of 100). GGG lists
+/// Cospri's Will's Withering Presence on the item and, with its supports,
+/// among the skills; PoB kept both, each reserving 30. In the game the
+/// item's reserves nothing itself, only its supports do (Clarity II: 20).
+/// The shapes are GGG's, as read from other characters on poe.ninja.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_counts_an_items_skill_once() {
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let path = cache.path().join("build.xml");
+    std::fs::copy(build, &path).unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let support = |name: &str| json!({ "typeLine": name, "baseType": name, "support": true, "properties": [] });
+    let presence = |reserves: bool, supports: Vec<Value>| {
+        let mut properties = vec![json!({ "name": "Level", "values": [["16", 0]] })];
+        if reserves {
+            properties.push(json!({ "name": "Reservation", "values": [["30 [Spirit]", 0]] }));
+        }
+        json!({
+            "typeLine": "Withering Presence", "baseType": "Withering Presence",
+            "support": false, "properties": properties, "socketedItems": supports,
+        })
+    };
+    let character = |skills: Vec<Value>| {
+        json!({
+            "id": "0", "name": "Fixture", "realm": "poe2", "class": "Assassin",
+            "league": "Standard", "level": 90, "experience": 1,
+            "equipment": [{
+                "id": "chest", "inventoryId": "BodyArmour", "frameType": 3, "ilvl": 75,
+                "w": 2, "h": 3, "x": 0, "y": 0, "icon": "", "verified": false,
+                "name": "Cospri's Will", "typeLine": "Assassin Garb",
+                "baseType": "Assassin Garb", "rarity": "Unique", "identified": true,
+                "grantedSkills": [{
+                    "name": "Grants Skill", "displayMode": 0,
+                    "values": [["Level 16 Withering Presence", 25]],
+                }],
+                "explicitMods": ["32% to [Resistances|Chaos Resistance]"],
+            }],
+            "skills": skills, "passives": { "hashes": [] }, "jewels": [],
+        })
+    };
+    let mut check = |skills: Vec<Value>, groups: usize, reserved: f64| {
+        let imported = calc.import(&path, &character(skills), false).unwrap();
+        // As the overlay does it: the saved text, loaded again.
+        let saved = cache.path().join("saved.xml");
+        std::fs::write(&saved, &imported.xml).unwrap();
+        for file in [None, Some(&saved)] {
+            if let Some(file) = file {
+                calc.load(file).unwrap();
+            }
+            let info = calc.output(&["Spirit".into(), "SpiritUnreserved".into()], false, None);
+            let (_, values) = info.unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            assert_eq!(num("Spirit") - num("SpiritUnreserved"), reserved);
+        }
+        let named = imported
+            .xml
+            .matches("nameSpec=\"Withering Presence\"")
+            .count();
+        assert_eq!(named, groups, "{}", imported.xml);
+    };
+    // The item's alone: once, with only its support's 20.
+    check(vec![presence(false, vec![support("Clarity II")])], 1, 20.0);
+    // Imported again, as every few minutes.
+    check(vec![presence(false, vec![support("Clarity II")])], 1, 20.0);
+    // The gem worn as well, at the same level: both, and the gem's 30.
+    check(
+        vec![
+            presence(true, vec![]),
+            presence(false, vec![support("Clarity II")]),
+        ],
+        2,
+        50.0,
+    );
+}
+
 /// PoB's own import code, with the app's PoB copy: run by hand like
 /// the test above. The hand-written character's ring replaces the
 /// fixture build's rings, and the build names the character.

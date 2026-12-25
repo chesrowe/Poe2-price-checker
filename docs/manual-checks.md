@@ -1318,6 +1318,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Skill Speed at 250, taken from community pages); Jagged Edge's
       shards (one per Impale extracted, damage per shard); Ghost Dance's
       ES regeneration (2% of Evasion a second after losing a shroud).
+- [ ] With Soul Collector: the Character window's "in town, before a
+      Killstreak" lines match the game's Energy Shield and Evasion in the
+      hideout, and the numbers above them match in a map from a Killstreak
+      of 25.
+- [ ] Wearing Cospri's Will (or another unique that grants a Spirit skill):
+      after "Re-import character", the skill is in the Skills window once,
+      with its supports, and Unreserved Spirit is what the game shows.
 - [ ] Dagger implicits (2026-12-19), checked against a clone of PoB 0.26
       by an ignored test only: with "Damage of Ambushing Hits with this
       weapon is Lucky" (Engraved Knife, Ornate Knife), an ambush Viper
