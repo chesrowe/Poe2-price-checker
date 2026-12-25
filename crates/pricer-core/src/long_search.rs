@@ -689,7 +689,11 @@ impl LongState {
             Some(_) => share.max(0.002),
             None => share,
         };
-        let ehp = after.ehp.filter(|_| share < 0.999).and_then(|ehp| {
+        // Nor with life recovery in EHP's side of the score: how much of it
+        // was EHP can't be told. (Only a kept search that lost its
+        // `before`: those that count recovery all keep it.)
+        let told = share < 0.999 && self.ask.recovery_counted().is_none();
+        let ehp = after.ehp.filter(|_| told).and_then(|ehp| {
             let goal_side = start * (after.score / start).powf(share);
             let gain = (find.score / goal_side).powf(1.0 / (1.0 - share));
             (gain.is_finite() && gain > 0.0).then_some(ehp / gain)

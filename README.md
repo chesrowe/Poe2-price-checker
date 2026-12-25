@@ -1395,7 +1395,14 @@ The slider under it weighs that against your EHP: all
 the way right is full DPS, all the way left full EHP, and between them the
 words under it say the trade ("1% more DPS counts as much as 3% more
 EHP", where it starts); its right end is whatever you picked, the skill
-rotation too, and its place is kept for each build. Tick what
+rotation too, and its place is kept for each build. "Look for life
+regen too", under it, counts the life you get back in a fight as more
+EHP: regeneration, leech and life gained on hit (Energy Shield too), less
+what your skill costs in life and what drains you (Berserk). It says
+where your build stands now as a sum, and each change then shows its
+life per second. The seconds beside it (10 to start with) say how much
+it's worth: longer counts regeneration for more. Flasks, life recouped
+and Energy Shield recharge aren't in it. Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it, and the skill gem's empty support
 sockets filled; with the skill rotation as the goal, on every skill the
@@ -1927,6 +1934,7 @@ poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; 
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
 poe2-pricer optimize --goal PoisonDPS --balance 40  # the DPS to EHP slider: 40% Poison DPS, 60% EHP (100: DPS alone, 0: EHP alone; default 75)
+poe2-pricer optimize --balance 50 --recovery 10  # life got back in 10 s of a fight (regen, leech, less life costs) counts as EHP
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal

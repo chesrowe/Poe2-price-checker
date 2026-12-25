@@ -1735,6 +1735,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `optimizer_balance`) The slider from "Full EHP" to "Full
       DPS" starts at 75% DPS, moves, says the trade in words, and the
       results show DPS and EHP, on top and on each change.
+- [ ] (Harness, `optimizer_life_regen`) "Look for life regen too" under
+      the slider is off, ticks, says what regenerates, leeches and is
+      spent now, and the results show life/s.
+- [ ] The same tick with the slider at full DPS says it isn't counted.
+- [ ] In game, on a build that pays life for its skill (Blood Magic) or
+      runs Berserk: the "Right now" sum's sign matches your life while you
+      hit a boss without being hit.
 - [ ] On your own character (goal: your skill rotation): the slider all
       the way right, in the middle and all the way left: each step left
       ends with more EHP and less DPS; the slider's place is kept for this

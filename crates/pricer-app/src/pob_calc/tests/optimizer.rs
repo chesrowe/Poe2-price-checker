@@ -2361,6 +2361,126 @@ fn the_balance_trades_damage_for_ehp() {
     );
 }
 
+/// "The optimizer should be able to look for HP regen" (Ches, 2026-12-25):
+/// EHP alone finds none, as it is only how much a build takes from full.
+/// Ticked, the same search ends with more life coming back, says so on
+/// each change, and names regeneration as a goal for a build with none.
+/// Run as the tests around it.
+#[test]
+#[ignore]
+fn the_optimizer_looks_for_life_regen() {
+    use pricer_core::optimize::{OptimizeInfo, OptimizeRequest};
+    use pricer_core::pob::Change;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&fixture).unwrap();
+    let ring = |calc: &mut Calc, line: &str| {
+        let item = Change::AddItem {
+            item: pricer_core::pob::NewItem::Text {
+                item: format!("Rarity: RARE\nTest Loop\nIron Ring\nImplicits: 0\n{line}\n"),
+            },
+            wear: true,
+            slot: Some("Ring 1".into()),
+            active: false,
+        };
+        calc.edit(&item, None).unwrap();
+    };
+    // Where the build stands: what's regenerated and what the skill costs
+    // (Blood Magic: in life), adding up.
+    ring(&mut calc, "50 Life Regeneration per second");
+    let one = calc.optimize_facts(None).unwrap().life_back.unwrap();
+    assert!((one.regen - 50.0).abs() < 0.2, "{one:?}");
+    ring(&mut calc, "Blood Magic");
+    let facts = calc.optimize_facts(None).unwrap();
+    let back = facts.life_back.unwrap();
+    assert!(back.regen.abs() < 0.2 && back.cost > 0.0, "{back:?}");
+    assert!((back.net - (back.leech - back.cost - back.drain)).abs() < 1e-6);
+    // None of it, and yet it can be asked for by name.
+    assert!(facts.goals.iter().any(|g| g.stat == "LifeRegen"));
+
+    ring(&mut calc, "+1 to Strength");
+    let mut at = |recovery: Option<f64>| -> OptimizeInfo {
+        // The same quick search as the_balance_trades_damage_for_ehp's.
+        let ask = OptimizeRequest {
+            gems: false,
+            passives: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            keep: 0.0,
+            keep_resists: false,
+            keep_stuns: false,
+            balance: Some(0.5),
+            recovery,
+            ..OptimizeRequest::default()
+        };
+        calc.optimize(&ask, None, &mut |_| {}).unwrap()
+    };
+    let (without, with) = (at(None), at(Some(30.0)));
+    println!("{:#?}\n{:#?}", without.summary(), with.summary());
+    // Not asked for, it isn't mentioned.
+    assert!(without.after.as_ref().unwrap().life_back.is_none());
+    let (before, after) = (with.before.as_ref().unwrap(), with.after.as_ref().unwrap());
+    let (b, a) = (before.life_back.unwrap(), after.life_back.unwrap());
+    assert!(a > b + 10.0, "{b} to {a}");
+    // The changes' own amounts add up to it, and say it.
+    let steps: f64 = with
+        .step_sides()
+        .iter()
+        .filter_map(|s| s.as_ref()?.life_back)
+        .sum();
+    assert!((steps - (a - b)).abs() < 1e-6, "{steps}");
+    assert!(with.moves.iter().any(|m| m.gain.contains("life +")));
+    // EHP is still EHP, whatever the score counted beside it.
+    let last = with.moves.last().unwrap().sides.unwrap();
+    assert!((last.ehp - after.ehp.unwrap() / before.ehp.unwrap()).abs() < 1e-6);
+    // What it gave up for it is a real trade: less of the rest.
+    let rest = |o: &OptimizeInfo| {
+        let n = o.after.as_ref().unwrap();
+        n.dps.unwrap() * n.ehp.unwrap()
+    };
+    assert!(rest(&with) <= rest(&without) * 1.001);
+
+    // A bought rare's trade search asks for it too: PoB weighs the site's
+    // regeneration mod only once it counts.
+    let mut weighs_regen = |recovery: Option<f64>| -> bool {
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            passives: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            balance: Some(0.5),
+            recovery,
+            ..OptimizeRequest::default()
+        };
+        let mut found = false;
+        let mut search = |q: &Value, _: Option<f64>| {
+            // "# Life Regeneration per second"
+            found |= q["stats"][0]["filters"]
+                .as_array()
+                .is_some_and(|f| f.iter().any(|f| f["id"] == "explicit.stat_3325883026"));
+            Ok(RareListings {
+                listings: Vec::new(),
+                url: String::new(),
+            })
+        };
+        calc.optimize_with(&ask, None, &mut |_| {}, Some(&mut search))
+            .unwrap();
+        found
+    };
+    assert!(!weighs_regen(None));
+    assert!(weighs_regen(Some(30.0)));
+}
+
 /// A weapon slot locked to kinds (Ches, 2026-12-19: main hand
 /// daggers only, the off-hand free): the fixture's crossbow hand,
 /// locked to bows, gets nothing but bows (crafted or unique), not even

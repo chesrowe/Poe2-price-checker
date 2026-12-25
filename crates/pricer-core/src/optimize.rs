@@ -33,17 +33,34 @@ fn is_zero(v: &f64) -> bool {
 /// as 3% more EHP: damage first, but no longer blind to dying.
 pub const BALANCE_START: u32 = 75;
 
+/// The seconds of life got back that count as EHP when "Look for life
+/// regen too" is first ticked. Ches's bosses die within about 10 (said on
+/// 2026-12-25), and it's about as long as a pack holds anyone.
+pub const RECOVERY_START: f64 = 10.0;
+
+/// What those seconds may be set to. Past a minute nearly any regeneration
+/// outweighs all the EHP there is.
+pub const RECOVERY_RANGE: (f64, f64) = (1.0, 60.0);
+
+/// What [`balance_label`] adds for life recovery, before the seconds: the
+/// goal's own name is read back from the label without it.
+pub(crate) const RECOVERY_LABEL: &str = ", life recovery over ";
+
 /// A search's goal with the DPS to EHP slider's place in it ("Poison DPS
 /// 75%, EHP 25%"): a long search's finds are shown under it, and two
 /// searches that differ only by the slider are told apart by it.
 pub fn balance_label(goal_label: &str, ask: &OptimizeRequest) -> String {
     let dps = (ask.dps_share() * 100.0).round() as u32;
-    match dps {
+    let mut label = match dps {
         100.. => goal_label.to_owned(),
         // The goal still names what the DPS shown beside it is.
         0 => format!("EHP only ({goal_label} not counted)"),
         _ => format!("{goal_label} {dps}%, EHP {}%", 100 - dps),
+    };
+    if let Some(seconds) = ask.recovery_counted() {
+        label.push_str(&format!("{RECOVERY_LABEL}{seconds:.0} s"));
     }
+    label
 }
 
 /// What the slider's place means, in words: how much of one side makes up
@@ -230,6 +247,15 @@ pub struct OptimizeRequest {
     /// set-up: those must still be found and go on as they were).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub balance: Option<f64>,
+    /// Life got back counts as EHP, over this many seconds of a fight:
+    /// regeneration, leech and gains on hit, less what the skill costs in
+    /// life (driver.lua's `life_back`). None: EHP alone. Ches asked on
+    /// 2026-12-25 that the optimizer look for life regeneration, which EHP
+    /// knows nothing of. It is part of EHP's side of the slider and not a
+    /// weight beside it: he'd had the slider replace every other weight.
+    /// Written only when set, as `balance` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<f64>,
     /// The weight the slider replaced (the goal times EHP to this power):
     /// only read, from long searches kept from before the slider, so that
     /// Continue goes on with what was asked. Nothing sets it any more.
@@ -366,6 +392,7 @@ impl Default for OptimizeRequest {
             slot_budgets: BTreeMap::new(),
             slot_kinds: BTreeMap::new(),
             balance: None,
+            recovery: None,
             survival: 0.0,
             always: Vec::new(),
             rotation: None,
@@ -424,6 +451,13 @@ impl OptimizeRequest {
             || self.socketables
             || self.flasks
             || (self.passives && (self.points > 0 || self.respec > 0))
+    }
+
+    /// The seconds of life got back that count as EHP, when that decides
+    /// anything: at full DPS EHP isn't counted, nor what's added to it.
+    pub fn recovery_counted(&self) -> Option<f64> {
+        self.balance?;
+        self.recovery.filter(|s| *s > 0.0 && self.dps_share() < 1.0)
     }
 
     /// The goal's share against EHP, from 1 to 0, as the helper scores by
@@ -492,6 +526,14 @@ pub struct OptimizeInfo {
     /// The goal searched for (none: only the facts were asked).
     #[serde(default)]
     pub goal: Option<String>,
+    /// The life the build gets back a second as it is, with the main skill:
+    /// shown where the set-up asks whether to look for it.
+    #[serde(default)]
+    pub life_back: Option<LifeBack>,
+    /// Berserk drains life by the Rage there is, and the build's Rage
+    /// option isn't set: `life_back` misses that drain.
+    #[serde(default)]
+    pub rage_unset: bool,
     /// EHP is shown beside the goal, on every move and in the headline:
     /// the search was asked with the DPS to EHP slider, wherever it stood
     /// (at full DPS what the damage cost in EHP matters most of all).
@@ -792,6 +834,49 @@ fn null_as_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error>
     Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.0))
 }
 
+/// The life (and Energy Shield) a build gets back each second while it
+/// attacks nonstop, and what of: see driver.lua's `life_back`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LifeBack {
+    pub regen: f64,
+    /// Leech and gains on hit, from the main skill's hits.
+    pub leech: f64,
+    /// What the main skill costs in life.
+    pub cost: f64,
+    /// What the build burns of itself (Berserk while there's Rage).
+    pub drain: f64,
+    pub net: f64,
+    /// Energy Shield is in the numbers too.
+    pub with_es: bool,
+}
+
+impl LifeBack {
+    /// `Right now: 0 regeneration + 73 leech - 76 skill cost = -3 life per
+    /// second`: the sum, so what's missing is seen at a glance. The cost
+    /// and the drain only where there are any (most skills cost mana).
+    pub fn words(&self) -> String {
+        // The parts rounded, then added, so the sum adds up as shown.
+        let [regen, leech, cost, drain] =
+            [self.regen, self.leech, self.cost, self.drain].map(|v| v.round() + 0.0);
+        let mut lost = String::new();
+        for (v, what) in [(cost, "skill cost"), (drain, "drained")] {
+            if v > 0.0 {
+                lost.push_str(&format!(" - {v} {what}"));
+            }
+        }
+        let of = if self.with_es {
+            "life and Energy Shield"
+        } else {
+            "life"
+        };
+        format!(
+            "Right now: {regen} regeneration + {leech} leech{lost} = {} {of} per second.",
+            regen + leech - cost - drain
+        )
+    }
+}
+
 /// A build's numbers, before or after.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Numbers {
@@ -823,6 +908,10 @@ pub struct Numbers {
     /// How long the mana lasts attacking nonstop (none: it keeps up).
     #[serde(default)]
     pub mana_seconds: Option<f64>,
+    /// Life got back a second, attacking nonstop ([`LifeBack::net`]). Only
+    /// when the search counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life_back: Option<f64>,
     /// PoB's stun threshold (none: an answer from before it was sent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stun_threshold: Option<f64>,
@@ -1062,6 +1151,10 @@ impl Rare {
 pub struct Sides {
     pub goal: f64,
     pub ehp: f64,
+    /// Life got back, a second: not against the build's, which may be
+    /// nothing or a loss. None when the search didn't count it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life_back: Option<f64>,
 }
 
 /// Which of the results' tabs a move is listed under. Ches asked for the
@@ -1321,6 +1414,11 @@ impl OptimizeInfo {
         if let (Some(mb), Some(ma)) = (b.mana_text(), a.mana_text()) {
             lines.push(format!("Mana attacking nonstop: {mb}, then {ma}"));
         }
+        if let (Some(lb), Some(la)) = (b.life_back, a.life_back) {
+            lines.push(format!(
+                "Life back while attacking: {lb:+.0}/s, then {la:+.0}/s"
+            ));
+        }
         // Said only when it changed: most plans leave it alone, and the
         // summary is to stay short.
         let stuns = |b: &Numbers, a: &Numbers| match (b.stun_text(), a.stun_text()) {
@@ -1403,13 +1501,14 @@ impl OptimizeInfo {
 
     /// What each move did to the goal and to EHP, in percent of the start
     /// (so each adds up down the list, as [`OptimizeInfo::step_gains`]
-    /// does): shown instead of one number with the slider, since a change
+    /// does), and to the life got back, a second: shown instead of one number with the slider, since a change
     /// may be taken for either. None where the helper gave no sides
     /// (the goal started at nothing).
     pub fn step_sides(&self) -> Vec<Option<Sides>> {
         let mut last = Sides {
             goal: 1.0,
             ehp: 1.0,
+            life_back: self.before.as_ref().and_then(|b| b.life_back),
         };
         self.moves
             .iter()
@@ -1418,6 +1517,7 @@ impl OptimizeInfo {
                 let step = Sides {
                     goal: (now.goal - last.goal) * 100.0,
                     ehp: (now.ehp - last.ehp) * 100.0,
+                    life_back: now.life_back.zip(last.life_back).map(|(a, b)| a - b),
                 };
                 last = now;
                 Some(step)
@@ -1609,6 +1709,77 @@ mod tests {
             serde_json::from_str(&text.replacen('{', r#"{"survival":1.5,"#, 1)).unwrap();
         assert_eq!(old.dps_share(), 0.4);
         assert!(serde_json::to_string(&old).unwrap().contains("survival"));
+    }
+
+    /// Life recovery is named beside the slider's place, so two searches
+    /// that differ by it are told apart, and only where it counts.
+    #[test]
+    fn life_recovery_is_part_of_what_is_asked() {
+        let ask = |balance, recovery| OptimizeRequest {
+            balance,
+            recovery,
+            ..Default::default()
+        };
+        assert_eq!(
+            balance_label("DPS", &ask(Some(0.75), Some(10.0))),
+            "DPS 75%, EHP 25%, life recovery over 10 s"
+        );
+        // At full DPS EHP isn't counted, nor what's added to it.
+        assert_eq!(balance_label("DPS", &ask(Some(1.0), Some(10.0))), "DPS");
+        assert_eq!(ask(None, Some(10.0)).recovery_counted(), None);
+        // Not asked, a set-up is written as before it existed: a long
+        // search's file is named by it.
+        let text = serde_json::to_string(&ask(Some(0.75), None)).unwrap();
+        assert!(!text.contains("recovery"), "{text}");
+    }
+
+    /// Where the life goes, as a sum that adds up as it's shown.
+    #[test]
+    fn life_back_in_words() {
+        let mut back = LifeBack {
+            leech: 73.47,
+            cost: 76.0,
+            net: -2.53,
+            ..Default::default()
+        };
+        assert_eq!(
+            back.words(),
+            "Right now: 0 regeneration + 73 leech - 76 skill cost = -3 life per second."
+        );
+        back.drain = 87.4;
+        assert!(
+            back.words()
+                .contains("- 76 skill cost - 87 drained = -90 life")
+        );
+        (back.cost, back.drain) = (0.0, 0.0);
+        back.with_es = true;
+        assert_eq!(
+            back.words(),
+            "Right now: 0 regeneration + 73 leech = 73 life and Energy Shield per second."
+        );
+    }
+
+    /// Each move's life recovery is its own, from where the build began.
+    #[test]
+    fn each_moves_life_back_adds_up() {
+        let info: OptimizeInfo = serde_json::from_str(
+            r#"{"two_sides": true, "goal": "damage", "before": {"score": 100, "life_back": -3},
+                "after": {"score": 100, "life_back": 217}, "moves": [
+                {"kind": "item", "text": "a", "gain": "", "score_after": 1,
+                 "change": {"kind": "alloc", "node": 1}, "sides": {"goal": 1, "ehp": 1, "life_back": 47}},
+                {"kind": "item", "text": "b", "gain": "", "score_after": 1,
+                 "change": {"kind": "alloc", "node": 2}, "sides": {"goal": 1, "ehp": 1, "life_back": 217}}
+            ]}"#,
+        )
+        .unwrap();
+        let steps: Vec<f64> = info
+            .step_sides()
+            .iter()
+            .filter_map(|s| s.as_ref()?.life_back)
+            .collect();
+        assert_eq!(steps, [50.0, 170.0]);
+        let line = "Life back while attacking: -3/s, then +217/s";
+        assert!(info.summary().iter().any(|l| l == line));
     }
 
     /// Each move's DPS and EHP, against the start, add up to the whole.

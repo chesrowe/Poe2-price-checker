@@ -1,0 +1,32 @@
+{
+  "about": "The build optimizer looking for life regen (Ches, 2026-12-25): off to start with; ticked under the DPS to EHP slider it counts the life got back over 10 seconds and says where the build stands now; a uniques search then has it in the set-up's words and life/s on its changes.",
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/recovery", "equals": null}},
+    {"expect_no_text": "Right now: 0 regeneration"},
+    {"click": {"label": "Look for life regen too", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/recovery", "equals": 10.0}},
+    {"expect_text": "counted over"},
+    {"expect_text": "leech"},
+    {"expect_text": "per second."},
+    {"expect_no_text": "Not counted at full DPS"},
+    {"click": {"label": "DPS to EHP", "role": "Slider"}},
+    {"expect_state": {"path": "/optimizer/balance", "equals": 50}},
+    {"shot": "optimizer-life-regen-setup.png"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Passives", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/running", "equals": false}},
+    {"expect_state": {"path": "/optimizer/error", "exists": false}},
+    {"expect_text": "DPS 50%, EHP 50%, life regen over 10 s"},
+    {"expect_text": "life/s"},
+    {"shot": "optimizer-life-regen-results.png"}
+  ]
+}

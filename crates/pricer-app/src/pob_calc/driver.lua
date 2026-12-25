@@ -1457,6 +1457,89 @@ local make_rotation_dps
 -- own weighting and scoring take it like any of its stats.
 local ROTATION_STAT = "RotationDPS"
 
+-- The life a build gets back each second while it attacks nonstop: what
+-- regenerates, leech and gains on hit, less what the main skill costs in
+-- life and what the build itself burns (Berserk, for one: the rest of the
+-- friend's losses, 87 a second at 30 Rage). Ches asked for it on 2026-12-25 ("the optimizer should be able to
+-- look for HP regen") over a friend whose helmet has Blood Magic: his
+-- Cyclone spent 76 life a second, his leech gave back 73, and EHP, which
+-- is only how much a build can take from full, saw nothing wrong.
+-- The cost counts because it is life gone all the same: without it a
+-- search would call that build's leech a gain.
+-- Energy Shield is added in the same way: hits take from both. Its
+-- recharge isn't, as any hit stops it. Nor is life recouped: PoB's figure
+-- grows with the damage taken, so worse armour would read as better
+-- recovery.
+local function life_back(output)
+	local function of(key) return tonumber(output[key]) or 0 end
+	local back = { regen = 0, leech = 0, cost = 0, drain = 0, pool = 0 }
+	local function add(pool, regen, net, degen, leech, cost)
+		-- No pool to fill: Chaos Inoculation's 1 Life, or no Energy Shield
+		-- (PoB still counts leech into it).
+		if of(pool) <= 1 then return end
+		back.pool = back.pool + of(pool)
+		-- PoB's regeneration has one kind of drain taken off already
+		-- (Berserk's), and its net another (damage the build does to
+		-- itself; only there when it does any). Kept apart here, so the
+		-- window can say how much is regenerated and how much is lost.
+		back.regen = back.regen + of(regen) + of(degen)
+		back.drain = back.drain + of(degen) + of(regen) - (tonumber(output[net]) or of(regen))
+		back.leech = back.leech + of(leech)
+		back.cost = back.cost + of(cost)
+	end
+	add("Life", "LifeRegenRecovery", "NetLifeRegen", "LifeDegen", "LifeLeechGainRate", "LifePerSecondCost")
+	-- A few skills cost a share of the pool, which PoB keeps apart.
+	if of("Life") > 1 then back.cost = back.cost + of("Life") * of("LifePercentPerSecondCost") / 100 end
+	back.life_only = back.pool
+	add("EnergyShield", "EnergyShieldRegenRecovery", "NetEnergyShieldRegen", "EnergyShieldDegen", "EnergyShieldLeechGainRate", "ESPerSecondCost")
+	back.with_es = back.pool > back.life_only
+	back.life_only = nil
+	back.net = back.regen + back.leech - back.cost - back.drain
+	return back
+end
+
+-- Whether Berserk is among the build's skills turned on.
+local function has_berserk(b)
+	for _, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		for _, gem in ipairs(group.enabled and group.gemList or {}) do
+			if gem.enabled and gem.skillId == "BerserkPlayer" then return true end
+		end
+	end
+	return false
+end
+
+-- EHP with the life a build gets back over `seconds` of a fight in it: EHP
+-- is what the pool can take before it's empty, so life back is so much
+-- more pool. This puts recovery in EHP's own units instead of giving it a
+-- weight of its own, and it can start from nothing (a build with no
+-- regeneration), where a ratio couldn't.
+local function ehp_with_recovery(output, seconds)
+	local ehp = tonumber(output.TotalEHP) or ((tonumber(output.Life) or 0) + (tonumber(output.EnergyShield) or 0))
+	local back = life_back(output)
+	if back.pool <= 0 then return ehp end
+	local more = back.net * seconds / back.pool
+	-- Losing life: 1 / (1 + the loss), which runs on from the line above
+	-- with the same slope but never reaches nothing. A skill can cost
+	-- more than the whole pool in that time, and a score of 0 there would
+	-- tell none of its fixes apart.
+	return ehp * (more >= 0 and 1 + more or 1 / (1 - more))
+end
+
+-- The stat PoB's Trader is given for it (as ROTATION_STAT above: no stat of
+-- PoB's), with its `seconds` on the weight itself. PoB reads every weight's
+-- stat through this one function of its own.
+local RECOVERY_STAT = "EHPWithRecovery"
+local function teach_recovery_stat()
+	local list = data.powerStatList
+	if list.poe2_recovery then return end
+	list.poe2_recovery = true
+	local get = list.GetFromOutput
+	function list.GetFromOutput(output, entry, ...)
+		if entry.stat == RECOVERY_STAT then return ehp_with_recovery(output, entry.seconds or 0) end
+		return get(output, entry, ...)
+	end
+end
+
 -- The stats a search is told by: PoB's power stats, each with the weight
 -- asked ({stat, weight}); PoB's default (Full DPS 1, EHP 0.5) without.
 -- The rotation's stat counts only when `rotating` (a rotation was sent):
@@ -1468,6 +1551,13 @@ local function stat_weights(asked, rotating)
 		local weight = tonumber(want.weight) or 0
 		if want.stat == ROTATION_STAT and rotating and weight > 0 then
 			list[#list + 1] = { label = "Skill rotation DPS", stat = ROTATION_STAT, weightMult = weight }
+		end
+		if want.stat == RECOVERY_STAT and weight > 0 then
+			teach_recovery_stat()
+			list[#list + 1] = {
+				label = "Effective Hit Pool with recovery", stat = RECOVERY_STAT,
+				seconds = tonumber(want.seconds) or 0, weightMult = weight,
+			}
 		end
 		for _, entry in ipairs(data.powerStatList) do
 			if entry.stat and entry.stat == want.stat and not entry.ignoreForItems then
@@ -5644,7 +5734,12 @@ local function bejewelled(item)
 	end
 	return false
 end
-local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
+-- Damage over time, and life regeneration and leech: goals worth asking
+-- for just when a build has none.
+local OPT_FROM_NOTHING = {
+	PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true,
+	LifeRegen = true, LifeLeechRateTotal = true,
+}
 
 -- The rotation asks for most steps under several settings few builds have
 -- a line for: twice when its enemies die, as an Opening Blow and not
@@ -5947,8 +6042,10 @@ function ops.optimize(req)
 			local ok, v = pcall(data.powerStatList.GetFromOutput, calcBase, entry)
 			if ok and type(v) == "number" and v == v and v ~= math.huge then
 				power_of[entry.stat] = entry
-				-- Damage over time is offered from nothing: a build may
-				-- have none yet (no chance to poison) and be searched for it.
+				-- Some are offered from nothing: a build may have none yet
+				-- (no chance to poison, no life regeneration: a friend of
+				-- Ches's couldn't ask for the very thing he lacked) and be
+				-- searched for it.
 				if v ~= 0 or OPT_FROM_NOTHING[entry.stat] then
 					goals[#goals + 1] = { stat = entry.stat, label = entry.label }
 				end
@@ -5959,6 +6056,12 @@ function ops.optimize(req)
 	local facts = build_facts(b, {
 		ok = true, goals = goals, spare_points = spare, used_points = used,
 		level = b.characterLevel, edits = edit_state(),
+		-- For the window to say beside "count it": where it stands now.
+		life_back = life_back(calcBase),
+		-- Berserk drains life by the Rage there is, and PoB has none until
+		-- its Rage option is set: the sum would look better than it is, so
+		-- the window says to set it.
+		rage_unset = (tonumber(calcBase.Rage) or 0) <= 0 and has_berserk(b) or nil,
 	})
 	if req.dry then
 		-- The passives that can be asked for (always had).
@@ -6666,10 +6769,21 @@ function ops.optimize(req)
 	-- shield in set 2 protects only there). Capped: PoB says math.huge for
 	-- an EHP nothing gets through, and an infinite score would end the
 	-- search at the first such change.
-	function W.ehp_side(output)
+	-- The seconds of a fight whose life back counts as EHP (life_back,
+	-- above; nil: it isn't counted). It only makes sense where EHP is
+	-- weighed at all, so it goes with the slider.
+	W.recovery = req.balance and tonumber(req.recovery) or nil
+	if W.recovery and W.recovery <= 0 then W.recovery = nil end
+	-- `with`: the life back in it, as the score has it. Without, EHP alone,
+	-- as every row and headline names it.
+	function W.ehp_side(output, with)
 		local function ratio(out, base)
-			local e0 = ehp_of(base)
-			return e0 > 0 and math.min(ehp_of(out) / e0, 1e6) or 1
+			local of = ehp_of
+			if with and W.recovery then
+				of = function(o) return ehp_with_recovery(o, W.recovery) end
+			end
+			local e0 = of(base)
+			return e0 > 0 and math.min(of(out) / e0, 1e6) or 1
 		end
 		local e = ratio(output, calcBase)
 		local o2 = W.dual and W.pair_of[output]
@@ -6711,7 +6825,7 @@ function ops.optimize(req)
 		-- -huge: a try the guards refused (no rotation worked out) or one
 		-- PoB couldn't tell, whatever its EHP.
 		if W.share >= 1 or s == -math.huge then return s end
-		local e = W.ehp_side(output)
+		local e = W.ehp_side(output, true)
 		if e <= 0 then return -math.huge end
 		-- Times goal_norm, so a score still reads in the goal's units. The
 		-- goal's ratio has a floor just over nothing: a build whose goal is
@@ -6726,7 +6840,12 @@ function ops.optimize(req)
 		if not W.two_sides or W.goal_start <= 1e-3 then return nil end
 		local s = W.goal_side(output)
 		if s == -math.huge then return nil end
-		return { goal = s / W.goal_start, ehp = W.ehp_side(output) }
+		return {
+			goal = s / W.goal_start, ehp = W.ehp_side(output),
+			-- Per second, not against the start, which may be nothing or a
+			-- loss. Weapon set 1's, as the numbers beside it.
+			life_back = W.recovery and life_back(output).net or nil,
+		}
 	end
 	current = calcBase
 	local current_score = score(calcBase)
@@ -6796,6 +6915,10 @@ function ops.optimize(req)
 			local b, a = W.ehp_side(before_out), W.ehp_side(after_out)
 			ehp = ", EHP " .. (math.abs(a - b) < 0.0005 * b and "0%" or pct_text(b, a))
 		end
+		if W.recovery then
+			local more = life_back(after_out).net - life_back(before_out).net
+			if math.abs(more) >= 0.05 then ehp = ehp .. string.format(", life %+.1f/s", more) end
+		end
 		if not W.dual then return one .. ehp end
 		local b2, a2 = W.pair_of[before_out], W.pair_of[after_out]
 		local two = (b2 and a2) and W.gain_two(b2, a2) or "?"
@@ -6809,6 +6932,7 @@ function ops.optimize(req)
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
 		o.mana_net = mana_net(output)
 		o.mana_seconds = mana_seconds(output)
+		if W.recovery then o.life_back = life_back(output).net end
 		o.stun_threshold = output.StunThreshold
 		o.stun_chance = output.SelfStunChance
 		o.stun_immune = (tonumber(output.StunAvoidChance) or 0) >= 100 or nil
@@ -8762,7 +8886,11 @@ function ops.optimize(req)
 			local list = {}
 			local share = math.max(0, math.min(1, tonumber(req.balance) or 1))
 			if share > 0 then list[1] = { stat = entry and goal or "FullDPS", weight = share } end
-			if share < 1 then list[#list + 1] = { stat = "TotalEHP", weight = 1 - share } end
+			if share < 1 then
+				list[#list + 1] = {
+					stat = W.recovery and RECOVERY_STAT or "TotalEHP", weight = 1 - share, seconds = W.recovery,
+				}
+			end
 			return list
 		end
 		if goal == "defence" then return { { stat = "TotalEHP", weight = 1 } } end
