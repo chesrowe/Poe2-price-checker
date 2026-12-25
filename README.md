@@ -1429,7 +1429,10 @@ whose copies differ, such as Pale Sovereign's Demand with its affinities,
 Megalomaniac or Mageblood, is tried with one set of mods, Path of
 Building's own: the row names them, its price is the cheapest listing on
 the trade site with those very mods, with its seller, and a budget holds
-that price; with a budget, one nobody sells is left out, with a note),
+that price; with a budget, one nobody sells is left out, with a note;
+Path of Building's own Heart of the Well has a mod no Heart can roll, so
+that one is put together from mods that can and that your build gains
+from, as many of them as somebody sells within the budget),
 socketables (every rune, soul core and
 idol PoB allows, in the sockets your gear has, a socket-bound one already
 there left alone; none in a Bejewelled
