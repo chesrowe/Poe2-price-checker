@@ -7197,6 +7197,8 @@ function ops.optimize(req)
 				if price and (not c.price or price < c.price) then c.price, c.ref = price, l.ref end
 			end
 			if not c.price then
+				-- (Told from a price not known for want of an answer.)
+				c.none = true
 				W.note_once(string.format("%s: no copy with these mods was found for sale, so what it costs isn't known.",
 					W.named(u)))
 			end
@@ -7550,7 +7552,9 @@ function ops.optimize(req)
 	-- PoB's uniques in each slot (a weapon only of the kind worn).
 	-- PoB's uniques in these slots, `kind` naming the moves (item, jewel).
 	local function unique_phase(slots, move_kind, labels, kept_up)
-		local uniques = optimizer_uniques()
+		-- (Only a jewel goes in a jewel socket, and those need a look first:
+		-- see W.real_copy.)
+		local uniques = move_kind == "jewel" and W.jewel_uniques() or optimizer_uniques()
 		local improved = false
 		local shortlist = nil
 		for _ = 1, 12 do
@@ -7647,8 +7651,7 @@ function ops.optimize(req)
 			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
 			record(move_kind, string.format("%s in %s%s", W.named(best.u), labels and labels[name] or name,
 				kept_up and " (counted as kept up)" or ""),
-				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
-					active = kept_up or nil }, best_out)
+				W.put_on(best.u, name, kept_up or nil), best_out)
 			W.priced_move(best.u)
 			spent[name] = moves[#moves].price or 0
 			if shortlist[name] then
@@ -7758,6 +7761,183 @@ function ops.optimize(req)
 		end
 		return list
 	end
+	-- A copy the game can drop, in place of one PoB made up. PoB's own
+	-- copy of a unique with rolled mods is just the first of them by name,
+	-- and Heart of the Well's has a critical hit chance the game's own
+	-- table gives a weight of 0: no jewel has it. Ches's find of
+	-- 2026-12-25 counted some 10% of damage from such a jewel, at the
+	-- price of any Heart. So where PoB's copy has a mod like that, the
+	-- copy tried is made of what the build gains from:
+	--   * every mod that can roll is tried alone in a jewel socket, and
+	--     the best kept, as many of each kind (prefix, suffix) as PoB's
+	--     copy has;
+	--   * only mods that gain: a real copy has others beside them, and
+	--     asking the trade site for ones that do nothing here would find
+	--     hardly a jewel;
+	--   * one nobody sells within the budget loses its weakest mod and is
+	--     asked for again: what's suggested can be bought, at the price
+	--     shown. With no answer from the trade site it isn't tried at all:
+	--     the best mods there are, together, would beat every jewel that
+	--     does exist.
+	-- Uniques whose mods PoB has no weights for are left as they are.
+
+	-- What the game's table says of a rolled mod, by its line as PoB's
+	-- uniques write it: { side, group, rolls }. Those tables are the
+	-- desecrated mods' ("Data/ModVeiled"), the only rolled mods of a
+	-- unique that come with weights in PoB 0.28; the rest list none,
+	-- which says nothing about whether they roll.
+	function W.roll_facts(line)
+		if not W.rolled_mods then
+			W.rolled_mods = {}
+			for _, mod in pairs(data.itemMods and data.itemMods.Desecrated or {}) do
+				local side = type(mod) == "table" and mod.weightKey and mod.weightKey[1]
+				if side and side:find("unique", 1, true) and mod[1] then
+					local rolls = false
+					for _, weight in ipairs(mod.weightVal or {}) do rolls = rolls or weight > 0 end
+					W.rolled_mods[mod[1]] = { side = side, group = mod.group, rolls = rolls }
+				end
+			end
+		end
+		return W.rolled_mods[line]
+	end
+	-- `u` with only these of its mods, at PoB's middle rolls.
+	function W.copy_with(u, lines)
+		local text = { "Rarity: UNIQUE", unique_title(u), u.item.baseName }
+		if u.item.limit then text[#text + 1] = "Limited to: " .. u.item.limit end
+		text[#text + 1] = "Implicits: 0"
+		for _, line in ipairs(lines) do text[#text + 1] = "{desecrated}{range:0.5}" .. line end
+		return new_item(b, { source = "text", item = table.concat(text, "\n") })
+	end
+	-- The unique to try for `u`: itself, a copy that can exist, or nil
+	-- when none that helps does. Worked out once a run, on the build as it
+	-- is then (dozens of calculations): the list every round goes by has
+	-- to hold still, the long search's above all.
+	W.real_copies = {}
+	-- The copy still to be found for sale: its mods (`lines`, the best
+	-- first), and the one last asked for (`copy`).
+	W.real_wanted = {}
+	function W.real_copy(u)
+		local kept = W.real_copies[u]
+		if kept ~= nil then return kept or nil end
+		if W.real_wanted[u] then return W.real_for_sale(u, W.real_wanted[u]) end
+		local options, places, made_up = {}, {}, false
+		for _, line in ipairs(u.item.explicitModLines or {}) do
+			local facts = line.variantList and W.roll_facts(line.line)
+			if facts then
+				if facts.rolls then options[#options + 1] = { line = line.line, facts = facts } end
+				if u.item:CheckModLineVariant(line) then
+					places[facts.side] = (places[facts.side] or 0) + 1
+					made_up = made_up or not facts.rolls
+				end
+			end
+		end
+		if not made_up then
+			W.real_copies[u] = u
+			return u
+		end
+		-- Too dear at its cheapest: nothing to work out.
+		if not affordable(u, "Jewels", true) then
+			W.real_copies[u] = false
+			return nil
+		end
+		-- Any socket will do, as these mods have no radius: one the tree
+		-- has, else one counted as allocated for the try.
+		local slot
+		for _, s in ipairs(tree_sockets()) do
+			if itemsTab:IsItemValidForSlot(u.item, s.slotName)
+				and (not slot or spec.allocNodes[s.nodeId] and not spec.allocNodes[slot.nodeId]) then slot = s end
+		end
+		if not slot then return nil end
+		local node = spec.nodes[slot.nodeId]
+		local add = not node.alloc and { [node] = true } or nil
+		-- (Guards aside: another change may make up for what one mod
+		-- breaks. The jewel itself is held to them when it's tried.)
+		local was_unguarded = W.unguarded
+		W.unguarded = true
+		local function worth(lines)
+			local out = calc({ repSlotName = slot.slotName, repItem = W.copy_with(u, lines), addNodes = add })
+			return out and score(out)
+		end
+		local bare = worth({})
+		for _, o in ipairs(options) do
+			-- (Stopped half way, the run ends: what's here isn't kept.)
+			if time_up() then
+				W.unguarded = was_unguarded
+				return nil
+			end
+			o.gain = (bare and worth({ o.line }) or -math.huge) - (bare or 0)
+		end
+		W.unguarded = was_unguarded
+		table.sort(options, function(x, y)
+			if x.gain ~= y.gain then return x.gain > y.gain end
+			return x.line < y.line
+		end)
+		local lines, groups = {}, {}
+		for _, o in ipairs(options) do
+			local f = o.facts
+			-- An item never has two mods of one group.
+			if o.gain > 1e-4 * math.max(1, math.abs(bare or 0)) and (places[f.side] or 0) > 0
+				and not groups[f.group or o.line] then
+				places[f.side] = places[f.side] - 1
+				groups[f.group or o.line] = true
+				lines[#lines + 1] = o.line
+			end
+		end
+		W.real_wanted[u] = { lines = lines }
+		return W.real_for_sale(u, W.real_wanted[u])
+	end
+	-- The copy with the most of those mods that somebody sells within the
+	-- budget. Nil too while that isn't known: a long search held back by
+	-- the site's limits asks again later (W.copy_of), so that isn't kept.
+	function W.real_for_sale(u, wanted)
+		local lines = wanted.lines
+		while #lines > 0 do
+			local copy = wanted.copy
+			if not copy then
+				copy = { name = u.name, item = W.copy_with(u, lines), made = true }
+				local traits = setmetatable({}, { __jsontype = "array" })
+				for _, line in ipairs(copy.item.explicitModLines) do
+					traits[#traits + 1] = StripEscapes(itemLib.applyRange(line.line, line.range or 0.5))
+				end
+				W.copy_facts[copy] = { traits = traits, shared = false }
+				wanted.copy = copy
+			end
+			local told = #notes
+			local sold = W.copy_of(copy)
+			local most = budget_of("Jewels")
+			if sold.price and (most <= 0 or sold.price <= most) then
+				W.real_copies[u] = copy
+				return copy
+			end
+			if not sold.price and not sold.none then return nil end
+			lines[#lines], wanted.copy = nil, nil
+			-- What's said of it is only worth reading of the last one.
+			while #lines > 0 and #notes > told do notes[#notes] = nil end
+		end
+		W.real_copies[u] = false
+		return nil
+	end
+	-- PoB's uniques as the search tries them: jewels only as copies that
+	-- can exist.
+	function W.jewel_uniques()
+		local list = {}
+		for _, u in ipairs(optimizer_uniques()) do
+			local level = u.item.requirements and u.item.requirements.level or 0
+			if u.item.type == "Jewel" and (allow_higher or level <= character) then
+				list[#list + 1] = W.real_copy(u)
+			end
+		end
+		return list
+	end
+	-- The edit that puts a unique on in the plan: PoB's own by its name,
+	-- a copy made here by its text (by name the plan would get PoB's, with
+	-- the mods that can't be had).
+	function W.put_on(u, name, active)
+		local change = { kind = "add_item", source = "unique", name = u.name, wear = true, slot = name, active = active }
+		if u.made then change.source, change.name, change.item = "text", nil, u.item:BuildRaw() end
+		return change
+	end
+
 	-- What may go in a socket not yet allocated: PoB's unique jewels (the
 	-- character's level, the Jewels budget; one already worn left out, as
 	-- PoB's item objects are shared between tries) and the build's own
@@ -7768,7 +7948,7 @@ function ops.optimize(req)
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			if (slot.selItemId or 0) ~= 0 then worn[slot.selItemId] = true end
 		end
-		for _, u in ipairs(optimizer_uniques()) do
+		for _, u in ipairs(W.jewel_uniques()) do
 			local item = u.item
 			local level = item.requirements and item.requirements.level or 0
 			if item.type == "Jewel" and not (item.id and worn[item.id] and itemsTab.items[item.id] == item)
@@ -7821,7 +8001,7 @@ function ops.optimize(req)
 			temp_items[id] = true
 			local e = slot_edit(slot, id)
 			record("jewel", string.format("%s in %s", W.named(cand.u), label),
-				{ kind = "add_item", source = "unique", name = cand.u.name, wear = true, slot = slot.slotName },
+				W.put_on(cand.u, slot.slotName),
 				output, quiet)
 			W.priced_move(cand.u)
 			spent[slot.slotName] = moves[#moves].price or 0

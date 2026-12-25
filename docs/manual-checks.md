@@ -1513,6 +1513,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       it costs. (PoB-source test
       `the_optimizer_says_and_prices_the_copy_of_a_unique_it_means`; not
       yet tried on the live trade site.)
+- [ ] On your own character: the optimizer with Jewels (and Passives)
+      ticked, when it picks a Heart of the Well: the row names only mods
+      that help you, never "increased Critical Hit Chance" (no Heart can
+      roll it), and "Open on trade site" shows a Heart with them at the
+      price said. (PoB-source test
+      `the_optimizer_tries_only_copies_of_a_unique_that_can_exist`; not
+      yet tried on the live trade site.)
 - [ ] On your own character: your amulet's anoint shows in the editor; a
       notable's three emotions match the game's anointing window; the
       optimizer with only Anoints ticked names an anoint and Put in plan

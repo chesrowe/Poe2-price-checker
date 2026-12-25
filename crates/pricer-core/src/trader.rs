@@ -702,73 +702,137 @@ pub struct UniqueCopy {
 }
 
 /// The kinds a unique's mod may be listed under: PoB calls Megalomaniac's
-/// notables enchants, the site has them as explicit mods too.
-const COPY_KINDS: [&str; 3] = ["explicit", "enchant", "implicit"];
+/// notables enchants, the site has them as explicit mods too. Heart of the
+/// Well's are desecrated mods and a skill it grants is a kind of its own:
+/// until both were here, no such copy was ever found for sale.
+const COPY_KINDS: [&str; 5] = ["explicit", "enchant", "implicit", "desecrated", "skill"];
+
+/// A mod's text with its numbers out (`#`), so PoB's and the site's can be
+/// compared, and what stood in each place: a number, or `None` where the
+/// text itself has a `#`. Case, line breaks and a plus sign aside, as the
+/// two aren't of one mind about them, and without the site's " (Jewel)".
+fn mod_template(text: &str) -> (String, Vec<Option<f64>>) {
+    let text = text.trim().to_lowercase().replace('\n', " ");
+    let text = text.strip_suffix(" (jewel)").unwrap_or(&text);
+    let (mut out, mut slots, mut number) = (String::new(), Vec::new(), String::new());
+    for c in text.chars().chain(['\n']) {
+        if c.is_ascii_digit() || (c == '.' && !number.is_empty()) {
+            number.push(c);
+            continue;
+        }
+        if !number.is_empty() {
+            // A full stop after a number isn't part of it.
+            let whole = number.trim_end_matches('.');
+            let mut value = whole.parse::<f64>().unwrap_or(0.0);
+            // "-7% to": a sign, not the dash of a word or a range.
+            if out == "-" || out.ends_with(" -") {
+                out.pop();
+                value = -value;
+            }
+            slots.push(Some(value));
+            out.push('#');
+            out.push_str(&number[whole.len()..]);
+            number.clear();
+        }
+        if c == '#' {
+            slots.push(None);
+        }
+        out.push(c);
+    }
+    (out.replace("+#", "#").trim().to_owned(), slots)
+}
+
+/// The numbers `text` has where the site's `listed` has a `#`, if they are
+/// the same mod: one written into the site's ("Life Flask in the past 10
+/// seconds") has to be the same, and isn't a roll.
+fn mod_rolls(text: &str, listed: &str) -> Option<Vec<f64>> {
+    let ((wanted, values), (site, slots)) = (mod_template(text), mod_template(listed));
+    if wanted != site || values.len() != slots.len() {
+        return None;
+    }
+    let mut rolls = Vec::new();
+    for (value, slot) in values.iter().zip(&slots) {
+        match slot {
+            None => rolls.extend(*value),
+            Some(_) if value == slot => {}
+            Some(_) => return None,
+        }
+    }
+    Some(rolls)
+}
 
 /// The search (inner query) for listings of `copy`: its name and base, and
 /// every one of its mods, a rolled one at least as high. `Err` is a mod the
 /// site's list (`stats`) doesn't have: without it the search would find
 /// other copies, at other prices, which is what this is there to avoid.
 pub fn copy_query(copy: &UniqueCopy, stats: &crate::trade::TradeStatList) -> Result<Value, String> {
-    // "+3 to Level of all Fireball Skills" is "+# to Level..." there: the
-    // text with its numbers out, and the numbers. The sign goes too, as
-    // the site isn't of one mind about writing it.
-    let template = |text: &str| -> (String, Vec<f64>) {
-        let (mut out, mut numbers, mut number) = (String::new(), Vec::new(), String::new());
-        for c in text.trim().chars().chain(['\n']) {
-            if c.is_ascii_digit() || (c == '.' && !number.is_empty()) {
-                number.push(c);
-                continue;
-            }
-            if !number.is_empty() {
-                // A full stop after a number isn't part of it.
-                let whole = number.trim_end_matches('.');
-                numbers.extend(whole.parse::<f64>().ok());
-                out.push('#');
-                out.push_str(&number[whole.len()..]);
-                number.clear();
-            }
-            out.push(c);
-        }
-        (out.replace("+#", "#").trim().to_owned(), numbers)
-    };
-    let listed = stats.entries();
-    let mut groups = Vec::new();
-    for text in &copy.traits {
-        let of_kind = |id: &str| {
+    let listed: Vec<(String, String)> = stats
+        .entries()
+        .into_iter()
+        .filter(|(id, _)| {
             id.split_once('.')
                 .is_some_and(|(kind, _)| COPY_KINDS.contains(&kind))
-        };
-        let (wanted, numbers) = template(text);
+        })
+        .collect();
+    let find = |matches: &dyn Fn(&str) -> Option<Vec<f64>>| -> Vec<(&String, &String, Vec<f64>)> {
+        listed
+            .iter()
+            .filter_map(|(id, t)| matches(t).map(|rolls| (id, t, rolls)))
+            .collect()
+    };
+    let mut groups = Vec::new();
+    // The further lines of the mods found: the site has a mod of two lines
+    // as one, PoB as two.
+    let mut said: Vec<String> = Vec::new();
+    for text in &copy.traits {
         // As written first: "Legacy of Ruby" and the like are mods of
         // their own, and a number may be part of a name.
-        let mut min = None;
-        let mut ids: Vec<&String> = listed
-            .iter()
-            .filter(|(id, t)| of_kind(id) && t == text)
-            .map(|(id, _)| id)
-            .collect();
-        if ids.is_empty() {
-            ids = listed
-                .iter()
-                .filter(|(id, t)| of_kind(id) && template(t).0 == wanted)
-                .map(|(id, _)| id)
-                .collect();
-            // "Adds 5 to 10": the site counts the middle.
-            if !numbers.is_empty() {
-                min = Some(numbers.iter().sum::<f64>() / numbers.len() as f64);
+        let mut found = find(&|t| (t == text).then(Vec::new));
+        if found.is_empty() {
+            found = find(&|t| mod_rolls(text, t));
+        }
+        if found.is_empty() && said.iter().any(|line| mod_rolls(text, line).is_some()) {
+            continue;
+        }
+        if found.is_empty() {
+            // The first line of several.
+            found = find(&|t| mod_rolls(text, t.split_once('\n')?.0));
+        }
+        if found.is_empty() {
+            // The site has "reduced" as "increased" by less than nothing.
+            for (from, to) in [(" reduced ", " increased "), (" increased ", " reduced ")] {
+                let other = text.replacen(from, to, 1);
+                if found.is_empty() && other != *text {
+                    found = find(&|t| {
+                        mod_rolls(&other, t).map(|rolls| rolls.iter().map(|n| -n).collect())
+                    });
+                }
             }
         }
-        if ids.is_empty() {
+        if found.is_empty() {
             return Err(text.clone());
         }
-        let filters: Vec<Value> = ids
-            .into_iter()
-            .map(|id| match min {
-                Some(min) => json!({ "id": id, "value": { "min": min } }),
-                None => json!({ "id": id }),
-            })
-            .collect();
+        let mut filters = Vec::new();
+        for (id, t, rolls) in found {
+            said.extend(t.lines().skip(1).map(str::to_owned));
+            // A granted skill's level goes by the item's, not by a roll.
+            if rolls.is_empty() || id.starts_with("skill.") {
+                filters.push(json!({ "id": id }));
+                continue;
+            }
+            // "Adds 5 to 10": the site counts the middle.
+            let roll = rolls.iter().sum::<f64>() / rolls.len() as f64;
+            let value = if t.contains("Conquered by") {
+                // A timeless jewel's number is which jewel it is: what it
+                // turns the passives into goes by it alone.
+                json!({ "min": roll, "max": roll })
+            } else if roll < 0.0 {
+                json!({ "max": roll })
+            } else {
+                json!({ "min": roll })
+            };
+            filters.push(json!({ "id": id, "value": value }));
+        }
         // Any one of the kinds it may be listed under.
         groups.push(json!({ "type": "count", "value": { "min": 1 }, "filters": filters }));
     }
@@ -1308,6 +1372,64 @@ mod tests {
         assert_eq!(
             q["stats"][0]["filters"][0],
             json!({ "id": "explicit.stat_448592698|57", "value": { "min": 2.0 } })
+        );
+        // A desecrated mod is searched for as one too.
+        let q = copy_query(
+            &copy("Heart of the Well", &["9% increased Critical Damage Bonus"]),
+            &stats,
+        )
+        .unwrap();
+        assert!(
+            q["stats"][0]["filters"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({ "id": "desecrated.stat_3556824919", "value": { "min": 9.0 } })),
+            "{q}"
+        );
+        // One the site writes over two lines, with the second line's own
+        // trait; and one whose further line PoB has in no trait. A skill
+        // it grants. One the site turns round, one with a sign, and one
+        // with a number of its own beside the roll. A timeless jewel, which
+        // is its number.
+        let first = |traits: &[&str]| {
+            let q = copy_query(&copy("X", traits), &stats).unwrap();
+            assert_eq!(q["stats"].as_array().unwrap().len(), 1, "{q}");
+            q["stats"][0]["filters"][0].clone()
+        };
+        assert_eq!(
+            first(&[
+                "Ignites you inflict spread to other Enemies that",
+                "stay within 1.5 metres for 0.5 seconds"
+            ]),
+            json!({ "id": "explicit.stat_3314057862" })
+        );
+        assert_eq!(
+            first(&[
+                "Passives in radius of Ancestral Bond can be Allocated without being connected to your tree"
+            ]),
+            json!({ "id": "explicit.stat_2422708892|45202" })
+        );
+        assert_eq!(
+            first(&["Grants Skill: Level 11 Purity of Lightning"]),
+            json!({ "id": "skill.purity_of_lightning" })
+        );
+        assert_eq!(
+            first(&["8% reduced Slowing Potency of Debuffs on You"])["value"],
+            json!({ "max": -8.0 })
+        );
+        assert_eq!(
+            first(&["Enemies you Curse have -7% to Chaos Resistance"])["value"],
+            json!({ "max": -7.0 })
+        );
+        assert_eq!(
+            first(&[
+                "Regenerate 1.3% of maximum Life per Second if you've used a Life Flask in the past 10 seconds"
+            ])["value"],
+            json!({ "min": 1.3 })
+        );
+        assert_eq!(
+            first(&["Remembrancing 4050 songworthy deeds by the line of Olroth"])["value"],
+            json!({ "min": 4050.0, "max": 4050.0 })
         );
         let none = copy_query(&copy("X", &["Grants Imaginary Affinity"]), &stats);
         assert_eq!(none, Err("Grants Imaginary Affinity".to_owned()));

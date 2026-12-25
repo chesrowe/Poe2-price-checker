@@ -494,7 +494,12 @@ impl RareShop {
             Ok(query) => query,
             Err(unknown) => {
                 tracing::warn!(name = %copy.name, %unknown, "the trade site has no such mod");
-                return Ok(crate::pob_calc::RareListings::default());
+                // Not "none for sale": nobody was asked. Only this one goes
+                // without a price (`again`), the next may be known.
+                return Err(crate::pob_calc::RareSearchError {
+                    message: format!("the trade site's list has no \"{unknown}\""),
+                    again: true,
+                });
             }
         };
         let key = query.to_string();
