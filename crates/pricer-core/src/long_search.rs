@@ -857,6 +857,7 @@ mod tests {
             net: None,
             way: Vec::new(),
             wanted: false,
+            switched: false,
             rare: None,
             trade_ref: None,
             listing: None,

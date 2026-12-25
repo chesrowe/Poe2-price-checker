@@ -2493,6 +2493,11 @@ function changes.alloc(b, c)
 	if node.alloc and node.isAttribute and c.attribute then
 		-- As PoB's right-click on an allocated attribute passive: switched.
 		spec:SwitchAttributeNode(node.id, spec.attributeIndex)
+		-- PoB only notes the pick there; the passive itself gives it from
+		-- the next rebuild of the tree. Without one the tree said Dexterity
+		-- and the numbers were still Strength's, until some later edit
+		-- rebuilt it (found 2026-12-25).
+		spec:BuildAllDependsAndPaths()
 		spec:AddUndoState()
 		return "tree"
 	end
@@ -6236,6 +6241,45 @@ function ops.optimize(req)
 	local function short(output, attr)
 		return math.max(0, (tonumber(output["Req" .. attr]) or 0) - (tonumber(output[attr]) or 0))
 	end
+	-- What the weapons of the weapon set not worked out need, by attribute.
+	-- PoB counts the requirements of the set in use only, so a search of
+	-- one set could give up the dexterity the other set's weapon needs
+	-- (Ches throws his traps from set 2) with nothing said. By output, as
+	-- a try may put another weapon there (calc notes it). Not with both
+	-- sets searched: each is then worked out, and held to its own needs.
+	W.other_needs = setmetatable({}, { __mode = "k" })
+	function W.note_other_needs(output, override)
+		if W.dual then return end
+		local needs = {}
+		for _, slot in ipairs(b.itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			if slot.weaponSet and not slot.parentSlot and not slot.inactive then
+				local item = b.itemsTab.items[slot.selItemId or 0]
+				if override and override.repSlotName == name then item = override.repItem end
+				local r = item and item.requirements
+				local counted = false
+				for _, a in ipairs(OPT_ATTRS) do
+					counted = counted or output[a .. "RequirementsOn" .. name] ~= nil
+				end
+				if r and not counted then
+					local mult = tonumber(output.GlobalWeaponAttributeRequirements) or 1
+					for _, a in ipairs(OPT_ATTRS) do
+						local need = math.floor((tonumber(r[a:lower() .. "Mod"]) or 0) * mult)
+						needs[a] = math.max(needs[a] or 0, need)
+					end
+				end
+			end
+		end
+		W.other_needs[output] = needs
+	end
+	-- How short of those it is. Kept apart from `short`, and only ever kept
+	-- from growing, never made up for (W.meet): it's measured against this
+	-- set's attributes, and the other set's weapon or passives may give
+	-- some of their own.
+	local function other_short(output, attr)
+		local needs = W.other_needs[output]
+		return math.max(0, (needs and needs[attr] or 0) - (tonumber(output[attr]) or 0))
+	end
 	local keep_speed = req.keep_speed ~= false
 	-- Mana while attacking nonstop: what comes back each second (regen,
 	-- leech, on hit) less what the skill costs; and how long the pool
@@ -6285,12 +6329,13 @@ function ops.optimize(req)
 	-- life and armour). Immune at the start is 0, so it must stay immune.
 	local stun0 = W.keep_stuns and W.stun_load(base) or nil
 	if stun0 then stun0 = stun0 * 1.01 end
-	local short0, resist0 = {}, {}
-	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(base, a) end
+	local short0, resist0, other0 = {}, {}, {}
+	for _, a in ipairs(OPT_ATTRS) do short0[a], other0[a] = short(base, a), other_short(base, a) end
 	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(base[r]) or 0 end
 	local function allowed(output)
 		for _, a in ipairs(OPT_ATTRS) do
 			if short(output, a) > short0[a] + 1e-9 then return false, "attributes" end
+			if other_short(output, a) > other0[a] + 1e-9 then return false, "attributes" end
 		end
 		if keep_resists then
 			for _, r in ipairs(OPT_RESISTS) do
@@ -6327,7 +6372,9 @@ function ops.optimize(req)
 	-- greedy fill can close that gap first and then go after the goal.
 	local function shortfall(output)
 		local v = 0
-		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
+		for _, a in ipairs(OPT_ATTRS) do
+			v = v + math.max(0, short(output, a) - short0[a], other_short(output, a) - other0[a])
+		end
 		if keep_resists then
 			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
 		end
@@ -6365,7 +6412,9 @@ function ops.optimize(req)
 	local function slacks(output)
 		local v = {}
 		for _, a in ipairs(OPT_ATTRS) do
-			v[#v + 1] = ((tonumber(output[a]) or 0) - (tonumber(output["Req" .. a]) or 0) + short0[a]) / 10
+			local needs = W.other_needs[output]
+			v[#v + 1] = ((tonumber(output[a]) or 0) - math.max((tonumber(output["Req" .. a]) or 0) - short0[a],
+				(needs and needs[a] or 0) - other0[a])) / 10
 		end
 		for _, r in ipairs(OPT_RESISTS) do
 			v[#v + 1] = keep_resists and ((tonumber(output[r]) or 0) - resist0[r] + 0.5) / 5 or 0
@@ -6386,9 +6435,21 @@ function ops.optimize(req)
 		v[#v + 1] = held
 		return v
 	end
-	return allowed, shortfall, slacks
+	-- What the search has met stays met: an attribute `output` has enough
+	-- of may not fall short again. Only what's met in full is held, as in
+	-- W.meet: being 25 short rather than 74 turns nothing back on in the
+	-- game, and holding that much refused the long search every pair of
+	-- uniques that gave a little less of it than the one it had put on.
+	local function tighten(output)
+		for _, a in ipairs(OPT_ATTRS) do
+			if short(output, a) <= 1e-9 then short0[a] = 0 end
+			if other_short(output, a) <= 1e-9 then other0[a] = 0 end
+		end
 	end
-	W.allowed_one, W.shortfall_one, W.slacks_one = W.guard_for(calcBase, goal, dps_of)
+	return allowed, shortfall, slacks, tighten
+	end
+	W.note_other_needs(calcBase)
+	W.allowed_one, W.shortfall_one, W.slacks_one, W.tighten_one = W.guard_for(calcBase, goal, dps_of)
 	-- Set 2's guards: set below, once set 2's start is known.
 	W.allowed_two, W.shortfall_two = nil, nil
 	-- Weapon set 2's calculation of each output set 1's is (see `calc`).
@@ -6475,7 +6536,7 @@ function ops.optimize(req)
 			W.set2_empty = not weapon
 		end
 		W.pair_of[calcBase] = W.base2
-		W.allowed_two, W.shortfall_two, W.slacks_two = W.guard_for(W.base2, W.goal2, W.dps2_of)
+		W.allowed_two, W.shortfall_two, W.slacks_two, W.tighten_two = W.guard_for(W.base2, W.goal2, W.dps2_of)
 	end
 	local function allowed(output)
 		local ok, why = W.allowed_one(output)
@@ -6706,6 +6767,7 @@ function ops.optimize(req)
 		else
 			ok, output = pcall(calcFunc, o1, useFull)
 		end
+		if ok and type(output) == "table" then W.note_other_needs(output, override) end
 		if ok and type(output) == "table" and W.dual then
 			local o2
 			if only == 1 then
@@ -6936,6 +6998,11 @@ function ops.optimize(req)
 		o.stun_threshold = output.StunThreshold
 		o.stun_chance = output.SelfStunChance
 		o.stun_immune = (tonumber(output.StunAvoidChance) or 0) >= 100 or nil
+		-- (An object, or none at all: an empty table is written as a list.)
+		for _, a in ipairs(OPT_ATTRS) do
+			local by = short(output, a)
+			if by > 1e-9 then o.short = o.short or {} o.short[a] = by end
+		end
 		return o
 	end
 	-- An output's numbers for the window; with both weapon sets, set 2's
@@ -7484,30 +7551,11 @@ function ops.optimize(req)
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
 
-	-- Support gems: each enabled support's place in a skill's group, and
-	-- a socket with nothing in it, when the skill gem has one (`sockets`).
-	--
-	-- A gem in an empty socket goes at the end of the group's list, as the
-	-- edit that makes it (add_gem with no `replace`) puts it. So the moves
-	-- that fill sockets, in order, are the gems past the ones there at the
-	-- start, in order: which move put a gem there is told by that alone
-	-- (the moves of a seed come back through the app, which keeps only the
-	-- edits). Swapping such a gem takes it and its move out and puts the
-	-- new ones last, which keeps the two in step.
-	--
-	-- For the skill rotation each try would work out every step's skill,
-	-- though a support changes its own skill's steps only: with a gem tried
-	-- on each of three skills, a search took over 2.5 times as long as on
-	-- one (Ches's build, 2026-12-24). So a round goes through the gems with
-	-- the other skills' numbers as they stand, then works the best few out
-	-- in full, and only a full number is ever taken. A gem that reaches
-	-- past its skill (heard.gem_reaches) is worked out in full from the
-	-- first.
-	function W.gem_phase_for(g)
-		local group, gi, gemList, gems_saved = g.group, g.at, g.list, g.saved
-		if not req.gems or not gemList or group.noSupports or group.source then return false end
-		local actives = group.displaySkillList or {}
-		if not actives[1] then return false end
+	-- The supports that may go in a skill's group: each one PoB says works
+	-- with its skill, at the level the character can use.
+	function W.gem_candidates(g)
+		local gi = g.at
+		local actives = g.group.displaySkillList or {}
 		local elsewhere = {}
 		for g, other in ipairs(b.skillsTab.socketGroupList or {}) do
 			if g ~= gi and other.enabled ~= false then
@@ -7541,15 +7589,43 @@ function ops.optimize(req)
 			end
 		end
 		table.sort(candidates, function(x, y) return x.data.name < y.data.name end)
+		return candidates
+	end
+	function W.new_gem(c)
+		return {
+			level = c.level, quality = 0, count = 1, enabled = true,
+			enableGlobal1 = true, enableGlobal2 = true,
+			gemId = c.data.id, nameSpec = c.data.name,
+			skillId = c.data.grantedEffectId, gemData = c.data,
+		}
+	end
+	-- Support gems: each enabled support's place in a skill's group, and
+	-- a socket with nothing in it, when the skill gem has one (`sockets`).
+	--
+	-- A gem in an empty socket goes at the end of the group's list, as the
+	-- edit that makes it (add_gem with no `replace`) puts it. So the moves
+	-- that fill sockets, in order, are the gems past the ones there at the
+	-- start, in order: which move put a gem there is told by that alone
+	-- (the moves of a seed come back through the app, which keeps only the
+	-- edits). Swapping such a gem takes it and its move out and puts the
+	-- new ones last, which keeps the two in step.
+	--
+	-- For the skill rotation each try would work out every step's skill,
+	-- though a support changes its own skill's steps only: with a gem tried
+	-- on each of three skills, a search took over 2.5 times as long as on
+	-- one (Ches's build, 2026-12-24). So a round goes through the gems with
+	-- the other skills' numbers as they stand, then works the best few out
+	-- in full, and only a full number is ever taken. A gem that reaches
+	-- past its skill (heard.gem_reaches) is worked out in full from the
+	-- first.
+	function W.gem_phase_for(g)
+		local group, gi, gemList, gems_saved = g.group, g.at, g.list, g.saved
+		if not req.gems or not gemList or group.noSupports or group.source then return false end
+		local actives = group.displaySkillList or {}
+		if not actives[1] then return false end
+		local candidates = W.gem_candidates(g)
 		local function family(gd) return gd.gemFamily or gd.name end
-		local function new_gem(c)
-			return {
-				level = c.level, quality = 0, count = 1, enabled = true,
-				enableGlobal1 = true, enableGlobal2 = true,
-				gemId = c.data.id, nameSpec = c.data.name,
-				skillId = c.data.grantedEffectId, gemData = c.data,
-			}
-		end
+		local new_gem = W.new_gem
 		local improved = false
 		-- A skill beside the main one goes through every gem once a search;
 		-- the rounds after (and each of the long search's tries) go by the
@@ -9680,6 +9756,237 @@ function ops.optimize(req)
 	end
 	local points = math.max(0, math.floor(tonumber(req.points) or 0))
 	local respec = math.max(0, math.floor(tonumber(req.respec) or 0))
+	-- A build that starts short of what its gems or gear need: made up for
+	-- before anything else is searched, and never given up again.
+	--
+	-- The search only kept a build from falling shorter than it was, so
+	-- everything found for one that started short was short as well. Ches's
+	-- was 3 Dexterity under what his supports need (2026-12-25), which
+	-- switches a support off in the game though PoB counts it as working:
+	-- the numbers of every find were of a build he couldn't play. He asked
+	-- for finds that keep every requirement.
+	--
+	-- First, and not as one more thing to score: the fix gains nothing by
+	-- PoB's numbers (often it costs a hair), so no phase would take it, and
+	-- worked out last it could find the points and sockets spent already.
+	-- What it may do, each tried and the best kept (what makes up for most,
+	-- then what scores best):
+	--   * an attribute passive the build has gives the missing attribute
+	--     instead (a refund in the game, so it counts as one);
+	--   * an attribute passive close by is taken, with points to spend;
+	--   * a support that needs the attribute makes way for one that doesn't.
+	-- Not gear: which copy to buy is a search of its own. The phases after
+	-- this still can't make it worse, and what they happen to make up for
+	-- is held from the next round on (W.settle).
+	-- (Fields of W, not locals: ops.optimize is near LuaJIT's limit of 200.)
+
+	-- The build's own attribute passives made to give something else:
+	-- passive -> which (PoB's order). The whole trees go by the build's own
+	-- tree, where they'd give what they did (deep_index, deep_adopt).
+	W.switched = {}
+	-- How many points of attribute `a` a build is short of, in both sets.
+	function W.lacking(output, a)
+		local o2 = W.dual and W.pair_of[output]
+		return short(output, a) + (o2 and short(o2, a) or 0)
+	end
+	--
+	-- An attribute is met in full or left alone: half of what's missing
+	-- turns nothing back on in the game, and a build far short (a tree
+	-- hardly begun) would have every point spent on attributes for
+	-- nothing. What's left short is said in the notes.
+	function W.meet()
+		local any = false
+		for _, a in ipairs(OPT_ATTRS) do
+			if W.lacking(current, a) > 1e-9 and not time_up() then
+				local before, switched = long_fns.save_state(), {}
+				for id, index in pairs(W.switched) do switched[id] = index end
+				local attribute = spec.attributeIndex
+				W.meet_one(a)
+				if W.lacking(current, a) > 1e-9 then
+					long_fns.load_state(before)
+					W.switched, spec.attributeIndex = switched, attribute
+				else
+					any = true
+				end
+			end
+		end
+		W.settle()
+		-- Told once it stands: not while it may still be taken back.
+		if any then committed() end
+	end
+	function W.meet_one(a)
+		local ATTRS = { Str = "Strength", Dex = "Dexterity", Int = "Intelligence" }
+		-- (deep_near_jewel's sockets; the whole trees note them afresh.)
+		long_fns.deep_slot = {}
+		for _, slot in ipairs(tree_sockets()) do long_fns.deep_slot[slot.nodeId] = slot end
+		-- Each fix: how to take it (`take`, returning its row) and how it came out.
+		while not time_up() do
+			local lacks = W.lacking(current, a)
+			if lacks <= 1e-9 then break end
+			local best
+			-- One that meets it all beats one that doesn't; of those that do,
+			-- the fewest points (they're worth more spent elsewhere), of the
+			-- rest the most made up for a point; then the score. (`cost`: the
+			-- points it takes; a switch or a gem takes none.)
+			local function weigh(output, cost, take)
+				if not output or not allowed(output) then return end
+				local left, s = W.lacking(output, a), score(output)
+				if left >= lacks - 1e-9 or not long_fns.finite(s) then return end
+				local full = left <= 1e-9
+				local rank = full and 1e6 - cost or (lacks - left) / math.max(cost, 0.5)
+				if not best or rank > best.rank + 1e-9 or (rank >= best.rank - 1e-9 and s > best.s) then
+					best = { left = left, rank = rank, s = s, take = take }
+				end
+			end
+			if req.passives and respec > 0 then
+				-- (Passives that give the same are the same but for a
+				-- radius jewel's reach: one of each is enough.)
+				local seen = {}
+				local ids = {}
+				for id in pairs(start_alloc) do ids[#ids + 1] = id end
+				table.sort(ids)
+				for _, id in ipairs(ids) do
+					local node = spec.nodes[id]
+					local own = spec.hashOverrides[id]
+					if node and node.alloc and node.isAttribute and own and not wanted[node] then
+						local was = spec:GetAttributeIndexForNodeId(id, own.dn)
+						local key = long_fns.deep_near_jewel(node) and id or was .. "/" .. (node.allocMode or 0)
+						if was > 0 and was ~= spec:GetAttributeIndexForNodeId(id, ATTRS[a]) and not seen[key] then
+							seen[key] = true
+							local to = spec:GetAttributeIndexForNodeId(id, ATTRS[a])
+							tree_changed = true
+							long_fns.deep_attribute(id, to)
+							local output = calc({})
+							long_fns.deep_attribute(id, was)
+							weigh(output, 0, function()
+								long_fns.deep_attribute(id, to)
+								W.switched[id] = to
+								respec = respec - 1
+								return "passive", string.format("Change a %s passive to %s, to meet requirements", StripEscapes(tostring(own.dn)),
+									ATTRS[a]), { kind = "alloc", node = id, attribute = ATTRS[a] }
+							end)
+						end
+					end
+				end
+			end
+			if req.passives and points > 0 then
+				-- (In order of id: of two that do the same, always the same one.)
+				local ids = {}
+				for id, node in pairs(spec.nodes) do if node.isAttribute then ids[#ids + 1] = id end end
+				table.sort(ids)
+				for _, id in ipairs(ids) do
+					local node = spec.nodes[id]
+					local path = node.path
+					if not node.alloc and not node.ascendancyName
+						and type(path) == "table" and #path > 0 and #path <= math.min(points, 4) then
+						local add, given, cost = {}, {}, 0
+						for _, p in ipairs(path) do
+							if not p.alloc then
+								add[p], cost = true, cost + 1
+								if p.isAttribute then given[#given + 1] = p.id end
+							end
+						end
+						tree_changed = true
+						for _, g in ipairs(given) do
+							long_fns.deep_attribute(g, spec:GetAttributeIndexForNodeId(g, ATTRS[a]))
+						end
+						local output = calc({ addNodes = add })
+						for _, g in ipairs(given) do long_fns.deep_attribute(g, nil) end
+						weigh(output, cost, function()
+							local way = W.way_ids(add, id)
+							spec.attributeIndex = spec:GetAttributeIndexForNodeId(id, ATTRS[a])
+							spec:AllocNode(node)
+							points = points - cost
+							return "passive", string.format("Allocate %s%s, to meet requirements", ATTRS[a],
+								cost > 1 and string.format(" (+%d on the way)", cost - 1) or ""),
+								{ kind = "alloc", node = id, attribute = ATTRS[a] }, way
+						end)
+					end
+				end
+			end
+			-- Gems only when no passive makes up for all of it: a support
+			-- given up costs damage, and finding the one to put in takes
+			-- hundreds of calculations.
+			if req.gems and not (best and best.left <= 1e-9) then
+				local ok = W.meet_by_gem(a, weigh)
+				if not ok and not best then break end
+			end
+			if not best then break end
+			-- (`way`: the passives on the way; `new`, `skill`: a gem's.)
+			local kind, text, change, way, new, skill = best.take()
+			local output = calc({})
+			if not output then break end
+			record(kind, text, change, output, true)
+			local made = moves[#moves]
+			if made then
+				made.way = way
+				if kind == "gem" then
+					made.tip = gem_tip_lines(b, new)
+					if #W.gem_groups > 1 then made.skill = skill end
+				else
+					-- (One of the build's own, not one taken.)
+					made.switched = way == nil and start_alloc[change.node] or nil
+				end
+			end
+		end
+	end
+	-- Which support makes way: of the groups searched, the one whose place
+	-- costs the least to leave empty, then every gem that fits there and
+	-- doesn't need what's missing. (Every gem in every place would be
+	-- thousands of calculations, times the steps of a rotation.) Its own
+	-- group's rules on what fits are gem_candidates', as the gem phase's.
+	function W.meet_by_gem(a, weigh)
+		local place
+		for _, g in ipairs(W.gem_groups) do
+			if not g.group.noSupports and not g.group.source then
+				for t, gem in ipairs(g.list) do
+					local ge = gem.gemData and gem.gemData.grantedEffect
+					-- (Of the gems there at the start: one a seed put in an
+					-- empty socket has a row of its own, told by its place.)
+					if ge and t <= #g.saved and ge.support and gem.enabled and not time_up() then
+						local before = W.lacking(current, a)
+						table.remove(g.list, t)
+						local output = calc({})
+						table.insert(g.list, t, gem)
+						if output and allowed(output) and W.lacking(output, a) < before - 1e-9 then
+							local s = score(output)
+							if not place or s > place.s then place = { g = g, t = t, gem = gem, s = s } end
+						end
+					end
+				end
+			end
+		end
+		if not place then return false end
+		local g, t = place.g, place.t
+		for _, c in ipairs(W.gem_candidates(g)) do
+			if time_up() then break end
+			local taken = false
+			for i, gem in ipairs(g.list) do
+				local gd = gem.gemData
+				if i ~= t and gd and (gd.gemFamily or gd.name) == (c.data.gemFamily or c.data.name) then taken = true end
+			end
+			-- (Only a gem of another colour can make up for anything: a
+			-- support adds to the attribute of its colour.)
+			if not taken and c.data.grantedEffect.color ~= place.gem.gemData.grantedEffect.color then
+				local new = W.new_gem(c)
+				g.list[t] = new
+				local output = calc({})
+				g.list[t] = place.gem
+				weigh(output, 0, function()
+					g.list[t] = new
+					return "gem", string.format("%s in place of %s, to meet requirements", c.data.name, gem_name(place.gem)),
+						{ kind = "add_gem", group = g.at, name = c.data.name, replace = t }, nil, new, g.name
+				end)
+			end
+		end
+		return true
+	end
+	-- What's met now is held from here on.
+	function W.settle()
+		W.tighten_one(current)
+		local o2 = W.dual and W.pair_of[current]
+		if o2 then W.tighten_two(o2) end
+	end
 	-- The passives asked for, each with the way to it, whatever it adds:
 	-- from the points to spend, then from refunds (the least giving
 	-- first) when those run out.
@@ -10612,6 +10919,9 @@ function ops.optimize(req)
 			links[id] = list
 		end
 		table.sort(roots)
+		-- The refunds that gave some of the build's own another attribute.
+		local switched = 0
+		for _ in pairs(W.switched) do switched = switched + 1 end
 		-- Weapon sets: as the greedy (W.modes_for), new passives go to one
 		-- set only when both are searched; the build's own may come back.
 		local modes, back = { 0 }, {}
@@ -10625,7 +10935,7 @@ function ops.optimize(req)
 			links = links, global = global, named = named, flex = flex, fixed = fixed, free = free,
 			roots = roots, start = start, now = now, modes = modes, back = back, cap = W.ws_cap,
 			points = math.max(0, math.floor(tonumber(req.points) or 0)),
-			respec = math.max(0, math.floor(tonumber(req.respec) or 0)),
+			respec = math.max(0, math.floor(tonumber(req.respec) or 0) - switched),
 			rand = rand,
 		}
 	end
@@ -11009,7 +11319,8 @@ function ops.optimize(req)
 	-- for one of the build's own come back, the build's.
 	function long_fns.deep_index(e, id)
 		local own = tree_saved.hashOverrides[id]
-		local index = e.attrs[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
+		-- (The build's own, but for one W.meet gave another attribute.)
+		local index = e.attrs[id] or W.switched[id] or (own and spec:GetAttributeIndexForNodeId(id, own.dn))
 		return (index and index > 0 and index) or spec.attributeIndex or 1
 	end
 	-- How much of an entry's slack on each attribute comes from the
@@ -11076,10 +11387,17 @@ function ops.optimize(req)
 	function long_fns.deep_adopt(ts, e, by_key)
 		local kept, tree_rows = {}, { alloc = true, dealloc = true }
 		for _, m in ipairs(moves) do
-			if not tree_rows[m.change.kind] then kept[#kept + 1] = m end
+			-- (An attribute passive of the build's own that gives another
+			-- attribute stays in the tree, so its row does too; one the
+			-- tree gives up has only its refund to tell.)
+			local id = tonumber(m.change.node)
+			if not tree_rows[m.change.kind] or (W.switched[id] and m.change.kind == "alloc" and e.tree[id]) then
+				kept[#kept + 1] = m
+			end
 		end
 		-- Without the passives: where the kept rows' gains end now.
 		spec:RestoreUndoState(tree_saved)
+		for id, index in pairs(W.switched) do long_fns.deep_attribute(id, index) end
 		spec:BuildAllDependsAndPaths()
 		tree_changed = true
 		local before_out = calc({})
@@ -11456,6 +11774,7 @@ function ops.optimize(req)
 	-- the find it goes on from). Returns the slots to try uniques in.
 	function long_fns.begin_long()
 		quiet_progress = true
+		W.settle()
 		L.seed_score = current_score
 		seed_state = long_fns.save_state()
 		local slots_list
@@ -11668,6 +11987,15 @@ function ops.optimize(req)
 					if type(result) == "table" then worn.poe2_bound = bound_sockets(worn) end
 				end
 			end
+			-- Which of the build's own attribute passives the seed gave
+			-- another attribute.
+			for id, own in pairs(tree_saved.hashOverrides) do
+				local node, now = spec.nodes[id], spec.hashOverrides[id]
+				if node and node.isAttribute and node.alloc and now and now.dn ~= own.dn then
+					W.switched[id] = spec:GetAttributeIndexForNodeId(id, now.dn)
+					respec = math.max(0, respec - 1)
+				end
+			end
 			local out = calc({})
 			if not out then error("PoB couldn't work out the seed", 0) end
 			current, current_score = out, score(out)
@@ -11681,6 +12009,9 @@ function ops.optimize(req)
 		elseif #wanted_list > 0 then
 			take_wanted()
 		end
+		-- Before the first tree or gem is tried. (Also for a seed, which an
+		-- older version may have left short.)
+		if not halted() then W.meet() end
 		-- The greedy search: always for the window's own; for a long search
 		-- until its answer (the seed) is known, also from a find a focus
 		-- made before then (`greedy`). Never with a focus on.
@@ -11710,6 +12041,8 @@ function ops.optimize(req)
 				if halted() then break end
 				if W.refocused then rounds = 0 end
 				rounds, round = rounds + 1, round + 1
+				-- What the last round met by the way is held too.
+				W.settle()
 				local g = run_phase("gems", req.gems, gem_phase)
 				local i = run_phase("uniques", req.items, item_phase)
 				local x = run_phase("rares", req.rares, rare_phase)
@@ -11739,6 +12072,20 @@ function ops.optimize(req)
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
+	-- Still short, whatever was tried: said, as those numbers count gems
+	-- or gear that won't work until it's made up for.
+	for set, output in ipairs({ final, W.dual and W.pair_of[final] or nil }) do
+		local parts = {}
+		for _, a in ipairs({ { "Str", "Strength" }, { "Dex", "Dexterity" }, { "Int", "Intelligence" } }) do
+			local by = math.ceil(short(output, a[1]) - 1e-9)
+			if by > 0 then parts[#parts + 1] = by .. " " .. a[2] end
+		end
+		if #parts > 0 then
+			table.insert(notes, 1, string.format("%s short of what your gems and gear need%s, and this search found nothing "
+				.. "to make up for all of it. A gem or item stays switched off in the game until you do.",
+				table.concat(parts, " and "), set == 2 and " in weapon set 2" or ""))
+		end
+	end
 	-- The tree it ended with, for the app to show beside the build's.
 	local final_facts = ok and tree_alloc_facts(b) or {}
 	local final_tree, final_chosen = final_facts.alloc, final_facts.chosen
