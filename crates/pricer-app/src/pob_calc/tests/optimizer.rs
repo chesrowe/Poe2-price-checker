@@ -3031,3 +3031,136 @@ fn the_optimizer_says_and_prices_the_copy_of_a_unique_it_means() {
         info.moves
     );
 }
+
+/// A friend of Ches's followed a plan that sold his armour, life and stun
+/// threshold for damage, and was stunned out of every Cyclone (2026-12-24):
+/// the search never looked at stuns, which EHP leaves out. The rule holds
+/// them where they were; turned off, the trade is allowed again.
+#[test]
+#[ignore]
+fn the_optimizer_keeps_stun_protection() {
+    use pricer_core::optimize::{Numbers, OptimizeRequest};
+    use pricer_core::pob::Change;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    calc.load(&build).unwrap();
+    // An amulet that gives nothing but protection from stuns, so any
+    // unique with damage on it beats it unless stuns count.
+    let amulet = |calc: &mut Calc, line: &str| {
+        let item = Change::AddItem {
+            item: pricer_core::pob::NewItem::Text {
+                item: format!("Rarity: RARE\nTest Choker\nStellar Amulet\nImplicits: 0\n{line}\n"),
+            },
+            wear: true,
+            slot: Some("Amulet".into()),
+            active: false,
+        };
+        calc.edit(&item, None).unwrap();
+    };
+    let ask = |keep_stuns| OptimizeRequest {
+        // Only the uniques, and in the end only the amulet can lower it.
+        gems: false,
+        anoints: false,
+        socketables: false,
+        flasks: false,
+        rares: false,
+        jewels: false,
+        passives: false,
+        keep: 0.0,
+        // The other rules off: only this one may refuse the trade.
+        keep_resists: false,
+        keep_speed: false,
+        keep_mana: false,
+        keep_stuns,
+        ..OptimizeRequest::default()
+    };
+    let run = |calc: &mut Calc, keep| -> (Numbers, Numbers) {
+        let info = calc.optimize(&ask(keep), None, &mut |_| {}).unwrap();
+        println!("keep {keep}: {:#?}", info.summary());
+        for m in &info.moves {
+            println!("  {} {}", m.text, m.gain);
+        }
+        (info.before.unwrap(), info.after.unwrap())
+    };
+    amulet(&mut calc, "+5000 to Stun Threshold");
+    let (before, after) = run(&mut calc, false);
+    let of = |n: &Numbers| n.stun_threshold.expect("PoB's stun threshold");
+    assert!(of(&after) < of(&before) / 2.0, "allowed: it's sold");
+    let (before, after) = run(&mut calc, true);
+    // Swapping it is fine for something that protects as well (it finds a
+    // unique that can't be stunned at all).
+    assert!(
+        after.stun_immune || of(&after) > of(&before) / 2.0,
+        "kept: {after:?}"
+    );
+
+    // Immune: a plan may not make it stunnable, however rarely.
+    amulet(&mut calc, "Cannot be Stunned");
+    let (before, after) = run(&mut calc, false);
+    assert!(
+        before.stun_immune && !after.stun_immune,
+        "allowed: it's sold"
+    );
+    let (before, after) = run(&mut calc, true);
+    assert!(before.stun_immune && after.stun_immune, "kept: it stays");
+}
+
+/// A Master at Arms gets a free Weapon Mastery for each weapon set. PoB
+/// allocates them in their set, so its count of each set's passives has
+/// them, though no point was spent; reckoned as points the sets share,
+/// each made a point the character hasn't got (a friend of Ches's was told
+/// of 3 unspent with none left, 2026-12-24).
+#[test]
+#[ignore]
+fn free_weapon_masteries_are_no_points() {
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = cache.path().join("master.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    // Passive Points (a point more), Manifold Master, and with `sets` the
+    // masteries of weapon sets 1 and 3; no passive outside the ascendancy.
+    let mut spare = |sets: &str, masteries: &str| {
+        std::fs::write(
+            &build,
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+<Build level="92" className="Duelist" ascendClassName="Master at Arms" targetVersion="0_1" characterLevelAutoMode="false" mainSocketGroup="1" viewMode="TREE"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="1" ascendancyInternalId="Duelist1" secondaryAscendClassId="nil" masteryEffects="" nodes="50986,62386,34463,50042{masteries}">{sets}</Spec></Tree>
+<Items activeItemSet="1"><ItemSet id="1"/></Items><Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
+</PathOfBuilding2>"#
+            ),
+        )
+        .unwrap();
+        calc.load(&build).unwrap();
+        let facts = calc.optimize_facts(None).unwrap();
+        facts.spare_points.unwrap()
+    };
+    let none = spare("", "");
+    // 91 for level 92, 24 from the books, 1 from the ascendancy.
+    assert_eq!(none, 116);
+    let both = spare(
+        r#"<WeaponSet1 nodes="13437"/><WeaponSet3 nodes="46444"/>"#,
+        ",13437,46444",
+    );
+    assert_eq!(both, none);
+
+    // And the build goes to the game's Build Planner, whose file has no
+    // third set: the third's mastery is planned with a note, not refused
+    // (the friend's build couldn't be sent at all).
+    let made = calc.planner(None).unwrap();
+    assert_eq!(made.build.problem(), None);
+    let third: Vec<_> = made
+        .build
+        .passives
+        .iter()
+        .filter(|p| p.additional_text.as_deref() == Some("<b>{Weapon set 3}"))
+        .collect();
+    assert_eq!(third.len(), 1, "{:?}", made.build.passives);
+}

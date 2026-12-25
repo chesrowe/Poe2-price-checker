@@ -2983,7 +2983,7 @@ function ops.planner(req)
 			else
 				local entry = { id = string_id }
 				local mode = tonumber(node.allocMode) or 0
-				if mode > 0 then entry.weapon_set = mode end
+				if mode == 1 or mode == 2 then entry.weapon_set = mode end
 				local override = spec.hashOverrides and spec.hashOverrides[id]
 				if (base.isAttribute or node.isAttribute) and override and override.dn then
 					entry.additional_text = "<b>{" .. planner_text(override.dn) .. "}"
@@ -2993,6 +2993,13 @@ function ops.planner(req)
 				local jewel = jewel_id and b.itemsTab.items[jewel_id]
 				if jewel then
 					entry.additional_text = "<b>{" .. planner_text(jewel.name) .. "}"
+				end
+				-- A Master at Arms's third set: GGG's docs end the index at
+				-- 2, and one past it made the app refuse the whole build.
+				-- Said in the hover note instead, so it's still planned.
+				if mode > 2 then
+					local note = entry.additional_text
+					entry.additional_text = (note and note .. "\n" or "") .. "<b>{Weapon set " .. mode .. "}"
 				end
 				passives[#passives + 1] = entry
 			end
@@ -5425,6 +5432,24 @@ local function quest_points_by(level, b)
 	return points
 end
 
+-- How many passives each weapon set has that cost a point. Not PoB's own
+-- CountAllocNodes for this: its three weapon set counts have the nodes
+-- the game gives for free too (a Master at Arms's Weapon Mastery in each
+-- set), which its count of points spent rightly leaves out. Taken as
+-- points the sets share, each made a point the character hasn't got: a
+-- friend of Ches's, with none left in game, was planned for as though he
+-- had them (2026-12-24).
+local function weapon_set_points(spec)
+	local sets = { 0, 0, 0 }
+	for _, node in pairs(spec.allocNodes or {}) do
+		local n = sets[tonumber(node.allocMode) or 0]
+		if n and not node.isFreeAllocate and not node.ascendancyName then
+			sets[node.allocMode] = n + 1
+		end
+	end
+	return sets
+end
+
 -- Passive points the character has to spend, by PoB's own reckoning
 -- (Build.lua's EstimatePlayerProgress): points for its level, its quests'
 -- books and anything granting extra points, less those spent. Returns
@@ -5436,9 +5461,8 @@ end
 -- costs points (PoB's weaponSetPointsShared); counting every set's
 -- nodes would make a character using both sets look overspent.
 local function spare_points(b)
-	local used, _, _, _, ws1, ws2, ws3 = b.spec:CountAllocNodes()
-	used = used or 0
-	local sets = { ws1 or 0, ws2 or 0, ws3 or 0 }
+	local used = b.spec:CountAllocNodes() or 0
+	local sets = weapon_set_points(b.spec)
 	local shared = -math.max(sets[1], sets[2], sets[3])
 	for _, n in ipairs(sets) do
 		shared = shared + n
@@ -5972,6 +5996,28 @@ function ops.optimize(req)
 		if net >= 0 then return nil end
 		return math.max(0, tonumber(output.ManaUnreserved) or tonumber(output.Mana) or 0) / -net
 	end
+	-- How easily enemy hits stun: PoB's chance for an average hit of the
+	-- build's configured enemy (what gets through armour and resistances
+	-- against the stun threshold, less the chance to avoid stuns). A stun
+	-- stops whatever is being done, and EHP leaves it out: a friend of
+	-- Ches's was stunned out of every Cyclone after a plan sold his armour,
+	-- life and threshold for damage (2026-12-24).
+	-- Not SelfStunChance itself: PoB calls anything under 15% nothing and
+	-- caps it at 100%, so with a weak or a strong enemy set nearly any
+	-- loss would look like none. Nor the threshold alone: half the armour
+	-- stuns as surely as half the threshold. Evasion is left out, as PoB
+	-- leaves it out (a hit evaded can't stun).
+	-- Nil: this PoB doesn't say.
+	W.keep_stuns = req.keep_stuns ~= false
+	function W.stun_load(output)
+		local threshold = tonumber(output.StunThreshold)
+		local hit = tonumber(output.totalTakenHit)
+		if not threshold or not hit then return nil end
+		-- Physical counts a quarter more, as in PoB's own sum (CalcDefence).
+		hit = hit + 0.25 * (tonumber(output.PhysicalTakenHit) or 0)
+		local avoid = math.min(100, tonumber(output.StunAvoidChance) or 0)
+		return data.misc.StunBaseMult * hit / math.max(1, threshold) * (1 - avoid / 100)
+	end
 	-- The guards, against `base` (where that weapon set started): each
 	-- weapon set has its own start (set 2's weapons give their own
 	-- resistances, attributes, speed), and you'll wear either, so each
@@ -5981,6 +6027,10 @@ function ops.optimize(req)
 	local dps0, ehp0 = dps_fn(base), ehp_of(base)
 	local mana_net0, mana_seconds0 = mana_net(base), mana_seconds(base)
 	local speed0 = tonumber(base.EffectiveMovementSpeedMod)
+	-- The most it may come to: 1% over the start, for rounding (PoB rounds
+	-- life and armour). Immune at the start is 0, so it must stay immune.
+	local stun0 = W.keep_stuns and W.stun_load(base) or nil
+	if stun0 then stun0 = stun0 * 1.01 end
 	local short0, resist0 = {}, {}
 	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(base, a) end
 	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(base[r]) or 0 end
@@ -6006,6 +6056,7 @@ function ops.optimize(req)
 				return false, "mana"
 			end
 		end
+		if stun0 and (W.stun_load(output) or 0) > stun0 + 1e-9 then return false, "stun protection" end
 		if keep > 0 then
 			if goal_of == "defence" then
 				if dps0 > 0 and dps_fn(output) < dps0 * keep then return false, "damage" end
@@ -6037,6 +6088,12 @@ function ops.optimize(req)
 				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
 			end
 		end
+		-- In percent over the limit, as a resistance is in points. Immune
+		-- at the start has no share to take: its chance itself, and 1.
+		if stun0 then
+			local over = math.max(0, (W.stun_load(output) or 0) - stun0)
+			if over > 1e-9 then v = v + (stun0 > 0 and 100 * over / stun0 or 1 + over) end
+		end
 		if keep > 0 then
 			if goal_of == "defence" then
 				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_fn(output) / dps0) end
@@ -6063,6 +6120,9 @@ function ops.optimize(req)
 			and ((tonumber(output.EffectiveMovementSpeedMod) or speed0) - speed0) * 50 or 0
 		local secs = keep_mana and mana_seconds(output)
 		v[#v + 1] = secs and mana_seconds0 and (secs - mana_seconds0 + 0.05) or (secs and -1) or 0
+		-- Always one number, kept or not: set 2's are found by the count.
+		local stun = stun0 and W.stun_load(output)
+		v[#v + 1] = stun and (stun0 > 0 and (stun0 - stun) / stun0 * 20 or -stun) or 0
 		local held = 0
 		if keep > 0 and goal_of == "defence" and dps0 > 0 then
 			held = (dps_fn(output) / dps0 - keep) * 50
@@ -6598,6 +6658,9 @@ function ops.optimize(req)
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
 		o.mana_net = mana_net(output)
 		o.mana_seconds = mana_seconds(output)
+		o.stun_threshold = output.StunThreshold
+		o.stun_chance = output.SelfStunChance
+		o.stun_immune = (tonumber(output.StunAvoidChance) or 0) >= 100 or nil
 		return o
 	end
 	-- An output's numbers for the window; with both weapon sets, set 2's
@@ -8691,8 +8754,8 @@ function ops.optimize(req)
 	-- set's (PoB's AllocNode makes them shared; the game too).
 	W.ws_cap = (tonumber(b.maxWeaponSets) or 24) + (tonumber(calcBase.PassivePointsToWeaponSetPoints) or 0)
 	function W.set_counts()
-		local _, _, _, _, ws1, ws2 = spec:CountAllocNodes()
-		return ws1 or 0, ws2 or 0
+		local sets = weapon_set_points(spec)
+		return sets[1], sets[2]
 	end
 	-- The points allocating `k` passives in weapon set `mode` costs (0:
 	-- shared, a point each), from counts n1, n2; nil past the set's cap.
