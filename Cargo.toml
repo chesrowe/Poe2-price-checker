@@ -94,3 +94,11 @@ codegen-units = 1
 # doing anything. A little optimisation shares its stack slots.
 [profile.dev.package.pricer-app]
 opt-level = 1
+
+# LuaJIT is built by a build script, whose crate turns on LuaJIT's internal
+# assertions when it is itself built with debug assertions. Path of Building
+# then takes about 1.6 times as long, in the tests and in a debug build of the
+# app alike. This touches build scripts and procedural macros only: the
+# app's own code and tests keep their assertions.
+[profile.dev.build-override]
+debug-assertions = false

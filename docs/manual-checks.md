@@ -2049,7 +2049,8 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       setting, a gem's level, `unequip` and `equip`, each printing PoB's
       lines; `undo` as many times lands on the starting numbers.
 - [ ] Save over a file saved meanwhile in PoB: refused, unless `--anyway`.
-- [ ] By hand on any system: `POE2_PRICER_POB_DIR=<clone> cargo test -p
+- [x] On every pull request since 2026-12-26 (ci.yml's `pob` job); by hand on
+      any system: `POE2_PRICER_POB_DIR=<clone> cargo test -p
       pricer-app --bin poe2-pricer a_copy_of_pobs_source_edits -- --ignored
       --nocapture` (after `cargo build -p pricer-app`).
 
