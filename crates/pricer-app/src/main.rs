@@ -15,6 +15,7 @@ mod config_file;
 mod craft_data;
 mod deaths;
 mod exceptional_scan;
+mod flips;
 mod free_memory;
 mod game_data;
 mod game_log;
@@ -28,6 +29,7 @@ mod log_capture;
 mod logging;
 mod long_search;
 mod loot_filter;
+mod maps;
 mod optimize;
 mod passives;
 mod paths;
@@ -446,6 +448,27 @@ enum Command {
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=12))]
         looks: u8,
         /// Print each look as a line of JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Looks for items for sale under what others ask for much the same, to
+    /// sell on, as the Market's Flips tab does: one trade search and one
+    /// fetch a look. Nothing is kept.
+    Flips {
+        /// The most to pay for one item, such as "5 divine" (default: the
+        /// config's).
+        #[arg(long)]
+        spend: Option<String>,
+        /// The least one must make (default: the config's).
+        #[arg(long)]
+        profit: Option<String>,
+        /// How many looks, one after the other.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=20))]
+        looks: u8,
+        /// The currency exchange's gaps instead (poe.ninja only).
+        #[arg(long, conflicts_with = "looks")]
+        currency: bool,
+        /// Print it as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -1058,6 +1081,18 @@ enum Command {
         #[arg(long, value_name = "PNG", conflicts_with = "character")]
         picture: Option<PathBuf>,
     },
+    /// The map tracker as JSON: a character's maps, newest first (time,
+    /// deaths, experience, the waystone's mods where known), and the
+    /// averages by map and by waystone mod. Reads the game's log and what
+    /// the overlay kept; writes nothing.
+    Maps {
+        /// The log file (default: the game's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one who ran a map last).
+        #[arg(long)]
+        character: Option<String>,
+    },
     /// The Road to 100 window's numbers as JSON: the character's
     /// experience, its pace and maps to the next level, what a death costs
     /// in play, the omen. Reads the game's log and what GGG last answered;
@@ -1646,6 +1681,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
             })?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Command::Flips {
+            spend,
+            profit,
+            looks,
+            currency,
+            json,
+        }) => {
+            let mut config = load_config(&config_path)?.config;
+            config.flip_spend = spend.unwrap_or(config.flip_spend);
+            config.flip_profit = profit.unwrap_or(config.flip_profit);
+            flips::run(&flips::Request {
+                config: &config,
+                cache_dir: &paths.cache_dir,
+                looks: if currency { 0 } else { looks },
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Checkup { file, all, json }) => {
             checkup::run(checkup::Request {
                 config: load_config(&config_path)?.config,
@@ -2066,6 +2119,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Some(picture) => boss_times::read_picture(&picture)?,
                 None => boss_times::run(&paths.cache_dir, character.as_deref())?,
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Maps { file, character }) => {
+            let config = load_config(&config_path)?.config;
+            maps::run(
+                &config.game_dir,
+                &paths.cache_dir,
+                file,
+                character.as_deref(),
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Road { file, character }) => {

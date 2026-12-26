@@ -170,6 +170,17 @@ impl Kept {
     }
 }
 
+/// The whole log read from its start, for a tab younger than the reading of
+/// it (the death journal, the map tracker). Writes nothing.
+pub fn from_log(log: &Path, cache_dir: &Path) -> Result<Kept> {
+    let mut kept = Kept::default();
+    if let Some(list) = crate::campaign::load_account(cache_dir) {
+        kept.account(&list, false);
+    }
+    kept.catch_up(log)?;
+    Ok(kept)
+}
+
 /// `poe2-pricer road`: what the window shows, as JSON (agents read it).
 /// Nothing is written: the overlay keeps its own place in the log.
 pub fn run(

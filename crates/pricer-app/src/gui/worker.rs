@@ -105,6 +105,17 @@ pub enum ToUi {
         id: String,
         result: Result<(Option<pricer_core::shop::Worth>, Option<String>), NetError>,
     },
+    /// A look of the flip finder: the watch as it is after it, and how it
+    /// went.
+    FlipLooked {
+        watch: Box<pricer_core::flips::Watch>,
+        result: Result<Option<pricer_net::pricer::FlipLook>, NetError>,
+    },
+    /// The Flips tab's currency list, with what it was asked with.
+    CurrencyFlips {
+        made_for: String,
+        result: Result<pricer_net::pricer::CurrencyQuote, NetError>,
+    },
     /// poe.ninja's price of one of each socketable found in the check
     /// `id`'s item, in `socketables::Socketed::filled`'s order.
     SocketPrices {
@@ -623,6 +634,45 @@ impl Worker {
                 id: listing.id,
                 result,
             });
+        });
+    }
+
+    /// One look of the flip finder, beside any check (`gui::flips` decides
+    /// when; the pricer sends it only into room to spare).
+    pub fn flip_look(self: &Arc<Self>, ask: super::flips::Ask, own: Option<String>) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let super::flips::Ask {
+                watch,
+                spend,
+                profit,
+                now,
+            } = ask;
+            let (watch, result) = match pricer {
+                Ok(p) => {
+                    p.flip_look(watch, &spend, &profit, own.as_deref(), now)
+                        .await
+                }
+                Err(message) => (watch, Err(NetError::NotReady(message))),
+            };
+            worker.send(ToUi::FlipLooked {
+                watch: Box::new(watch),
+                result,
+            });
+        });
+    }
+
+    /// Reads the Flips tab's currency list (poe.ninja only).
+    pub fn currency_flips(self: &Arc<Self>, made_for: String, spend: String) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p.currency_flips(&spend).await,
+                Err(message) => Err(NetError::NotReady(message)),
+            };
+            worker.send(ToUi::CurrencyFlips { made_for, result });
         });
     }
 

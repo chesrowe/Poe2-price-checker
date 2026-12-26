@@ -474,7 +474,7 @@ fn sum_line(recap: &Recap) -> String {
 }
 
 /// `Dec 26, 10:06`, and the year when it isn't this one's.
-fn when(t: &LogTime) -> String {
+pub(super) fn when(t: &LogTime) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

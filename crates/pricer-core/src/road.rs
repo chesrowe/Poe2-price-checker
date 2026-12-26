@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client_log::{Event, Line, LogTime};
 use crate::death::Death;
+use crate::maps::Run;
 
 /// The last level.
 pub const MAX_LEVEL: u32 = 100;
@@ -196,6 +197,11 @@ const REST_COUNTS: i64 = 5 * 60;
 /// Areas remembered to tell a map gone back into from a new one.
 const RECENT_MAPS: usize = 12;
 
+/// A leg over more maps than this says nothing of any one of them: sharing
+/// it out would give them all the same pace, whatever each was like. Level-ups
+/// alone (no GGG sign-in) make such legs, dozens of maps long.
+const SHARED_OVER: u32 = 3;
+
 /// Legs kept for each character.
 const LEGS: usize = 300;
 
@@ -330,16 +336,16 @@ impl Walker {
     }
 
     /// Takes a new reading, closing the leg up to it when it moved.
-    fn read(&mut self, new: Reading) {
+    fn read(&mut self, new: Reading) -> Read {
         let Some(old) = self.reading else {
             // The first: nothing before it to measure from.
             self.reading = Some(new);
             self.pending = Span::default();
-            return;
+            return Read::Afresh;
         };
         // GGG's answer can be older than a level-up the log told of.
         if new.level < old.level {
-            return;
+            return Read::Unmoved;
         }
         if new.experience == old.experience {
             // Not saved again yet, or nothing gained. Only when it was
@@ -347,7 +353,7 @@ impl Walker {
             if new.asked.is_some() {
                 self.reading = Some(new);
             }
-            return;
+            return Read::Unmoved;
         }
         // A death stops at the level's start, so one that left the
         // character right there took no more than there was.
@@ -357,6 +363,7 @@ impl Walker {
         }
         // Less than before with no death to explain it: something was
         // missed (played on another PC). Measured afresh from here.
+        let mut read = Read::Afresh;
         if let Some(gained) = (new.experience + lost).checked_sub(old.experience) {
             let span = Span {
                 lost,
@@ -365,10 +372,35 @@ impl Walker {
             self.legs.push(Leg { span, gained });
             let over = self.legs.len().saturating_sub(LEGS);
             self.legs.drain(..over);
+            read = Read::Leg(gained);
         }
         self.pending = Span::default();
         self.reading = Some(new);
+        read
     }
+}
+
+/// What a reading of the experience did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// Nothing: the play since the last one waits for the next.
+    Unmoved,
+    /// Measuring starts here; nothing can be said of the play before.
+    Afresh,
+    /// It closed a leg, with this gained in it.
+    Leg(u64),
+}
+
+/// A map being played, or one just left that may be gone back into.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LiveRun {
+    run: Run,
+    /// Its seconds no reading of the experience has covered yet.
+    #[serde(default)]
+    unread: i64,
+    /// The map tracker hasn't had it as it is now.
+    #[serde(skip)]
+    news: bool,
 }
 
 /// The area the player is in, as the clock needs it.
@@ -382,6 +414,10 @@ struct Place {
     /// How much of this visit's rest has counted already.
     #[serde(default)]
     rested: i64,
+    /// This is the newest of [`Road::runs`], or a part of it with an area of
+    /// its own.
+    #[serde(default)]
+    in_run: bool,
 }
 
 /// Since the player last sat down to play.
@@ -420,9 +456,14 @@ pub struct Road {
     clock: Option<i64>,
     #[serde(default)]
     away: bool,
-    /// The last maps entered, by area and seed.
+    /// The last maps entered, the newest last: to tell one gone back into
+    /// from a new one, and to go on counting its time.
     #[serde(default)]
-    recent: Vec<(String, Option<u64>)>,
+    runs: Vec<LiveRun>,
+    /// Older ones, not taken by the map tracker yet. Only a long log read in
+    /// one go has any.
+    #[serde(skip)]
+    runs_done: Vec<Run>,
     /// When the log said an omen was used up: the line right before the
     /// death that used it.
     #[serde(default)]
@@ -472,21 +513,30 @@ impl Road {
             }
             Event::Afk { on } => self.away = *on,
             Event::AreaGenerated { id, level, seed } => {
-                self.enter(id, *level, *seed, playing);
+                self.enter(id, *level, *seed, line.time, playing);
             }
             Event::AreaNamed { name } => {
                 // The first after an area's line is the area's own; the
                 // loading screen's line repeats it.
                 if let Some(place) = self.place.as_mut().filter(|p| p.name.is_none()) {
                     place.name = Some(name.clone());
+                    let id = place.id.clone();
+                    // Not a part of the map: that has a name of its own.
+                    if let Some(live) = self.live_run().filter(|l| l.run.area == id) {
+                        live.run.area_name = Some(name.clone());
+                        live.news = true;
+                    }
                 }
             }
             Event::LevelUp { name, level, .. } if Some(name.as_str()) == playing => {
-                self.walker(name).read(Reading {
-                    level: *level,
-                    experience: level_start(*level),
-                    asked: None,
-                });
+                self.read(
+                    name,
+                    Reading {
+                        level: *level,
+                        experience: level_start(*level),
+                        asked: None,
+                    },
+                );
             }
             Event::Notice { text } if is_omen_used(text) => self.omen_used = self.clock,
             Event::Slain { name } if Some(name.as_str()) == playing => {
@@ -505,11 +555,38 @@ impl Road {
         if level == 0 || !(level_start(level)..end).contains(&experience) {
             return;
         }
-        self.walker(name).read(Reading {
-            level,
-            experience,
-            asked: Some(asked),
-        });
+        self.read(
+            name,
+            Reading {
+                level,
+                experience,
+                asked: Some(asked),
+            },
+        );
+    }
+
+    /// Takes a reading, and gives the maps played since the last one their
+    /// share of what it moved by.
+    fn read(&mut self, name: &str, new: Reading) {
+        let walker = self.walker(name);
+        // Before it is read: that takes the play it covers.
+        let maps = walker.pending.maps;
+        let gained = match walker.read(new) {
+            Read::Unmoved => return,
+            Read::Leg(gained) if maps <= SHARED_OVER => Some(gained as f64),
+            Read::Leg(_) | Read::Afresh => None,
+        };
+        let theirs = |l: &&mut LiveRun| l.run.character == name && l.unread > 0;
+        let whole: i64 = self.runs.iter_mut().filter(theirs).map(|l| l.unread).sum();
+        for live in self.runs.iter_mut().filter(theirs) {
+            // By time: which of them gave more, GGG's one number can't say.
+            if let Some(gained) = gained {
+                live.run.gained += gained * live.unread as f64 / whole as f64;
+                live.run.measured += live.unread;
+                live.news = true;
+            }
+            live.unread = 0;
+        }
     }
 
     /// The player says an omen is active, or takes it back.
@@ -525,6 +602,29 @@ impl Road {
     /// The deaths since last asked, for the death journal.
     pub fn take_deaths(&mut self) -> Vec<Death> {
         std::mem::take(&mut self.deaths)
+    }
+
+    /// The maps with anything new since last asked, oldest first, for the
+    /// map tracker: each whole, as it now stands.
+    pub fn take_runs(&mut self) -> Vec<Run> {
+        let mut told = std::mem::take(&mut self.runs_done);
+        for live in &mut self.runs {
+            if std::mem::take(&mut live.news) {
+                told.push(live.run.clone());
+            }
+        }
+        told
+    }
+
+    /// The map the player is in, if in one.
+    pub fn run(&self) -> Option<&Run> {
+        let inside = self.place.as_ref().is_some_and(|p| p.in_run);
+        self.runs.last().filter(|_| inside).map(|l| &l.run)
+    }
+
+    fn live_run(&mut self) -> Option<&mut LiveRun> {
+        let inside = self.place.as_ref().is_some_and(|p| p.in_run);
+        self.runs.last_mut().filter(|_| inside)
     }
 
     /// Whether the player has left the area of the last death.
@@ -598,6 +698,15 @@ impl Road {
             passed
         };
         self.add(playing, |span| span.secs += counted);
+        if let Some(live) = self.live_run() {
+            // The log names the character late now and then.
+            if let Some(name) = playing.filter(|_| live.run.character.is_empty()) {
+                live.run.character = name.to_owned();
+            }
+            live.run.secs += counted;
+            live.unread += counted;
+            live.news = true;
+        }
     }
 
     /// Adds to the session, and to the character's play not yet matched.
@@ -608,29 +717,32 @@ impl Road {
         }
     }
 
-    fn enter(&mut self, id: &str, level: u32, seed: Option<u64>, playing: Option<&str>) {
+    fn enter(
+        &mut self,
+        id: &str,
+        level: u32,
+        seed: Option<u64>,
+        when: Option<LogTime>,
+        playing: Option<&str>,
+    ) {
+        let map = level >= ENDGAME && !is_rest(id);
+        // A part of a map with its own area (an expedition's boss) isn't
+        // another map: its time is the map's.
+        let part = map && id.contains("SubArea");
         self.place = Some(Place {
             id: id.to_owned(),
             level,
             name: None,
             rested: 0,
+            in_run: map && (!part || !self.runs.is_empty()),
         });
         self.moved_on = true;
         self.moves += 1;
-        if level < ENDGAME && !is_rest(id) {
+        if !map && !is_rest(id) {
             return;
         }
-        // A part of a map with its own area (an expedition's boss) isn't
-        // another map; the same area with the same seed is the same map,
-        // gone back into.
-        if !is_rest(id) && !id.contains("SubArea") {
-            let key = (id.to_owned(), seed);
-            if !self.recent.contains(&key) {
-                self.recent.push(key);
-                let over = self.recent.len().saturating_sub(RECENT_MAPS);
-                self.recent.drain(..over);
-                self.add(playing, |span| span.maps += 1);
-            }
+        if map && !part {
+            self.enter_map(id, level, seed, when, playing);
         }
         // Once a login, on the first area of a character that has reached
         // the endgame: in the hideout, that is, where one can be put in.
@@ -641,6 +753,51 @@ impl Road {
             && walker.omen != Omen::Ready
         {
             self.reminder = Some(Reminder::Start);
+        }
+    }
+
+    /// Makes this map the newest of [`Road::runs`]: a new one, or, with the
+    /// same area and seed, one gone back into.
+    fn enter_map(
+        &mut self,
+        id: &str,
+        level: u32,
+        seed: Option<u64>,
+        when: Option<LogTime>,
+        playing: Option<&str>,
+    ) {
+        let same = |l: &LiveRun| l.run.area == id && l.run.seed == seed;
+        if let Some(at) = self.runs.iter().position(same) {
+            let back = self.runs.remove(at);
+            self.runs.push(back);
+            return;
+        }
+        self.add(playing, |span| span.maps += 1);
+        self.runs.push(LiveRun {
+            run: Run {
+                // Every line of the log has its time; one without is no
+                // line of the game's.
+                when: when.unwrap_or_default(),
+                area: id.to_owned(),
+                seed,
+                area_name: None,
+                area_level: level,
+                character: playing.unwrap_or_default().to_owned(),
+                secs: 0,
+                deaths: 0,
+                gained: 0.0,
+                measured: 0,
+                waystone: None,
+                skipped: false,
+            },
+            unread: 0,
+            news: true,
+        });
+        while self.runs.len() > RECENT_MAPS {
+            let old = self.runs.remove(0);
+            if old.news {
+                self.runs_done.push(old.run);
+            }
         }
     }
 
@@ -664,6 +821,10 @@ impl Road {
             _ => 0,
         };
         self.moved_on = false;
+        if let Some(live) = self.live_run() {
+            live.run.deaths += 1;
+            live.news = true;
+        }
         if let Some(when) = when {
             let place = self.place.as_ref();
             self.deaths.push(Death {
@@ -1066,6 +1227,101 @@ mod tests {
         road.account("Hero", 92, at(40), 2);
         assert!(hero(&road).legs.is_empty());
         assert_eq!(hero(&road).reading.unwrap().experience, at(40));
+    }
+
+    #[test]
+    fn a_map_is_one_run_through_its_portals_and_parts() {
+        let mut road = Road::default();
+        feed(
+            &mut road,
+            &[
+                "10:00:00 Generating level 79 area \"MapOasis\" with seed 5",
+                "10:00:02 [SCENE] Set Source [Oasis]",
+                "10:03:00 Generating level 65 area \"HideoutFelled\" with seed 1",
+                "10:04:00 Generating level 79 area \"MapOasis\" with seed 5",
+                "10:05:00 : Hero has been slain.",
+                "10:05:10 Generating level 79 area \"ExpeditionSubArea_Boss\" with seed 9",
+                "10:05:12 [SCENE] Set Source [Below]",
+                "10:06:10 Generating level 65 area \"HideoutFelled\" with seed 1",
+            ],
+        );
+        assert_eq!(road.run(), None, "in the hideout");
+        let runs = road.take_runs();
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert_eq!((run.place(), run.secs, run.deaths), ("Oasis", 310, 1));
+        assert_eq!(run.when.to_string(), "2026-12-25 10:00:00");
+        assert_eq!(run.character, "Hero");
+        assert!(road.take_runs().is_empty(), "nothing new");
+        // Another of the same map.
+        feed(
+            &mut road,
+            &["10:10:00 Generating level 79 area \"MapOasis\" with seed 6"],
+        );
+        assert_eq!(road.run().unwrap().seed, Some(6));
+        assert_eq!(road.take_runs().len(), 1);
+    }
+
+    #[test]
+    fn a_long_log_loses_no_run() {
+        let mut road = Road::default();
+        let lines: Vec<String> = (0..40)
+            .map(|n| format!("10:{n:02}:00 Generating level 79 area \"MapOasis\" with seed {n}"))
+            .collect();
+        feed(
+            &mut road,
+            &lines.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let runs = road.take_runs();
+        assert_eq!(runs.len(), 40);
+        assert!(runs[..39].iter().all(|r| r.secs == 60));
+        assert!(runs.windows(2).all(|w| w[0].when < w[1].when));
+    }
+
+    #[test]
+    fn experience_is_shared_by_time_and_only_over_a_few_maps() {
+        let mut road = Road::default();
+        road.account("Hero", 92, at(10), 1);
+        feed(
+            &mut road,
+            &[
+                "10:00:00 Generating level 79 area \"MapOasis\" with seed 5",
+                "10:10:00 Generating level 79 area \"MapBog\" with seed 6",
+                "10:15:00 Generating level 65 area \"HideoutFelled\" with seed 1",
+            ],
+        );
+        // Not moved yet: what it covers waits for one that has.
+        road.account("Hero", 92, at(10), 2);
+        assert!(road.take_runs().iter().all(|r| r.measured == 0));
+        road.account("Hero", 92, at(16), 3);
+        let shares: Vec<(i64, i64)> = road
+            .take_runs()
+            .iter()
+            .map(|r| {
+                let percent = r.gained / level_size(92) as f64 * 100.0;
+                (r.measured, percent.round() as i64)
+            })
+            .collect();
+        assert_eq!(shares, [(600, 4), (300, 2)]);
+
+        // Four more maps before the next: none of them is told apart.
+        let lines: Vec<String> = (0..5)
+            .map(|n| format!("11:{n}0:00 Generating level 79 area \"MapOasis\" with seed 1{n}"))
+            .collect();
+        feed(
+            &mut road,
+            &lines.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        road.account("Hero", 92, at(30), 4);
+        assert!(road.take_runs().iter().skip(2).all(|r| r.measured == 0));
+        // And their time isn't held against the leg after.
+        feed(
+            &mut road,
+            &["11:50:00 Generating level 65 area \"HideoutFelled\" with seed 1"],
+        );
+        road.account("Hero", 92, at(32), 5);
+        let runs = road.take_runs();
+        assert_eq!((runs.len(), runs[0].measured), (1, 600));
     }
 
     #[test]

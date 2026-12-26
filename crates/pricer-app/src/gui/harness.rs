@@ -26,6 +26,7 @@
 //!   "road",                           // the Endgame tracker at its Road to 100 tab, in the panel
 //!   "deaths",                         // the same window at its Death journal tab
 //!   "boss_times",                     // the same window at its Boss times tab
+//!   "maps",                           // the same window at its Maps tab
 //!   {"recap_picture": "summary.png"}, // the screen the Death Summary is read off (path from
 //!                                     // the script's folder), in place of the real one
 //!   {"account_xp": {"name": "Hero", "level": 92, "experience": 2268549086}}, // as GGG would answer
@@ -238,6 +239,8 @@ pub enum Step {
     Deaths,
     /// The Endgame tracker at its Boss times tab.
     BossTimes,
+    /// The Endgame tracker at its Maps tab.
+    Maps,
     /// A PNG to read the Death Summary off, in place of the screen.
     RecapPicture(PathBuf),
     /// The Trader, drawn in the panel.
@@ -1464,6 +1467,13 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Maps => {
+                app.road.open = true;
+                app.road.tab = super::road::Tab::Maps;
+                app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::RecapPicture(path) => {
                 app.deaths.picture_from = Some(self.input_path(&path));
                 self.next("");
@@ -2251,6 +2261,7 @@ fn market_tab(name: &str) -> Option<usize> {
         "live" => Some(super::market::LIVE),
         "my shop" => Some(super::market::SHOP),
         "stash search" => Some(super::market::STASH),
+        "flips" => Some(super::market::FLIPS),
         _ => tabs
             .iter()
             .position(|t| Some(t) == pricer_core::market::tab(name)),
@@ -2286,9 +2297,9 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
-        Content::Road => app.road.settled() && app.deaths.settled(),
+        Content::Road => app.road.settled() && app.deaths.settled() && app.maps.settled(),
         Content::DeathNote => app.deaths.settled(),
-        Content::UpgradeNote => true,
+        Content::UpgradeNote | Content::FlipNote => true,
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
@@ -2369,6 +2380,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Road => json!({ "kind": "road" }),
             Content::DeathNote => json!({ "kind": "death_note" }),
             Content::UpgradeNote => json!({ "kind": "upgrade_note" }),
+            Content::FlipNote => json!({ "kind": "flip_note" }),
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
@@ -2444,6 +2456,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "upgrade_watch": c.upgrade_watch,
             "upgrade_budget": c.upgrade_budget,
             "upgrade_skip": c.upgrade_skip,
+            "flip_watch": c.flip_watch,
+            "flip_spend": c.flip_spend,
+            "flip_profit": c.flip_profit,
             "pob_skill": c.pob_skill,
             "pob_patches_off": c.pob_patches_off,
         });
@@ -2510,6 +2525,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "shop": m.shop.state(),
         // The Stash search tab: the text it made.
         "stash": m.stash.state(),
+        // The Flips tab: its finds, its note and the currency list.
+        "flips": m.flips.state(),
         "live_alerts": m.live.len(),
         "live": live,
         "session": app.session.is_some(),
@@ -2532,6 +2549,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "road": app.road.state(),
         "deaths": app.deaths.state(),
         "boss_times": app.boss_timer.state(),
+        "maps": app.maps.state(),
         "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
         // The upgrade watch: its strip in the Trader, and its note.

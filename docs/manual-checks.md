@@ -1315,6 +1315,12 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       dragged or typed (the keys must not reach the game) shows the same
       number in the Skill rotation window's "The fight", for that rotation
       only. A longer poison duration then gains less than with it off.
+- [ ] The map tracker (2026-12-26): the Endgame tracker's Maps lists the
+      log's older maps at once, with believable times. In game, a waystone
+      price checked in the hideout shows as "Next map", and as the map's own
+      once inside; one checked in a map doesn't. After a few maps signed in
+      to GGG, the XP an hour is close to the Road to 100's (how soon GGG's
+      number follows a map isn't known: late ones land on the next map).
 - [ ] The boss timer (2026-12-26): in game, a click on the hourglass and
       the key both start and stop it, the game keeps the keyboard, the time
       is easy to read over a fight, a drag moves it and it stays there, and
@@ -2094,6 +2100,16 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] A find's note over the game in the hideout: the keyboard stays with
       the game, "Travel to hideout" works, and the item, once bought and
       imported, gains about what the note said.
+
+### Flips (the Market's Flips tab)
+
+- [ ] On the real trade site: with a limit set, an evening's looks find rares
+      whose "others ask" really are as good or worse, and the note comes up
+      in town only. Not automated: the stand-in has one made-up ring.
+- [ ] A price check pressed during a look is never refused for it.
+- [ ] Judgement: do the finds sell for about what "sell for" says?
+- [ ] The Currency list's gaps are there on the exchange in the game, and
+      what the gold fee leaves of them.
 
 ### The Trader (Path of Building's "Trade for these items")
 

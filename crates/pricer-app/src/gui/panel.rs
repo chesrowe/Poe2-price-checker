@@ -77,6 +77,8 @@ pub enum Content {
     DeathNote,
     /// The upgrade watch's note, for a harness run.
     UpgradeNote,
+    /// The flip finder's note, for a harness run.
+    FlipNote,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
     /// The Check-up window, for a harness run.
@@ -483,6 +485,7 @@ pub fn draw(
         | Content::Road
         | Content::DeathNote
         | Content::UpgradeNote
+        | Content::FlipNote
         | Content::Sheet
         | Content::Calcs
         | Content::Rotation

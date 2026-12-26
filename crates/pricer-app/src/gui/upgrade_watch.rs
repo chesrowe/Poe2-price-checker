@@ -7,11 +7,8 @@
 //! goes by (the search weights, the rotation, "Must have"), and Ches wants
 //! features to share windows (2026-12-26).
 //!
-//! **The note keeps out of the way.** It comes up only in a town or a
-//! hideout, since buying means travelling to the seller: in a map it could
-//! only distract from the fight. It never takes the place of a price panel
-//! or the note after a death, goes by itself, and what it told stays in the
-//! strip and in the count on the menu.
+//! The note keeps out of the way (`super::news_note` says how); what it told
+//! stays in the strip and in the count on the menu.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -24,9 +21,9 @@ use pricer_core::price::Money;
 use pricer_core::trader::SearchOptions;
 use pricer_core::upgrade_watch::{Budget, CURRENCIES, Find, LOOKS_AN_HOUR, Watch};
 
+use super::news_note::{NOTE_WITHIN, NewsNote};
 use super::panel::{BAD, MUTED, PRICE, RISING};
 use super::trader::{RARE, UNIQUE};
-use super::win::Area;
 use crate::upgrade_watch::{Ask, Held, Looked, keep, kept, look, unix_now};
 
 /// The note's window. Never shown (it has no title bar): it is how the
@@ -34,11 +31,6 @@ use crate::upgrade_watch::{Ask, Held, Looked, keep, kept, look, unix_now};
 const NOTE_TITLE: &str = "poe2-pricer: an upgrade";
 /// How wide the note is, in points.
 const NOTE_WIDTH: f32 = 420.0;
-/// How long the note stays when nobody points at it.
-const NOTE_FOR: Duration = Duration::from_secs(45);
-/// A find held back this long (seconds: a long map) isn't put on screen any
-/// more, as it has likely sold. It is still in the strip, and counted.
-const NOTE_WITHIN: u64 = 30 * 60;
 /// The least pause after a look the trade site's limits had no room for.
 const BUSY_WAIT: Duration = Duration::from_secs(60);
 /// The pause after one the PC had no memory for.
@@ -75,13 +67,6 @@ impl Settings {
         config.upgrade_least = self.least;
         config.upgrade_skip.clone_from(&self.skip);
     }
-}
-
-/// The note on screen.
-struct Note {
-    /// The finds it tells of (listing ids), best first.
-    ids: Vec<String>,
-    until: Instant,
 }
 
 /// What a press in the note asks for.
@@ -123,12 +108,7 @@ pub struct Upgrades {
     /// cache that must not write it).
     save: bool,
     show_slots: bool,
-    /// Finds not told of on screen yet, best first.
-    waiting: Vec<String>,
-    note: Option<Note>,
-    /// The screen the note is on.
-    on: Option<Area>,
-    press: Option<Press>,
+    news: NewsNote<Press>,
 }
 
 impl Upgrades {
@@ -151,10 +131,7 @@ impl Upgrades {
             cache_dir: cache_dir.to_owned(),
             save,
             show_slots: false,
-            waiting: Vec::new(),
-            note: None,
-            on: None,
-            press: None,
+            news: NewsNote::default(),
         }
     }
 
@@ -174,8 +151,7 @@ impl Upgrades {
         self.not_before = None;
         self.held = None;
         if !now.on {
-            self.waiting.clear();
-            self.note = None;
+            self.news.clear();
         }
         self.settings = now;
     }
@@ -190,8 +166,7 @@ impl Upgrades {
         if self.build.as_deref() != build {
             self.watch = build.map(|b| kept(&self.cache_dir, b)).unwrap_or_default();
             self.build = build.map(Path::to_owned);
-            self.waiting.clear();
-            self.note = None;
+            self.news.clear();
             self.held = None;
             self.not_before = None;
             self.last_slot = None;
@@ -317,7 +292,7 @@ impl Upgrades {
                     self.last_slot = looked.slot;
                 }
                 let ids = looked.found.iter().map(|f| f.listing.id.clone());
-                self.waiting.splice(0..0, ids);
+                self.news.tell(ids);
             }
             Err(why) => {
                 if matches!(why, Held::Failed(_)) {
@@ -351,54 +326,34 @@ impl Upgrades {
     /// `free` (a town, and nothing else in the way).
     pub fn noting(&mut self, free: bool) -> bool {
         let now = unix_now();
-        let fresh: Vec<String> = self
-            .waiting
-            .iter()
-            .filter(|id| {
-                self.find(id)
-                    .is_some_and(|f| !f.seen && now.saturating_sub(f.at) < NOTE_WITHIN)
-            })
-            .cloned()
-            .collect();
-        self.waiting = fresh;
-        let gone = self.note.as_ref().is_some_and(|n| {
-            n.until <= Instant::now() || !n.ids.iter().any(|id| self.find(id).is_some())
-        });
-        if gone {
-            self.note = None;
-        }
-        if self.note.is_none() && free && !self.waiting.is_empty() {
-            self.note = Some(Note {
-                ids: std::mem::take(&mut self.waiting),
-                until: Instant::now() + NOTE_FOR,
-            });
-        }
-        if self.note.is_none() {
-            self.on = None;
-        }
-        self.note.is_some()
+        let finds = &self.watch.finds;
+        let find = |id: &str| finds.iter().find(|f| f.listing.id == id);
+        self.news.noting(
+            free,
+            |id| find(id).is_some_and(|f| !f.seen && now.saturating_sub(f.at) < NOTE_WITHIN),
+            |id| find(id).is_some(),
+        )
     }
 
     pub fn has_note(&self) -> bool {
-        self.note.is_some()
+        self.news.is_up()
     }
 
     pub fn close_note(&mut self) {
-        self.note = None;
-        self.on = None;
+        self.news.close();
     }
 
     pub fn pressed(&mut self, press: Option<Press>) {
-        self.press = press.or(self.press);
+        self.news.pressed(press);
     }
 
     pub fn take_press(&mut self) -> Option<Press> {
-        self.press.take()
+        self.news.take_press()
     }
 
     /// The strip is on screen: what it lists is seen, and needs no note.
     fn seen(&mut self) {
-        self.waiting.clear();
+        self.news.told();
         if self.watch.unseen() > 0 {
             self.watch.see_all();
             self.keep();
@@ -483,9 +438,9 @@ impl Upgrades {
             "held": self.held.as_ref().map(|h| format!("{h:?}")),
             "last_slot": self.last_slot,
             "rotation": self.watch.rotation,
-            "waiting": self.waiting.len(),
+            "waiting": self.news.waiting(),
             "unseen": self.unseen(),
-            "note": self.note.as_ref().map(|n| n.ids.len()),
+            "note": self.news.is_up().then(|| self.news.ids().len()),
             "finds": self.watch.finds.iter().map(|f| serde_json::json!({
                 "id": f.listing.id,
                 "slot": f.slot,
@@ -598,19 +553,26 @@ pub fn strip(ui: &mut Ui, u: &mut Upgrades, slots: &[(String, String)], weighs: 
 
 /// "Up to 3 divine": the most to pay for one item, as the config's text.
 fn budget(ui: &mut Ui, text: &mut String) {
+    ui.label("Up to");
+    let hint = "The most to pay for one item: click to type it";
+    amount(ui, "upgrade-budget", text, hint);
+}
+
+/// A number and its currency, as the config writes one (`3 divine`; empty
+/// for none). `id` tells one from another on screen.
+pub(super) fn amount(ui: &mut Ui, id: &str, text: &mut String, hint: &str) {
     let set = Budget::parse(text).map(|b| b.0);
     // The currency picked before a number is typed has nowhere to go in the
     // config: it is kept with the window until then.
-    let id = ui.make_persistent_id("upgrade-currency");
+    let picked = ui.make_persistent_id((id, "currency"));
     let mut currency = set.as_ref().map_or_else(
         || {
-            ui.data(|d| d.get_temp::<String>(id))
+            ui.data(|d| d.get_temp::<String>(picked))
                 .unwrap_or_else(|| "divine".into())
         },
         |m| m.currency.clone(),
     );
     let mut amount = set.as_ref().map_or(0.0, |m| m.amount);
-    ui.label("Up to");
     let typed = ui
         .add(
             egui::DragValue::new(&mut amount)
@@ -619,9 +581,9 @@ fn budget(ui: &mut Ui, text: &mut String) {
                 .max_decimals(1)
                 .update_while_editing(false),
         )
-        .on_hover_text("The most to pay for one item: click to type it");
+        .on_hover_text(hint);
     let before = currency.clone();
-    egui::ComboBox::from_id_salt("upgrade-budget")
+    egui::ComboBox::from_id_salt(id)
         .selected_text(&currency)
         .width(80.0)
         .show_ui(ui, |ui| {
@@ -630,7 +592,7 @@ fn budget(ui: &mut Ui, text: &mut String) {
             }
         });
     if before != currency {
-        ui.data_mut(|d| d.insert_temp(id, currency.clone()));
+        ui.data_mut(|d| d.insert_temp(picked, currency.clone()));
     }
     if typed.changed() || before != currency {
         *text = if amount > 0.0 {
@@ -706,8 +668,12 @@ fn row(ui: &mut Ui, f: &Find) -> bool {
 
 /// The note's words and buttons: the best of what was found.
 pub fn note(ui: &mut Ui, u: &mut Upgrades) -> Option<Press> {
-    let n = u.note.as_ref()?;
-    let ids: Vec<&String> = n.ids.iter().filter(|id| u.find(id).is_some()).collect();
+    let ids: Vec<&String> = u
+        .news
+        .ids()
+        .iter()
+        .filter(|id| u.find(id).is_some())
+        .collect();
     let f = u.find(ids.first()?)?;
     let mut press = None;
     ui.horizontal(|ui| {
@@ -749,25 +715,17 @@ pub fn note(ui: &mut Ui, u: &mut Upgrades) -> Option<Press> {
         }
     });
     super::travel::note(ui, [f.listing.id.as_str()]);
-    // Not away under the pointer.
-    let pointed = ui.ctx().input(|i| i.pointer.has_pointer());
-    let ctx = ui.ctx().clone();
-    if let Some(n) = &mut u.note {
-        if pointed {
-            n.until = n.until.max(Instant::now() + Duration::from_secs(5));
-        }
-        ctx.request_repaint_after(n.until.saturating_duration_since(Instant::now()));
-    }
+    u.news.stay(ui);
     press
 }
 
 /// The note in its own small window at the top of the game's screen.
 pub fn note_window(ctx: &egui::Context, u: &mut Upgrades, game_title: &str) -> Option<Press> {
-    let mut on = u.on;
+    let mut on = u.news.on;
     let press = super::placed::top_note(ctx, NOTE_TITLE, NOTE_WIDTH, &mut on, game_title, |ui| {
         note(ui, u)
     });
-    u.on = on;
+    u.news.on = on;
     press
 }
 
@@ -797,7 +755,7 @@ mod tests {
             seen: false,
         };
         u.watch.add(f);
-        u.waiting.push(id.into());
+        u.news.tell([id.to_owned()]);
     }
 
     #[test]

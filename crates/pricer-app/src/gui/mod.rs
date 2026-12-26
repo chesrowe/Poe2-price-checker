@@ -22,6 +22,7 @@ mod clip;
 mod craft;
 mod deaths;
 mod dropdown;
+mod flips;
 mod gem_icons;
 mod gem_scan;
 mod harness;
@@ -30,8 +31,10 @@ mod items;
 pub mod login;
 mod look;
 mod loot_filter;
+mod maps;
 mod market;
 mod menu;
+mod news_note;
 mod no_build;
 mod optimizer;
 mod pack_grid;
@@ -477,6 +480,8 @@ struct App {
     next_alert: u64,
     /// The menu button's window and drag.
     menu_button: Floating,
+    /// The map tracker (the Endgame tracker's Maps tab).
+    maps: maps::MapTracker,
     /// The boss timer, its floating hourglass and its key.
     boss_timer: boss_timer::BossTimer,
     boss_button: Floating,
@@ -561,6 +566,7 @@ impl App {
             build_history::HistoryTab::new(paths.cache_dir.clone(), !paths.user_data_read_only);
         let shop = shop::ShopTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let stash = stash_search::StashTab::new(&paths.cache_dir, !paths.user_data_read_only);
+        let flips = flips::FlipsTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let gem_scan = gem_scan::GemScan::new(&paths.cache_dir, scripted);
         let stage = job
             .as_ref()
@@ -689,7 +695,7 @@ impl App {
             preview: None,
             harness: None,
             stage,
-            market: market::Market::new(shop, stash),
+            market: market::Market::new(shop, stash, flips),
             gem_scan,
             shop_signed_in: None,
             craft: craft::Craft::new(),
@@ -764,6 +770,7 @@ impl App {
             renewed: None,
             next_alert: 1,
             menu_button: Floating::default(),
+            maps: maps::MapTracker::new(&ctx, &cache_dir, !read_only),
             boss_timer: boss_timer::BossTimer::new(&ctx, &cache_dir, !read_only),
             boss_button: Floating::default(),
             timer_key: None,
@@ -838,8 +845,11 @@ impl App {
             config.game_dir.clone(),
             app.paths.cache_dir.clone(),
             !app.paths.user_data_read_only,
-            app.deaths.teller(),
-            app.boss_timer.teller(),
+            road::Tellers {
+                deaths: app.deaths.teller(),
+                bosses: app.boss_timer.teller(),
+                maps: app.maps.teller(),
+            },
         );
         if harness.is_some() {
             app.harness = harness;
@@ -1281,6 +1291,8 @@ impl App {
                 // replaces the one before).
                 self.open_site_for = std::mem::take(&mut self.open_site_next).then_some(id);
                 self.checked_items.started(id, (*item).clone());
+                // A waystone checked in the hideout goes with the next map.
+                self.maps.checked(&item);
                 self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
             }
             ToUi::Checked { id, result } => {
@@ -1402,6 +1414,10 @@ impl App {
                 result.map(|q| *q),
                 std::time::SystemTime::now(),
             ),
+            ToUi::FlipLooked { watch, result } => self.market.flips.looked(*watch, result),
+            ToUi::CurrencyFlips { made_for, result } => {
+                self.market.flips.currency_came(&made_for, result);
+            }
             ToUi::ShopPriced { id, result } => {
                 self.market
                     .shop
@@ -1539,6 +1555,7 @@ impl App {
         // The note after a death waits for its picture.
         !self.deaths.noting()
             && !self.upgrades.has_note()
+            && !self.market.flips.has_note()
             && restart_waits_for(
                 &self.menu_rows(),
                 self.open.is_some(),
@@ -2210,6 +2227,7 @@ impl App {
                                 &mut self.road,
                                 &mut self.deaths,
                                 &mut self.boss_timer,
+                                &mut self.maps,
                                 &mut self.icons,
                                 CRAFT_PANEL_HEIGHT,
                             );
@@ -2225,6 +2243,12 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             let press = upgrade_watch::note(ui, &mut self.upgrades);
                             self.upgrades.pressed(press);
+                            return None;
+                        }
+                        if matches!(open.content, Content::FlipNote) {
+                            look::set_dress(ui.ctx(), None);
+                            let press = flips::note(ui, &mut self.market.flips, &mut self.icons);
+                            self.market.flips.pressed(press);
                             return None;
                         }
                         if matches!(open.content, Content::Craft) {
@@ -3062,9 +3086,11 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
-                    Content::Road => self.road.settled() && self.deaths.settled(),
+                    Content::Road => {
+                        self.road.settled() && self.deaths.settled() && self.maps.settled()
+                    }
                     Content::DeathNote => self.deaths.settled(),
-                    Content::UpgradeNote => true,
+                    Content::UpgradeNote | Content::FlipNote => true,
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
@@ -3108,6 +3134,7 @@ impl eframe::App for App {
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
         self.show_upgrades(&ctx);
+        self.show_flips(&ctx);
         self.show_checkup(&ctx);
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
@@ -3379,7 +3406,9 @@ impl App {
     /// The favourites moved and live listings not yet seen: the count on
     /// the menu button and its Market row.
     fn market_news(&self) -> usize {
-        self.market.moves.len() + self.market.live.iter().map(|a| a.unseen).sum::<usize>()
+        self.market.moves.len()
+            + self.market.live.iter().map(|a| a.unseen).sum::<usize>()
+            + self.market.flips.unseen()
     }
 
     /// The menu's rows, as the windows are now.

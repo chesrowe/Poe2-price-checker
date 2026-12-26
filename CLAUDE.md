@@ -75,7 +75,7 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
    the listings come from at least 10 sellers, never more than 100 listings
-   (EE2's ceiling). The upgrade watch looks only when the limits leave room
+   (EE2's ceiling). The upgrade watch and the flip finder look only when the limits leave room
    for a whole check besides (`Limiter::spare_wait`): a check never waits
    for it. A refused or failed fetch ends the fetching; what was
    found is kept. (The user relaxed the old 20-listing cap on 2026-12-11.)
@@ -150,6 +150,11 @@ crates/
     map_effect.rs                      a waystone's mods on the character: each mod -> what PoB
                                        changes (Knobs), its answers -> "You in this map"
     versus.rs                          each listing's rolls against the item's
+    flips.rs                           the flip finder: what rares, uniques and gems to look for,
+                                       when a listing is a flip (several like it ask clearly more),
+                                       what's kept (Watch, cache flips.json)
+    currency_flips.rs                  gaps between the currency exchange's markets, and rates off
+                                       their week (poe.ninja's page of an item, eight at most)
     client_log.rs                      Client.txt lines -> events; Session
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
     road.rs                            the Road to 100: experience per level, the log's maps, deaths and
@@ -176,6 +181,8 @@ crates/
                                        storm.rs: storms that hit by themselves;
                                        withered.rs: Withered building up;
                                        lives.rs: enemies that die, averaged over a range of lives)
+    maps.rs                            the map tracker: runs, the waystone that goes with one,
+                                       averages by map and by mod
     boss_times.rs                      the boss timer: the clock, the kills timed by hand, the
                                        averages (map and pinnacle apart) a rotation can follow
     build_history.rs                   the build history: what a build file says of the character
@@ -252,6 +259,7 @@ crates/
                                        account_xp.json), the log followed into cache road.json; `road`
     deaths.rs                          the death journal's files (cache deaths/: journal.json, the
                                        pictures); `deaths`, `deaths --picture`
+    maps.rs                            the map tracker's file (cache maps.json); `maps`
     boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`,
                                        `boss-times --picture`
     recap.rs                           a picture of the screen (GDI) and Windows' own text reading
@@ -304,6 +312,7 @@ crates/
                                        the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
     shop.rs                            `shop`: an account's items for sale from the command line
+    flips.rs                           `flips`: the flip finder's looks from the command line
     checkup.rs                         `checkup`: the Check-up from the command line; what's hidden
                                        in it (cache pob-calc/checkup-hidden.json), rewards missed
     rotation.rs                        `rotation`: the skill rotation from the command line;
@@ -320,7 +329,9 @@ crates/
                                        (PoB's sidebar); stash_search.rs:
                                        the Market's Stash search tab; shop.rs: the Market's My
                                        shop tab (read, then priced an item each half
-                                       minute, only while shown); calcs.rs: the Calcs window; checkup.rs:
+                                       minute, only while shown); flips.rs: the Market's Flips
+                                       tab and its note; news_note.rs: when a background watch's
+                                       note is up (the upgrade watch's too); calcs.rs: the Calcs window; checkup.rs:
                                        the Check-up window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gem_icons.rs: gems'
@@ -352,7 +363,7 @@ crates/
                                        the crafting simulator's window; road.rs: the Endgame
                                        tracker (a tab each: the Road to 100, with the omen's
                                        reminders, deaths.rs: the Death journal, with the
-                                       note after a death, and boss_timer.rs: Boss times,
+                                       note after a death, maps.rs: Maps, and boss_timer.rs: Boss times,
                                        with the hourglass over the game); campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
