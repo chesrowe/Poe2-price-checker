@@ -8,6 +8,7 @@ pub mod alerts;
 pub mod backtest;
 pub mod base;
 pub mod boss_times;
+pub mod boss_watch;
 pub mod build_compare;
 pub mod bulk;
 pub mod campaign;

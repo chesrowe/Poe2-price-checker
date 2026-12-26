@@ -4,13 +4,13 @@
 
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint, MonitorFromWindow,
+    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+    FindWindowExW, GWL_EXSTYLE, GetClientRect, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
     ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsZoomed, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW,
     MONITORINFOF_PRIMARY, SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON,
@@ -191,6 +191,26 @@ pub fn area_of(window: Window) -> Option<Area> {
     // SAFETY: a valid out pointer.
     unsafe { GetWindowRect(window.hwnd(), &mut r) }.ok()?;
     Some(r.into())
+}
+
+/// The inside of a window, on the screen: what the game draws in. Not
+/// [`area_of`]: in a window with a title bar, everything the game shows
+/// would be looked for that much too high.
+pub fn inside_of(window: Window) -> Option<Area> {
+    let mut r = RECT::default();
+    let mut corner = POINT::default();
+    // SAFETY: valid out pointers.
+    unsafe {
+        GetClientRect(window.hwnd(), &mut r).ok()?;
+        ClientToScreen(window.hwnd(), &mut corner).ok().ok()?;
+    }
+    // Minimized, it has none.
+    (r.right > 0 && r.bottom > 0).then_some(Area {
+        left: corner.x,
+        top: corner.y,
+        right: corner.x + r.right,
+        bottom: corner.y + r.bottom,
+    })
 }
 
 /// The work area of the monitor under a point.
