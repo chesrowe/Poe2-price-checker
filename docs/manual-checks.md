@@ -1305,6 +1305,11 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       dragged or typed (the keys must not reach the game) shows the same
       number in the Skill rotation window's "The fight", for that rotation
       only. A longer poison duration then gains less than with it off.
+- [ ] The boss timer (2026-12-26): in game, a click on the hourglass and
+      the key both start and stop it, the game keeps the keyboard, the time
+      is easy to read over a fight, a drag moves it and it stays there, and
+      it's gone with the game out of front. A pinnacle boss's kill says
+      "Pinnacle". Dying or leaving while it runs says "not counted".
 - [ ] Opening Blows (2026-12-22): in the Skill rotation window with
       "Enemies die", a clicked step's "Worked out with" says "Opening
       Blow" or "Opening Blow on N% of enemies hit", and Next passives ranked by

@@ -57,7 +57,7 @@ use pricer_core::optimize::{
     RareSource, UniquePrices, WEAPON_KINDS,
 };
 use pricer_core::pob_items::ItemsInfo;
-use pricer_core::rotation::Rotation;
+use pricer_core::rotation::{FightLength, Rotation};
 use pricer_core::steps::{self, label as step_label, round_steps};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -360,12 +360,14 @@ pub struct Optimizer {
     /// The length of the rotation goal's fight while it's dragged: the
     /// rotation's own ([`Rotation::fight`]) is set once it's let go of,
     /// and is read again every frame.
-    fight_dragged: Option<f64>,
+    fight_dragged: Option<FightLength>,
     /// The rotation (by name) whose fight's length was just set here, for
     /// the app to write to it ([`Optimizer::take_fight`]). Unlike the
     /// layout it isn't this search's alone: a layout is tried out, how long
     /// bosses last is a fact to say once.
-    fight_set: Option<(String, Option<f64>)>,
+    fight_set: Option<(String, FightLength)>,
+    /// The boss timer's averages, for a length that goes by them.
+    pub averages: pricer_core::boss_times::Averages,
     /// The long searches.
     pub long: long::LongPage,
     /// The set-up's last step: keep searching (a long search) rather than
@@ -468,6 +470,7 @@ impl Optimizer {
             layout: None,
             fight_dragged: None,
             fight_set: None,
+            averages: Default::default(),
             long: long::LongPage::default(),
             keep_searching: false,
             view: None,
@@ -1008,7 +1011,7 @@ impl Optimizer {
     }
 
     /// The rotation whose fight's length was set, and the length, once.
-    pub fn take_fight(&mut self) -> Option<(String, Option<f64>)> {
+    pub fn take_fight(&mut self) -> Option<(String, FightLength)> {
         self.fight_set.take()
     }
 
@@ -1957,21 +1960,21 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
 /// itself. Not for one whose enemies die: it's played from the start of
 /// each pack already.
 fn fight_row(ui: &mut Ui, o: &mut Optimizer) {
-    let Some((name, kept)) = o
+    let Some((name, kept, kind)) = o
         .rotation()
         .filter(|r| !r.kills)
-        .map(|r| (r.shown_name(), r.fight))
+        .map(|r| (r.shown_name(), r.fight_length(), r.boss_kind()))
     else {
         o.fight_dragged = None;
         return;
     };
-    let was = o.fight_dragged.or(kept);
+    let was = o.fight_dragged.unwrap_or(kept);
     let mut fight = was;
-    if super::rotation::fight_length(ui, &mut fight) {
+    if super::rotation::fight_length(ui, &mut fight, o.averages.of(kind)) {
         o.fight_dragged = None;
         o.fight_set = Some((name, fight));
     } else if fight != was {
-        o.fight_dragged = fight;
+        o.fight_dragged = Some(fight);
     }
 }
 

@@ -598,6 +598,17 @@ pub fn paint_menu_button(ui: &Ui, rect: Rect, down: bool, lit: bool) -> bool {
     true
 }
 
+/// Paints the game's gold-cornered slot over `rect`. False (nothing
+/// painted) without the art.
+pub fn paint_slot(ui: &Ui, rect: Rect) -> bool {
+    let Some(slot) = frame(ui.ctx()).and_then(|f| f.art.slot.clone()) else {
+        return false;
+    };
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter().image(slot.id(), rect, full, Color32::WHITE);
+    true
+}
+
 /// The game's inventory art: the equipment panel, the flasks' and charms'
 /// frame, an empty socket (each `None` without the game's look).
 pub fn inventory_art(ctx: &egui::Context) -> [Option<egui::TextureHandle>; 3] {

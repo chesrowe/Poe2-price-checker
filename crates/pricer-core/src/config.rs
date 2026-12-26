@@ -60,6 +60,14 @@ pub struct Config {
     /// points); drag the button to change it.
     pub menu_x: i32,
     pub menu_y: i32,
+    /// Whether the boss timer's hourglass is shown over the game.
+    pub boss_timer_button: bool,
+    /// Where it sits, as the menu button's place.
+    pub boss_timer_x: i32,
+    pub boss_timer_y: i32,
+    /// The key that starts and stops the boss timer; empty: none (any key
+    /// picked here could be one the player uses in the game).
+    pub boss_timer_hotkey: String,
     /// Where the price panel opens (its top left, in screen pixels); drag
     /// its title row to change it.
     pub panel_x: i32,
@@ -241,6 +249,11 @@ impl Default for Config {
                 .collect(),
             menu_x: 16,
             menu_y: 240,
+            boss_timer_button: true,
+            // Just below the menu button.
+            boss_timer_x: 16,
+            boss_timer_y: 280,
+            boss_timer_hotkey: String::new(),
             panel_x: 1300,
             panel_y: 120,
             market_window_x: 400,
@@ -436,6 +449,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("menu_x", "where the menu button is; drag it to move it"),
     ("menu_y", ""),
+    (
+        "boss_timer_button",
+        "the boss timer's hourglass over the game (true/false)",
+    ),
+    ("boss_timer_x", "where it is; drag it to move it"),
+    ("boss_timer_y", ""),
+    (
+        "boss_timer_hotkey",
+        "starts and stops the boss timer (e.g. F6); empty = none",
+    ),
     (
         "panel_x",
         "where the price panel opens (pixels); drag its title to move it",
@@ -860,7 +883,8 @@ impl Config {
             );
         }
         let mut taken = vec![("hotkey", self.hotkey.as_str())];
-        for (key, keys) in self.window_hotkeys() {
+        let timer = ("boss_timer_hotkey", self.boss_timer_hotkey.as_str());
+        for (key, keys) in self.window_hotkeys().into_iter().chain([timer]) {
             if keys.trim().is_empty() {
                 continue;
             }
@@ -1033,6 +1057,10 @@ mod tests {
             game_dir: "D:/Games/Path of Exile 2".into(),
             collapse_listings: false,
             wait_for_search: false,
+            boss_timer_button: false,
+            boss_timer_x: 12,
+            boss_timer_y: 34,
+            boss_timer_hotkey: "Ctrl+F12".into(),
             menu_button: false,
             game_look: false,
             ui_scale_pct: 150,

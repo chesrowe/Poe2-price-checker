@@ -2,6 +2,7 @@
 //! same pipeline from a saved item text on any OS.
 
 mod backtest;
+mod boss_times;
 #[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
 mod build_asks;
 mod campaign;
@@ -989,6 +990,13 @@ enum Command {
         #[arg(long, value_name = "PNG", conflicts_with_all = ["file", "character"])]
         picture: Option<PathBuf>,
     },
+    /// The boss timer's kills and averages as JSON, newest first: how long
+    /// the player's bosses take to die, by their own presses.
+    BossTimes {
+        /// Only this character's.
+        #[arg(long)]
+        character: Option<String>,
+    },
     /// The Road to 100 window's numbers as JSON: the character's
     /// experience, its pace and maps to the next level, what a death costs
     /// in play, the omen. Reads the game's log and what GGG last answered;
@@ -1939,6 +1947,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 file,
                 character.as_deref(),
             )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::BossTimes { character }) => {
+            boss_times::run(&paths.cache_dir, character.as_deref())?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Road { file, character }) => {

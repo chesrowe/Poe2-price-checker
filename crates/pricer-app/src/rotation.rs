@@ -391,6 +391,8 @@ impl Overrides {
             };
         }
         if let Some(f) = &self.fight {
+            // A length given by hand isn't the boss timer's any more.
+            rotation.fight_timed = false;
             rotation.fight = match f.trim().to_ascii_lowercase().as_str() {
                 "off" | "no" | "none" | "long" => None,
                 n => Some(
