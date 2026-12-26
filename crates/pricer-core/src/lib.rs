@@ -64,6 +64,7 @@ pub mod trade;
 pub mod trader;
 pub mod triage;
 pub mod update;
+pub mod upgrade_watch;
 pub mod versus;
 pub mod waystone;
 
