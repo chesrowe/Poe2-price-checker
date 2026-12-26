@@ -17,6 +17,8 @@ keys of its own beside the steps:
                 saying this
     "scenario": the stand-in's scenario (varied, fixed, regals, recorded, empty)
     "pob":      false: run without a PoB copy, as before the first is fetched
+    "build_history": the fixture build at several dates, for the History tab
+                (`harness_mock.seed_history`)
     "config":   extra config lines (TOML) for the scratch config
 
 Without "fails" or "refused" a script must pass. Each script's pictures,

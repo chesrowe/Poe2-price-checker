@@ -79,7 +79,7 @@ pub fn set_patches_off(names: &[String]) {
     *PATCHES_OFF.lock().unwrap() = normal_patches_off(&names.join(","));
 }
 
-pub(super) fn patches_off() -> String {
+pub(crate) fn patches_off() -> String {
     PATCHES_OFF.lock().unwrap().clone()
 }
 

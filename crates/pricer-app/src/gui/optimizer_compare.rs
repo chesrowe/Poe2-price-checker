@@ -239,7 +239,7 @@ fn whole(ui: &mut Ui, c: &BuildCompare) {
     if !c.rotations.is_empty() {
         ui.add_space(4.0);
         heading(ui, "Your skill rotations");
-        table(ui, "rotations", "Rotation (DPS)", |ui| {
+        table(ui, "rotations", ["Rotation (DPS)", NOW, WITH], |ui| {
             for r in &c.rotations {
                 rotation_row(ui, r);
             }
@@ -293,13 +293,17 @@ fn whole(ui: &mut Ui, c: &BuildCompare) {
 }
 
 /// The four columns, headed.
-fn table(ui: &mut Ui, id: &str, first: &str, add: impl FnOnce(&mut Ui)) {
+/// The sides of a comparison with a result.
+const NOW: &str = "Now";
+const WITH: &str = "With this";
+
+fn table(ui: &mut Ui, id: &str, heads: [&str; 3], add: impl FnOnce(&mut Ui)) {
     egui::Grid::new(("build-compare", id))
         .num_columns(4)
         .spacing([24.0, 3.0])
         .striped(true)
         .show(ui, |ui| {
-            for name in [first, "Now", "With this", "Change"] {
+            for name in heads.into_iter().chain(["Change"]) {
                 ui.label(RichText::new(name).small().color(MUTED));
             }
             ui.end_row();
@@ -322,7 +326,12 @@ fn change_cell(ui: &mut Ui, text: &str, good: bool) {
 }
 
 pub fn rows_table(ui: &mut Ui, id: &str, rows: &[Row]) {
-    table(ui, id, "Stat", |ui| {
+    sides_table(ui, id, [NOW, WITH], rows);
+}
+
+/// [`rows_table`] with its two sides named: two dates of the build history.
+pub fn sides_table(ui: &mut Ui, id: &str, [before, after]: [&str; 2], rows: &[Row]) {
+    table(ui, id, ["Stat", before, after], |ui| {
         let mut group = rows.first().map(|r| r.group);
         for r in rows {
             // The sidebar's own groups, told apart by a gap.

@@ -1744,6 +1744,17 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       (with the game running); a poe.ninja build there stays. Note what the
       game does if the removed build was the one picked.
 
+### Build history (the Build window's History tab)
+
+- [ ] (Harness, `build_history`) Three imports of the fixture build: each
+      has its numbers and what changed; two dates clicked show the changes
+      and the stats they moved. Needs PoB.
+- [ ] On your own character: an import after a level or a new item adds a
+      line (one with nothing new doesn't); the time is your clock's; the
+      damage of the newest is what the Skill rotation window says.
+- [ ] In game: with the tab open while numbers are being worked out, the
+      game stays smooth; closing the tab stops it.
+
 ### Build optimizer
 
 - [ ] (Harness, `optimizer`) On the fixture build: goals and PoB's count
