@@ -83,6 +83,8 @@ pub enum Entry {
     Trader,
     Craft,
     Settings,
+    /// The build's history: a tab beside `Build`, with no hotkey.
+    History,
     /// The rest of the log's screens: tabs beside `Road`, with no hotkeys.
     Maps,
     Deaths,
@@ -150,6 +152,7 @@ impl Entry {
                 Entry::Rotation,
                 Entry::PobConfig,
                 Entry::Calcs,
+                Entry::History,
                 Entry::Build,
             ],
         ),
@@ -180,6 +183,7 @@ impl Entry {
             Entry::PobConfig => "Configuration",
             Entry::Calcs => "Calcs",
             Entry::Build => "Notes and share",
+            Entry::History => "History",
             Entry::Campaign => "Campaign",
             Entry::Settings => "General",
             other => other.label(),
@@ -205,6 +209,7 @@ impl Entry {
             Entry::Skills => "Skills (PoB)",
             Entry::Items => "Items (PoB)",
             Entry::Tree => "Passive tree and next passives (PoB)",
+            Entry::History => "Build history",
             Entry::Build => "Build (PoB)",
             Entry::Optimizer => "Build optimizer (PoB)",
             Entry::Trader => "Trade for items (PoB)",
@@ -250,6 +255,7 @@ impl Entry {
                 "Let Path of Building search support gems, uniques and passives for the \
                  most damage, defence or any of its stats (it runs in the background)"
             }
+            Entry::History => "How your damage and toughness grew, and what changed when",
             Entry::Build => {
                 "The build's notes, its build code, and a pobb.in or \
                  poe.ninja link to share it"

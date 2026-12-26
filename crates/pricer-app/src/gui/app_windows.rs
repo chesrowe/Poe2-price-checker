@@ -1004,14 +1004,45 @@ impl App {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.build_win, &mut a.build_win_build));
         }
+        if let Some(of) = self.build_win.history.take_keep_damage() {
+            self.change_config("what the build history's damage is of", |c| {
+                c.build_history_damage = of.clone();
+            });
+        }
+        let history = if self.harness.is_some() {
+            self.build_win.open && self.build_win.tab == build::Tab::History
+        } else {
+            self.on_screen(menu::Entry::History)
+        };
+        if history {
+            let character = self
+                .pob
+                .current(&crate::pob::place())
+                .and_then(|b| b.character_hash.clone());
+            let whose = character.zip(self.pob.path().map(std::path::Path::to_owned));
+            let config = self.config();
+            self.build_win.history.follow(
+                ctx,
+                whose,
+                &config.pob_skill,
+                &config.build_history_damage,
+            );
+        } else {
+            self.build_win.history.rest();
+        }
         self.send_asks(|a| (&mut a.build_win, &mut a.build_win_build));
         // A preview or harness run shows it in the panel.
         if !self.build_win.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        self.draw_window(ctx, menu::Entry::Build, None, |app, ui| {
-            build::contents(ui, &mut app.build_win, f32::INFINITY);
-        });
+        for entry in [menu::Entry::Build, menu::Entry::History] {
+            if self.on_screen(entry) {
+                self.draw_window(ctx, entry, None, |app, ui| {
+                    let tab = build::Tab::of(entry);
+                    build::contents(ui, &mut app.build_win, tab, f32::INFINITY);
+                });
+            }
+        }
     }
 
     /// The passive tree window, while open (in the panel for a harness run):

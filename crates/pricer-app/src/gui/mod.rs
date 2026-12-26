@@ -13,6 +13,7 @@
 mod app_windows;
 mod boss_timer;
 mod build;
+mod build_history;
 mod calcs;
 mod campaign;
 mod capture;
@@ -528,6 +529,8 @@ impl App {
             scripted,
             Arc::clone(&clip),
         );
+        let build_history =
+            build_history::HistoryTab::new(paths.cache_dir.clone(), !paths.user_data_read_only);
         let shop = shop::ShopTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let stash = stash_search::StashTab::new(&paths.cache_dir, !paths.user_data_read_only);
         let flips = flips::FlipsTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
@@ -680,7 +683,7 @@ impl App {
             items_build: crate::build_asks::Seen::new(),
             pob_tree: tree::Tree::new(),
             pob_tree_build: crate::build_asks::Seen::new(),
-            build_win: build::BuildWindow::new(),
+            build_win: build::BuildWindow::new(build_history),
             build_win_build: crate::build_asks::Seen::new(),
             optimizer: optimizer::Optimizer::new(),
             optimizer_run: None,
@@ -1800,7 +1803,7 @@ impl App {
             Content::PobConfig => Some(menu::Entry::PobConfig),
             Content::Skills => Some(menu::Entry::Skills),
             Content::Items => Some(menu::Entry::Items),
-            Content::Build => Some(menu::Entry::Build),
+            Content::Build => Some(self.build_win.tab.entry()),
             Content::Tree => Some(menu::Entry::Tree),
             Content::Campaign => Some(menu::Entry::Campaign),
             Content::Road => Some(self.road.tab.entry()),
@@ -2013,8 +2016,9 @@ impl App {
                                     skills::contents(ui, &mut self.skills, HEIGHT)
                                 }
                                 menu::Entry::Items => items::contents(ui, &mut self.items, HEIGHT),
-                                menu::Entry::Build => {
-                                    build::contents(ui, &mut self.build_win, HEIGHT)
+                                menu::Entry::Build | menu::Entry::History => {
+                                    let tab = build::Tab::of(*entry);
+                                    build::contents(ui, &mut self.build_win, tab, HEIGHT);
                                 }
                                 menu::Entry::Tree => tree::contents(ui, &mut self.pob_tree, HEIGHT),
                                 menu::Entry::Campaign => {
@@ -3272,9 +3276,10 @@ impl App {
             menu::Entry::Trader => (self.trader.open, true, self.upgrades.unseen()),
             menu::Entry::Craft => (self.craft.open, true, 0),
             menu::Entry::Settings => (self.settings.is_some(), true, 0),
-            menu::Entry::Maps | menu::Entry::Deaths | menu::Entry::BossTimes => {
-                (self.on_screen(entry), true, 0)
-            }
+            menu::Entry::Maps
+            | menu::Entry::Deaths
+            | menu::Entry::BossTimes
+            | menu::Entry::History => (self.on_screen(entry), true, 0),
             menu::Entry::Progress => {
                 let log = [
                     menu::Entry::Maps,
@@ -3386,8 +3391,9 @@ impl App {
                     self.pob_tree.open = true;
                     Content::Tree
                 }
-                menu::Entry::Build => {
+                menu::Entry::Build | menu::Entry::History => {
                     self.build_win.open = true;
+                    self.build_win.tab = build::Tab::of(entry);
                     Content::Build
                 }
                 menu::Entry::Optimizer => {

@@ -278,6 +278,12 @@ fn frame(entry: menu::Entry) -> Frame {
                 ]
             }),
         },
+        menu::Entry::History => Frame {
+            title: menu::Entry::History.label(),
+            size: [640.0, 720.0],
+            min: build::MIN_SIZE,
+            place: Place::Run([700, 180]),
+        },
         menu::Entry::Campaign => Frame {
             title: campaign::WINDOW_TITLE,
             size: [520.0, 700.0],
@@ -443,6 +449,8 @@ impl App {
                 *open = on;
             }
         }
+        // The history is kept in the Build screen's state.
+        self.build_win.open |= self.on_screen(menu::Entry::History);
         self.keep_settings(settings_closed);
         // (Worked out while the window is folded or on any tab: it is a
         // glance away, and PoB answers it with the tab's own numbers.)

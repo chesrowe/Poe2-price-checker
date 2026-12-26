@@ -66,8 +66,9 @@ use super::craft::stable;
 
 #[path = "optimizer_buys.rs"]
 mod buys;
+// The build history has its table of stats too.
 #[path = "optimizer_compare.rs"]
-mod compare;
+pub(super) mod compare;
 #[path = "optimizer_long.rs"]
 pub mod long;
 

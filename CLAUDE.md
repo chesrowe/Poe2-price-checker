@@ -187,6 +187,9 @@ crates/
                                        averages by map and by mod
     boss_times.rs                      the boss timer: the clock, the kills timed by hand, the
                                        averages (map and pinnacle apart) a rotation can follow
+    build_history.rs                   the build history: what a build file says of the character
+                                       (Facts), what changed between two, which entry's numbers
+                                       are worked out next (Ruler)
     boss_watch.rs                      the boss timer by itself: where the boss's bar and "Map
                                        Completed" are on any screen, the life left read off a
                                        picture, a fight followed from look to look
@@ -239,6 +242,10 @@ crates/
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
                                        scan (one search a minute), which to use, when to sweep
+    build_history.rs                   the build history's files (cache build-history/<character>/:
+                                       each import that changed something, whole) and the numbers
+                                       for them, worked out on a helper of its own while the
+                                       History tab is open; `build-history`
     build_asks.rs                      a build window's asks to PoB and which answers it
                                        takes: one from before the build changed is dropped
                                        (`About`, `Hovers`); a new build window uses it
@@ -341,6 +348,8 @@ crates/
                                        the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
+                                       build_history.rs: My character's History tab (charts, two dates
+                                       compared);
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
                                        optimizer_long.rs: its long searches (the strip, their finds'
