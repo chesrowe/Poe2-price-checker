@@ -91,8 +91,15 @@ pub enum Event {
     /// player's character.
     LoggedIn,
     /// A new area instance: its id (`G1_4`, `MapSpiderWoods`,
-    /// `HideoutShoreline`) and level. Written when the player enters it.
-    AreaGenerated { id: String, level: u32 },
+    /// `HideoutShoreline`), level, and seed. Written when the player enters
+    /// it. The seed tells a new map from the same one gone back into
+    /// through a portal.
+    AreaGenerated {
+        id: String,
+        level: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        seed: Option<u64>,
+    },
     /// The name of the area just entered (`Clearfell Encampment`), from the
     /// scene or loading-screen line that follows [`Event::AreaGenerated`].
     AreaNamed { name: String },
@@ -158,8 +165,9 @@ static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-static AREA: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^Generating level (\d+) area "([^"]+)""#).unwrap());
+static AREA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^Generating level (\d+) area "([^"]+)"(?: with seed (\d+))?"#).unwrap()
+});
 static SCENE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\[SCENE\] Set Source \[(.+)\]$").unwrap());
 static LOADING: LazyLock<Regex> =
@@ -238,6 +246,7 @@ fn event(level: &str, message: &str) -> Option<Event> {
         return Some(Event::AreaGenerated {
             id: c[2].to_owned(),
             level: c[1].parse().ok()?,
+            seed: c.get(3).and_then(|m| m.as_str().parse().ok()),
         });
     }
     if let Some(host) = message.strip_prefix("Connected to ")
@@ -576,7 +585,7 @@ impl Session {
                     ..Session::default()
                 };
             }
-            Event::AreaGenerated { id, level } => {
+            Event::AreaGenerated { id, level, .. } => {
                 let area = Area {
                     id: id.clone(),
                     level: *level,
@@ -668,7 +677,8 @@ mod tests {
                 Event::GameStarted,
                 Event::AreaGenerated {
                     id: s("G1_town"),
-                    level: 15
+                    level: 15,
+                    seed: Some(1),
                 },
                 Event::AreaNamed {
                     name: s("Clearfell Encampment")
@@ -682,7 +692,8 @@ mod tests {
                 },
                 Event::AreaGenerated {
                     id: s("G1_2"),
-                    level: 3
+                    level: 3,
+                    seed: Some(77),
                 },
                 Event::AreaNamed {
                     name: s("Clearfell")
@@ -762,7 +773,8 @@ mod tests {
                 },
                 Event::AreaGenerated {
                     id: s("MapSpiderWoods"),
-                    level: 80
+                    level: 80,
+                    seed: Some(1_949_854_833),
                 },
             ]
         );

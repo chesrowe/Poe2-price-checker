@@ -23,6 +23,8 @@
 //!   {"price": "item.txt"},            // open the panel on an item (path from the script's folder)
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
+//!   "road",                           // the Road to 100, in the panel
+//!   {"account_xp": {"name": "Hero", "level": 92, "experience": 2268549086}}, // as GGG would answer
 //!   "campaign",                       // the Campaign window, drawn in the panel
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
 //!   "menu",                           // the menu button's list, in the panel (a row
@@ -220,6 +222,11 @@ pub enum Step {
     Settings,
     /// The campaign tracker, drawn in the panel.
     Campaign,
+    /// The Road to 100, drawn in the panel.
+    Road,
+    /// A character answer with this name, level and total experience, as
+    /// if GGG had just given it (a scripted run is never signed in).
+    AccountXp(serde_json::Value),
     /// The Trader, drawn in the panel.
     Trader,
     /// The menu button's list, drawn in the panel: a row clicked there
@@ -1403,6 +1410,18 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Road => {
+                app.road.open = true;
+                app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::AccountXp(character) => {
+                match crate::road::keep_told(&app.paths.cache_dir, &character) {
+                    Ok(()) => self.next(""),
+                    Err(e) => self.fail(app, ctx, format!("{e:#}")),
+                }
+            }
             Step::Campaign => {
                 app.campaign.open = true;
                 app.open = Some(Open::new(0, None, Content::Campaign, self.anchor()));
@@ -2207,6 +2226,7 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
+        Content::Road => app.road.settled(),
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
@@ -2283,6 +2303,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
+            Content::Road => json!({ "kind": "road" }),
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
@@ -2401,6 +2422,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "panel": panel,
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
+        "road": app.road.state(),
         "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
         // Each listing's "Travel to Hideout", by the trade site's id.

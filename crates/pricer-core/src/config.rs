@@ -72,6 +72,11 @@ pub struct Config {
     /// changes it.
     pub market_window_width: i32,
     pub market_window_height: i32,
+    /// Where the Road to 100 window opens, and its size.
+    pub road_window_x: i32,
+    pub road_window_y: i32,
+    pub road_window_width: i32,
+    pub road_window_height: i32,
     /// Where the Character window opens, and its size.
     pub sheet_window_x: i32,
     pub sheet_window_y: i32,
@@ -150,6 +155,7 @@ pub struct Config {
     /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
     pub market_hotkey: String,
     pub campaign_hotkey: String,
+    pub road_hotkey: String,
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
     pub rotation_hotkey: String,
@@ -166,6 +172,9 @@ pub struct Config {
     /// The Campaign window shows only what's still to get (its "Hide done"
     /// box, ticked there).
     pub campaign_hide_done: bool,
+    /// Whether to remind of the Omen of Amelioration on screen (the Road
+    /// to 100 window's box).
+    pub omen_reminders: bool,
     /// What the Trader's searches and scores are told by: PoB's power
     /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
     pub trader_weights: String,
@@ -223,6 +232,10 @@ impl Default for Config {
             market_window_y: 120,
             market_window_width: 0,
             market_window_height: 0,
+            road_window_x: 500,
+            road_window_y: 160,
+            road_window_width: 0,
+            road_window_height: 0,
             sheet_window_x: 580,
             sheet_window_y: 120,
             sheet_window_width: 0,
@@ -267,6 +280,7 @@ impl Default for Config {
             pob_patches_off: Vec::new(),
             market_hotkey: String::new(),
             campaign_hotkey: String::new(),
+            road_hotkey: String::new(),
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
             rotation_hotkey: String::new(),
@@ -283,6 +297,7 @@ impl Default for Config {
             passives_rank: String::new(),
             passives_rotation: String::new(),
             campaign_hide_done: false,
+            omen_reminders: true,
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_uniques: true,
@@ -414,6 +429,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("market_window_height", ""),
     (
+        "road_window_x",
+        "where the Road to 100 window opens (pixels); move it to change",
+    ),
+    ("road_window_y", ""),
+    (
+        "road_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("road_window_height", ""),
+    (
         "sheet_window_x",
         "where the Character window opens (pixels); move it to change",
     ),
@@ -533,6 +558,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
+    ("road_hotkey", "the Road to 100 window"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -556,6 +582,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "campaign_hide_done",
         "the Campaign window's Hide done box (tick it there)",
+    ),
+    (
+        "omen_reminders",
+        "remind on screen when no Omen of Amelioration is active (true/false); the Road to 100 window's box sets it",
     ),
     (
         "trader_weights",
@@ -796,11 +826,12 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 15] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 16] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
+            ("road_hotkey", &self.road_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
             ("rotation_hotkey", &self.rotation_hotkey),
@@ -956,6 +987,10 @@ mod tests {
             market_window_y: 300,
             market_window_width: 700,
             market_window_height: 900,
+            road_window_x: 45,
+            road_window_y: 65,
+            road_window_width: 390,
+            road_window_height: 480,
             sheet_window_x: 40,
             sheet_window_y: 60,
             sheet_window_width: 360,
@@ -1000,6 +1035,7 @@ mod tests {
             pob_patches_off: vec!["shade".into()],
             market_hotkey: "Ctrl+M".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
+            road_hotkey: "Ctrl+F9".into(),
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),
             rotation_hotkey: "Ctrl+F5".into(),
@@ -1016,6 +1052,7 @@ mod tests {
             passives_rank: "PoisonDPS".into(),
             passives_rotation: "Bossing".into(),
             campaign_hide_done: true,
+            omen_reminders: false,
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,

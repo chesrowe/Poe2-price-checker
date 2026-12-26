@@ -140,6 +140,8 @@ crates/
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
+    road.rs                            the Road to 100: experience per level, the log's maps, deaths and
+                                       omens joined with GGG's experience: pace, a death's cost, reminders
     game_data.rs                       what's read from the game's tables (areas, exchange,
                                        gems' pictures)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
@@ -216,6 +218,8 @@ crates/
     craft_data.rs                      the simulator's tables -> cache game/craft.json
     campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
                                        the log followed into cache campaign.json; `campaign`
+    road.rs                            the Road to 100's files: GGG's experience kept (cache
+                                       account_xp.json), the log followed into cache road.json; `road`
     pob.rs                             the PoB build in use: found, read again when saved; `pob`,
                                        `pob-edit` (edits, undo, save: Calc::edit/undo/save)
     pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
@@ -290,7 +294,8 @@ crates/
                                        Hideout buttons every window shares; login.rs: the
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:
-                                       the crafting simulator's window; campaign.rs:
+                                       the crafting simulator's window; road.rs: the Road to 100
+                                       window and the omen's reminders; campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
                                        the game's look (game_look); clip.rs:

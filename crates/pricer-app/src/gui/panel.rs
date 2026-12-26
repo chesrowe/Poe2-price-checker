@@ -70,6 +70,8 @@ pub enum Content {
     LootFilter,
     /// The Trader (PoB's "Trade for these items"), for a harness run.
     Trader,
+    /// The Road to 100, for a harness run.
+    Road,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
     /// The Character window, for a harness run.
@@ -437,6 +439,7 @@ pub fn draw(
         | Content::LootFilter
         | Content::Trader
         | Content::Menu
+        | Content::Road
         | Content::Sheet
         | Content::Calcs
         | Content::Rotation
