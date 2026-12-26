@@ -487,7 +487,7 @@ fn survived(run: &Numbers, knobs: &Knobs, kind: &str) -> Option<f64> {
             .iter()
             .map(|(t, pct)| pct / 100.0 * share(t))
             .sum::<f64>();
-    (taken > 0.0).then(|| 1.0 / taken)
+    (taken > 0.0).then_some(1.0 / taken)
 }
 
 /// One number, in a plain map and in this one.
@@ -533,7 +533,7 @@ const FEW: usize = 3;
 /// A change in percent; None when there's nothing to compare.
 fn change(before: Option<f64>, after: Option<f64>) -> Option<f64> {
     let (b, a) = (before?, after?);
-    (b > 0.0).then(|| (a / b - 1.0) * 100.0)
+    (b > 0.0).then_some((a / b - 1.0) * 100.0)
 }
 
 /// `-22%`, `+43%`; None when it rounds to nothing.
