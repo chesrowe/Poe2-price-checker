@@ -75,9 +75,18 @@ pub fn run(req: &Request) -> Result<()> {
             println!("{}", serde_json::json!({ "look": look }));
         } else {
             println!(
-                "{:?}: {} found, {} read",
-                look.what, look.total, look.fetched
+                "{:?} (strictness {}): {} found, {} read",
+                look.what, look.level, look.total, look.fetched
             );
+            // Why it came to nothing: what it asks beside what they do.
+            let shown = |m: &Option<_>| {
+                m.as_ref()
+                    .map_or("?".to_owned(), |m: &pricer_core::price::Money| {
+                        m.to_string()
+                    })
+            };
+            let asks: Vec<_> = look.read.iter().map(|r| shown(&r.ask)).collect();
+            println!("  asks {}; they ask {}", shown(&look.ask), asks.join(", "));
         }
     }
     if req.json {

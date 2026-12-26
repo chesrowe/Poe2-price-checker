@@ -2095,6 +2095,9 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] On the real trade site: with a limit set, an evening's looks find rares
       whose "others ask" really are as good or worse, and the note comes up
       in town only. Not automated: the stand-in has one made-up ring.
+- [ ] `poe2-pricer flips --spend "5 divine" --looks 30`: a kind of rare gets
+      stricter until its cheapest ask half a divine or more, then its best
+      are priced; the asks printed show how near each came.
 - [ ] A price check pressed during a look is never refused for it.
 - [ ] Judgement: do the finds sell for about what "sell for" says?
 - [ ] The Currency list's gaps are there on the exchange in the game, and
