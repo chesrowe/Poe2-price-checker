@@ -1952,6 +1952,7 @@ mod tests {
             layout: None,
             fight: None,
             ask_file: None,
+            next_buys: false,
             json: false,
         };
         // The only search there: its file is named by the skill too, which
@@ -2065,6 +2066,7 @@ mod tests {
                 layout: None,
                 fight: None,
                 ask_file: None,
+                next_buys: false,
                 json: false,
             };
             let long = LongRun {
@@ -2146,6 +2148,7 @@ mod tests {
             layout: None,
             fight: None,
             ask_file: None,
+            next_buys: false,
             json: false,
         };
         let runner = std::thread::spawn(move || {
@@ -2280,6 +2283,7 @@ mod tests {
             layout: None,
             fight: None,
             ask_file: None,
+            next_buys: false,
             json: false,
         };
         let runner = std::thread::spawn(move || {
@@ -2381,6 +2385,7 @@ mod tests {
             layout: None,
             fight: None,
             ask_file: None,
+            next_buys: false,
             json: false,
         };
         let runner = std::thread::spawn(move || {

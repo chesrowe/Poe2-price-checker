@@ -7576,7 +7576,12 @@ function full_rage.optimize(req)
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
 		o.mana_net = mana_net(output)
 		o.mana_seconds = mana_seconds(output)
-		if W.recovery then o.life_back = life_back(output).net end
+		if W.recovery then
+			o.life_back = life_back(output).net
+			-- (The app scores builds between the start and the end by
+			-- these numbers: next_buys.rs.)
+			o.ehp_counted = ehp_with_recovery(output, W.recovery)
+		end
 		o.stun_threshold = output.StunThreshold
 		o.stun_chance = output.SelfStunChance
 		o.stun_immune = (tonumber(output.StunAvoidChance) or 0) >= 100 or nil
@@ -8638,6 +8643,7 @@ function full_rage.optimize(req)
 			local made = moves[#moves]
 			if best.c.data.name ~= was and made and made.change.kind == "add_gem" then
 				made.tip = gem_tip_lines(b, gemList[best.t])
+				made.lineage = best.c.data.grantedEffect.isLineage and true or nil
 				if #W.gem_groups > 1 then made.skill = g.name end
 			end
 			improved = true

@@ -39,6 +39,7 @@ pub mod loot_filter;
 pub mod map_effect;
 pub mod market;
 pub mod matching;
+pub mod next_buys;
 pub mod ninja;
 pub mod numbers;
 pub mod optimize;
