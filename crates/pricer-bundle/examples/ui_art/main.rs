@@ -8,7 +8,8 @@
 //! ```
 //!
 //! Each line of the patterns file is words a path must all hold; `-word` is
-//! one it mustn't. A path that fits any line is taken. The out folder gets:
+//! one it mustn't, and `=folder` is what the path's own folder must end with
+//! (so not a folder below it). A path that fits any line is taken. The out folder gets:
 //! - `files/<path>`: a `.dds` as PNG, whole (untrimmed), anything else as is.
 //!   One longer than `largest side` is shrunk to fit it, for looking at only;
 //! - `index.tsv`: path, width, height, and the part that isn't fully clear
@@ -86,15 +87,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Whether `path` (lowercase) holds every word of `pattern` and none of its
-/// `-words`.
+/// Whether `path` (lowercase) holds every word of `pattern`, none of its
+/// `-words`, and sits right in its `=folder`.
 fn fits(path: &str, pattern: &str) -> bool {
-    pattern
-        .split_whitespace()
-        .all(|word| match word.strip_prefix('-') {
-            Some(not) => !path.contains(&not.to_lowercase()),
-            None => path.contains(&word.to_lowercase()),
-        })
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    pattern.split_whitespace().all(|word| {
+        let word = word.to_lowercase();
+        if let Some(not) = word.strip_prefix('-') {
+            !path.contains(not)
+        } else if let Some(end) = word.strip_prefix('=') {
+            folder.ends_with(end)
+        } else {
+            path.contains(&word)
+        }
+    })
 }
 
 /// Writes one file under `out`, and gives its line of the index (none for

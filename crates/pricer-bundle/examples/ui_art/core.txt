@@ -1,4 +1,5 @@
-uiimages/ingame/ingame/4k/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+=uiimages/ingame/4k -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+=uiimages/ingame -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
 uiimages/ingame/hud/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
 uiimages/ingame/skillpanel/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
 uiimages/ingame/inventorypanel/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
