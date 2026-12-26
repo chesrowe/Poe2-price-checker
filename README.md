@@ -1563,9 +1563,8 @@ every build the app sent off the game's list at any time (only files the app
 wrote: a poe.ninja export there stays). Nothing of the game's is read or
 changed. Optional hotkey: `build_hotkey`.
 
-**Build optimizer:** Upgrades in the menu, the Optimizer tab,
-button's list or the tray opens a window that
-lets Path of Building search your character's build for the
+**Build optimizer:** "Upgrades" in the menu button's list or the tray's
+menu, on its Optimizer tab, lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, or any
 stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
@@ -1922,9 +1921,8 @@ key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs your
 character's build.
 
-**Trade for items (Path of Building's Trader):** Upgrades, the Trade for items tab,
-in the menu button's list or the tray's menu opens a window
-like Path of Building's "Trade for these items": a row for each gear slot
+**Trade for items (Path of Building's Trader):** "Upgrades" in the menu button's list or the tray's menu, on its Trade for
+items tab, is a window like Path of Building's "Trade for these items": a row for each gear slot
 of your PoB build, with what you wear there. "Find best" has Path of
 Building weigh every mod the slot can roll by what it adds to your build
 (its own code, one calculation a mod), searches the trade site for the
