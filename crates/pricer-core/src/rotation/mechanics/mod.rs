@@ -60,10 +60,12 @@ mod recently;
 mod serpent;
 mod shroud_reset;
 mod stances;
+mod storm;
 mod traps;
 mod warcry;
 mod weapon_swap;
 mod whispers;
+mod withered;
 
 /// A step a mechanic wants used now, by itself (a triggered skill): its
 /// number among the played steps, and how many times. `order` is where
@@ -270,7 +272,13 @@ pub(super) fn build(
     if let Some(e) = empowered::Empowered::new(triggered) {
         list.push(Box::new(e));
     }
-    list.push(Box::new(impale::Impale::default()));
+    if let Some(s) = storm::Storm::new(numbers) {
+        list.push(Box::new(s));
+    }
+    list.push(Box::new(impale::Impale::new(numbers)));
+    if let Some(w) = withered::Withered::new(numbers) {
+        list.push(Box::new(w));
+    }
     if let Some(g) = glory::Glory::new(steps, numbers) {
         list.push(Box::new(g));
     }

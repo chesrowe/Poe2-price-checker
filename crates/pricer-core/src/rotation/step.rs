@@ -94,6 +94,23 @@ pub const IMPALE_EXTRACTED: &str = "conditionImpaleExtractedPast8Sec";
 /// How long [`IMPALE_EXTRACTED`] lasts.
 pub const IMPALE_EXTRACTED_SECONDS: f64 = 8.0;
 
+/// How many Impales are on the enemy hit (the app's `impale` patch: PoB has
+/// none). Festering Wounds asks ("1% increased Magnitude of Poison you
+/// inflict per Impale on target"), and Blighted Barbs for its Curses; until
+/// 2026-12-26 both counted none in a rotation, for fear of the extra
+/// calculations. With the look-ups listened to (driver.lua `heard`), only a
+/// build with such a line pays for them.
+pub const IMPALES_ON_ENEMY: &str = "impalesOnEnemyPatched";
+
+/// [`IMPALES_ON_ENEMY`] for `count` Impales: to the nearest 10. Each number
+/// told is a PoB calculation of its own for every change tried, and a
+/// rotation that Extracts one a hit passes through all twenty: 0, 10 and 20
+/// are at most 5 off, 5% increased Poison Magnitude among a build's
+/// hundreds.
+pub fn impales_told(count: f64) -> i64 {
+    ((count / 10.0).round() * 10.0) as i64
+}
+
 /// You've hit with a projectile attack lately (PoB's "Have you Hit with a
 /// Proj. Att. Recently?"; Pursuit's "in the last eight seconds"): set by
 /// the rotation for 8 seconds after a projectile attack step hits

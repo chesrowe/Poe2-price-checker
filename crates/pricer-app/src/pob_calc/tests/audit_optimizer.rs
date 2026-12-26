@@ -14,7 +14,7 @@ use pricer_core::pob::{Change, NewItem};
 use std::collections::BTreeMap;
 
 /// A build to try advice on, its folder kept for as long as it is used.
-struct Player {
+pub(super) struct Player {
     calc: Calc,
     _cache: tempfile::TempDir,
 }
@@ -22,7 +22,7 @@ struct Player {
 impl Player {
     /// The fixture, its attribute needs met by far, as `edit` changes its
     /// text (its class, its level).
-    fn new(edit: impl Fn(String) -> String) -> Player {
+    pub(super) fn new(edit: impl Fn(String) -> String) -> Player {
         let dir = std::env::var("POE2_PRICER_POB_DIR")
             .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
         let pob = find(&dir).unwrap();
@@ -51,13 +51,13 @@ impl Player {
         }
     }
 
-    fn does(&mut self, change: &Change) {
+    pub(super) fn does(&mut self, change: &Change) {
         self.calc
             .edit(change, None)
             .unwrap_or_else(|e| panic!("{change:?}: {e:#}"));
     }
 
-    fn wears(&mut self, slot: &str, item: &str) {
+    pub(super) fn wears(&mut self, slot: &str, item: &str) {
         self.does(&Change::AddItem {
             item: NewItem::Text { item: item.into() },
             wear: true,
@@ -67,7 +67,7 @@ impl Player {
     }
 
     /// A skill in a group of its own, with these supports.
-    fn uses(&mut self, skill: &str, supports: &[&str]) -> pricer_core::pob::SkillAt {
+    pub(super) fn uses(&mut self, skill: &str, supports: &[&str]) -> pricer_core::pob::SkillAt {
         let add = |group, name: &str| Change::AddGem {
             group,
             name: name.into(),
@@ -93,7 +93,7 @@ impl Player {
             .unwrap()
     }
 
-    fn takes(&mut self, passive: &str) -> u32 {
+    pub(super) fn takes(&mut self, passive: &str) -> u32 {
         let node = self
             .calc
             .tree()
@@ -111,7 +111,7 @@ impl Player {
         node
     }
 
-    fn number(&mut self, name: &str) -> f64 {
+    pub(super) fn number(&mut self, name: &str) -> f64 {
         let (_, v) = self.calc.output(&[name.to_owned()], false, None).unwrap();
         v.get(name).and_then(Value::as_f64).unwrap_or(0.0)
     }
@@ -242,7 +242,7 @@ fn recipes(pob: &str) -> Value {
 
 /// The fixture as another class, with a tree: `ids` are PoB's class and
 /// ascendancy numbers, `spec` the rest of its `<Spec>` element.
-fn of_class(xml: &str, name: [&str; 3], ids: [u8; 2], spec: &str) -> String {
+pub(super) fn of_class(xml: &str, name: [&str; 3], ids: [u8; 2], spec: &str) -> String {
     let [class, ascendancy, internal] = name;
     let [id, ascend] = ids;
     let tree = format!(

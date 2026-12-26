@@ -170,6 +170,8 @@ crates/
                                        (Darkness, traps, Impale, Plague Burst, Herald of Plague,
                                        Whispers, warcries' Rage...) behind the Mechanic trait's hooks
                                        (opening.rs: Opening Blows, by each enemy's life;
+                                       storm.rs: storms that hit by themselves;
+                                       withered.rs: Withered building up;
                                        lives.rs: enemies that die, averaged over a range of lives)
     build_compare.rs                   a build against itself with a search's changes: every
                                        stat now and after, rotations, what the score is

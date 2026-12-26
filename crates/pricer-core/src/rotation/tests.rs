@@ -7,6 +7,8 @@ use crate::pob::{CalcBuild, SkillAt};
 
 fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumbers {
     StepNumbers {
+        withered: None,
+        storm: None,
         name: None,
         use_time: Some(use_time),
         cooldown: None,
@@ -227,6 +229,7 @@ fn poison(per_use: f64, each_dps: f64, duration: f64, limit: Option<f64>) -> Ail
         per_use,
         each_dps,
         per_damage: None,
+        withered: None,
         single_dps: None,
         stacks: None,
         duration,
@@ -2429,6 +2432,7 @@ fn impales_stop_at_twenty_and_the_strongest_goes_first() {
             limit: None,
             ..ImpaleNumbers::default()
         },
+        0.0,
         0,
     );
     t.impale(
@@ -2439,6 +2443,7 @@ fn impales_stop_at_twenty_and_the_strongest_goes_first() {
             limit: None,
             ..ImpaleNumbers::default()
         },
+        0.0,
         1,
     );
     assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 20.0));
@@ -2462,6 +2467,7 @@ fn impale_lines_raise_the_limit_and_extract_more() {
             limit: Some(25.0),
             ..ImpaleNumbers::default()
         },
+        0.0,
         0,
     );
     assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 25.0));
@@ -2540,7 +2546,7 @@ fn impales_grow_with_the_necrotic_poisons_already_on_the_enemy() {
     let knives = ImpaleNumbers {
         per_use: 1.0,
         magnitude: 100.0,
-        necrotic: Some(NecroticImpale {
+        necrotic: Some(PerCount {
             each: 15.0,
             most: 45.0,
         }),
@@ -2555,7 +2561,7 @@ fn impales_grow_with_the_necrotic_poisons_already_on_the_enemy() {
         if turned {
             t.turn_necrotic(0.0);
         }
-        t.impale(&knives, 0);
+        t.impale(&knives, 0.0, 0);
         // Turned after the Impale: it keeps what it was inflicted with.
         t.turn_necrotic(0.0);
         t.extract(1.0)[0].magnitude
@@ -4723,6 +4729,182 @@ fn a_fights_length_is_set_by_name_wherever_the_rotation_is_kept() {
     assert_eq!(kept.names("b"), ["Bossing", "Mapping"]);
 }
 
+/// Withering Presence's Withered builds up on each enemy: PoB's numbers are
+/// for the stacks it keeps up, which a short fight never reaches. Here PoB
+/// counted 10 in a poison's 150 (100, and 5% more of it a stack), from an
+/// aura of one a second, the first after half of one.
+#[test]
+fn withered_builds_up_from_the_aura() {
+    let mut a = poison(1.0, 150.0, 60.0, None);
+    a.withered = Some(0.05 / 1.5);
+    let aura = |endless: bool| WitheredNumbers {
+        told: 10.0,
+        aura: Some(WitherAura {
+            every: 1.0,
+            seconds: 3.0,
+            endless,
+        }),
+        ..WitheredNumbers::default()
+    };
+    let n = StepNumbers {
+        withered: Some(aura(true)),
+        ..numbers(1.0, 0.0, vec![a])
+    };
+    let on = |endless: bool| {
+        let mut t = Target {
+            by_step: vec![0.0],
+            wither_aura: aura(endless).aura,
+            wither_next: 0.5,
+            ..Target::default()
+        };
+        t.inflict(&n, 0.0, 0, 0.0);
+        t
+    };
+    let mut t = on(true);
+    assert!(close(t.rates()[0], 100.0), "none on it yet");
+    // Half a second at 100, then a second each at 105, 110 and 115, and
+    // half a one at 120.
+    t.pass(0.0, 4.0);
+    assert!(close(t.by_step[0], 50.0 + 105.0 + 110.0 + 115.0 + 60.0));
+    t.pass(4.0, 30.0);
+    assert!(close(t.withers(), 10.0), "10 at most, for good");
+    assert!(close(t.rates()[0], 150.0), "PoB's own number");
+    // Each lasting 3 s: 3 at a time, however long it goes on.
+    let mut t = on(false);
+    t.pass(0.0, 30.0);
+    assert!(close(t.withers(), 3.0), "{:?}", t.withered);
+
+    // Played out: a 10 s fight has less than PoB's number, a settled
+    // rotation exactly it.
+    let mut plain = n.clone();
+    plain.withered = None;
+    plain.ailments[0].withered = None;
+    let dps = |n: &StepNumbers, length: Length| {
+        simulate_enemies(
+            &[step("A")],
+            &[one(n.clone())],
+            1,
+            None,
+            None,
+            Rotation::default().layout(),
+            &[],
+            None,
+            None,
+            None,
+            length,
+            &[],
+        )
+        .unwrap()
+        .dps
+    };
+    let share = |length: fn() -> Length| dps(&n, length()) / dps(&plain, length());
+    let short = share(|| Length::Fight(10.0));
+    assert!(short > 100.0 / 150.0 && short < 0.95, "{short}");
+    assert!(close(share(|| Length::Settled(90.0)), 1.0));
+}
+
+/// Blighted Blade ("50% chance to Wither on Hit for 4 seconds") and
+/// Instilled Venom ("10% chance ... per Necrotic Poison on targets"): a
+/// hit's chance, certain at most, the second by what is on the enemy.
+#[test]
+fn hits_wither_by_their_chance_and_the_necrotic_poisons() {
+    let mut a = poison(1.0, 100.0, 60.0, None);
+    a.withered = Some(0.05);
+    let most = |chance: f64, per_necrotic: f64, endless: bool| {
+        let n = StepNumbers {
+            withered: Some(WitheredNumbers {
+                hits: 1.0,
+                chance,
+                chance_per_necrotic: per_necrotic,
+                seconds: 4.0,
+                endless,
+                ..WitheredNumbers::default()
+            }),
+            ..numbers(1.0, 0.0, vec![a.clone()])
+        };
+        // Its own poison turns Necrotic at once and lasts a minute.
+        let bite = Step {
+            necrotic: true,
+            ..step("Bite")
+        };
+        sim(&[bite], &[one(n)], None).unwrap().notes
+    };
+    let says = |notes: Vec<String>, n: &str| {
+        let want = format!("up to {n} on the enemy");
+        assert!(notes.iter().any(|x| x.contains(&want)), "{n}: {notes:?}");
+    };
+    // A hit a second, each lasting 4 s: 4 at once if every hit does it.
+    says(most(0.5, 0.0, false), "2");
+    says(most(0.0, 0.1, false), "4");
+    says(most(0.5, 0.1, false), "4");
+    // With infinite Duration, all 10.
+    says(most(0.5, 0.0, true), "10");
+}
+
+/// Torturer's Thrill ("4% increased Impale Magnitude per Impale you have
+/// extracted in the past 8 seconds, up to 40%"): Impales thrown after some
+/// were Extracted are stronger; the first aren't, nor those thrown more
+/// than 8 s later.
+#[test]
+fn impales_grow_with_those_extracted_lately() {
+    let dps = |strike_takes: f64| {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 2.0,
+                magnitude: 100.0,
+                extracted: Some(PerCount {
+                    each: 4.0,
+                    most: 40.0,
+                }),
+                ..ImpaleNumbers::default()
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let strike = StepNumbers {
+            attack_hit: true,
+            extracts: Some(2.0),
+            ..numbers(strike_takes, 0.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper Strike")];
+        sim(&steps, &[one(knives), one(strike)], None).unwrap().dps
+    };
+    // The last Extraction was 9 s ago, then 4 s ago (two Impales: 8%).
+    assert!(close(dps(9.0), 200.0 / 10.0), "{}", dps(9.0));
+    assert!(close(dps(4.0), 216.0 / 5.0), "{}", dps(4.0));
+}
+
+/// Lines "per Impale on target" (Festering Wounds, Blighted Barbs) are told
+/// how many there are, to the nearest 10, once a step Impales; without one
+/// the Configuration's number stands.
+#[test]
+fn the_impales_on_the_enemy_are_told() {
+    let knives = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 20.0,
+            magnitude: 100.0,
+            ..ImpaleNumbers::default()
+        }),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let strike = || {
+        unasked(StepNumbers {
+            attack_hit: true,
+            extracts: Some(12.0),
+            ..numbers(1.0, 0.0, vec![])
+        })
+    };
+    let steps = [step("Knives"), step("Strike"), step("Bite")];
+    let r = sim(&steps, &[unasked(knives), strike(), strike()], None).unwrap();
+    assert_eq!(told(&r, 1, IMPALES_ON_ENEMY), [20]);
+    assert_eq!(told(&r, 2, IMPALES_ON_ENEMY), [10]);
+    let r = sim(&steps, &[strike(), strike(), strike()], None).unwrap();
+    assert!(
+        r.missing
+            .iter()
+            .all(|(_, s)| !s.contains_key(IMPALES_ON_ENEMY))
+    );
+}
+
 /// A build with two traps, and a rotation of one strike a second for 100
 /// in a 10 s fight; each trap hits for its own amount.
 fn with_opener(opener: Option<Opener>, trap: StepNumbers) -> (Rotation, Played, Vec<StepAnswer>) {
@@ -4989,4 +5171,92 @@ fn the_stronger_of_two_gas_clouds_counts() {
         "{}",
         dealt(100.0, 150.0)
     );
+}
+
+/// Batwing Brume: the use hits nothing, the storm it leaves hits by itself
+/// while other skills are used, 50% longer from Stealth, and a third storm
+/// ends the first.
+#[test]
+fn a_storm_hits_by_itself_while_other_skills_are_used() {
+    let storm = |seconds: f64, limit: f64| StepNumbers {
+        storm: Some(StormNumbers {
+            every: 0.5,
+            seconds,
+            limit,
+            from_stealth: 0.5,
+        }),
+        ..numbers(1.0, 10.0, Vec::new())
+    };
+    let idle = || one(numbers(1.0, 0.0, Vec::new()));
+    // Used once, then nine idle seconds: a hit each half second it stands.
+    let once = |n: StepNumbers| {
+        let steps: Vec<Step> = (0..10)
+            .map(|k| step(if k == 0 { "Bats" } else { "Idle" }))
+            .collect();
+        let mut answers = vec![one(n)];
+        answers.extend((1..10).map(|_| idle()));
+        simulate_enemies(
+            &steps,
+            &answers,
+            10,
+            None,
+            None,
+            Rotation::default().layout(),
+            &[],
+            None,
+            None,
+            None,
+            Length::Fight(10.0),
+            &[],
+        )
+        .unwrap()
+    };
+    // Six hits of 10. A fight's DPS is averaged over lengths around the
+    // one asked for, so it isn't exactly 60 over 10 s.
+    let r = once(storm(3.0, 2.0));
+    assert!((r.dps - 6.0).abs() < 0.2, "{}", r.dps);
+    // Used every second for good, 3 s each: two stand, two hits each a
+    // second; with room for one, half that.
+    let spam = |limit: f64| {
+        sim(&[step("Bats")], &[one(storm(3.0, limit))], None)
+            .unwrap()
+            .dps
+    };
+    assert!(close(spam(2.0), 40.0), "{}", spam(2.0));
+    assert!(close(spam(1.0), 20.0), "{}", spam(1.0));
+}
+
+/// Belmund's Bane: strikes that Impale can't Extract, the storm it grants
+/// can't Impale and takes them off.
+#[test]
+fn a_storm_extracts_what_the_strikes_put_on() {
+    let strike = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 5.0,
+            magnitude: 100.0,
+            ..ImpaleNumbers::default()
+        }),
+        attack_hit: true,
+        extracts: Some(0.0),
+        ..numbers(1.0, 0.0, Vec::new())
+    };
+    let bats = |attack_hit: bool| StepNumbers {
+        storm: Some(StormNumbers {
+            every: 0.5,
+            seconds: 12.0,
+            limit: 2.0,
+            from_stealth: 0.0,
+        }),
+        attack_hit,
+        ..numbers(1.0, 0.0, Vec::new())
+    };
+    let steps = [step("Bats"), step("Strike"), step("Strike"), step("Strike")];
+    let dps = |attack_hit: bool| {
+        let s = || one(strike.clone());
+        sim(&steps, &[one(bats(attack_hit)), s(), s(), s()], None)
+            .unwrap()
+            .dps
+    };
+    assert!(close(dps(false), 0.0), "nothing takes them off");
+    assert!(dps(true) > 0.0);
 }

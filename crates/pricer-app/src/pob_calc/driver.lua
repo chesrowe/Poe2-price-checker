@@ -6183,6 +6183,7 @@ heard = {
 		PoisonStacks = "multiplierPoisonOnEnemy",
 		ComboStacks = "multiplierCombo",
 		ImpaleExtractedPast8Sec = "conditionImpaleExtractedPast8Sec",
+		ImpalesOnTarget = "impalesOnEnemyPatched",
 		-- A trap's place as Stealth breaks (patches/trap_order.lua): one
 		-- setting, a condition for each place.
 		FirstTrap = "stealthTrapOrder",
@@ -6250,11 +6251,14 @@ end
 -- and Bursting Plague's. The Impale support was third best for the test
 -- build's rotation (+26%), but as PoB has no Impale it showed only its cost
 -- there, came 75th by promise and was never worked out (2026-12-24).
--- What the impale patch makes of its lines, all of it for the rotation
--- alone: a passive with one gives PoB's own numbers nothing (W.unseen).
+-- What the impale patch makes of its lines, and the withered patch of
+-- Withered from hits, all of it for the rotation alone: a passive with one
+-- gives PoB's own numbers nothing (W.unseen).
 heard.impale_mods = {
 	ImpaleEffect = true, ImpaleMaxStacks = true, ImpaleExtraExtractChance = true, SpectralImpale = true,
 	ImpaleOnCrit = true, ImpaleEffectPerNecrotic = true, ImpaleEffectNecroticMost = true,
+	ImpaleEffectPerExtracted = true, ImpaleEffectExtractedMost = true,
+	WitherOnHitChance = true, WitherOnHitPerNecrotic = true,
 }
 heard.rotation_mods = { ImpaleTimesOnHit = true, ImpaleExtraExtractChance = true, SpectralImpale = true, BurstingPlagueStore = true }
 function heard.gem_asks(granted)
@@ -10606,7 +10610,7 @@ function full_rage.optimize(req)
 				for _, m in ipairs(mod.list) do
 					if heard.impale_mods[m.name] then return true end
 					for _, tag in ipairs(m) do
-						if type(tag) == "table" and tag.var == "ImpaleExtractedPast8Sec" then return true end
+						if type(tag) == "table" and (tag.var == "ImpaleExtractedPast8Sec" or tag.var == "ImpalesOnTarget") then return true end
 					end
 				end
 			end
@@ -13411,7 +13415,25 @@ rotation_numbers_of = function(env, out)
 	-- Extracts Impales (rotation.rs).
 	pcall(function()
 		local no_hit = mods:Flag(cfg, "NoHitDamage")
+		-- "Hits with this Weapon Impale 5 times" (Belmund's Bane) is one
+		-- hand's. `hand` is the one that Impales the most, `share` how much
+		-- of a use's hits are its own, `other` how much the other hand's,
+		-- which can't Impale and so still Extracts. A skill that strikes
+		-- with both weapons at once hits once with each; any other takes
+		-- them in turns.
 		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
+		local hand, share, other = nil, 1, 0
+		local flags = skill.activeEffect.statSet.skillFlags or {}
+		local first = flags.weapon1Attack and skill.weapon1Cfg and mods:Sum("BASE", skill.weapon1Cfg, "ImpaleTimesOnHit")
+		local second = flags.weapon2Attack and skill.weapon2Cfg and mods:Sum("BASE", skill.weapon2Cfg, "ImpaleTimesOnHit")
+		if math.max(first or 0, second or 0) > times then
+			times = math.max(first or 0, second or 0)
+			hand = times == first and out.MainHand or out.OffHand
+			if first and second and first ~= second then
+				share = skill.skillData and skill.skillData.doubleHitsWhenDualWielding and 1 or 0.5
+				other = share
+			end
+		end
 		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
 		-- "Critical Hits Impale" (the impale patch's line): a hit Impales
 		-- at least as often as it crits (PoB's CritChance, a percentage).
@@ -13419,6 +13441,7 @@ rotation_numbers_of = function(env, out)
 			chance = math.max(chance, math.min(num(out.CritChance) or 0, 100) / 100)
 		end
 		local per_hit = math.max(times, chance)
+		if mods:Flag(cfg, "CannotImpale") then per_hit, other = 0, 0 end
 		local shotgun = 1
 		-- Every projectile counted only for a skill that Impales (Ethereal
 		-- Knives' fan, what this was written for) or when the Configuration
@@ -13447,7 +13470,7 @@ rotation_numbers_of = function(env, out)
 			if facts.hit then facts.hit = facts.hit * shotgun end
 		end
 		if no_hit then facts.hit = 0 end
-		local phys = num(out.PhysicalStoredCombinedAvg)
+		local phys = num(hand and hand.PhysicalStoredCombinedAvg) or num(out.PhysicalStoredCombinedAvg)
 		if per_hit > 0 and phys and phys > 0 then
 			local landed = (num(out.HitChance) or 100) / 100
 			-- "You can apply +N Maximum Impales on targets": on top of the
@@ -13455,27 +13478,28 @@ rotation_numbers_of = function(env, out)
 			-- so a build without such lines answers as before.
 			local more = mods:Sum("BASE", cfg, "ImpaleMaxStacks")
 			-- Necrosectomy's "increased Impale Magnitude per Necrotic
-			-- Poison on target": what one adds to an Impale's stored damage,
-			-- and the most they can. An "increased", so it adds to the
+			-- Poison on target", and Torturer's Thrill's per Impale
+			-- Extracted lately: what one adds to an Impale's stored damage,
+			-- and the most they can. Each an "increased", so it adds to the
 			-- others before the skill's own "more" multiplies them all.
-			-- Which enemy has how many is the rotation's to say.
-			local necrotic
-			local each = mods:Sum("BASE", cfg, "ImpaleEffectPerNecrotic")
-			if each > 0 then
+			-- How many there are is the rotation's to say.
+			local function per_count(name, most)
+				local each = mods:Sum("BASE", cfg, name)
+				if each <= 0 then return nil end
 				local one_percent = 0.3 * phys * mods:More(cfg, "ImpaleEffect") / 100
-				necrotic = {
-					each = one_percent * each,
-					most = one_percent * mods:Sum("BASE", cfg, "ImpaleEffectNecroticMost"),
-				}
+				return { each = one_percent * each, most = one_percent * mods:Sum("BASE", cfg, most) }
 			end
 			facts.impales = {
-				necrotic = necrotic,
-				per_use = per_hit * shotgun * landed,
+				necrotic = per_count("ImpaleEffectPerNecrotic", "ImpaleEffectNecroticMost"),
+				extracted = per_count("ImpaleEffectPerExtracted", "ImpaleEffectExtractedMost"),
+				per_use = per_hit * shotgun * landed * share,
 				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
 				spectral = mods:Flag(cfg, "SpectralImpale") or false,
 				limit = more > 0 and 20 + more or nil,
 			}
-		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
+		end
+		-- An attack hit that can't Impale Extracts.
+		if (not facts.impales or other > 0) and not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
 			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit]
 			-- Blade Vortex's blades and the like: attack hits whose own
 			-- stats say they "cannot Extract Impale". (Viper's Bite's
@@ -13488,7 +13512,8 @@ rotation_numbers_of = function(env, out)
 			-- certain, the rest a chance; the same average). Sent only when
 			-- more than one.
 			local extra = mods:Sum("BASE", cfg, "ImpaleExtraExtractChance")
-			if extra > 0 then facts.extracts = 1 + extra / 100 end
+			local by = facts.impales and other or 1
+			if extra > 0 or by ~= 1 then facts.extracts = by * (1 + extra / 100) end
 		end
 	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
@@ -13506,6 +13531,25 @@ rotation_numbers_of = function(env, out)
 	if darkness then
 		local ok, d = pcall(darkness, env, skill, out)
 		if ok and type(d) == "table" then facts.darkness = d end
+	end
+	-- A storm left behind that hits by itself (patches/bat_storm.lua):
+	-- the numbers above are one of its hits.
+	local storm = patch_fn("bat_storm", "rotation_facts")
+	if storm then
+		local ok, s = pcall(storm, env, skill, out)
+		if ok and type(s) == "table" then
+			facts.storm = s.storm
+			facts.use_time = s.use_time or facts.use_time
+		end
+	end
+	-- Withered (patches/withered.lua): what puts it on the enemy, and each
+	-- ailment's share a stack (`facts.ailments[].withered`), for the
+	-- rotation to build it up on each enemy. Absent with the patch off, or
+	-- while the player's own count stands.
+	local withered = patch_fn("withered", "rotation_facts")
+	if withered then
+		local ok, w = pcall(withered, env, skill, out, facts)
+		if ok and type(w) == "table" then facts.withered = w end
 	end
 	-- Bursting Plague on this skill (patches/plague.lua maps the support's
 	-- stats): "Poison from Supported Skills also adds 100% of Damage per
