@@ -258,6 +258,11 @@ pub fn asked(price: &Price, rates: &Rates) -> Option<f64> {
     )
 }
 
+/// [`Item::worth`] where the file has one, `null` included.
+fn checked<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Worth>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
 /// An item in the shop.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -268,7 +273,13 @@ pub struct Item {
     pub since: u64,
     /// Its last price check: `None` for one never made. (The inner `None`:
     /// made, and nothing like it was for sale.)
-    #[serde(default)]
+    /// Kept as nothing at all and as `null`: serde alone reads both back as
+    /// never checked, and the search would be spent again at every start.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "checked"
+    )]
     pub worth: Option<Option<Worth>>,
     /// When that was, and its search on the trade site.
     #[serde(default)]
@@ -760,6 +771,25 @@ mod tests {
         shop.update(reading(vec![listing("a", "Ruby Ring", ask)]), at(NOW));
         shop.priced("a", Some(w), None, at(NOW));
         shop.judge(&shop.items[0], at(NOW + up))
+    }
+
+    /// An item nothing compares to, and one never checked, are told apart
+    /// after a restart: only the second is due.
+    #[test]
+    fn what_was_checked_survives_the_file() {
+        let mut shops = Shops::default();
+        let shop = shops.of("Me#1", "L");
+        let two = vec![
+            listing("a", "Ruby Ring", 9.0),
+            listing("b", "Iron Ring", 5.0),
+        ];
+        shop.update(reading(two), at(NOW));
+        shop.priced("a", None, None, at(NOW));
+        let kept = Shops::from_json(&serde_json::to_string(&shops).unwrap()).unwrap();
+        assert_eq!(kept, shops);
+        let next = kept.shops[0].next(at(NOW), |_| false).unwrap();
+        assert_eq!(next.listing.id, "b");
+        assert_eq!(kept.shops[0].items[0].worth, Some(None));
     }
 
     #[test]
