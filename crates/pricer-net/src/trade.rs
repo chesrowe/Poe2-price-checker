@@ -75,6 +75,27 @@ pub const LIMITS_FILE: &str = "rate_limits.json";
 /// Each site's (by base URL) limiters, as [`LIMITS_FILE`] holds them.
 type SavedLimits = BTreeMap<String, BTreeMap<Policy, Snapshot>>;
 
+/// Forgets the league and stat lists kept in the cache folder `cache_dir`,
+/// so they are fetched again ("Reload data"). The rate limits kept beside
+/// them stay: a block is the site's, not a copy of something to fetch.
+pub fn forget_lists(cache_dir: &std::path::Path) -> std::io::Result<()> {
+    let missing_is_fine = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(e),
+    };
+    let files = match std::fs::read_dir(cache_dir.join("trade")) {
+        Ok(files) => files,
+        Err(e) => return missing_is_fine(e),
+    };
+    for file in files {
+        let file = file?;
+        if file.file_name() != LIMITS_FILE {
+            std::fs::remove_file(file.path()).or_else(missing_is_fine)?;
+        }
+    }
+    Ok(())
+}
+
 /// A refusal from a limiter, as the error it is: the server's penalty
 /// still running, or this program pacing itself.
 pub(crate) fn limited(l: crate::rate_limit::Limited, service: &'static str) -> NetError {
@@ -1047,6 +1068,32 @@ mod tests {
             search_page_url("Conquerors of Wraeclast", "Ab3dE"),
             "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/Ab3dE"
         );
+    }
+
+    /// Audit (2026-12-26): "Reload data" deleted the rate limits with the
+    /// lists, as they share a folder. Pressed during a block and followed by
+    /// a restart (what one tries when prices don't come), the next program
+    /// asked again before the site's Retry-After had passed (hard rule 4).
+    #[test]
+    fn forgetting_the_lists_keeps_the_rate_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        forget_lists(dir.path()).unwrap(); // nothing kept yet
+        let disk = DiskCache::new(dir.path().join("trade"));
+        let list = crate::cache::DiskEntry {
+            body: "{}".into(),
+            etag: None,
+            fetched_at: SystemTime::now(),
+        };
+        disk.put("stats", &list).unwrap();
+        let mut limiters = HashMap::new();
+        let mut blocked = Limiter::default();
+        blocked.block_until(Instant::now() + Duration::from_secs(600));
+        limiters.insert(Policy::Search, blocked);
+        save_limiters(&disk, BASE_URL, &mut limiters, Instant::now()).unwrap();
+        forget_lists(dir.path()).unwrap();
+        assert!(disk.get("stats").is_none(), "the list is gone");
+        let kept = load_limiters(&disk, BASE_URL);
+        assert!(blocked_until(&kept, Policy::Search, Instant::now()).is_some());
     }
 
     #[test]

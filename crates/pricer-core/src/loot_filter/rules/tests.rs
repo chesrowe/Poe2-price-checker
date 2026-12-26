@@ -309,6 +309,36 @@ fn hide_groups_come_first_but_never_hide_a_valuable_unique_by_another_name() {
     assert!(rule_with(&text[keep..], "\"Exalted Orb\"").starts_with("Show"));
 }
 
+/// A typo in a show group used to write no rule and say nothing, where the
+/// hide groups and the lists warn (audit, 2026-12-26).
+#[test]
+fn a_show_groups_unknown_name_is_told() {
+    let s = Settings {
+        groups: vec![Group {
+            name: "Mine".into(),
+            mode: GroupMode::Show,
+            items: [
+                "Gold Rnig",
+                "Gold Ring",
+                "Splintr|x15",
+                "Simulacrum Splinter|x15",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ..Group::default()
+        }],
+        ..Settings::default()
+    };
+    let told: Vec<String> = run(&s)
+        .1
+        .warnings
+        .into_iter()
+        .filter(|w| w.contains("\"Mine\""))
+        .collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].contains("Gold Rnig") && told[1].contains("Splintr|x15"));
+}
+
 #[test]
 fn the_sliders_show_from_their_value_and_hide_below() {
     let s = Settings {

@@ -1718,7 +1718,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             painter.text(
                 p,
                 egui::Align2::CENTER_CENTER,
-                &c[..1],
+                c.get(..1).unwrap_or_default(),
                 egui::FontId::proportional(r.min(14.0)),
                 Color32::BLACK,
             );

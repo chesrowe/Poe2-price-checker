@@ -1,5 +1,5 @@
 {
-  "about": "Several named rotations for one build in the Skill rotation window: a step added to the first, a second rotation made with New rotation (empty, picked, named Rotation 2), renamed, the first picked back from the list with its step, and the second deleted.",
+  "about": "Several named rotations for one build in the Skill rotation window: a step added to the first, a second rotation made with New rotation (empty, picked, named Rotation 2), renamed, the first picked back from the list with its step, and the second given a name longer than the row and deleted (a long name once pushed the build's name over the Delete button).",
   "needs": ["pob"],
   "steps": [
     "rotation",
@@ -36,6 +36,13 @@
     {"click": {"label": "Bossing", "exact": true, "nth": 0}},
     {"wait": "ready"},
     {"expect_state": {"path": "/rotation/name", "equals": "Bossing"}},
+    {"click": {"label": "Rename", "exact": true}},
+    {"key": "ctrl+a"},
+    {"type": "Bossing with knives and the traps thrown first, ten seconds"},
+    {"wait": "ready"},
+    {"key": "enter"},
+    {"expect_state": {"path": "/rotation/name", "equals": "Bossing with knives and the traps thrown first, ten seconds"}},
+    {"shot": "rotation-long-name.png"},
     {"click": {"label": "Delete", "exact": true}},
     {"wait": "ready"},
     {"expect_state": {"path": "/rotation/name", "equals": "Rotation"}},

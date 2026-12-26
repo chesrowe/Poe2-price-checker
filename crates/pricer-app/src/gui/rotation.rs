@@ -410,6 +410,7 @@ impl RotationWindow {
     fn edited(&mut self) {
         // "Copied" would now be about an older version of it.
         self.note = None;
+        self.rotation.forget_gone_fillers();
         self.keep();
         self.refresh();
     }
@@ -1005,6 +1006,10 @@ enum Switch {
     Pasted(Rotation),
 }
 
+/// The room kept in the rotations' row for what follows the picker:
+/// Rename, New and Delete, and some of whose build it is.
+const BESIDE_THE_PICKER: f32 = 290.0;
+
 /// The build's rotations: which is shown, renaming it, a new one,
 /// removing it, and whose build it is (right, muted).
 fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
@@ -1039,17 +1044,31 @@ fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
                 r.renaming = false;
             }
         } else {
-            egui::ComboBox::from_id_salt("rotation-pick")
-                .selected_text(r.rotation.shown_name())
-                .show_ui(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        if ui.selectable_label(i == 0, name).clicked() && i > 0 {
-                            switch = Some(Switch::Pick(name.clone()));
+            // A long name is cut short (whole on hover, and in the list),
+            // so the buttons beside it and whose build it is keep their
+            // room: the picker used to grow with the name until the
+            // build's name lay over Delete and took its clicks (seen
+            // 2026-12-25). In a scope of its own, as a drop-down cuts its
+            // text at the room the ui has, not at a width asked for.
+            let shown = r.rotation.shown_name();
+            let room = (ui.available_width() - BESIDE_THE_PICKER).max(100.0);
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                egui::ComboBox::from_id_salt("rotation-pick")
+                    .selected_text(shown.as_str())
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for (i, name) in names.iter().enumerate() {
+                            if ui.selectable_label(i == 0, name).clicked() && i > 0 {
+                                switch = Some(Switch::Pick(name.clone()));
+                            }
                         }
-                    }
-                })
-                .response
-                .on_hover_text("Each character can keep several rotations (mapping, bossing...)");
+                    })
+                    .response
+                    .on_hover_text(format!(
+                        "{shown}\nEach character can keep several rotations (mapping, bossing...)"
+                    ));
+            });
             if ui.button("Rename").clicked() {
                 r.name_edit = r.rotation.shown_name();
                 r.renaming = true;
@@ -1074,7 +1093,9 @@ fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
         }
         if let Some(whose) = &r.whose {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(whose).small().color(MUTED));
+                // Cut to the room that's left (egui shows it whole on
+                // hover), never drawn over the buttons.
+                ui.add(egui::Label::new(RichText::new(whose).small().color(MUTED)).truncate());
             });
         }
     });
@@ -1252,7 +1273,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     r.picked_step = Some(i + 1);
                 }
                 Some(RowChange::Remove(i)) => {
-                    let gone = r.rotation.steps.remove(i);
+                    r.rotation.steps.remove(i);
                     r.picked_step = None;
                     r.open_steps = r
                         .open_steps
@@ -1260,14 +1281,6 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         .filter(|&&j| j != i)
                         .map(|&j| if j > i { j - 1 } else { j })
                         .collect();
-                    if !r.rotation.steps.iter().any(|s| s.skill == gone.skill) {
-                        if r.rotation.filler.as_deref() == Some(gone.skill.as_str()) {
-                            r.rotation.filler = None;
-                        }
-                        if r.rotation.filler_unpoisoned.as_deref() == Some(gone.skill.as_str()) {
-                            r.rotation.filler_unpoisoned = None;
-                        }
-                    }
                 }
                 Some(RowChange::Edited) | None => {}
             }
@@ -2261,6 +2274,23 @@ mod tests {
         w.renaming = true;
         w.set_build(Path::new("b.xml"));
         assert!(w.open_steps.is_empty() && w.picked_step.is_none() && !w.renaming);
+    }
+
+    /// Audit (2026-12-26): the skill of a step picked anew, with the old one
+    /// named as what fills cooldowns: the fight went on saying "use Viper
+    /// Strike", which no step used any more, and was worked out waiting.
+    /// (Removing the step did clear it.)
+    #[test]
+    fn a_filler_goes_with_the_last_step_that_uses_it() {
+        let mut w = RotationWindow::new();
+        w.rotation.steps = vec![Step::new("Viper Strike"), Step::new("Shroud")];
+        w.rotation.filler = Some("Viper Strike".into());
+        w.rotation.filler_unpoisoned = Some("Shroud".into());
+        w.rotation.steps[0] = Step::new("Viper's Bite");
+        w.edited();
+        assert_eq!(w.rotation.filler, None, "the last step's skill then");
+        assert_eq!(w.rotation.filler_unpoisoned.as_deref(), Some("Shroud"));
+        assert!(w.rotation.filler_step().is_some());
     }
 
     /// Copied from one app and pasted into another: added beside the

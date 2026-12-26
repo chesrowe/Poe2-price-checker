@@ -3,10 +3,10 @@
 //! (`loot_filter.json` beside the config), and `pricer_core::loot_filter`'s
 //! rules, written to the game's filter folder for the game to load.
 //!
-//! The app never makes the game load it (that would mean typing a chat
-//! command the player didn't press: CLAUDE.md rule 1). The game reads the
-//! file when the player picks it in Options > Game > Item Filter (or
-//! reloads it there).
+//! The game reads the file when the player picks it in Options > Game >
+//! Item Filter (or reloads it there). With "Reload it in the game" on, the
+//! overlay tells it to after the next loading screen (`gui/loot_filter.rs`,
+//! CLAUDE.md rule 1); nothing here sends the game anything.
 //!
 //! `poe2-pricer loot-filter` runs one update from the command line; the
 //! overlay's Loot filter window runs them on its schedule.

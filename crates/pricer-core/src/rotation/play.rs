@@ -236,6 +236,9 @@ pub(super) struct Play<'a> {
     pub(super) at_ends: Vec<Mark>,
     /// The use whose time is passing, while a fight's ends are to come.
     pub(super) under_way: Option<UnderWay>,
+    /// Since when a wait for a cooldown has been passing (none: no wait
+    /// is), for the fight's ends that come in the middle of one.
+    pub(super) waiting_since: Option<f64>,
 }
 
 impl<'a> Play<'a> {
@@ -399,8 +402,16 @@ impl<'a> Play<'a> {
     /// rate over whole cycles, but over a short fight counts one hit too
     /// many: a 3 s slam would land 4 times in 10 s. So of the use under
     /// way only the share of its time that has passed counts.
+    ///
+    /// The other way round for a wait: its time is added once it is over,
+    /// so of one under way the part that has passed is counted here.
+    /// Without it a fight that ended waiting for a long cooldown said it
+    /// had waited for nothing (audit, 2026-12-26).
     fn mark_at(&self, end: f64) -> Mark {
         let mut mark = self.mark();
+        if let Some(since) = self.waiting_since {
+            mark.waited += (end - since).max(0.0);
+        }
         if let Some(u) = &self.under_way {
             let to_come = 1.0 - ((end - u.since) / u.takes).clamp(0.0, 1.0);
             for (total, hit) in mark.hits.iter_mut().zip(&u.hits) {
@@ -578,7 +589,9 @@ impl<'a> Play<'a> {
 
     fn wait_until(&mut self, at: f64) {
         if at > self.now {
+            self.waiting_since = Some(self.now);
             self.pass(self.now, at);
+            self.waiting_since = None;
             self.waited += at - self.now;
             self.now = at;
         }
@@ -1329,6 +1342,7 @@ pub(super) fn simulate_enemies(
         },
         at_ends: Vec::new(),
         under_way: None,
+        waiting_since: None,
     };
     play.enemies = play.fresh_pack();
     // Cycles: until the ailments have long settled (`seconds`, and at

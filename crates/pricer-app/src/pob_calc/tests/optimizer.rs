@@ -3810,3 +3810,140 @@ fn the_optimizer_tries_only_copies_of_a_unique_that_can_exist() {
     let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
     assert!(info.moves.is_empty(), "{:#?}", info.moves);
 }
+
+/// A unique is worth in the plan what the search said, its quality with
+/// it: PoB sets a new item's quality without working its figures out
+/// again, so a unique whose text names none (Penance, a crossbow as the
+/// fixture's) was tried at 0% and worn at 20%.
+#[test]
+#[ignore]
+fn the_optimizer_tries_uniques_at_the_quality_they_are_worn_at() {
+    use pricer_core::optimize::OptimizeRequest;
+    use pricer_core::pob::{Change, NewItem};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = usable_fixture(cache.path());
+    calc.load(&build).unwrap();
+    // The weakest crossbow worn, for a unique one to better.
+    calc.edit(
+        &Change::AddItem {
+            item: NewItem::Text {
+                item: "Rarity: NORMAL\nMakeshift Crossbow\nImplicits: 0\n".into(),
+            },
+            wear: true,
+            slot: Some("Weapon 1".into()),
+            active: false,
+        },
+        None,
+    )
+    .unwrap();
+    let ask = OptimizeRequest {
+        items: true,
+        // Only the search is looked at here, not what it must keep.
+        keep: 0.0,
+        ..only_the_tree()
+    };
+    let ask = OptimizeRequest {
+        passives: false,
+        points: 0,
+        skip_slots: [
+            "Weapon 2",
+            "Helmet",
+            "Body Armour",
+            "Gloves",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Belt",
+        ]
+        .map(String::from)
+        .into(),
+        ..ask
+    };
+    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    println!("{:#?} {:?}", info.moves, info.notes);
+    assert!(!info.moves.is_empty(), "no unique crossbow was picked");
+    let said = info.after.as_ref().unwrap().dps.unwrap();
+    let mut last = None;
+    for change in info.changes() {
+        last = Some(calc.edit(&change, None).unwrap());
+    }
+    let made = last.unwrap().build.dps.unwrap();
+    assert!(
+        (made - said).abs() < 1e-6 * said,
+        "said {said}, made {made}"
+    );
+}
+
+/// A passive a worn off-hand needs (Giant's Blood under two two-handed
+/// swords) isn't refunded: PoB's calculator keeps the second sword when
+/// the passive is tried away, so the refund looked free, and the plan
+/// then lost the sword with two thirds of the damage.
+#[test]
+#[ignore]
+fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
+    use pricer_core::pob::{Change, NewItem};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    let build = usable_fixture(cache.path());
+    calc.load(&build).unwrap();
+    let tree = calc.tree().unwrap();
+    let giants_blood = tree
+        .nodes
+        .iter()
+        .find(|n| n.name == "Giant's Blood")
+        .expect("the keystone")
+        .id;
+    let had = calc.tree_alloc(None).unwrap().alloc;
+    calc.edit(
+        &Change::Alloc {
+            node: giants_blood,
+            attribute: None,
+            weapon_set: None,
+        },
+        None,
+    )
+    .unwrap();
+    for slot in ["Weapon 1", "Weapon 2"] {
+        calc.edit(
+            &Change::AddItem {
+                item: NewItem::Text {
+                    item: "Rarity: RARE\nTest Edge\nCorroded Longsword\nImplicits: 0\n\
+                           +100 to maximum Life\n"
+                        .into(),
+                },
+                wear: true,
+                slot: Some(slot.into()),
+                active: false,
+            },
+            None,
+        )
+        .unwrap();
+    }
+    // Everything taken for the keystone may go again: only the sword
+    // keeps it (its own drawback, triple attribute needs, is in the way
+    // of nothing here).
+    let ask = pricer_core::optimize::OptimizeRequest {
+        goal: "defence".into(),
+        points: 0,
+        respec: 5,
+        keep: 0.0,
+        ..only_the_tree()
+    };
+    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    println!("{:#?} {:?} (had {})", info.moves, info.notes, had.len());
+    assert!(
+        info.moves
+            .iter()
+            .all(|m| !matches!(m.change, Change::Dealloc { node, .. } if node == giants_blood)),
+        "refunded what the second sword needs: {:#?}",
+        info.moves
+    );
+}

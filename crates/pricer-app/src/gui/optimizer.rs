@@ -215,8 +215,10 @@ pub struct Optimizer {
     pub mismatch: Option<String>,
     /// What to search for, as set in the window.
     pub ask: OptimizeRequest,
-    /// The points were set from PoB's count (not by hand) for this build.
-    points_from: Option<PathBuf>,
+    /// The build `ask`'s points and swaps were set for, and the counts
+    /// (unspent, allocated) PoB gave them: while one still stands at its
+    /// count it follows the build's next one (see `take_points`).
+    points_from: Option<(PathBuf, u32, u32)>,
     /// The time limit, in minutes (0: until done or stopped).
     minutes: u32,
     /// A search to start, for the app.
@@ -1093,16 +1095,36 @@ impl Optimizer {
             Ok(other) => Err(format!("unexpected answer {other:?}")),
             Err(e) => Err(e),
         });
-        // PoB's count of points not spent, until set by hand.
-        if let (Some(Ok(info)), Some(build)) = (&self.facts, &self.build_now)
-            && self.points_from.as_ref() != Some(build)
-        {
-            self.ask.points = info.spare_points.unwrap_or(0);
-            // Every allocated passive may be swapped out: the search keeps
-            // a swap only when it gains.
-            self.ask.respec = info.used_points.unwrap_or(self.ask.respec);
-            self.points_from = Some(build.clone());
+        if let (Some(Ok(info)), Some(build)) = (&self.facts, self.build_now.clone()) {
+            let (spare, used) = (info.spare_points, info.used_points);
+            self.take_points(build, spare, used);
         }
+    }
+
+    /// Sets the points to spend and to swap from PoB's counts: all that's
+    /// unspent, and every allocated passive (a swap is kept only when it
+    /// gains). One set by hand stays until another build is in use; one
+    /// left at its count follows it. They were set once per build until the
+    /// 2026-12-26 audit: with a result's passives put in the plan the next
+    /// search still spent the points those had used, and a level gained
+    /// since the window opened was never spent. A count told by equality,
+    /// not "that or more" as the long search does (`follow_points`): there
+    /// a set-up only has to outlive a level up, here more points than the
+    /// build has may have just been typed, to plan ahead.
+    fn take_points(&mut self, build: PathBuf, spare: Option<u32>, used: Option<u32>) {
+        let had = self.points_from.take().filter(|(b, ..)| *b == build);
+        let left_alone = |now: u32, at: Option<u32>| at.is_none_or(|at| at == now);
+        if left_alone(self.ask.points, had.as_ref().map(|h| h.1)) {
+            self.ask.points = spare.unwrap_or(0);
+        }
+        if left_alone(self.ask.respec, had.as_ref().map(|h| h.2)) {
+            self.ask.respec = used.unwrap_or(self.ask.respec);
+        }
+        self.points_from = Some((
+            build,
+            spare.unwrap_or(0),
+            used.or(had.map(|h| h.2)).unwrap_or(self.ask.respec),
+        ));
     }
 
     /// What the running search said.
@@ -4874,6 +4896,35 @@ mod tests {
         // A new search starts afresh.
         o.started(PathBuf::from("b.xml"), None);
         assert!(!o.plan_moved);
+    }
+
+    /// Audit (2026-12-26): the points were taken from PoB once per build, so
+    /// a search after a result's passives went in the plan (or a level up)
+    /// spent points the character no longer had.
+    #[test]
+    fn the_points_follow_the_build_until_set_by_hand() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("a.xml"));
+        let facts = |o: &mut Optimizer, spare, used| {
+            o.asking = Some(7);
+            let info = OptimizeInfo {
+                spare_points: Some(spare),
+                used_points: Some(used),
+                ..OptimizeInfo::default()
+            };
+            o.answered(7, Ok(TraderAnswer::Optimized(Box::new(info))));
+            (o.ask.points, o.ask.respec)
+        };
+        assert_eq!(facts(&mut o, 3, 80), (3, 80));
+        assert_eq!(facts(&mut o, 0, 83), (0, 83), "spent in the plan");
+        assert_eq!(facts(&mut o, 1, 83), (1, 83), "a level gained");
+        // Set by hand: kept, whatever the build has.
+        o.ask.points = 10;
+        assert_eq!(facts(&mut o, 2, 83), (10, 83));
+        assert_eq!(facts(&mut o, 0, 85), (10, 85));
+        // Another build's are its own.
+        o.build_now = Some(PathBuf::from("b.xml"));
+        assert_eq!(facts(&mut o, 4, 20), (4, 20));
     }
 
     /// Ches (2026-12-23): only Anoints ticked, a budget on the amulet. The

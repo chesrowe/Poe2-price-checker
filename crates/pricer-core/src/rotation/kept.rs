@@ -515,6 +515,17 @@ impl Rotation {
         self.filler_from(at)
     }
 
+    /// Clears a filler no step uses any more (its step was removed, or
+    /// given another skill): the last step's skill fills then. Left named,
+    /// it would be nothing to use, so the rotation would wait while the
+    /// window said it didn't.
+    pub fn forget_gone_fillers(&mut self) {
+        let steps = &self.steps;
+        let gone = |name: &String| !steps.iter().any(|s| s.skill == *name);
+        self.filler.take_if(|n| gone(n));
+        self.filler_unpoisoned.take_if(|n| gone(n));
+    }
+
     /// Step `at` as a filler.
     pub(super) fn filler_from(&self, at: usize) -> Option<Step> {
         let mut filler = Step {

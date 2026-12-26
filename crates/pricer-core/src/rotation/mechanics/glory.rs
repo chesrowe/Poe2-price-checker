@@ -20,8 +20,11 @@ pub(super) struct Glory {
     /// The Glory each has now.
     pools: BTreeMap<String, f64>,
     /// When each Glory skill last gained Glory from each enemy (the half
-    /// second rule), by the enemy's place in the pack.
-    from_enemy: BTreeMap<(String, usize), f64>,
+    /// second rule), by the enemy itself ([`Target::id`]). Not by its place
+    /// in the pack, as until 2026-12-26: when an enemy dies the next one
+    /// takes its place, and was refused the Glory of its first hit because
+    /// the dead one had just given some.
+    from_enemy: BTreeMap<(String, u64), f64>,
     /// Each step's uses left out for want of Glory.
     skipped: BTreeMap<usize, u32>,
 }
@@ -78,6 +81,9 @@ impl Mechanic for Glory {
             return;
         };
         let now = u.now;
+        // Those of enemies long dead would only pile up.
+        self.from_enemy
+            .retain(|_, at| now - *at < GLORY_PER_ENEMY_SECONDS);
         let keys: Vec<String> = self.skills.keys().cloned().collect();
         for key in keys {
             let g = &self.skills[&key];
@@ -93,10 +99,11 @@ impl Mechanic for Glory {
                 if from <= 0.0 {
                     continue;
                 }
-                let last = self.from_enemy.get(&(key.clone(), k)).copied();
+                let from_whom = (key.clone(), play.enemies[k].id);
+                let last = self.from_enemy.get(&from_whom).copied();
                 if last.is_none_or(|at| now - at >= GLORY_PER_ENEMY_SECONDS - 1e-9) {
                     gain += from;
-                    self.from_enemy.insert((key.clone(), k), now);
+                    self.from_enemy.insert(from_whom, now);
                 }
             }
             let pool = self.pools.entry(key).or_insert(0.0);

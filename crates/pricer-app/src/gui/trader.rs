@@ -260,6 +260,9 @@ struct Row {
     note: Option<String>,
     /// The listing picked, by its index in `found`.
     picked: Option<usize>,
+    /// The scoring on its way is only for what's worn having changed: the
+    /// pick stays.
+    keep_pick: bool,
     /// "Put in build": done (with the backup's path) or failed.
     equipped: Option<Result<String, String>>,
     /// The picked listing's page is being looked for.
@@ -287,6 +290,7 @@ impl Row {
             total: 0,
             note: None,
             picked: None,
+            keep_pick: false,
             equipped: None,
             opening: false,
             open_failed: None,
@@ -523,7 +527,7 @@ impl Trader {
             return;
         }
         if std::mem::take(&mut self.rescore_due) {
-            self.rescore();
+            self.rescore(false);
         }
         if std::mem::take(&mut self.keep_due) {
             self.keep();
@@ -789,8 +793,9 @@ impl Trader {
     /// PoB's scores asked again for what each row found (the weights or
     /// augments changed). A row still being scored is asked again too:
     /// its answer on the way was worked out with the old weights, and is
-    /// dropped when it comes (see `answered`).
-    fn rescore(&mut self) {
+    /// dropped when it comes (see `answered`). `keep_picks`: the listings
+    /// picked stay, else each row picks its best by the new scores.
+    fn rescore(&mut self, keep_picks: bool) {
         let slots: Vec<String> = self
             .rows
             .iter()
@@ -798,7 +803,15 @@ impl Trader {
             .map(|r| r.slot.clone())
             .collect();
         for slot in slots {
+            // A scoring for other weights still on its way is dropped for
+            // this one, which must then pick the best in its place.
+            let best_due = self
+                .row(&slot)
+                .is_some_and(|r| r.step == Step::Scoring && !r.keep_pick);
             self.score(&slot);
+            if let Some(row) = self.row(&slot) {
+                row.keep_pick = keep_picks && !best_due;
+            }
         }
     }
 
@@ -806,6 +819,7 @@ impl Trader {
         let options = self.options();
         let Some(row) = self.row(slot) else { return };
         row.step = Step::Scoring;
+        row.keep_pick = false;
         // The listings' own text: scoring puts your augments on afresh.
         let items: Vec<String> = row
             .found
@@ -941,14 +955,18 @@ impl Trader {
                             f.scored(s);
                         }
                         row.step = Step::Done;
-                        row.pick_best(sort, &taken);
+                        if !row.keep_pick || row.picked.is_none() {
+                            row.pick_best(sort, &taken);
+                        }
                     }
                     Ok(_) => row.step = Step::Failed("unexpected answer".into()),
                     Err(e) => {
                         // What was found stays, unscored.
                         row.note = Some(format!("Path of Building couldn't score them: {e}"));
                         row.step = Step::Done;
-                        row.picked = (!row.found.is_empty()).then_some(0);
+                        if row.picked.is_none() {
+                            row.picked = (!row.found.is_empty()).then_some(0);
+                        }
                     }
                 }
             }
@@ -963,10 +981,11 @@ impl Trader {
                     row.equipped = Some(result);
                 }
                 // What's worn changed: the slots' items, and the scores
-                // (they compare with the build).
+                // (they compare with the build). What's picked stays: it may
+                // have been picked by hand, to be put in next.
                 if done {
                     self.refresh();
-                    self.rescore();
+                    self.rescore(true);
                 }
             }
             (Pending::Search(_), _) => {}
@@ -1656,7 +1675,13 @@ fn required(ui: &mut Ui, t: &mut Trader) {
             for (i, r) in t.required.iter_mut().enumerate() {
                 ui.label(RichText::new(r.kind()).color(MUTED));
                 ui.label(&r.text);
-                let mut text = r.min.map(|m| m.to_string()).unwrap_or_default();
+                // While it's typed the box shows what was typed, not the
+                // number read from it: "1." reads as 1, and shown as "1"
+                // again no decimal (nor a minus sign) could be typed.
+                let id = ui.make_persistent_id(("trader-least", &r.id));
+                let mut text = ui
+                    .data(|d| d.get_temp::<String>(id))
+                    .unwrap_or_else(|| r.min.map(|m| m.to_string()).unwrap_or_default());
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .hint_text("at least")
@@ -1671,6 +1696,11 @@ fn required(ui: &mut Ui, t: &mut Trader) {
                     {
                         r.min = Some(v);
                     }
+                }
+                if edit.has_focus() {
+                    ui.data_mut(|d| d.insert_temp(id, text));
+                } else {
+                    ui.data_mut(|d| d.remove::<String>(id));
                 }
                 if t_remove_button(ui) {
                     remove = Some(i);
@@ -2963,6 +2993,85 @@ mod tests {
             panic!("scored again for the other rotation: {asks:?}");
         };
         assert_eq!(options.rotation.as_deref(), Some("Bossing"));
+    }
+
+    /// Audit (2026-12-26): the least value of a "Must have" mod was shown
+    /// from the number read so far, so "1." became "1" as it was typed and
+    /// "1.5" ended as 15 (and "-5" as 5).
+    #[test]
+    fn a_least_value_can_be_typed_with_decimals() {
+        for (typed, wanted) in [("1.5", 1.5), ("-5", -5.0), ("0.25", 0.25)] {
+            let mut t = rares_only();
+            t.required = vec![Required {
+                id: "explicit.stat_1".into(),
+                text: "#% of Physical Damage Leeched as Life".into(),
+                min: None,
+            }];
+            let ctx = egui::Context::default();
+            // Tab goes to the first box there is: the least value's.
+            let tab = egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let keys = typed.chars().map(|c| Some(egui::Event::Text(c.into())));
+            for event in [None, Some(tab), None].into_iter().chain(keys) {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 500.0),
+                    )),
+                    events: event.into_iter().collect(),
+                    ..Default::default()
+                };
+                // (egui panics over font textures dropped unpainted.)
+                let mut out = ctx.run_ui(input, |ui| required(ui, &mut t));
+                out.textures_delta.clear();
+            }
+            assert_eq!(t.required[0].min, Some(wanted), "typed {typed}");
+        }
+    }
+
+    /// Audit (2026-12-26): "Put in build" scores every row again (what's
+    /// worn changed), and that threw away the listings picked by hand in
+    /// the other rows: the next "Put in build" then put in another item
+    /// than the one picked. Other weights still pick the best afresh.
+    #[test]
+    fn putting_an_item_in_keeps_the_other_picks() {
+        let mut t = scored(&["Helmet", "Ring 1"]);
+        let answer = |t: &mut Trader| {
+            for (id, ask) in t.take_asks() {
+                let answer = match ask {
+                    TraderAsk::Score { .. } => TraderAnswer::Scores(score_of(9.0)),
+                    TraderAsk::Info { .. } => info(&["Helmet", "Ring 1"]),
+                    TraderAsk::Equip { .. } => TraderAnswer::Equipped {
+                        backup: "b.xml".into(),
+                    },
+                    other => panic!("{other:?}"),
+                };
+                t.answered(id, Ok(answer));
+            }
+        };
+        // Listings of its own: with the first row's, the best would be
+        // left alone as taken there, and the pick kept by chance.
+        for (f, id) in t.rows[1].found.iter_mut().zip(["c", "d"]) {
+            f.result.id = id.into();
+        }
+        // The second listing, not the best.
+        t.rows[0].picked = Some(0);
+        t.rows[1].picked = Some(1);
+        t.equip("Helmet");
+        answer(&mut t); // put in: scored again
+        answer(&mut t);
+        assert_eq!(t.rows[1].step, Step::Done);
+        assert_eq!(t.rows[0].picked, Some(0), "the one just put in");
+        assert_eq!(t.rows[1].picked, Some(1), "picked by hand");
+        t.rows[0].picked = Some(1);
+        t.options_changed(true, false, false);
+        answer(&mut t);
+        assert_eq!(t.rows[0].picked, Some(0), "other weights: the best again");
     }
 
     // Audit: a double-click on "Put in build" put the item in twice.

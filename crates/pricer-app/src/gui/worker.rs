@@ -307,11 +307,8 @@ impl Worker {
 
     /// Forgets the trade site's league and stat lists, so they are fetched again.
     pub fn forget_trade_lists(&self) {
-        let dir = self.cache_dir.join("trade");
-        if let Err(e) = std::fs::remove_dir_all(&dir)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(error = %e, "could not clear {}", dir.display());
+        if let Err(e) = pricer_net::trade::forget_lists(&self.cache_dir) {
+            tracing::warn!(error = %e, "could not forget the trade site's lists");
         }
     }
 
@@ -821,9 +818,6 @@ impl Worker {
         });
     }
 
-    /// Asks GitHub (one request) what the releases after `from` up to `to`
-    /// changed, for the "Updated to" notice. A failure only leaves the
-    /// notice without them.
     /// Shares PoB's build `code` on `site` (as PoB's Share does); the link
     /// comes back as [`ToUi::Shared`]. `POE2_PRICER_SHARE_URL` points it at
     /// a stand-in.
@@ -865,6 +859,9 @@ impl Worker {
         });
     }
 
+    /// Asks GitHub (one request) what the releases after `from` up to `to`
+    /// changed, for the "Updated to" notice. A failure only leaves the
+    /// notice without them.
     pub fn release_notes(
         self: &Arc<Self>,
         contact_email: String,

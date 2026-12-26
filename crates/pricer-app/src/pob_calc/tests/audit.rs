@@ -419,3 +419,125 @@ fn an_attack_is_told_by_its_damage_per_second() {
     assert_eq!(info.build.dps_stat.as_deref(), Some("AttackDPS"));
     assert!(rapid < 0.95 * base, "{rapid} vs {base}");
 }
+
+/// Whatever is ticked, on any build: the edits an optimizer's answer puts
+/// in the plan make the numbers the answer shows (audit, 2026-12-26). One
+/// kind of change each, then all of them, on the build named by
+/// POE2_PRICER_AUDIT_BUILD (POE2_PRICER_AUDIT_SKILL: another skill than
+/// its main one; POE2_PRICER_AUDIT_KIND: one kind alone).
+#[test]
+#[ignore]
+fn audit_every_kind_of_change_makes_what_it_says() {
+    use pricer_core::optimize::OptimizeRequest;
+    let (mut calc, b, _keep) = audit_calc();
+    let build = std::path::PathBuf::from(std::env::var("POE2_PRICER_AUDIT_BUILD").unwrap());
+    let main = std::env::var("POE2_PRICER_AUDIT_SKILL")
+        .ok()
+        .and_then(|s| b.skill_named(&s))
+        .or(b.main);
+    let seconds: u32 = std::env::var("POE2_PRICER_AUDIT_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(15);
+    let none = OptimizeRequest {
+        gems: false,
+        items: false,
+        rares: false,
+        anoints: false,
+        jewels: false,
+        socketables: false,
+        flasks: false,
+        passives: false,
+        balance: Some(0.5),
+        seconds,
+        ..OptimizeRequest::default()
+    };
+    let mut asks: Vec<(&str, OptimizeRequest)> = Vec::new();
+    let mut add = |name: &'static str, set: &dyn Fn(&mut OptimizeRequest)| {
+        let mut ask = none.clone();
+        set(&mut ask);
+        asks.push((name, ask));
+    };
+    add("gems", &|a| a.gems = true);
+    add("uniques", &|a| a.items = true);
+    add("crafted rares", &|a| {
+        a.rares = true;
+        a.rares_from = pricer_core::optimize::RareSource::Craft;
+    });
+    add("jewels", &|a| a.jewels = true);
+    add("socketables", &|a| a.socketables = true);
+    add("flasks", &|a| a.flasks = true);
+    add("passives", &|a| {
+        a.passives = true;
+        a.points = 5;
+        a.respec = 8;
+    });
+    add("life regen", &|a| {
+        a.passives = true;
+        a.points = 5;
+        a.items = true;
+        a.recovery = Some(10.0);
+    });
+    add("everything", &|a| {
+        a.gems = true;
+        a.items = true;
+        a.jewels = true;
+        a.socketables = true;
+        a.flasks = true;
+        a.passives = true;
+        a.points = 5;
+        a.respec = 8;
+    });
+    // One kind alone, to look into it.
+    if let Ok(only) = std::env::var("POE2_PRICER_AUDIT_KIND") {
+        asks.retain(|(name, _)| *name == only);
+    }
+    let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() <= 1e-4 * a.abs().max(1.0),
+        (a, b) => a == b,
+    };
+    // Edits kept in memory only: each kind starts from the build itself.
+    calc.scratch();
+    let mut wrong = Vec::new();
+    for (name, ask) in asks {
+        let info = match calc.optimize(&ask, main, &mut |_| {}) {
+            Ok(info) => info,
+            Err(e) => {
+                wrong.push(format!("{name}: {e:#}"));
+                continue;
+            }
+        };
+        let after = info.after.clone().unwrap();
+        println!(
+            "== {name}: {} moves, score {:?} -> {}",
+            info.moves.len(),
+            info.before.as_ref().map(|b| b.score),
+            after.score
+        );
+        let mut last = None;
+        for m in &info.moves {
+            println!("   {} | {}", m.text, m.gain);
+        }
+        // (Not one a move: the passives go in as one tree.)
+        for change in info.changes() {
+            match calc.edit(&change, main) {
+                Ok(e) => last = Some(e.build),
+                Err(e) => wrong.push(format!("{name}: {change:?}: {e:#}")),
+            }
+        }
+        if let Some(p) = last {
+            for (what, a, b) in [
+                ("dps", after.dps, p.dps),
+                ("life", after.life, p.life),
+                ("es", after.energy_shield, p.energy_shield),
+                ("ehp", after.ehp, p.ehp),
+            ] {
+                if !near(a, b) {
+                    wrong.push(format!("{name}: {what} said {a:?}, the plan makes {b:?}"));
+                }
+            }
+        }
+        calc.reload(&build).unwrap();
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}

@@ -400,6 +400,13 @@ impl App {
         if !self.rotation.open {
             self.rotation_iconed = false;
             self.rotation_window = Placed::default();
+            // Closed while its name box was typed in: the keyboard goes
+            // back to the game, as from the other windows.
+            if std::mem::take(&mut self.rotation.keyboard)
+                && let Some(game) = self.game
+            {
+                win::activate(game);
+            }
         } else {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.rotation, &mut a.rotation_build));
@@ -1053,7 +1060,7 @@ impl App {
             self.build_win_window
                 .keep(self.build_win.open, build::WINDOW_TITLE, saved, hold, min)
         {
-            self.change_config("where the Items window is", |c| {
+            self.change_config("where the Build window is", |c| {
                 (c.build_window_x, c.build_window_y) = (x, y);
                 (c.build_window_width, c.build_window_height) = (w, h);
             });
@@ -1144,7 +1151,7 @@ impl App {
             self.pob_tree_window
                 .keep(self.pob_tree.open, tree::WINDOW_TITLE, saved, hold, min)
         {
-            self.change_config("where the Items window is", |c| {
+            self.change_config("where the passive tree is", |c| {
                 (c.pob_tree_window_x, c.pob_tree_window_y) = (x, y);
                 (c.pob_tree_window_width, c.pob_tree_window_height) = (w, h);
             });
