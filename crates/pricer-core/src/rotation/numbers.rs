@@ -275,6 +275,15 @@ pub struct StepNumbers {
     /// driver puts the two of PoB's skills together).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub trap: bool,
+    /// How many traps the thrower can have lying at once (PoB's
+    /// ActiveTrapLimit, with the set it's thrown from: 7 and what adds to
+    /// it). None: not a trap, or an answer from before the app read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trap_limit: Option<f64>,
+    /// How many times more a trap goes off on average, for its chance to
+    /// Rearm (0.4 for 40%). Already in its hit and ailments: here to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trap_rearm: Option<f64>,
     /// The chance one use deals a Critical Hit to the main target (PoB's
     /// CritChance, as a share, times its chance to hit): what plays out
     /// "Have you Crit Recently?" ([`CRIT_RECENTLY`]). None: it can't crit

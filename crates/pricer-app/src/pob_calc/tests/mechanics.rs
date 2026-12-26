@@ -624,6 +624,10 @@ fn a_copy_of_pobs_source_counts_patch_1_0_1() {
     let multi = numbers(Some("Multitrap"));
     println!("{plain:?}\n{multi:?}");
     assert!(plain.trap);
+    // The game's limit, which the traps set before a fight count up to.
+    if since_1_0_1 {
+        assert_eq!(plain.trap_limit, Some(7.0));
+    }
     let gain = multi.hit.unwrap() / plain.hit.unwrap();
     if since_1_0_1 {
         assert!((gain - 0.8).abs() < 0.02, "{gain}");
@@ -634,6 +638,150 @@ fn a_copy_of_pobs_source_counts_patch_1_0_1() {
     } else {
         assert!((gain - 1.0).abs() < 1e-6, "{gain}");
     }
+}
+
+/// Poison Trap's cloud is one Necrotic Poison on the enemy, held up for the
+/// cloud's 8 s, whichever of the gas_traps patch and PoB itself (since 0.28)
+/// reads it. On 0.28 it was read as a poison landing now and then, a
+/// twentieth of it (found on Ches's build, 2026-12-26).
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_keeps_a_poison_traps_cloud_up() {
+    use pricer_core::rotation::{Settings, StepAsk};
+    let (mut calc, _cache) = one_handed(None);
+    for slot in ["Weapon 1", "Weapon 1 Swap"] {
+        let item =
+            "Rarity: RARE\nDoom Snare\nLead Trap\nImplicits: 0\nAdds 20 to 34 Physical Damage";
+        calc.edit(
+            &Change::Equip {
+                slot: slot.into(),
+                item: item.into(),
+            },
+            None,
+        )
+        .unwrap();
+    }
+    let change = Change::AddGem {
+        group: 0,
+        name: "Poison Trap".into(),
+        replace: None,
+    };
+    let b = calc.edit(&change, None).unwrap().build;
+    let at = b.skill_named("Poison Trap").unwrap();
+    let ask = StepAsk {
+        group: at.group,
+        active: at.active,
+        part: None,
+        variants: vec![Settings::new()],
+    };
+    let trap = calc.rotation(&[ask], None, None).unwrap().steps[0].variants[0].clone();
+    let cloud = trap.ailments.iter().find(|a| a.kind == "Poison").unwrap();
+    println!("{cloud:?}");
+    assert_eq!((cloud.gas, cloud.necrotic), (Some(true), Some(true)));
+    assert_eq!(cloud.per_use, 1.0);
+    assert!(cloud.cloud.unwrap() >= 8.0 && cloud.limit.is_none());
+}
+
+/// The trap_order patch: what the first, second and third trap set off by
+/// breaking Stealth get (Careful Planning, Prospero's Pact, Devastating
+/// Devices, in the tree's words), only for the trap in that place, and
+/// Rearming counted as going off again. With the patch off PoB reads none of
+/// it (Ches, 2026-12-26: which trap to throw first).
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_counts_traps_by_their_order() {
+    use pricer_core::pob::CustomModGroup;
+    use pricer_core::rotation::{Settings, StepAsk, StepNumbers, TRAP_ORDER};
+    let run = |off: &[&str], text: &str| -> Vec<StepNumbers> {
+        set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let (mut calc, _cache) = one_handed(None);
+        for slot in ["Weapon 1", "Weapon 1 Swap"] {
+            let item =
+                "Rarity: RARE\nDoom Snare\nLead Trap\nImplicits: 0\nAdds 20 to 34 Physical Damage";
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: item.into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Traps".into(),
+                    enabled: true,
+                    text: text.into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc
+            .edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Fire Trap".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap()
+            .build;
+        let at = b.skill_named("Fire Trap").unwrap();
+        // Not set off by breaking Stealth, then in each place.
+        let variants = (0..=3)
+            .map(|k| match k {
+                0 => Settings::new(),
+                k => Settings::from([(TRAP_ORDER.to_owned(), k.into())]),
+            })
+            .collect();
+        let ask = StepAsk {
+            group: at.group,
+            active: at.active,
+            part: None,
+            variants,
+        };
+        let answer = calc.rotation(&[ask], None, None).unwrap();
+        answer.steps[0].variants.clone()
+    };
+    let gains = |of: &[StepNumbers], plain: &StepNumbers| -> Vec<f64> {
+        of.iter()
+            .map(|n| n.hit.unwrap() / plain.hit.unwrap())
+            .collect()
+    };
+    let plain = run(&[], "").remove(0);
+    let careful = gains(&run(&[], "First Trap: 50% increased Damage"), &plain);
+    let lucky = gains(
+        &run(
+            &[],
+            "First Trap: 11% chance for Damage with Hits to be Lucky\nSecond Trap: 33% chance for Damage with Hits to be Lucky\nThird Trap: 66% chance for Damage with Hits to be Lucky",
+        ),
+        &plain,
+    );
+    let rearm = gains(
+        &run(
+            &[],
+            "First Trap: +10% Surpassing chance to Rearm\nSecond Trap: +20% Surpassing chance to Rearm\nThird Trap: +40% Surpassing chance to Rearm\nTraps have 100% Surpassing Chance to Rearm",
+        ),
+        &plain,
+    );
+    let unread = gains(
+        &run(&["trap_order"], "First Trap: 50% increased Damage"),
+        &plain,
+    );
+    set_patches_off(&[]);
+    println!("{careful:?}\n{lucky:?}\n{rearm:?}\n{unread:?}");
+    let near = |got: f64, want: f64| (got - want).abs() < 1e-3;
+    assert!(careful[1] > 1.1, "{careful:?}");
+    assert!([0, 2, 3].iter().all(|&k| near(careful[k], 1.0)));
+    assert!(near(lucky[0], 1.0) && lucky[1] > 1.0);
+    assert!(lucky[2] > lucky[1] && lucky[3] > lucky[2], "{lucky:?}");
+    for (got, want) in rearm.iter().zip([2.0, 2.1, 2.2, 2.4]) {
+        assert!(near(*got, want), "{rearm:?}");
+    }
+    assert!(unread.iter().all(|&g| near(g, 1.0)), "{unread:?}");
 }
 
 /// The impale patch's lines (PoB gap scan, 2026-12-19: every Impale

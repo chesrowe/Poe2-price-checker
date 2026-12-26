@@ -1254,6 +1254,8 @@ impl Calc {
                 .more_asks(build, &missing)
                 .map_err(anyhow::Error::msg)?;
         }
+        // Taken before the comparison below: what the optimizer asks of
+        // every change is what the rotation itself is played with.
         let settled = first
             .into_iter()
             .zip(&known)
@@ -1262,6 +1264,32 @@ impl Calc {
                 ..ask
             })
             .collect();
+        // The fight without its opener's traps, and with each kind of them
+        // first (Rotation::beside_opener): what those are used under that the
+        // rotation isn't is asked for here. As many rounds, for the same
+        // reason.
+        let beside = rotation.beside_opener(build);
+        for _ in 0..6 {
+            let mut missing: Vec<(usize, pricer_core::rotation::Settings)> = Vec::new();
+            for (other, played) in &beside {
+                if let Ok(r) = simulate_rotation(other, played, &known) {
+                    for m in r.missing {
+                        if !missing.contains(&m) {
+                            missing.push(m);
+                        }
+                    }
+                }
+            }
+            if missing.is_empty() {
+                break;
+            }
+            let asks = rotation
+                .more_asks(build, &missing)
+                .map_err(anyhow::Error::msg)?;
+            let mut answer = self.rotation(&asks, main, with)?;
+            learn(&mut known, &asks, std::mem::take(&mut answer.steps));
+            last = answer;
+        }
         Ok((
             RotationWorked::from_known(rotation, &known, last, unknown),
             settled,

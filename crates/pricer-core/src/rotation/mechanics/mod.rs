@@ -191,10 +191,15 @@ pub(super) trait Mechanic {
     }
 
     /// After a use: the steps held back ([`Mechanic::holds`]) that land
-    /// now.
-    fn released(&mut self, _play: &Play<'_>) -> Vec<usize> {
+    /// now, in turn, each with its place among the traps that breaking
+    /// Stealth sets off ([`TRAP_ORDER`]), if that is what sets it off.
+    fn released(&mut self, _play: &Play<'_>) -> Vec<(usize, Option<usize>)> {
         Vec::new()
     }
+
+    /// Traps lying there as the fight begins ([`Play::open`]), the first
+    /// thrown first.
+    fn lying(&mut self, _traps: &[usize]) {}
 
     /// Time has passed up to `until` and the enemies' ailments have
     /// ticked (the deaths they caused not yet resolved).

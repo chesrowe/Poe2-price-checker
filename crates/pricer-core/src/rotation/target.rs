@@ -447,15 +447,30 @@ impl Target {
                 poisons += weight;
             }
             let gas = necrotic && a.gas == Some(true);
-            if gas && weight > 1e-9 {
-                // One from gas clouds at a time: the new one replaces it.
-                self.on.retain(|i| !i.gas);
-            }
             let duration = if gas {
                 a.duration + a.cloud.filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0)
             } else {
                 a.duration
             };
+            if gas && weight > 1e-9 {
+                // One from gas clouds at a time. The game's text doesn't say
+                // which of two: taken as the one with more damage left to
+                // deal, as the strongest counts wherever the game allows
+                // only one of a debuff. Until 2026-12-26 the newest always
+                // won, which threw away Careful Planning's 50% on a first
+                // Poison Trap as soon as a second went off.
+                let single = a.single_dps.filter(|d| *d > 0.0).unwrap_or(a.each_dps);
+                let left = |i: &Instance| i.weight * i.single_dps * (i.ends - now);
+                // A hair's difference is the same cloud again: the new one.
+                if self
+                    .on
+                    .iter()
+                    .any(|i| i.gas && left(i) > weight * single * duration * (1.0 + 1e-9))
+                {
+                    continue;
+                }
+                self.on.retain(|i| !i.gas);
+            }
             if weight > 1e-9 {
                 // The added damage doesn't roll (it is stored), so it moves
                 // both numbers by the same amount.

@@ -38,6 +38,16 @@ pub const DARKNESS_EXPENDED: &str = "darknessExpended";
 /// and sets this on each use that deals damage.
 pub const RAGE: &str = "multiplierRage";
 
+/// "Which trap set off by breaking Stealth:" (the app's `trap_order`
+/// patch): 1, 2 or 3. Careful Planning, Prospero's Pact and Devastating
+/// Devices each give the first three traps something of their own. The
+/// rotation sets it on each trap that goes off as Stealth breaks
+/// ([`super::mechanics`]'s `traps`) and on nothing else: left out, none of
+/// their lines count.
+pub const TRAP_ORDER: &str = "stealthTrapOrder";
+/// The places [`TRAP_ORDER`] has lines for; a fourth trap gets nothing.
+pub const TRAP_ORDER_MAX: usize = 3;
+
 /// "Plague on the enemy (Plague Burst):" (the app's `plague` patch): the
 /// Plague Plague Burst is worked out for. The driver works the burst out
 /// at 20% of a normal monster's life (where Plague nearly always is by
@@ -563,6 +573,9 @@ pub struct Played {
     /// ([`Rotation::filler_unpoisoned`]), its place.
     pub filler_unpoisoned: Option<usize>,
     pub triggered: Vec<Triggered>,
+    /// The traps set before the boss wakes ([`Opener`]), each one's place,
+    /// in the order they're thrown.
+    pub opener: Vec<usize>,
 }
 
 /// Whether the enemy counts as Poisoned for a step.
