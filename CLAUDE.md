@@ -504,7 +504,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   no longer queue on their PC). `.github/workflows/ci.yml` checks every pull
   request (docs aside) on GitHub: fmt, clippy and tests on Linux and
   Windows, the MSRV, the harness suite on Windows (all but the scripts
-  that need the game's files), and the `--ignored` tests that run PoB itself
+  that need the game's files), the real overlay over a stand-in game (its
+  hotkey and clipboard: `tests/standin_game.rs`), and the `--ignored` tests that run PoB itself
   (all but those needing a player's own build, and two slow ones of the
   long search that run weekly: run those by hand after changing it). So: open the pull request early, let GitHub do
   the Windows building and testing, and merge once it is green. Don't build
