@@ -1,5 +1,5 @@
 # Builds the release overlay and zips it for sharing:
-#   dist\poe2-pricer-<version>-windows-x64.zip  (poe2-pricer.exe and README.md)
+#   dist\poe2-pricer-<version>-windows-x64.zip  (poe2-pricer.exe, README.md and the credits)
 #   dist\poe2-pricer-<version>-windows-x64.exe  (the program alone: what the
 #                                               app's updater downloads)
 # Run from the repository: pwsh scripts\package.ps1
@@ -12,7 +12,7 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 $stage = Join-Path $root "dist\poe2-pricer-$version"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item target\release\poe2-pricer.exe, README.md $stage
+Copy-Item target\release\poe2-pricer.exe, README.md, CREDITS.md, THIRD-PARTY-LICENSES.txt $stage
 $zip = Join-Path $root "dist\poe2-pricer-$version-windows-x64.zip"
 Remove-Item -Force $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path "$stage\*" -DestinationPath $zip

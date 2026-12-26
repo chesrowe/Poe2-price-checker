@@ -15,6 +15,7 @@ mod clip_watch;
 mod compare;
 mod config_file;
 mod craft_data;
+mod credits;
 mod deaths;
 mod exceptional_scan;
 mod flips;
@@ -139,6 +140,8 @@ enum BacktestAction {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Print whose work the app is built on, and the licences it comes under.
+    Credits,
     /// Parse an item's clipboard text and print it as JSON.
     Parse {
         /// A file holding the item text the game copied (`-` for standard input).
@@ -1343,6 +1346,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
     let updated_from = cli.updated_from;
     logging::init(LOG_VAR, cli.command.is_none().then_some(&paths.log_dir));
     match cli.command {
+        Some(Command::Credits) => {
+            // Not `println!`, which panics when `| head` stops reading.
+            use std::io::Write as _;
+            let _ = std::io::stdout().write_all(credits::TEXT.as_bytes());
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Parse { file }) => {
             let item = parse_file(&file)?;
             println!("{}", serde_json::to_string_pretty(&item)?);

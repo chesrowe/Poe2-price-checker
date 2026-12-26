@@ -52,6 +52,8 @@ pub enum Outcome {
     ForgetSession,
     /// Open this page (a release).
     OpenUrl(String),
+    /// Show who the app's borrowed parts come from (`credits.rs`).
+    OpenCredits,
     /// Ask GitHub now whether a newer release is out.
     CheckForUpdates,
     /// Fetch and check PoB's newest release now, even one held back.
@@ -436,6 +438,13 @@ pub(super) fn contents(
     ui.label(RichText::new(format!("Config: {}", paths.config_file.display())).small());
     ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
     ui.label(RichText::new(crate::NOT_AFFILIATED).small().weak());
+    if ui
+        .small_button("Credits and licences")
+        .on_hover_text("Whose work this app is built on, and the licences it comes under.")
+        .clicked()
+    {
+        outcome = Outcome::OpenCredits;
+    }
 
     super::look::separator(ui);
     super::look::heading(ui, "Character import");

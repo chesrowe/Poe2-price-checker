@@ -1,0 +1,11 @@
+{
+  "about": "The Settings' \"Credits and licences\" writes the credits, with every licence text, to a file beside the cache and opens it (noted here, not opened).",
+  "steps": [
+    "settings",
+    {"wait": "ready"},
+    {"move_to": [200, 300]},
+    {"scroll": [0, -400]},
+    {"click": "Credits and licences"},
+    {"expect_opened": "credits.txt"}
+  ]
+}
