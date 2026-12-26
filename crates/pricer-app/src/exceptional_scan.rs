@@ -15,7 +15,7 @@
 //! through the limiter (rule 4): a refusal pauses the sweep until the
 //! server's wait is over, never a retry in a loop.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -59,7 +59,7 @@ fn shared_dir(cache_dir: &Path) -> PathBuf {
 pub enum Source {
     /// MrW's published scan.
     Shared,
-    /// Our own slow scan.
+    /// Our own slow scan (and MrW's last for what it hasn't priced).
     Own,
     /// None yet: exceptional bases are shown, never hidden.
     None,
@@ -111,6 +111,22 @@ impl OwnScan {
             .is_some_and(|at| secs(at) >= since)
     }
 
+    /// Starts a sweep at `now` (Unix seconds), or goes on with the one half
+    /// done. Returns when it started: prices from before then are due.
+    ///
+    /// One begun [`SWEEP_EVERY`] ago or longer (the app was closed, or MrW's
+    /// prices were current meanwhile) starts over: gone on with, its first
+    /// half's old prices would count as this week's until the next sweep.
+    fn begin(&mut self, now: u64) -> u64 {
+        let left_too_long = self
+            .sweep_started
+            .is_some_and(|s| now.saturating_sub(s) >= SWEEP_EVERY.as_secs());
+        if !self.in_progress() || left_too_long {
+            self.sweep_started = Some(now);
+        }
+        self.sweep_started.unwrap_or(now)
+    }
+
     /// Whether a sweep is half done (started after the last one finished).
     pub fn in_progress(&self) -> bool {
         match (self.sweep_started, self.sweep_done) {
@@ -122,8 +138,13 @@ impl OwnScan {
 }
 
 /// The prices the filter uses: MrW's while current; else ours for the
-/// league; else MrW's however old (stale prices still mark the valuable;
-/// they just don't hide, `exceptional::Price::may_hide`); else none.
+/// league, with MrW's for the bases ours hasn't priced; else MrW's however
+/// old (stale prices still mark the valuable; they just don't hide,
+/// `exceptional::Price::may_hide`); else none.
+///
+/// Both together because our first sweep takes hours, and is in use from
+/// its first base on: alone, that one price would take the place of MrW's
+/// whole list, and every other valuable base lose its mark meanwhile.
 pub fn choose(
     shared: Vec<Price>,
     own: &OwnScan,
@@ -133,9 +154,26 @@ pub fn choose(
     if shared_is_fresh(&shared, now) {
         return (shared, Source::Shared);
     }
-    let mine = own.prices_for(league);
-    if !mine.is_empty() {
-        return (mine, Source::Own);
+    let mut prices = own.prices_for(league);
+    if !prices.is_empty() {
+        // By base and kind, not by key: MrW's keys split a base by item
+        // level, ours doesn't.
+        let priced: BTreeSet<(String, ex::Kind)> =
+            prices.iter().map(|p| (p.base.clone(), p.kind)).collect();
+        prices.extend(
+            shared
+                .into_iter()
+                .filter(|p| !priced.contains(&(p.base.clone(), p.kind)))
+                .map(|p| Price {
+                    // The filter allows our weekly scan's prices to hide for
+                    // longer than MrW's six-hourly ones. These are past
+                    // MrW's limit, so with no listings to go by they mark
+                    // the valuable and never hide.
+                    listings: 0,
+                    ..p
+                }),
+        );
+        return (prices, Source::Own);
     }
     if !shared.is_empty() {
         return (shared, Source::Shared);
@@ -235,10 +273,7 @@ pub fn sweep(
                 ..OwnScan::default()
             };
         }
-        if !own.in_progress() {
-            own.sweep_started = Some(secs(SystemTime::now()));
-        }
-        let started = own.sweep_started.unwrap_or(0);
+        let started = own.begin(secs(SystemTime::now()));
         let mut p = Progress {
             total: targets.len(),
             done: targets.iter().filter(|t| own.has_since(t, started)).count(),
@@ -437,6 +472,54 @@ mod tests {
         // A stale MrW scan beats nothing.
         let (_, src) = choose(shared, &OwnScan::default(), "L", later);
         assert_eq!(src, Source::Shared);
+    }
+
+    /// The first base of our own first sweep used to throw away MrW's whole
+    /// list, stale by then but still marking the valuable, for a list of
+    /// one (audit of 2026-12-26).
+    #[test]
+    fn a_sweep_just_begun_keeps_mrws_marks_for_the_bases_it_hasnt_priced() {
+        let now = at("2026-12-24T12:00:00Z");
+        let shared = vec![
+            price("Vile Robe", "2026-12-19T06:00:00Z"),
+            price("Sekhema Sandals", "2026-12-19T06:00:00Z"),
+        ];
+        let mut own = OwnScan {
+            league: "L".into(),
+            ..OwnScan::default()
+        };
+        let mut ours = price("Sekhema Sandals", "2026-12-24T11:59:00Z");
+        ours.value_ex = 9.0;
+        own.prices.insert(ours.key(), ours.clone());
+        let (got, src) = choose(shared, &own, "L", now);
+        assert_eq!(src, Source::Own);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], ours, "our newer price replaces theirs");
+        assert_eq!((got[1].base.as_str(), got[1].value_ex), ("Vile Robe", 5.0));
+        // Hiding goes by our scan's longer limit now, which theirs mustn't
+        // get: at five days old it only marks.
+        let max_age = ex::MAX_AGE_TO_HIDE_OWN;
+        assert!(got[0].may_hide(now, max_age));
+        assert!(!got[1].may_hide(now, max_age));
+    }
+
+    /// Left half done while MrW's prices were current, and gone on with
+    /// weeks later: its first half's prices counted as this sweep's, so
+    /// they stayed another week (audit of 2026-12-26).
+    #[test]
+    fn a_sweep_left_for_weeks_starts_again() {
+        let mut own = OwnScan {
+            league: "L".into(),
+            sweep_started: Some(1_000),
+            ..OwnScan::default()
+        };
+        assert_eq!(own.begin(2_000), 1_000, "stopped a moment: goes on");
+        let weeks_later = 1_000 + 3 * SWEEP_EVERY.as_secs();
+        assert_eq!(own.begin(weeks_later), weeks_later);
+        assert_eq!(own.sweep_started, Some(weeks_later));
+        // One that finished is always followed by a new one.
+        own.sweep_done = Some(weeks_later + 10);
+        assert_eq!(own.begin(weeks_later + 20), weeks_later + 20);
     }
 
     #[test]

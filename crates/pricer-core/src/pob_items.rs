@@ -83,10 +83,12 @@ impl ItemsInfo {
 }
 
 /// The kind of slot an item's class (the game's "Item Class:" line) goes
-/// in, as PoB names its slots without their number.
-fn slot_kind(class: &str) -> &'static str {
+/// in, as PoB names its slots without their number. `None` for what isn't
+/// worn in one (a jewel's sockets are the tree's, not the Items window's):
+/// these were all taken for weapons.
+fn slot_kind(class: &str) -> Option<&'static str> {
     let class = class.trim().to_lowercase();
-    match class.as_str() {
+    Some(match class.as_str() {
         "rings" => "Ring",
         "amulets" => "Amulet",
         "belts" => "Belt",
@@ -97,19 +99,36 @@ fn slot_kind(class: &str) -> &'static str {
         "charms" => "Charm",
         c if c.ends_with("flasks") => "Flask",
         "shields" | "bucklers" | "foci" | "quivers" => "Weapon 2",
+        // Listed, and any other class still taken for a weapon: a new kind
+        // of weapon is likelier to be pasted here than a new kind of these.
+        "jewels" | "waystones" | "tablet" | "relics" | "stackable currency" | "map fragments" => {
+            return None;
+        }
+        // Skill, support, meta and uncut gems.
+        c if c.ends_with("gems") => return None,
         _ => "Weapon 1",
-    }
+    })
+}
+
+/// Whether `text` is an item copied from the game that is worn in no slot
+/// at all, by its class. Not so of a text without a class.
+pub fn worn_nowhere(text: &str) -> bool {
+    class_of(text).is_some_and(|c| slot_kind(c).is_none())
+}
+
+/// The class on a copied item's "Item Class:" line.
+fn class_of(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("Item Class:"))
 }
 
 impl ItemsInfo {
     /// The slot an item copied from the game most likely goes in, by its
     /// "Item Class:" line: the first empty one of its kind, or the first
-    /// of its kind. `None` when the text names no class.
+    /// of its kind. `None` when the text names no class, or one that isn't
+    /// worn in a slot.
     pub fn slot_for_text(&self, text: &str) -> Option<&str> {
-        let class = text
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("Item Class:"))?;
-        let kind = slot_kind(class);
+        let kind = slot_kind(class_of(text)?)?;
         let of_kind = |s: &&SlotWorn| {
             s.slot == kind
                 || s.slot
@@ -146,6 +165,17 @@ mod tests {
         assert_eq!(slot("Quivers"), Some("Weapon 2"));
         assert_eq!(slot("Crossbows"), Some("Weapon 1"));
         assert_eq!(slot("Amulets"), None);
+        // Not worn in a slot at all: a jewel was offered Weapon 1 (audit of
+        // 2026-12-26).
+        for class in ["Jewels", "Waystones", "Stackable Currency", "Support Gems"] {
+            assert_eq!(slot(class), None, "{class}");
+            assert!(worn_nowhere(&format!("Item Class: {class}\nRarity: Rare")));
+        }
+        assert!(
+            !worn_nowhere("Item Class: Amulets"),
+            "a build without the slot"
+        );
+        assert!(!worn_nowhere("Rarity: Rare"), "no class: anything");
         assert_eq!(info.slot_for_text("Rarity: Rare"), None);
     }
 

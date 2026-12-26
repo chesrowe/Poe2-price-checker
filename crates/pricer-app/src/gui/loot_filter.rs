@@ -751,7 +751,8 @@ fn exceptional_line(ui: &mut Ui, w: &Written, scan: &Scan) {
             w.exceptional_prices
         ),
         Source::Own => format!(
-            "Valuable bases: {} prices from our own weekly scan (MrW's published one isn't current).",
+            "Valuable bases: {} prices from our own weekly scan, with MrW's last ones for \
+             what it hasn't priced (MrW's published scan isn't current).",
             w.exceptional_prices
         ),
         Source::None => {
