@@ -508,7 +508,9 @@ fn skills(facts: &Facts, r: &mut Report) {
         });
     }
     let mut idle = Vec::new();
+    let mut idle_main = false;
     for s in facts.gems.iter().filter(|s| s.usable) {
+        idle_main |= s.main && !s.idle.is_empty();
         for i in &s.idle {
             let why = if i.why == "superseded" {
                 "a stronger support of the same kind is already on it"
@@ -527,16 +529,21 @@ fn skills(facts: &Facts, r: &mut Report) {
             weight: Weight::Missing,
             title: format!("{} doing nothing", count(idle.len() as u32, "support gem")),
             details: idle,
-            fix: "Put another support in its place. The optimizer finds the best one.".into(),
-            place: Some(Place::Optimizer),
+            fix: format!(
+                "Put another support in its place. {}",
+                support_help(idle_main).0
+            ),
+            place: Some(support_help(idle_main).1),
         });
     }
     let mut empty = Vec::new();
     let mut sockets = 0;
+    let mut empty_main = false;
     for s in &facts.gems {
         let free = s.sockets.unwrap_or(0).saturating_sub(s.supports);
         if free > 0 {
             sockets += free;
+            empty_main |= s.main;
             empty.push(Detail::skill(&s.name, format!("{}: {free}", s.name)));
         }
     }
@@ -546,9 +553,8 @@ fn skills(facts: &Facts, r: &mut Report) {
             weight: Weight::Missing,
             title: format!("{} empty", count(sockets, "support socket")),
             details: empty,
-            fix: "Fill them. The optimizer finds the best supports for the skill you attack with."
-                .into(),
-            place: Some(Place::Optimizer),
+            fix: format!("Fill them. {}", support_help(empty_main).0),
+            place: Some(support_help(empty_main).1),
         });
     }
     // One level behind is the next uncut gem not found yet; two is a gem
@@ -592,6 +598,23 @@ fn skills(facts: &Facts, r: &mut Report) {
             fix: "Use a higher uncut skill gem on it. Check the attributes it will need.".into(),
             place: Some(Place::Skills),
         });
+    }
+}
+
+/// Where to find a support, and what to mind. The optimizer tries supports
+/// on the main skill only: sending the player there for a buff's empty
+/// sockets was no help (Ches's Ghost Dance, 2026-12-26).
+fn support_help(main: bool) -> (&'static str, Place) {
+    if main {
+        (
+            "The optimizer finds the best supports for your main skill.",
+            Place::Optimizer,
+        )
+    } else {
+        (
+            "On a skill that stays on, a support can reserve more Spirit.",
+            Place::Skills,
+        )
     }
 }
 
@@ -1072,6 +1095,29 @@ fn warnings(facts: &Facts, r: &mut Report) {
         {
             continue;
         }
+        // Path of Building counts a skill an item grants among the gems when
+        // it doesn't know the item grants it (Cospri's Will's Withering
+        // Presence: 10 of 9 on Ches's build, 2026-12-26). The gems here are
+        // the character's own.
+        if let Some(rest) =
+            w.strip_prefix("You have too many gem groups allocated. Max allowed is ")
+        {
+            let most = rest
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|n| n.parse::<usize>().ok());
+            if let Some(most) = most.filter(|most| facts.gems.len() > *most) {
+                r.findings.push(Finding {
+                    id: "gem-count".into(),
+                    weight: Weight::Missing,
+                    title: format!("{} skill gems, and only {most} fit", facts.gems.len()),
+                    details: Vec::new(),
+                    fix: "Take out or turn off the ones you don't use.".into(),
+                    place: Some(Place::Skills),
+                });
+            }
+            continue;
+        }
         let cost = w
             .strip_prefix("You do not have enough ")
             .and_then(|rest| rest.split_once(" to use: "));
@@ -1321,6 +1367,13 @@ mod tests {
             ]
         );
         assert_eq!(r.findings[2].title, "2 support sockets empty");
+        assert_eq!(r.findings[2].place, Some(Place::Optimizer));
+        // Only a buff's sockets empty: the optimizer wouldn't look at it.
+        let mut buff = f.clone();
+        buff.gems[0].main = false;
+        let empty = check(&buff, &[]).findings.remove(2);
+        assert_eq!(empty.place, Some(Place::Skills));
+        assert!(empty.fix.contains("Spirit"), "{}", empty.fix);
         assert_eq!(r.findings[3].details.len(), 1, "one level behind is fine");
         assert_eq!(
             r.findings[1].details[0].skill.as_deref(),
@@ -1371,6 +1424,23 @@ mod tests {
             Some("Whirling Slash")
         );
         assert!(r.findings[1].title.contains("Megalomaniac"));
+        // An item's own skill counted as a gem by Path of Building.
+        let mut f = sound();
+        f.warnings = vec![
+            "You have too many gem groups allocated. Max allowed is 9. You have 10 non-item/non-granted gem groups allocated.".into(),
+        ];
+        let gem = SkillFact {
+            name: "Cyclone".into(),
+            usable: true,
+            ..SkillFact::default()
+        };
+        f.gems = vec![gem.clone(); 9];
+        assert!(ids(&f).is_empty());
+        f.gems.push(gem);
+        assert_eq!(
+            check(&f, &[]).findings[0].title,
+            "10 skill gems, and only 9 fit"
+        );
     }
 
     fn campaign_data() -> CampaignData {
