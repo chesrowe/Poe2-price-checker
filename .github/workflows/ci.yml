@@ -4,6 +4,8 @@ name: CI
 # queue on Ches's PC (which also runs the game, and ran out of memory over
 # our builds):
 #   linux, msrv      formatting, clippy, tests; the oldest Rust we promise
+#   pob              the tests that run Path of Building itself (marked
+#                    #[ignore], as they need a copy of it)
 #   clippy, test     the same on Windows, where the overlay's code is built
 #   exe              a test build of the overlay to download, so nobody has
 #                    to compile one on the PC to try a pull request
@@ -41,8 +43,16 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # No debug information: writing it was over a third of the Windows tests'
+  # build (260 s against 162, 2026-12-26), and a failed test still names its
+  # file and line. release.yml's test job has the same, to share the cache.
+  CARGO_PROFILE_DEV_DEBUG: "0"
   # No RUSTFLAGS here: it would replace .cargo/config.toml's (the C runtime
   # linked in), and the test exe would then differ from the released one.
+  # The Path of Building the pob tests and the harness run on. Pinned, so a new
+  # one doesn't fail every open pull request on the day it comes out. Raise it
+  # once both pass on the new one.
+  POB: v0.28.0
 
 jobs:
   linux:
@@ -68,6 +78,66 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --workspace --all-targets
+
+  # The build calculator, rotation and optimizer against the real Path of
+  # Building. Until 2026-12-26 these ran only when someone thought to run them
+  # by hand. On Linux, as its machines start and build faster, and PoB's
+  # numbers are the same; the harness covers PoB on Windows.
+  pob:
+    runs-on: ubuntu-latest
+    # About 20 minutes of work, so in parts at once, done before the harness is.
+    # Two tests of the long search take 12 and 17 minutes each on one
+    # processor, which no sharing out shortens, and every pull request would
+    # wait for them: they run in the weekly check of main (and by "Run
+    # workflow"), where a failure is mailed to the repository's owner.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    timeout-minutes: 30
+    env:
+      # nextest, as cargo's own runner can't run a part of the tests, nor say
+      # how long each took. Pinned, and checked against its hash.
+      NEXTEST: 0.9.100
+      WEEKLY: >-
+        and not test(the_long_search_goes_singles_pairs_then_candidates)
+        and not test(the_long_search_aims_at_the_skill_rotation)
+      NEXTEST_SHA256: de8843f9d4cd72ba7ff3995679536b8a5638ebc8f94848cb988c7549d9dc4e7d
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The three parts build the same thing.
+          shared-key: pob
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
+      - name: Fetch nextest and Path of Building
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          file="cargo-nextest-$NEXTEST-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST/$file"
+          echo "$NEXTEST_SHA256  $file" | sha256sum -c
+          tar xzf "$file" -C ~/.cargo/bin
+          git clone -q --depth 1 --branch "$POB" \
+            https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2 pob
+      # The tests start the program as their PoB helper.
+      - run: cargo build -p pricer-app
+      # Left out, and run by hand: what needs a player's own build (the
+      # audit's proofs, the undone tree), the app's own PoB copy, the game's
+      # files (the missing picture) or PoB's newest release from GitHub. A new
+      # test isn't left out unless it is named here, so one that can't run
+      # here shows at once.
+      - run: |
+          POE2_PRICER_POB_DIR="$RUNNER_TEMP/pob" cargo nextest run -p pricer-app \
+            --bin poe2-pricer --run-ignored only --no-fail-fast \
+            --partition count:${{ matrix.part }}/3 \
+            -E 'not test(/::tests::audit::/)
+              and not test(a_copy_of_pobs_source_undoes_a_tree_put_in_at_once)
+              and not test(the_apps_pob_answers_for_an_item)
+              and not test(a_missing_picture_is_looked_for_once)
+              and not test(the_real_latest_pob_is_fetched_and_passes_its_checks)
+              ${{ github.event_name == 'pull_request' && env.WEEKLY || '' }}'
 
   clippy:
     runs-on: windows-latest
@@ -133,11 +203,15 @@ jobs:
   harness:
     needs: exe
     runs-on: windows-latest
-    # In three parts at once: the whole suite takes about 20 minutes here.
+    # In parts at once: the whole suite takes about 27 minutes here, and a pull
+    # request waits for the slowest part. harness_suite.py shares the scripts
+    # out by how long each takes, so the parts end together. Six, not more:
+    # each part spends most of a minute getting ready, and GitHub runs only 20
+    # jobs at once for us, over every open pull request.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5, 6]
     timeout-minutes: 30
     env:
       # The machine has no graphics card, and Windows' own OpenGL (1.1) is too
@@ -146,10 +220,6 @@ jobs:
       MESA: 26.3.2
       MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
       GALLIUM_DRIVER: llvmpipe
-      # The Path of Building the scripts run on. Pinned, so a new one doesn't
-      # fail every open pull request on the day it comes out. Raise it once the
-      # suite passes on the new one.
-      POB: v0.28.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -176,7 +246,7 @@ jobs:
         run: |
           python scripts/harness_suite.py --exe target/harness/release/poe2-pricer.exe \
             --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" \
-            --no-game --screen off --shard ${{ matrix.part }}/3
+            --no-game --screen off --shard ${{ matrix.part }}/6
       # What the failing scripts saw: pictures, widgets and state.
       - uses: actions/upload-artifact@v4
         if: failure()
