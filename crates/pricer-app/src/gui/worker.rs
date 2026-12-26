@@ -1220,6 +1220,7 @@ async fn load_craft(
         let mut kit = pricer_core::craft::kit::Kit::new(data, fetched.data);
         if let Some(dir) = pob_dir {
             kit.uniques = crate::craft_data::pob_uniques(&dir);
+            kit.data.blood = crate::craft_data::pob_blood(&dir);
         }
         kit
     })

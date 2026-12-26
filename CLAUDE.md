@@ -208,7 +208,8 @@ crates/
     craft/                             the crafting simulator: the game's mods and
                                        bases (mod.rs), stat descriptions (desc.rs),
                                        Craft of Exile's pools and weights (coe.rs),
-                                       pools (pool.rs), orbs, omens (omens.rs), a
+                                       pools (pool.rs), orbs, omens (omens.rs), Forgemarks
+                                       and Bloodmarks (forge.rs), a
                                        checked item matched (item.rs), and back (priced.rs), Kit and
                                        Session (what a click: orbs, omens,
                                        essences)

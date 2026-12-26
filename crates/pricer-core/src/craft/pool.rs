@@ -6,7 +6,7 @@
 //! is Craft of Exile's, by the game's mod ids, and each mod's tiers,
 //! ranges and families are the game's.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::coe::{CoeData, ModKind};
 use super::{Affix, BaseDef, CraftData, ModDef};
@@ -79,6 +79,10 @@ pub struct ItemMod {
     pub desecrated: bool,
     /// Unrevealed: what its reveal draws from (`id` is `None` then).
     pub veil: Option<super::abyss::Veil>,
+    /// Marked for the Reforging Bench: what it becomes there. An Upgrading
+    /// Forgemark keeps the modifier; any other took its place (`id` is
+    /// `None` then).
+    pub forge: Option<super::forge::Mark>,
 }
 
 /// Affix slots: magic items have one of each, rare items three (the
@@ -87,9 +91,40 @@ pub fn slots(rare: bool) -> usize {
     if rare { 3 } else { 1 }
 }
 
+/// `entries` as a currency with a Minimum Modifier Level leaves them, by the
+/// game's words for it: modifiers "are at least this level or higher,
+/// except if a specific Modifier type would be excluded entirely from being
+/// able to roll". Of a type with nothing that high (among `entries`, so
+/// among what the item's level allows), its highest tier stays.
+pub fn at_least<'a>(entries: Vec<Entry<'a>>, min_level: u32) -> Vec<Entry<'a>> {
+    if min_level == 0 {
+        return entries;
+    }
+    // The highest level of each type.
+    let mut top: HashMap<Kind, u32> = HashMap::new();
+    for e in &entries {
+        let level = top.entry(kind(e.m)).or_default();
+        *level = (*level).max(e.m.level);
+    }
+    entries
+        .into_iter()
+        .filter(|e| e.m.level >= min_level.min(top[&kind(e.m)]))
+        .collect()
+}
+
+/// What makes two modifiers tiers of one type.
+type Kind<'a> = (Affix, &'a [String], Vec<&'a str>);
+
+/// A modifier's type: its side, families and stats, as [`super::orbs::tier`]
+/// counts tiers.
+pub fn kind(m: &ModDef) -> Kind<'_> {
+    let stats = m.stats.iter().map(|s| s.id.as_str()).collect();
+    (m.affix, &m.families, stats)
+}
+
 /// The entries of `pool` that could be added to an item with `mods`: at
-/// most `item_level`, at least `min_level`, with a free slot of their
-/// affix, and of no family the item already has.
+/// most `item_level`, at least `min_level` (as [`at_least`] has it), with a
+/// free slot of their affix, and of no family the item already has.
 pub fn addable<'a>(
     pool: &[Entry<'a>],
     item_level: u32,
@@ -102,16 +137,17 @@ pub fn addable<'a>(
         .flat_map(|m| m.families.iter().map(String::as_str))
         .collect();
     let free = |a: Affix| mods.iter().filter(|m| m.affix == a).count() < slots(rare);
-    pool.iter()
+    let fit = pool
+        .iter()
         .filter(|e| {
             let m = e.m;
             m.level <= item_level
-                && m.level >= min_level
                 && free(m.affix)
                 && !m.families.iter().any(|f| taken.contains(f.as_str()))
         })
         .copied()
-        .collect()
+        .collect();
+    at_least(fit, min_level)
 }
 
 /// Each entry's chance of being the one added, from the weights, in
@@ -251,7 +287,18 @@ mod tests {
             ids(&addable(&pool, 75, 0, true, &[])),
             ["Life1", "Mana5", "Fire1"]
         );
-        assert_eq!(ids(&addable(&pool, 82, 50, true, &[])), ["Life8"]);
+        // A Minimum Modifier Level leaves out life's low tier, but never a
+        // whole type: mana and fire resistance have nothing that high, so
+        // their highest tier can still roll (the game's own words).
+        assert_eq!(
+            ids(&addable(&pool, 82, 50, true, &[])),
+            ["Life8", "Mana5", "Fire1"]
+        );
+        // On an item too low for the high tier, life's low one is its best.
+        assert_eq!(
+            ids(&addable(&pool, 75, 50, true, &[])),
+            ["Life1", "Mana5", "Fire1"]
+        );
         let has_life = ItemMod {
             id: Some("Life1".into()),
             affix: Affix::Prefix,
@@ -263,6 +310,7 @@ mod tests {
             crafted: false,
             desecrated: false,
             veil: None,
+            forge: None,
         };
         // Magic: the one prefix slot is taken.
         assert_eq!(

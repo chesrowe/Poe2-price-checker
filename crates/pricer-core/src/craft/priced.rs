@@ -75,8 +75,13 @@ pub fn as_checked(
             },
         });
     }
-    // An Unrevealed mod shows nothing to price.
-    for m in crafted.mods.iter().filter(|m| m.veil.is_none()) {
+    // An Unrevealed mod shows nothing to price, and nor does a mark (but an
+    // Upgrading Forgemark's keeps its modifier).
+    for m in crafted
+        .mods
+        .iter()
+        .filter(|m| m.veil.is_none() && (m.forge.is_none() || m.id.is_some()))
+    {
         let same = unused.iter().position(|p| is_same(p, m));
         mods.push(match same {
             Some(at) => unused.remove(at).clone(),
@@ -420,6 +425,7 @@ mod tests {
                 crafted: m.kind == ModKind::Crafted,
                 desecrated: false,
                 veil: None,
+                forge: None,
             })
             .collect();
         CraftItem {
@@ -453,6 +459,7 @@ mod tests {
             crafted: false,
             desecrated: false,
             veil: None,
+            forge: None,
         }
     }
 

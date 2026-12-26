@@ -882,6 +882,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       rules follow the game's text, and Craft of Exile's simulator where
       the text leaves room (Alchemy's fourth mod; Whittling with an Erasure
       takes the lowest of that side). Needs the game's files.
+- [ ] (Harness, `craft_forge`) Reforging: a Greater Forgemark takes the
+      picked suffix's place, a second one another; plain Gold is refused
+      over item level 64; the bench turns each into a Fractured modifier of
+      its side, after which nothing more can be marked; Undo goes back to
+      the marks. Needs the game's files.
+- [ ] In game: copy an item with a Forgemark or Bloodmark on it (Ctrl+Alt+C)
+      and open it with Craft: the marks show as marks. The words they are
+      known by are the trade site's (`Greater Forgemark (Weapons)`); no copy
+      of a marked item was at hand. Not automated: needs a person.
+- [ ] In game: an amulet marked with Rithva's vial becomes one of Rithva's
+      modifiers and never Sevira's own (guides disagree). Not automated.
 - [ ] (Harness, `craft_essences`) Essences: only the base's are shown;
       a Lesser essence makes the magic ring Rare and offers its mods the
       item can take, each as likely (of the Infinite: Dexterity or

@@ -194,6 +194,11 @@ pub enum Step {
     Reveal,
     /// Adds a rune socket (no pick).
     Socket,
+    /// Marks a modifier for the Reforging Bench: always the person's pick,
+    /// as in the game.
+    Mark,
+    /// The Reforging Bench: what the next mark becomes.
+    Forge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,6 +345,11 @@ impl CraftItem {
                 orb.name()
             ));
         }
+        // The game's words for a Minimum Modifier Level: such currency
+        // "cannot be used on items with an item level below" it.
+        if let Some(least) = orb.min_level(data).filter(|&l| self.item_level < l) {
+            return Some(format!("Needs an item of level {least} or more"));
+        }
         let count = self.mods.len();
         let removable = self.removable().len();
         let full = |rare| {
@@ -371,6 +381,9 @@ impl CraftItem {
             OrbKind::Fracturing => need(&[Rarity::Rare], "a Rare").or_else(|| {
                 if self.mods.iter().any(|m| m.fractured) {
                     Some("The item already has a fractured modifier".into())
+                } else if self.mods.iter().any(|m| m.forge.is_some()) {
+                    // What it would do to a mark isn't known.
+                    Some("Reforge the item's Forgemarks first".into())
                 } else if count < 4 {
                     Some("Needs at least 4 modifiers".into())
                 } else {
@@ -433,6 +446,7 @@ impl CraftItem {
             crafted: false,
             desecrated: false,
             veil: None,
+            forge: None,
         };
         item_mod.lines = lines_of(m, &item_mod.values, descriptions);
         self.mods.push(item_mod);
@@ -583,6 +597,7 @@ mod tests {
             omens: vec![],
             essences: vec![],
             currencies: vec![],
+            blood: Default::default(),
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -636,7 +651,20 @@ mod tests {
         let mut it = item(Rarity::Rare);
         let greater = Orb::new(OrbKind::Exalted, Tier::Greater);
         let ids = |v: Vec<Entry>| v.iter().map(|e| e.m.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(it.addable(&pool, &d, greater)), ["Life7"]);
+        // Life's low tier is left out; the others have nothing as high, and
+        // the game never leaves out a whole type (`pool::at_least`).
+        assert_eq!(
+            ids(it.addable(&pool, &d, greater)),
+            ["Life7", "Mana1", "Cold1", "Fire1", "Str1"]
+        );
+        // Nor does it take an item below its level.
+        let mut low = item(Rarity::Rare);
+        low.item_level = 1;
+        assert!(
+            low.refuses(greater, &d)
+                .unwrap()
+                .starts_with("Needs an item")
+        );
         let life = d.mod_by_id("Life7").unwrap();
         it.add(life, &[90], &descriptions);
         assert_eq!(it.mods[0].values, [84], "clamped to its range");
@@ -663,6 +691,7 @@ mod tests {
             crafted: false,
             desecrated: false,
             veil: None,
+            forge: None,
         });
         assert_eq!(
             it.refuses(plain, &d).as_deref(),

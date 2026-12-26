@@ -882,6 +882,25 @@ Liege and Blackblooded (that lich's modifier offered), Abyssal Echoes
 modifier), Putrefaction (all modifiers Unrevealed, item corrupted), and
 Sinistral and Dextral Necromancy (the side).
 
+**Reforging.** The materials for the item's slot (Iron and Resin for
+weapons and quivers, Hide and Thread for armour and belts, Gold and Oil for
+amulets and rings) mark a modifier you pick on a Rare item, as many as you
+like. "Reforge at the bench" then turns every mark into a Fractured
+modifier on the same side, picked from a list with its chances or rolled:
+level 35 or more for Greater marks, 50 or more for Perfect ones, a tier up
+for an Upgrading one. A Bloodvial marks one suffix, which becomes one of
+that vial's Bloodforged modifiers. Item level limits and the
+once-only rule (nothing can be marked once a modifier is Fractured) are the
+game's. **The chances aren't known:** a Forgemark is taken to pick as orbs
+do (Craft of Exile's estimates) and a Bloodmark evenly. Which Bloodforged
+modifiers a base takes comes from the app's Path of Building copy. Jewels
+aren't simulated.
+
+Greater and Perfect currency follows the game's own rule: it adds
+modifiers of its level or higher, but a kind of modifier with nothing that
+high can still roll its best tier, and it can't be used on an item below
+its level.
+
 Omens sit under the orbs, as their pictures with the game's own text on
 hover: click one to make it active (the other side's omen of the same orb
 gives way), and it changes the next orb of its kind, then is used up. All

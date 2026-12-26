@@ -17,6 +17,7 @@
 pub mod abyss;
 pub mod coe;
 pub mod desc;
+pub mod forge;
 pub mod item;
 pub mod kit;
 pub mod omens;
@@ -120,10 +121,15 @@ pub struct CraftData {
     #[serde(default)]
     pub essences: Vec<CurrencyDef>,
     /// The other currency the simulator uses (the Vaal Orb, Architect's
-    /// Orb, the Orbs of Sacrifice, the bones), as the game names and
+    /// Orb, the Orbs of Sacrifice, the bones, the reforging materials), as the game names and
     /// describes them.
     #[serde(default)]
     pub currencies: Vec<CurrencyDef>,
+    /// Which Bloodforged modifiers each base takes. From the app's copy of
+    /// Path of Building, not the game's files, so it isn't kept with them:
+    /// it is put here once both are in ([`kit::Kit`]).
+    #[serde(skip)]
+    pub blood: forge::Blood,
 }
 
 /// An omen, essence or alloy as the game's files have it.
