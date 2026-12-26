@@ -1,0 +1,72 @@
+uiimages/ingame/ingame/4k/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/hud/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/skillpanel/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/inventorypanel/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/characterpanel/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/stashtabwindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/npcwindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/craftingwindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/craftingbench/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/marketplace/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/marketbrowser/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/market/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/uniqueexchange/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/asynctrade/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/options/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/optionsmenu/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/passivetree/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/passivemastery/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/ascendancy/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/gemcutting/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/gemcuttingnew/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/smarthover/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/customborderframes/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/enemyhealthbars/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/completionpopup/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/actpopup/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/deathcap/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/partymenu/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/loadoutpreset/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/buildplanner/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/maplegend/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/mapdevicewindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/mappinswindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/atlasscreen/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/atlaspass/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/questmap/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/salvagebench/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/recipebench/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/inventorymainexpandable/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/skillbar/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/itembox/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/relics/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/divinationwindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/hideout/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/cosmetics/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/loginscreen/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/characterselect/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/classes/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/charactercreation/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/transmog/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/village/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/merchantstashskin/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/ritual/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/tamingui/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/classpopupwindow/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/toweractivationbutton/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/doorsockets/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/ancestraltrial/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/uniques/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/ingame/options -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/common/ -/archetypes/ -/achievement/ -/eshop/ -common/4k/league -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/login/4k/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+uiimages/misc/ -mobile -console -gamepad -controller -tencent -garena -kakao -.header -/mtx/ -/french/ -/german/ -/japanese/ -/korean/ -/polish/ -/portuguese/ -/russian/ -/spanish/ -/thai/ -/turkish/ -chinese
+pbrtextures/hud/kbm albedo.dds -.header
+pbrtextures/hud/new albedo.dds -.header
+pbrtextures/hud/flasks albedo.dds -.header
+art/2dart/passivetree/ -.header
+art/2dart/uieffects/ -.header
+art/2dart/minimap/ -.header
+metadata/ui/ .ui -tutorial -tencent -garena -console -xbox -/pregame
+metadata/ui/uisettings.xml
+uiimages1.txt
