@@ -15,8 +15,8 @@
 //!
 //! A file per subject: [`calc`] (one helper, asked one thing at a time),
 //! [`service`] (the overlay's helpers and their queue), [`jobs`] (what is
-//! asked and answered), [`optimize`] (the optimizer's runs), [`plan`]
-//! (unsaved changes kept beside a build), [`host`](mod@host) (what runs
+//! asked and answered), [`optimize`] (the optimizer's runs), [`next_buys`] (a
+//! result in the order to buy it), [`plan`] (unsaved changes kept beside a build), [`host`](mod@host) (what runs
 //! inside the helper) and [`process`] (starting it). They were one file of
 //! 3,300 lines until 2026-12-24. All of it is re-exported here, so the rest
 //! of the app names `pob_calc::Calc` and needn't know which file holds it;
@@ -56,6 +56,7 @@ pub mod files;
 mod host;
 mod jobs;
 mod native;
+mod next_buys;
 mod optimize;
 mod plan;
 pub(crate) mod process;
@@ -65,6 +66,7 @@ pub mod stopped;
 pub use calc::*;
 pub use host::*;
 pub use jobs::*;
+pub use next_buys::*;
 pub use optimize::*;
 pub use plan::*;
 pub(crate) use process::*;

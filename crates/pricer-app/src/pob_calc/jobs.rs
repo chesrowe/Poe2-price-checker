@@ -193,6 +193,8 @@ pub enum TraderAsk {
     PlannerBuild(Box<PlannerBuild>),
     /// A search's result against the build it was found on.
     Compare(Box<CompareAsk>),
+    /// A search's result in the order to buy it.
+    NextBuys(Box<NextBuysAsk>),
     /// PoB's passive tree: every node and link.
     Tree,
     /// What the build allocates.
@@ -258,6 +260,7 @@ impl TraderAsk {
             | TraderAsk::Planner { .. }
             | TraderAsk::PlannerBuild(_) => "Build",
             TraderAsk::Compare(_) => "Compare with my build",
+            TraderAsk::NextBuys(_) => "Next buys",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
                 "Passive tree"
             }
@@ -301,6 +304,9 @@ pub enum TraderAnswer {
     Planner(crate::planner::Sent),
     /// A search's result beside the build.
     Compared(Box<pricer_core::build_compare::BuildCompare>),
+    /// The order to buy a result in: more than one answer to an ask, each
+    /// with the steps settled so far, until one that isn't `working`.
+    NextBuys(Box<pricer_core::next_buys::NextBuys>),
     Tree(Box<TreeLayout>),
     TreeAlloc(Box<TreeAlloc>),
     NodeTooltip(NodeTip),

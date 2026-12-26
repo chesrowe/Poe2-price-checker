@@ -545,6 +545,11 @@ pub struct OptimizeInfo {
     /// gains added (1 at the start), not set 1's own number.
     #[serde(default)]
     pub goal_start: Option<f64>,
+    /// The score the search ended at. The last move's `score_after` isn't
+    /// always it: a rune put in an item found earlier is told on that
+    /// item's row. None in an answer from before 2026-12-26.
+    #[serde(default)]
+    pub score_end: Option<f64>,
     #[serde(default)]
     pub before: Option<Numbers>,
     #[serde(default)]
@@ -913,6 +918,10 @@ pub struct Numbers {
     /// when the search counted it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub life_back: Option<f64>,
+    /// EHP with that life counted in it, as the search's score had it
+    /// (driver.lua's `ehp_with_recovery`). Only when the search counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ehp_counted: Option<f64>,
     /// PoB's stun threshold (none: an answer from before it was sent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stun_threshold: Option<f64>,
@@ -998,6 +1007,11 @@ pub struct Move {
     /// priced, or not an item).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<f64>,
+    /// A support gem's: a Lineage one, which is bought (some for many
+    /// divines), where any other costs next to nothing. Not said by
+    /// searches from before 2026-12-26.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lineage: bool,
     /// A respec's row: what it is worth in the finished plan, in percent
     /// (the plan with it against the plan without it). The rows' own
     /// gains add up from the tree before the respec, so a passive bought
@@ -1581,6 +1595,24 @@ impl OptimizeInfo {
         Some((self.before.as_ref()?.score, self.after.as_ref()?.score))
     }
 
+    /// Whether `c` fills a jewel socket that only this search's tree reaches.
+    /// With the tree left out, that jewel has nowhere to go: put in, it would
+    /// count for nothing in a socket that isn't allocated.
+    pub fn needs_tree(&self, c: &Change) -> bool {
+        let slot = match c {
+            Change::AddItem { slot, .. } => slot.as_deref(),
+            Change::Equip { slot, .. } | Change::Wear { slot, .. } => Some(slot.as_str()),
+            _ => None,
+        };
+        slot.and_then(|s| s.strip_prefix("Jewel ")?.parse::<u32>().ok())
+            .is_some_and(|socket| {
+                self.moves.iter().any(|m| {
+                    m.way.contains(&socket)
+                        || matches!(m.change, Change::Alloc { node, .. } if node == socket)
+                })
+            })
+    }
+
     /// The edits for the moves kept: [`OptimizeInfo::changes`] less the
     /// moves (by index) the window's ticks leave out. Passives go in as
     /// the search's whole tree or not at all (`tree`): a passive alone
@@ -1598,28 +1630,11 @@ impl OptimizeInfo {
                 Change::Alloc { .. } | Change::Dealloc { .. } | Change::SetTree { .. }
             )
         };
-        // With the tree left out, a jewel for a socket only that tree
-        // reaches has nowhere to go: put in, it would count for nothing in a
-        // socket that isn't allocated.
-        let new_socket = |c: &Change| {
-            let slot = match c {
-                Change::AddItem { slot, .. } => slot.as_deref(),
-                Change::Equip { slot, .. } | Change::Wear { slot, .. } => Some(slot.as_str()),
-                _ => None,
-            };
-            slot.and_then(|s| s.strip_prefix("Jewel ")?.parse::<u32>().ok())
-                .is_some_and(|socket| {
-                    self.moves.iter().any(|m| {
-                        m.way.contains(&socket)
-                            || matches!(m.change, Change::Alloc { node, .. } if node == socket)
-                    })
-                })
-        };
         let kept: Vec<&Move> = self
             .moves
             .iter()
             .enumerate()
-            .filter(|(at, m)| !left_out.contains(at) && (tree || !new_socket(&m.change)))
+            .filter(|(at, m)| !left_out.contains(at) && (tree || !self.needs_tree(&m.change)))
             .map(|(_, m)| m)
             .collect();
         // Without the search's tree (a search still running), each move
@@ -1689,7 +1704,7 @@ impl OptimizeInfo {
 /// has a group of its own, gone with it: every group after it moves up one,
 /// and a support meant for one skill went to the next, or was refused
 /// (audit, 2026-12-26). Gems need nothing the other edits bring.
-fn gems_first(changes: Vec<Change>) -> Vec<Change> {
+pub(crate) fn gems_first(changes: Vec<Change>) -> Vec<Change> {
     let (mut gems, rest): (Vec<_>, Vec<_>) = changes.into_iter().partition(|c| {
         matches!(
             c,
@@ -2123,6 +2138,7 @@ mod tests {
             sides: None,
             price: None,
             net: None,
+            lineage: false,
             way: Vec::new(),
             wanted: false,
             switched: false,
@@ -2636,6 +2652,7 @@ mod tests {
                 sides: None,
                 price: None,
                 net: None,
+                lineage: false,
                 way: Vec::new(),
                 wanted: false,
                 switched: false,

@@ -630,6 +630,9 @@ of the game's screen when it finds one, in town or your hideout only, with
   beside it: point at a price to see that item's mods, and at the find to see
   its own, before you travel.
 - "Sell for" is a little under the next cheapest one.
+- For its first hour or two it is mostly learning how good a ring, a belt or
+  a bow has to be before anyone pays for it, so finds are fewer at first (and
+  again after you change the limits).
 - Plain bases and consumables are left out: bots buy those within seconds.
 - Your own price checks always come first: a look is only made when the trade
   site's limits have room to spare for it.
@@ -637,7 +640,8 @@ of the game's screen when it finds one, in town or your hideout only, with
 
 **Currency exchange.** What costs less in one currency than another pays for
 it (such as an omen bought with exalted and sold for divines), and what
-trades well off its average for the week. The rates are poe.ninja's, up to an
+trades well off its average for the week. A gap that is only there because the
+divine has just risen or fallen isn't listed. The rates are poe.ninja's, up to an
 hour old: check them on the exchange in the game, which also takes a fee in
 gold.
 
@@ -1738,7 +1742,16 @@ build itself: pick it in the passive tree's "Build Planner" and the game
 highlights the passives to take. "Remove from in-game planner" takes it
 off the game's list again ("Drop plan" drops the changes in the app).
 "Compare with my build" lists every stat the ticked changes move, now and
-after, and your skill rotations' DPS on both. When the search picks uniques, the results show your gear as
+after, and your skill rotations' DPS on both.
+"Next five buys" puts the result in the order to buy it: at each step the
+buy that gives the most for its price on your build with the ones before it
+in, and never one that leaves an attribute, Spirit or a resistance short,
+slows you or costs you a skill. When an item only holds together with
+another, the two are one step. What costs nothing (passives, ordinary
+support gems) comes first. Each step shows its price, what your goal and
+Effective Hit Pool gain, and what you have spent and gained by then. It is
+worked out on Path of Building, a step at a time, so it can take a few
+minutes with a skill rotation; closing it stops the work. When the search picks uniques, the results show your gear as
 the game's inventory does, on the game's own equipment panel: each item's
 picture in its slot, its sockets with their runes and soul cores, and the
 slots the search would change lit green with the new unique and what it

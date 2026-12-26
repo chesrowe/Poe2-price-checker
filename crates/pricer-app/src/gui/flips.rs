@@ -905,6 +905,9 @@ mod tests {
                 new: true,
                 total: 9,
                 fetched: 9,
+                level: 0,
+                ask: None,
+                read: Vec::new(),
             })),
         );
     }
