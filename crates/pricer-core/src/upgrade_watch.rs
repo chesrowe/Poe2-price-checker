@@ -32,7 +32,7 @@ use crate::checkup::Facts;
 use crate::pob::{Build, CalcLine};
 use crate::price::{Money, Rates};
 use crate::trade::{FetchResult, Price};
-use crate::trader::{ScoreDetail, UniquePick};
+use crate::trader::{Found, Score, ScoreDetail, UniquePick};
 
 /// The looks an hour: Ches was asked for "a few background trade searches
 /// an hour", and price checks share the same limits.
@@ -42,6 +42,10 @@ pub const EVERY: u64 = 3600 / LOOKS_AN_HOUR;
 /// Nothing is looked for twice within this (seconds): with one slot
 /// watched, the same search every ten minutes would find the same things.
 pub const AGAIN: u64 = 3600;
+/// The same for one unique (seconds). Uniques of a name are for sale all
+/// the time at about poe.ninja's price, so a look an hour later finds what
+/// the last one did; a rare worth buying is there once.
+pub const UNIQUE_AGAIN: u64 = 24 * 3600;
 /// How long PoB's search for a slot (and its picks of uniques) is used
 /// before it is made again. Making one takes PoB seconds, or a minute with
 /// the skill rotation's DPS weighed, and it moves little while the slot's
@@ -205,6 +209,20 @@ impl Find {
             .join(", ")
     }
 
+    /// As a listing in the Trader's own lists, for its tooltip.
+    pub fn as_found(&self) -> Found {
+        Found {
+            result: self.listing.clone(),
+            text: self.text.clone(),
+            score: Some(Score {
+                score: Some(self.score),
+                details: self.details.clone(),
+                lines: self.lines.clone(),
+                ..Score::default()
+            }),
+        }
+    }
+
     pub fn price(&self) -> Option<Money> {
         self.listing.listing.price.as_ref().map(|p| Money {
             amount: p.amount,
@@ -238,11 +256,19 @@ pub struct Watch {
     /// `slot|listing id` -> when it was judged, good or not.
     #[serde(default)]
     judged: BTreeMap<String, u64>,
+    /// `slot|item name` -> when the player put a find of that name away.
+    #[serde(default)]
+    away: BTreeMap<String, u64>,
     #[serde(default)]
     pub finds: Vec<Find>,
     /// When the last look was (unix seconds).
     #[serde(default)]
     pub last: Option<u64>,
+    /// The rotation the player picked in the Trader's window. Kept here, as
+    /// it belongs to the build: the watch goes on after a restart, when
+    /// that window hasn't been opened, and must weigh the same fight.
+    #[serde(default)]
+    pub rotation: Option<String>,
 }
 
 impl Watch {
@@ -259,13 +285,17 @@ impl Watch {
         now: u64,
     ) {
         if self.weighed_by != weighed_by {
-            let last = self.last;
             // The pace stays: changing a weight mustn't earn a look at once.
+            // So does what the player chose.
+            let (last, rotation) = (self.last, self.rotation.take());
+            let away = std::mem::take(&mut self.away);
             *self = Watch {
                 weighed_by: weighed_by.to_owned(),
                 judged_by: judged_by.to_owned(),
                 gear,
                 last,
+                rotation,
+                away,
                 ..Watch::default()
             };
             return;
@@ -297,8 +327,9 @@ impl Watch {
         }
         // `saturating_sub`: a clock set back mustn't age anything.
         self.finds.retain(|f| now.saturating_sub(f.at) < FIND_KEPT);
-        self.judged
-            .retain(|_, at| now.saturating_sub(*at) < JUDGED_KEPT);
+        for kept in [&mut self.judged, &mut self.away] {
+            kept.retain(|_, at| now.saturating_sub(*at) < JUDGED_KEPT);
+        }
     }
 
     /// How many seconds until the next look may be.
@@ -311,40 +342,59 @@ impl Watch {
         }
     }
 
-    /// What to look for next: of the slots not in `skip`, what was looked
-    /// for longest ago, a slot's uniques after its rares. Uniques only
-    /// when `affordable`: poe.ninja knows their prices, so one out of reach
-    /// costs no search. `None`: everything was looked for within the hour.
+    /// What to look for next, of the slots not in `skip`: what was looked
+    /// for longest ago. Uniques only when `affordable`: poe.ninja knows
+    /// their prices, so one out of reach costs no search. `None`: everything
+    /// had its turn lately.
+    ///
+    /// Every slot's rares have a first look before any unique does, and
+    /// then the two kinds take turns. In one line by age, a build's forty or
+    /// so uniques would keep its rings from being looked at for seven hours.
     pub fn next(
         &self,
         skip: &[String],
         affordable: impl Fn(&str) -> bool,
         now: u64,
     ) -> Option<Target> {
-        let mut all = Vec::new();
+        let (mut rares, mut uniques) = (Vec::new(), Vec::new());
         for s in self.slots.iter().filter(|s| !skip.contains(&s.slot)) {
             let plan = self.plans.get(&s.slot);
             // A slot PoB makes no search for has nothing to look for.
             if plan.is_none_or(|p| p.query.is_some()) {
-                all.push(Target::Rares {
+                rares.push(Target::Rares {
                     slot: s.slot.clone(),
                 });
             }
             for u in plan.iter().flat_map(|p| &p.uniques) {
                 if affordable(&u.name) {
-                    all.push(Target::Unique {
+                    uniques.push(Target::Unique {
                         slot: s.slot.clone(),
                         name: u.name.clone(),
                     });
                 }
             }
         }
-        all.into_iter()
-            .map(|t| (self.looked.get(&t.key()).copied().unwrap_or(0), t))
-            .filter(|(at, _)| now.saturating_sub(*at) >= AGAIN)
-            // The first of equals: the slots' own order, for the first round.
-            .min_by_key(|(at, _)| *at)
-            .map(|(_, t)| t)
+        let at = |t: &Target| self.looked.get(&t.key()).copied();
+        let oldest = |all: &[Target], again: u64| {
+            all.iter()
+                .filter(|t| at(t).is_none_or(|at| now.saturating_sub(at) >= again))
+                // The first of equals: the slots' own order, at first.
+                .min_by_key(|t| at(t).unwrap_or(0))
+                .cloned()
+        };
+        // Only a unique's key has a `|` ([`Target::key`]).
+        let unique_last = self
+            .looked
+            .iter()
+            .max_by_key(|(_, at)| **at)
+            .is_some_and(|(key, _)| key.contains('|'));
+        let rare = oldest(&rares, AGAIN);
+        let unique = oldest(&uniques, UNIQUE_AGAIN);
+        if unique_last || rares.iter().any(|t| at(t).is_none()) {
+            rare.or(unique)
+        } else {
+            unique.or(rare)
+        }
     }
 
     /// The slot's plan, unless it is missing or too old.
@@ -380,14 +430,49 @@ impl Watch {
         self.finds.iter().any(|f| f.listing.id == id)
     }
 
+    /// Whether an item of this name was told of for the slot, and is still
+    /// shown or was put away lately: another copy of the same unique isn't
+    /// news. (A rare's name is hardly ever another's.)
+    pub fn told_of(&self, slot: &str, title: &str) -> bool {
+        self.away.contains_key(&format!("{slot}|{title}"))
+            || self
+                .finds
+                .iter()
+                .any(|f| f.slot == slot && f.title == title)
+    }
+
     /// A find, newest first.
     pub fn add(&mut self, find: Find) {
         self.finds.insert(0, find);
     }
 
-    /// The player put the find away. It stays judged, so it isn't told again.
-    pub fn dismiss(&mut self, id: &str) {
+    /// The player put the find away: neither it nor another copy of it is
+    /// told of again for a day ([`Watch::told_of`]).
+    pub fn dismiss(&mut self, id: &str, now: u64) {
+        for f in self.finds.iter().filter(|f| f.listing.id == id) {
+            self.away.insert(format!("{}|{}", f.slot, f.title), now);
+        }
         self.finds.retain(|f| f.listing.id != id);
+    }
+
+    /// Takes over what the player did in `shown`, the copy of this watch the
+    /// window had while a look went on with its own: finds put away or seen
+    /// meanwhile stay so, and so does the rotation picked. `started` is when the look began: a find from
+    /// before it that `shown` no longer has was put away.
+    pub fn follow(&mut self, shown: &Watch, started: u64) {
+        self.rotation.clone_from(&shown.rotation);
+        for (key, at) in &shown.away {
+            self.away.entry(key.clone()).or_insert(*at);
+        }
+        self.finds.retain_mut(|f| {
+            match shown.finds.iter().find(|s| s.listing.id == f.listing.id) {
+                Some(s) => {
+                    f.seen |= s.seen;
+                    true
+                }
+                None => f.at >= started,
+            }
+        });
     }
 
     /// The finds not seen yet: the menu's count.
@@ -791,8 +876,76 @@ mod tests {
         assert_eq!(w.unseen(), 1);
         w.see_all();
         assert_eq!(w.unseen(), 0);
-        w.dismiss("a");
+        w.dismiss("a", 5);
         assert!(!w.told("a"));
+        // Another copy of what was put away isn't news, for a day.
+        assert!(w.told_of("Ring 1", "Sol Knot, Ruby Ring"));
+        assert!(!w.told_of("Ring 2", "Sol Knot, Ruby Ring"));
+        w.settle("", "", BTreeMap::new(), 5 + JUDGED_KEPT);
+        assert!(!w.told_of("Ring 1", "Sol Knot, Ruby Ring"));
+    }
+
+    /// The first round is every slot's rares; then uniques take turns with
+    /// them, each once a day.
+    #[test]
+    fn uniques_wait_for_every_slots_first_look_then_take_turns() {
+        let mut w = watch(&["Helmet", "Ring 1"]);
+        let any = |_: &str| true;
+        let unique = |name: &str| Target::Unique {
+            slot: "Helmet".into(),
+            name: name.into(),
+        };
+        let mut now = 100_000;
+        w.plans
+            .insert("Helmet".into(), plan(&["Goldrim", "Hood"], now));
+        let mut order = Vec::new();
+        for _ in 0..8 {
+            let Some(t) = w.next(&[], any, now) else {
+                break;
+            };
+            w.looked(&t, now);
+            order.push(t);
+            now += AGAIN / 2;
+        }
+        assert_eq!(
+            order,
+            [
+                rares("Helmet"),
+                rares("Ring 1"),
+                unique("Goldrim"),
+                rares("Helmet"),
+                unique("Hood"),
+                rares("Ring 1"),
+                rares("Helmet"),
+                rares("Ring 1"),
+            ]
+        );
+    }
+
+    /// A look works on a copy: what the player did meanwhile stands.
+    #[test]
+    fn what_the_player_did_during_a_look_stands() {
+        let mut shown = watch(&["Ring 1"]);
+        for id in ["a", "b"] {
+            shown.add(Find {
+                title: id.into(),
+                ..find("Ring 1", id, 1000)
+            });
+        }
+        let mut looked = shown.clone();
+        shown.dismiss("a", 2001);
+        shown.see_all();
+        shown.rotation = Some("Bossing".into());
+        looked.add(find("Ring 1", "c", 2005));
+        looked.follow(&shown, 2000);
+        let left: Vec<(&str, bool)> = looked
+            .finds
+            .iter()
+            .map(|f| (f.listing.id.as_str(), f.seen))
+            .collect();
+        assert_eq!(left, [("c", false), ("b", true)]);
+        assert!(looked.told_of("Ring 1", "a"));
+        assert_eq!(looked.rotation.as_deref(), Some("Bossing"));
     }
 
     fn facts(v: Value) -> Facts {

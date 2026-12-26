@@ -333,6 +333,54 @@ impl Limiter {
         other.has_room_at(t)
     }
 
+    /// How long from `now` until a request nobody is waiting for (the
+    /// upgrade watch's) may go: until every window would still have room for
+    /// `keep` more after it, so that a price check pressed right then finds
+    /// the limits as free as if the request had never been.
+    ///
+    /// `keep` is what one price check may need. A rule too small to spare
+    /// that much has half its room kept instead, and one of a single hit
+    /// (the one used until the site's first answer) just that hit's turn:
+    /// asking more than a rule can ever give would mean never.
+    pub fn spare_wait(&self, now: Instant, keep: u32) -> Duration {
+        let blocked = self.blocked_until.filter(|b| *b > now);
+        let earliest = blocked.unwrap_or(now);
+        let fits = |t: Instant| {
+            self.rules.iter().enumerate().all(|(i, rule)| {
+                let window = rule.period + SAFETY_MARGIN;
+                let used = self
+                    .hits_for(i)
+                    .filter(|h| {
+                        h.saturating_duration_since(t) < window
+                            && t.saturating_duration_since(**h) < window
+                    })
+                    .count() as u32;
+                let usable = rule.usable_hits();
+                let most = if usable > 2 * keep {
+                    usable - keep
+                } else {
+                    (usable / 2).max(1)
+                };
+                used < most
+            })
+        };
+        // Room only comes back when a hit leaves its window: those are the
+        // only times worth asking about.
+        let mut times = vec![earliest];
+        for (i, rule) in self.rules.iter().enumerate() {
+            let window = rule.period + SAFETY_MARGIN;
+            times.extend(self.hits_for(i).map(|h| *h + window));
+        }
+        times.sort();
+        times
+            .into_iter()
+            .filter(|t| *t >= earliest)
+            .find(|t| fits(*t))
+            // A rule of no hits at all (garbled): look again later.
+            .unwrap_or(earliest + Duration::from_secs(60 * 10))
+            - now
+    }
+
     /// Whether a request at `t` keeps every window within its rule. A window
     /// is any span of one period, so hits on either side of `t` count.
     fn has_room_at(&self, t: Instant) -> bool {
@@ -668,6 +716,43 @@ mod tests {
             ("X-Rate-Limit-Ip-State", state),
         ];
         read_headers(headers(&pairs)).unwrap()
+    }
+
+    /// A request nobody waits for goes only while a whole price check would
+    /// still fit after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_nobody_waits_for_leaves_a_price_checks_room() {
+        // 9 usable in 10 s: with 3 kept, 6 may be used.
+        let mut l = Limiter::new(vec![]);
+        l.update(&limits("10:10:60", "0:10:0"), Instant::now());
+        for _ in 0..5 {
+            l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        }
+        assert_eq!(l.spare_wait(Instant::now(), 3), s(0));
+        l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        // A price check still goes at once; this doesn't.
+        assert_eq!(l.wait_needed(Instant::now()), s(0));
+        assert_eq!(l.spare_wait(Instant::now(), 3), s(11));
+        advance(s(11)).await;
+        assert_eq!(l.spare_wait(Instant::now(), 3), s(0));
+
+        // A rule too small to spare it all keeps half.
+        let mut small = Limiter::new(vec![]);
+        small.update(&limits("5:10:60", "0:10:0"), Instant::now());
+        small.reserve(Instant::now(), MAX_WAIT).unwrap();
+        assert_eq!(small.spare_wait(Instant::now(), 10), s(0));
+        small.reserve(Instant::now(), MAX_WAIT).unwrap();
+        assert_eq!(small.spare_wait(Instant::now(), 10), s(11));
+
+        // Before the site's first answer: its turn, not never.
+        let mut first = Limiter::default();
+        assert_eq!(first.spare_wait(Instant::now(), 10), s(0));
+        first.reserve(Instant::now(), MAX_WAIT).unwrap();
+        assert_eq!(first.spare_wait(Instant::now(), 10), s(6));
+
+        // A penalty is waited out.
+        l.update(&limits("10:10:60", "11:10:60"), Instant::now());
+        assert!(l.spare_wait(Instant::now(), 3) >= s(60));
     }
 
     #[test]

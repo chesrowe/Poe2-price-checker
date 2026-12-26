@@ -516,6 +516,25 @@ impl HttpTradeClient {
         own.max(blocked)
     }
 
+    /// How long until a request nobody is waiting for may go under `policy`
+    /// and still leave room for a price check's `keep`
+    /// ([`Limiter::spare_wait`]). What the app's other programs sent (the
+    /// long search, the command line) is read from disk first, as before
+    /// any request: they share the site's limits.
+    pub fn spare_wait(&self, policy: Policy, keep: u32) -> Duration {
+        let mut limiters = self.limiters.lock().unwrap();
+        let now = Instant::now();
+        if let Some(disk) = &self.disk {
+            merge_saved(disk, self.base.as_str(), &mut limiters, now);
+        }
+        let own = limiters
+            .entry(policy)
+            .or_insert_with(|| policy.initial_limiter())
+            .spare_wait(now, keep);
+        let blocked = blocked_until(&limiters, policy, now).map_or(Duration::ZERO, |b| b - now);
+        own.max(blocked)
+    }
+
     fn url(&self, segments: &[&str], last: &[&str]) -> Url {
         let mut url = self.base.clone();
         url.path_segments_mut()

@@ -217,6 +217,12 @@ pub struct TraderFound {
     pub rates: Option<Rates>,
 }
 
+/// The most one price check sends (CLAUDE.md, rule 8: three searches, and
+/// fetches of ten up to a hundred listings): what the upgrade watch leaves
+/// free of the trade site's limits.
+const CHECK_SEARCHES: u32 = 3;
+const CHECK_FETCHES: u32 = 10;
+
 /// Why the Trader can't search the real site: the sign-in it needs.
 pub const TRADER_SIGN_IN: &str = "the trade site only takes these searches signed in: sign in again under Settings > Character import to give the Trader trade access";
 
@@ -1484,6 +1490,99 @@ impl Pricer {
             note,
             rates,
         })
+    }
+
+    /// The upgrade watch's search: one, never a second. `query` is PoB's
+    /// weighted query (`bearer` as for [`Self::trader_search`]) or a unique's
+    /// (`unique`: anonymous, as [`Self::unique_listings`]).
+    ///
+    /// Nobody waits for it, so it only goes while a price check pressed right
+    /// after would still find the limits free ([`CHECK_SEARCHES`],
+    /// [`CHECK_FETCHES`]); else [`NetError::RateLimited`], with nothing sent.
+    ///
+    /// A search the site calls too complex isn't sent again smaller at once,
+    /// as a "Find best" does: that it takes fewer mods is remembered (for the
+    /// Trader too), and the next look asks with those.
+    pub async fn watch_search(
+        &self,
+        query: &serde_json::Value,
+        unique: bool,
+        bearer: Option<&trade::Bearer>,
+    ) -> Result<pricer_core::trade::SearchResult, NetError> {
+        let real = self.trades_on_the_real_site();
+        if real && !unique && bearer.is_none() {
+            return Err(NetError::NotReady(TRADER_SIGN_IN.into()));
+        }
+        let bearer = bearer.filter(|_| !unique && (real || self.sign_in_anywhere));
+        let league = self.league().await?;
+        self.watch_room()?;
+        if unique {
+            let body = trader::unique_search_body(query);
+            return match self.trade.search_value(&league, &body, None).await {
+                // As in `unique_listings`: not for sale, no fault.
+                Err(NetError::Api { message, .. }) if message.contains("Unknown item") => {
+                    Ok(pricer_core::trade::SearchResult::default())
+                }
+                other => other,
+            };
+        }
+        let start = if bearer.is_some() {
+            usize::MAX
+        } else {
+            trader::START_MODS
+        };
+        let told = *self.trader_mods.lock().unwrap();
+        let keep = told.unwrap_or(start).min(trader::mod_count(query));
+        let body = trader::search_body(&trader::trimmed(query, keep)).ok_or_else(|| {
+            NetError::Unexpected {
+                service: "Path of Building",
+                message: "its search has no weighted mods".into(),
+            }
+        })?;
+        let found = self.trade.search_value(&league, &body, bearer).await;
+        if let Err(NetError::Api { message, .. }) = &found
+            && message.contains("too complex")
+            && let Some(fewer) = trader::fewer_mods(keep)
+        {
+            tracing::info!(
+                from = keep,
+                to = fewer,
+                "the upgrade search was too complex"
+            );
+            *self.trader_mods.lock().unwrap() = Some(fewer);
+        }
+        found
+    }
+
+    /// The listings `ids` (ten at most) of a [`Self::watch_search`], under
+    /// the same rule: only into room to spare.
+    pub async fn watch_fetch(
+        &self,
+        search_id: &str,
+        ids: &[String],
+        unique: bool,
+        bearer: Option<&trade::Bearer>,
+    ) -> Result<Vec<FetchResult>, NetError> {
+        let real = self.trades_on_the_real_site();
+        let bearer = bearer.filter(|_| !unique && (real || self.sign_in_anywhere));
+        self.room_to_spare(trade::Policy::Fetch, CHECK_FETCHES)?;
+        self.trade.fetch_signed_in(search_id, ids, bearer).await
+    }
+
+    /// Whether a [`Self::watch_search`] could go now, and its fetch: both,
+    /// as a search whose listings can't be fetched is spent for nothing.
+    pub fn watch_room(&self) -> Result<(), NetError> {
+        self.room_to_spare(trade::Policy::Search, CHECK_SEARCHES)?;
+        self.room_to_spare(trade::Policy::Fetch, CHECK_FETCHES)
+    }
+
+    fn room_to_spare(&self, policy: trade::Policy, keep: u32) -> Result<(), NetError> {
+        let retry_in = self.trade.spare_wait(policy, keep);
+        if retry_in.is_zero() {
+            Ok(())
+        } else {
+            Err(NetError::RateLimited { retry_in })
+        }
     }
 
     /// A unique's listings for the Trader (`query`: [`trader::unique_query`]):

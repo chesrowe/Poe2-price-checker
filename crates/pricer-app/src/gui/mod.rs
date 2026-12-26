@@ -49,6 +49,7 @@ mod title_bar;
 mod trader;
 mod travel;
 mod tree;
+mod upgrade_watch;
 pub(crate) mod win;
 mod worker;
 
@@ -376,6 +377,10 @@ struct App {
     loot_filter_window: Placed,
     /// The Trader: PoB's "Trade for these items".
     trader: trader::Trader,
+    /// The upgrade watch: its strip is in the Trader's window.
+    upgrades: upgrade_watch::Upgrades,
+    /// When the build in use was last looked up for it.
+    upgrades_build_at: Option<Instant>,
     trader_iconed: bool,
     /// Its fold alone: it opens at a place of its own each time.
     trader_window: Placed,
@@ -683,6 +688,8 @@ impl App {
             loot_filter_iconed: false,
             loot_filter_window: Placed::default(),
             trader: trader::Trader::new(),
+            upgrades: upgrade_watch::Upgrades::new(&cache_dir, scripted, !read_only),
+            upgrades_build_at: None,
             trader_iconed: false,
             trader_window: Placed::default(),
             trader_build: None,
@@ -1461,6 +1468,7 @@ impl App {
     fn idle(&self) -> bool {
         // The note after a death waits for its picture.
         !self.deaths.noting()
+            && !self.upgrades.has_note()
             && restart_waits_for(
                 &self.menu_rows(),
                 self.open.is_some(),
@@ -1977,7 +1985,12 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            trader::contents(
+                                ui,
+                                &mut self.trader,
+                                &mut self.upgrades,
+                                CRAFT_PANEL_HEIGHT,
+                            );
                             return None;
                         }
                         if matches!(open.content, Content::Optimizer) {
@@ -2135,6 +2148,12 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             let press = deaths::note(ui, &mut self.deaths);
                             self.death_note_press = press.or(self.death_note_press);
+                            return None;
+                        }
+                        if matches!(open.content, Content::UpgradeNote) {
+                            look::set_dress(ui.ctx(), None);
+                            let press = upgrade_watch::note(ui, &mut self.upgrades);
+                            self.upgrades.pressed(press);
                             return None;
                         }
                         if matches!(open.content, Content::Craft) {
@@ -2630,6 +2649,9 @@ impl CheckedItems {
 /// site, which allows only a few.
 const LIVE_MOST: usize = 5;
 
+/// How often the upgrade watch looks which build is in use.
+const UPGRADES_BUILD: Duration = Duration::from_secs(5);
+
 /// How often the app wakes to see whether a favourite's tab is due for its
 /// hourly look (price-move alerts).
 const ALERT_WAKE: Duration = Duration::from_secs(300);
@@ -2961,6 +2983,7 @@ impl eframe::App for App {
                     Content::Campaign => self.campaign.settled(),
                     Content::Road => self.road.settled() && self.deaths.settled(),
                     Content::DeathNote => self.deaths.settled(),
+                    Content::UpgradeNote => true,
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
@@ -3002,6 +3025,7 @@ impl eframe::App for App {
         self.show_road(&ctx);
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
+        self.show_upgrades(&ctx);
         self.show_checkup(&ctx);
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
@@ -3284,7 +3308,7 @@ impl App {
                     menu::Entry::Tree => (self.pob_tree.open, true, 0),
                     menu::Entry::Build => (self.build_win.open, true, 0),
                     menu::Entry::Optimizer => (self.optimizer.open, true, 0),
-                    menu::Entry::Trader => (self.trader.open, true, 0),
+                    menu::Entry::Trader => (self.trader.open, true, self.upgrades.unseen()),
                     menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),
                 };
@@ -3416,7 +3440,7 @@ impl App {
         let config = self.config();
         let shown = config.menu_button && self.shared.game_in_front.load(Ordering::Relaxed);
         let at = (config.menu_x, config.menu_y);
-        let news = self.market_news();
+        let news = self.market_news() + self.upgrades.unseen();
         let used = self
             .menu_button
             .show(ctx, shown, &menu::MENU_BUTTON, at, self.menu_open, news);

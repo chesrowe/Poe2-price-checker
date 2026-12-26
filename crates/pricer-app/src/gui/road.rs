@@ -63,6 +63,9 @@ struct Known {
     reminder: Option<(Reminder, Instant)>,
     /// The omen's box was ticked or cleared: for the follower to take.
     omen: Option<bool>,
+    /// Whether the player is in a town or hideout; `None` while the log
+    /// doesn't say.
+    resting: Option<bool>,
 }
 
 pub struct RoadWindow {
@@ -179,6 +182,12 @@ impl RoadWindow {
         }
         let (what, _) = k.reminder.take()?;
         Some(words(what, k.view.as_ref().and_then(|v| v.death_seconds)))
+    }
+
+    /// Whether the player is in a town or hideout, by the game's log;
+    /// `None` when it doesn't say (no log found).
+    pub fn resting(&self) -> Option<bool> {
+        self.known.lock().unwrap().resting
     }
 
     /// The log is read (or can't be).
@@ -318,6 +327,12 @@ fn follow(
             // Not for what happened before the app started.
             if let Some(r) = reminder.filter(|_| !first) {
                 k.reminder = Some((r, Instant::now()));
+            }
+            let resting = kept.road.resting();
+            if k.resting != resting {
+                k.resting = resting;
+                // The upgrade watch's note may be waiting for a town.
+                ctx.request_repaint();
             }
             let status = read.err().map(|e| format!("{e:#}"));
             if changed || first || k.status != status {

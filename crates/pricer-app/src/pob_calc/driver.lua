@@ -2399,6 +2399,65 @@ trade_score_in = function(b, req)
 	return { ok = true, scores = out }
 end
 
+-- The upgrade watch's last word on a listing (pricer_core::upgrade_watch):
+-- the build before and after it is really worn, by the Trader's weights.
+-- trade_score compares PoB's numbers with one item in another's place and
+-- the rest of the build held still; here the item has been put in the
+-- build (an edit), with everything that follows from that: the off-hand a
+-- two-handed weapon takes off, the skill the old item gave gone, and the
+-- rotation settled anew on what is left.
+--
+-- Asked with `mark` it only keeps the numbers as they are; without, it
+-- answers what changed since. The numbers kept are PoB's own output
+-- tables: a calculation makes new ones, so later edits don't touch them.
+local worn_mark
+function ops.trade_worn(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	return in_weapon_set(b, req.weapon_set, function()
+		local rawCalc, rawBase = b.calcsTab:GetMiscCalculator()
+		local calcFunc, output, raise = rotation_calculator(b, req)
+		-- A rotation that can't be played with the item (a step's skill
+		-- gone with the old one) is an error, said as such by the app: its
+		-- 0 would otherwise only read as a very bad item.
+		if (output[ROTATION_STAT] or 0) == 0 then raise() end
+		local rotating = calcFunc ~= rawCalc
+		local speed = tonumber(rawBase.EffectiveMovementSpeedMod)
+		if req.mark then
+			worn_mark = { output = output, raw = rawBase, speed = speed }
+			return { ok = true }
+		end
+		local was = worn_mark
+		if not was then error("nothing to compare with", 0) end
+		local details = setmetatable({}, { __jsontype = "array" })
+		local total, score = 0, 0
+		for _, statTable in ipairs(stat_weights(req.weights, rotating)) do
+			local ratio = trade_stat_ratio(was.output, output, statTable)
+			local change = (ratio - 1) * 100
+			if statTable.transform then
+				change = (statTable.transform(ratio) - statTable.transform(1)) * 100
+			end
+			details[#details + 1] = { label = statTable.label, stat = statTable.stat, change = change, weight = statTable.weightMult }
+			total = total + statTable.weightMult
+			score = score + change * statTable.weightMult
+		end
+		local tip = recorder()
+		b:AddStatComparesToTooltip(tip, was.raw, rawBase, "")
+		local lines = setmetatable({}, { __jsontype = "array" })
+		for _, line in ipairs(tip.lines) do
+			local good = line:sub(1, #colorCodes.POSITIVE) == colorCodes.POSITIVE
+			local text = StripEscapes(line):gsub("^%s+", "")
+			if text ~= "" and text ~= "Player:" and text ~= "Minion:" then
+				lines[#lines + 1] = { text = text, good = good }
+			end
+		end
+		return {
+			ok = true, score = total > 0 and score / total or nil, details = details,
+			lines = lines, speed_before = was.speed, speed = speed,
+		}
+	end)
+end
+
 -- PoB's Trader's "Import Item": the listing added to the build's items
 -- and worn in the slot. The build's new text is answered, for the app to
 -- save (as an import's is).

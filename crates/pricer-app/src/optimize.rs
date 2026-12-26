@@ -538,7 +538,7 @@ impl RareShop {
     }
 
     #[cfg(windows)]
-    async fn bearer(&self) -> Result<pricer_net::trade::Bearer, String> {
+    pub(crate) async fn bearer(&self) -> Result<pricer_net::trade::Bearer, String> {
         crate::pob_import::trade_bearer(&self.contact, &self.cache_dir)
             .await
             .map_err(|e| format!("{e:#}"))
@@ -546,7 +546,7 @@ impl RareShop {
 
     /// GGG's sign-in is kept with DPAPI, on Windows only.
     #[cfg(not(windows))]
-    async fn bearer(&self) -> Result<pricer_net::trade::Bearer, String> {
+    pub(crate) async fn bearer(&self) -> Result<pricer_net::trade::Bearer, String> {
         let _ = (&self.contact, &self.cache_dir);
         Err(
             "buying rares on the real trade site needs the GGG sign-in, kept on Windows only"

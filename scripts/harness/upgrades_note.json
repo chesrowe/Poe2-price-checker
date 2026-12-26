@@ -1,0 +1,31 @@
+{
+  "about": "The upgrade watch's note: what is found while the player is in a map waits, counted on the menu's Trader row, and comes up once the game's log says hideout. It tells the best find, its price and what it changes; \"Open Trade for items\" opens the window with it listed, and it isn't told twice.",
+  "needs": ["pob"],
+  "steps": [
+    {"client_log": ["2026/12/25 10:00:00 1 a [DEBUG Client 1] Generating level 79 area \"MapOasis\" with seed 5"]},
+    {"config": {"trader_uniques": false, "upgrade_watch": true, "upgrade_budget": "50 divine", "upgrade_skip": ["Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt", "Charm 1", "Charm 2", "Charm 3", "Flask 1", "Flask 2"]}},
+    {"wait_ms": 25000},
+    {"expect_state": {"path": "/upgrades/waiting", "equals": 3}},
+    {"expect_state": {"path": "/upgrades/unseen", "equals": 3}},
+    {"expect_state": {"path": "/upgrades/note", "equals": null}},
+    {"expect_state": {"path": "/menu/14/label", "equals": "Trade for items (PoB)"}},
+    {"expect_state": {"path": "/menu/14/news", "equals": 3}},
+    {"client_log": ["2026/12/25 10:10:00 1 a [DEBUG Client 1] Generating level 65 area \"HideoutFelled\" with seed 1"]},
+    {"wait_for": "Upgrade for your Weapon 1"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "upgrade_note"}},
+    {"expect_text": "Mock Bolt 6, Elegant Crossbow"},
+    {"expect_text": "for 1 div"},
+    {"expect_text": "Full DPS"},
+    {"expect_text": "and 2 more"},
+    {"shot": "note.png"},
+    {"click": "Open Trade for items"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trader"}},
+    {"wait": "ready"},
+    {"expect_text": "Mock Bolt 5"},
+    {"shot": "listed.png"},
+    {"expect_state": {"path": "/upgrades/unseen", "equals": 0}},
+    "close_window",
+    {"wait_ms": 1000},
+    {"expect_no_text": "Upgrade for your"}
+  ]
+}

@@ -186,12 +186,98 @@ impl App {
         if !self.trader.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        trader::window(ctx, &mut self.trader, &mut self.trader_window.fold);
+        trader::window(
+            ctx,
+            &mut self.trader,
+            &mut self.upgrades,
+            &mut self.trader_window.fold,
+        );
         self.trader_window.follow_fold(trader::WINDOW_TITLE);
         if !self.trader_iconed
             && let Some(window) = win::find(trader::WINDOW_TITLE)
         {
             self.trader_iconed = win::use_exe_icon(window);
+        }
+    }
+
+    /// The upgrade watch: its settings kept, a look started when one is due
+    /// and taken in when it ends, and its note over the game. Its strip is
+    /// drawn by the Trader's window.
+    pub(super) fn show_upgrades(&mut self, ctx: &egui::Context) {
+        if let Some(settings) = self.upgrades.take_changed() {
+            self.change_config("the upgrade watch", |c| settings.put_in(c));
+        }
+        let config = self.config();
+        self.upgrades.use_settings(&config);
+        self.upgrades.take_answer();
+        // Finding the build in use lists a folder: every few seconds is
+        // enough, and not at all while nobody wants it.
+        let stale = self
+            .upgrades_build_at
+            .is_none_or(|t| t.elapsed() >= UPGRADES_BUILD);
+        if stale && (self.upgrades.wanted() || self.trader.open) {
+            self.upgrades_build_at = Some(Instant::now());
+            let found = self.pob.current(&crate::pob::place()).is_some();
+            let build = self.pob.path().filter(|_| found);
+            self.upgrades.follow(build, &mut self.trader.rotation);
+        }
+        let scripted = self.preview.is_some() || self.harness.is_some();
+        // Only while the game runs: nobody can buy anything before, and a
+        // scripted run has no game.
+        if self
+            .upgrades
+            .due(|| scripted || win::is_open(&config.window_title))
+        {
+            let shop = self
+                .worker
+                .rare_shop(&config, config.display_currency.clone());
+            self.upgrades
+                .start(ctx, &config, self.trader.options(), shop);
+        }
+        if let Some(wake) = self.upgrades.wake() {
+            ctx.request_repaint_after(wake);
+        }
+        self.show_upgrade_note(ctx, &config, scripted);
+    }
+
+    /// The upgrade watch's note, in town or a hideout. (With no log to tell
+    /// where the player is, at once: better than never.)
+    fn show_upgrade_note(&mut self, ctx: &egui::Context, config: &Config, scripted: bool) {
+        let mut press = self.upgrades.take_press();
+        let in_front = scripted || self.shared.game_in_front.load(Ordering::Relaxed);
+        let free = in_front
+            && self.open.is_none()
+            && !self.deaths.noting()
+            && !self.trader.open
+            && self.road.resting() != Some(false);
+        let noting = self.upgrades.noting(free);
+        let in_panel = matches!(&self.open, Some(o) if matches!(o.content, Content::UpgradeNote));
+        if !noting {
+            if in_panel {
+                self.open = None;
+            }
+            return;
+        }
+        if scripted {
+            if self.open.is_none() {
+                let anchor = Anchor {
+                    area: win::work_area_at(0, 0),
+                };
+                self.open = Some(Open::new(0, None, Content::UpgradeNote, anchor));
+            }
+        } else if in_front {
+            press =
+                upgrade_watch::note_window(ctx, &mut self.upgrades, &config.window_title).or(press);
+        }
+        let Some(press) = press else { return };
+        self.upgrades.close_note();
+        if in_panel {
+            self.open = None;
+        }
+        if press == upgrade_watch::Press::Open {
+            // As from the menu, which a harness run shows in the panel.
+            self.trader.open = false;
+            self.menu_pick(menu::Entry::Trader);
         }
     }
 

@@ -527,6 +527,11 @@ impl Road {
         self.moved_on
     }
 
+    /// Whether the player is in a town or hideout; `None` before any area.
+    pub fn resting(&self) -> Option<bool> {
+        self.place.as_ref().map(|p| is_rest(&p.id))
+    }
+
     /// The level of the endgame area the player is in, if in one.
     pub fn area_level(&self) -> Option<u32> {
         self.place
