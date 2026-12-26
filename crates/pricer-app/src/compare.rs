@@ -662,8 +662,9 @@ pub fn fill_deltas(outs: &mut [VariantOut]) {
     }
 }
 
-/// `12,345 (+5.3%)`.
-fn cell(value: Option<f64>, d: Option<&Delta>, is_base: bool) -> String {
+/// `12,345 (+5.3%)`. `base` is the first column's value: without one there
+/// is no change to work out, which isn't the same as no change.
+fn cell(value: Option<f64>, d: Option<&Delta>, is_base: bool, base: Option<f64>) -> String {
     let Some(v) = value else {
         return "-".into();
     };
@@ -671,7 +672,7 @@ fn cell(value: Option<f64>, d: Option<&Delta>, is_base: bool) -> String {
     match (is_base, d.and_then(|d| d.pct)) {
         (true, _) => shown,
         (false, Some(p)) => format!("{shown} ({p:+.1}%)"),
-        (false, None) if d.is_some() => format!("{shown} (new)"),
+        (false, None) if d.is_some() || base.is_none() => format!("{shown} (new)"),
         (false, None) => format!("{shown} (=)"),
     }
 }
@@ -732,7 +733,12 @@ pub fn report(c: &Compared, all: bool) -> String {
             .enumerate()
             .map(|(i, v)| match v.values.get(key) {
                 Some(Value::Bool(b)) => b.to_string(),
-                val => cell(val.and_then(Value::as_f64), v.deltas.get(key), i == 0),
+                val => cell(
+                    val.and_then(Value::as_f64),
+                    v.deltas.get(key),
+                    i == 0,
+                    ok[0].values.get(key).and_then(Value::as_f64),
+                ),
             })
             .collect();
         rows.push((label, cells));
@@ -743,6 +749,7 @@ pub fn report(c: &Compared, all: bool) -> String {
             .filter_map(|v| v.rotation.as_ref().map(|r| r.pack))
             .max()
             .unwrap_or(1);
+        let base = ok[0].rotation.as_ref();
         let mut single = Vec::new();
         let mut packs = Vec::new();
         for (i, v) in ok.iter().enumerate() {
@@ -751,11 +758,13 @@ pub fn report(c: &Compared, all: bool) -> String {
                 r.and_then(|r| r.dps),
                 v.rotation_deltas.get("dps"),
                 i == 0,
+                base.and_then(|r| r.dps),
             ));
             packs.push(cell(
                 r.and_then(|r| r.pack_dps),
                 v.rotation_deltas.get("pack_dps"),
                 i == 0,
+                base.and_then(|r| r.pack_dps),
             ));
         }
         rows.push(("rotation DPS".into(), single));
@@ -776,6 +785,7 @@ pub fn report(c: &Compared, all: bool) -> String {
                         v.rotation.as_ref().and_then(|r| r.pack_seconds),
                         v.rotation_deltas.get("pack_seconds"),
                         i == 0,
+                        base.and_then(|r| r.pack_seconds),
                     )
                 })
                 .collect();
@@ -992,6 +1002,28 @@ mod tests {
         assert!((a.rotation_deltas["pack_dps"].pct.unwrap() - 12.5).abs() < 1e-9);
         assert!(outs[2].deltas.is_empty());
         assert_eq!(delta(0.0, 5.0).pct, None);
+    }
+
+    /// A number the base has none of read "(=)" beside the base's "-"
+    /// (audit of 2026-12-26).
+    #[test]
+    fn a_number_the_base_lacks_isnt_called_equal() {
+        let mut outs = vec![
+            out("base", 1000.0, 500.0, None),
+            out("rotates", 1000.0, 500.0, Some((1800.0, 9000.0))),
+        ];
+        outs[0].rotation = None;
+        fill_deltas(&mut outs);
+        let c = Compared {
+            build: "b.xml".into(),
+            plan: false,
+            stats: vec![DPS_KEY.into()],
+            variants: outs,
+        };
+        let text = report(&c, false);
+        let row = text.lines().find(|l| l.contains("rotation DPS")).unwrap();
+        assert!(!row.contains("(=)"), "{text}");
+        assert!(row.contains("(new)"), "{text}");
     }
 
     #[test]

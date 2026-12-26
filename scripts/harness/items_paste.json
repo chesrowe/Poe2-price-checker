@@ -1,0 +1,19 @@
+{
+  "about": "The Items window's paste box on the fixture build: a jewel, which goes in none of its slots, is said to (it was offered Weapon 1, for Path of Building to refuse); a ring isn't. Nothing is put on.",
+  "needs": ["pob"],
+  "steps": [
+    "items",
+    {"wait": "ready"},
+    {"move_to": [200, 300]},
+    {"scroll": [0, -800]},
+    {"wait_ms": 300},
+    {"click": {"role": "MultilineTextInput", "nth": 0}},
+    {"type": "Item Class: Jewels\nRarity: Rare"},
+    {"expect_text": "isn't worn in any of these slots"},
+    {"shot": "items-paste.png"},
+    {"key": "ctrl+a"},
+    {"type": "Item Class: Rings\nRarity: Rare"},
+    {"expect_no_text": "isn't worn in any of these slots"},
+    {"expect_state": {"path": "/items/planned", "equals": false}}
+  ]
+}

@@ -864,8 +864,14 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                         }
                     },
                 );
+                // A jewel or a waystone goes in none of these slots: said
+                // below, rather than offered a weapon's and refused by PoB.
+                let nowhere = pricer_core::pob_items::worn_nowhere(&it.pasted);
                 if ui
-                    .add_enabled(!it.pasted.trim().is_empty(), egui::Button::new("Put on"))
+                    .add_enabled(
+                        !it.pasted.trim().is_empty() && !nowhere,
+                        egui::Button::new("Put on"),
+                    )
                     .on_hover_text("Path of Building reads the item and wears it there")
                     .clicked()
                 {
@@ -877,6 +883,9 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                     it.paste_slot = None;
                 }
             });
+            if pricer_core::pob_items::worn_nowhere(&it.pasted) {
+                ui.colored_label(BAD, "This kind of item isn't worn in any of these slots.");
+            }
             super::look::separator(ui);
             let header = egui::CollapsingHeader::new(
                 RichText::new("Add a unique or a base from Path of Building").strong(),
