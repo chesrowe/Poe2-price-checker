@@ -1049,6 +1049,24 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] A pinnacle boss's arena, where a death may cost nothing: the window
       counts it as a map's (not told apart yet).
 
+### The death journal
+
+Its list is the Endgame tracker's second tab, beside the Road to 100.
+
+- [ ] (Harness, `deaths`; Windows' text reading of a real summary at 4K,
+      1440p and 1080p sizes, `recap.rs`'s tests) A death brings up one note
+      with the omen's word in it; the picture's numbers get in the journal.
+- [ ] In game: die in a map. The note comes up at the top of the game's
+      screen and leaves the game the keyboard. Open the Death Summary, press
+      F8: the note says the damage. F8 takes the game's own screenshot again
+      once the note is gone.
+- [ ] The same with the note's button instead of the key.
+- [ ] Hover the ring under Attackers, then take the picture: whatever name
+      the game shows should be in the journal as "Attackers" (what it looks
+      like there wasn't known when this was written).
+- [ ] Die and leave without a picture: the note goes, the death is listed.
+- [ ] With HDR on, the picture is readable.
+
 ### The campaign tracker
 
 - [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick

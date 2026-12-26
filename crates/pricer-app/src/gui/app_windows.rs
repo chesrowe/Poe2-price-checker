@@ -1325,16 +1325,77 @@ impl App {
         }
     }
 
-    /// The Road to 100 window, while open, and its reminders on screen,
+    /// The note after a death, and the journal's box as ticked in its tab.
+    /// The journal itself is shown by [`Self::show_road`].
+    pub(super) fn show_deaths(&mut self, ctx: &egui::Context) {
+        if let Some(ask) = self.deaths.take_ask() {
+            self.change_config("the death pictures", |c| c.death_pictures = ask);
+        }
+        let config = self.config();
+        // The Settings have the box too.
+        self.deaths.set_ask(config.death_pictures);
+        self.show_death_note(ctx, &config);
+    }
+
+    /// The note that asks for a picture of the Death Summary, while there
+    /// is one and the game (or a window of ours) is in front.
+    fn show_death_note(&mut self, ctx: &egui::Context, config: &Config) {
+        let scripted = self.preview.is_some() || self.harness.is_some();
+        let mut press = self.death_note_press.take();
+        if self.shared.recap_pressed.swap(false, Ordering::Relaxed) {
+            press = Some(deaths::Press::Picture);
+        }
+        if !self.deaths.noting() {
+            self.deaths.no_note();
+            if matches!(&self.open, Some(o) if matches!(o.content, Content::DeathNote)) {
+                self.open = None;
+            }
+            return;
+        }
+        if scripted {
+            // In the panel, unless that is in use.
+            if self.open.is_none() {
+                self.open = Some(Open::new(
+                    0,
+                    None,
+                    Content::DeathNote,
+                    Anchor {
+                        area: win::work_area_at(0, 0),
+                    },
+                ));
+            }
+        } else if self.shared.game_in_front.load(Ordering::Relaxed) {
+            press = deaths::note_window(ctx, &mut self.deaths, &config.window_title).or(press);
+        }
+        match press {
+            Some(deaths::Press::Picture) => self.deaths.take_picture(&config.window_title),
+            Some(deaths::Press::Close) => self.deaths.close_note(),
+            Some(deaths::Press::Journal) => {
+                self.deaths.close_note();
+                self.road.open = true;
+                self.road.tab = road::Tab::Deaths;
+            }
+            None => {}
+        }
+    }
+
+    /// The Endgame tracker, while open, and the omen's reminders on screen,
     /// open or not.
     pub(super) fn show_road(&mut self, ctx: &egui::Context) {
         if let Some(remind) = self.road.take_remind() {
             self.change_config("the omen's reminders", |c| c.omen_reminders = remind);
         }
-        // One at a time: a reminder never takes a price panel away.
-        let free = self.open.is_none();
-        if let Some(text) = self.road.take_reminder(free) {
-            self.notice(text, None);
+        // One note at a time: after a death the reminder goes in the death
+        // journal's, and otherwise it never takes a price panel away.
+        if self.deaths.wants_omen() {
+            if let Some(text) = self.road.take_reminder(true) {
+                self.deaths.say_omen(text);
+            }
+        } else {
+            let free = self.open.is_none() && !self.deaths.noting();
+            if let Some(text) = self.road.take_reminder(free) {
+                self.notice(text, None);
+            }
         }
         self.road.notice_open();
         if self.road.take_ask() {
@@ -1356,6 +1417,7 @@ impl App {
         let hold = road::window(
             ctx,
             &mut self.road,
+            &mut self.deaths,
             &mut self.icons,
             &mut self.road_window.fold,
         );
@@ -1371,7 +1433,7 @@ impl App {
             self.road_window
                 .keep(self.road.open, road::WINDOW_TITLE, saved, hold, min)
         {
-            self.change_config("where the Road to 100 window is", |c| {
+            self.change_config("where the Endgame tracker is", |c| {
                 (c.road_window_x, c.road_window_y) = (x, y);
                 (c.road_window_width, c.road_window_height) = (w, h);
             });

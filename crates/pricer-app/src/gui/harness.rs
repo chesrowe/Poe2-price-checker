@@ -23,7 +23,10 @@
 //!   {"price": "item.txt"},            // open the panel on an item (path from the script's folder)
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
-//!   "road",                           // the Road to 100, in the panel
+//!   "road",                           // the Endgame tracker at its Road to 100 tab, in the panel
+//!   "deaths",                         // the same window at its Death journal tab
+//!   {"recap_picture": "summary.png"}, // the screen the Death Summary is read off (path from
+//!                                     // the script's folder), in place of the real one
 //!   {"account_xp": {"name": "Hero", "level": 92, "experience": 2268549086}}, // as GGG would answer
 //!   "campaign",                       // the Campaign window, drawn in the panel
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
@@ -225,11 +228,15 @@ pub enum Step {
     Settings,
     /// The campaign tracker, drawn in the panel.
     Campaign,
-    /// The Road to 100, drawn in the panel.
+    /// The Endgame tracker at its Road to 100 tab, drawn in the panel.
     Road,
     /// A character answer with this name, level and total experience, as
     /// if GGG had just given it (a scripted run is never signed in).
     AccountXp(serde_json::Value),
+    /// The Endgame tracker at its Death journal tab.
+    Deaths,
+    /// A PNG to read the Death Summary off, in place of the screen.
+    RecapPicture(PathBuf),
     /// The Trader, drawn in the panel.
     Trader,
     /// The menu button's list, drawn in the panel: a row clicked there
@@ -1434,8 +1441,20 @@ impl Harness {
             }
             Step::Road => {
                 app.road.open = true;
+                app.road.tab = super::road::Tab::Road;
                 app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::Deaths => {
+                app.road.open = true;
+                app.road.tab = super::road::Tab::Deaths;
+                app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::RecapPicture(path) => {
+                app.deaths.picture_from = Some(self.input_path(&path));
                 self.next("");
             }
             Step::AccountXp(character) => {
@@ -2254,7 +2273,8 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
-        Content::Road => app.road.settled(),
+        Content::Road => app.road.settled() && app.deaths.settled(),
+        Content::DeathNote => app.deaths.settled(),
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
@@ -2333,6 +2353,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
             Content::Road => json!({ "kind": "road" }),
+            Content::DeathNote => json!({ "kind": "death_note" }),
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
@@ -2404,6 +2425,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "ui_scale_pct": c.ui_scale_pct,
             "campaign_hide_done": c.campaign_hide_done,
             "omen_reminders": c.omen_reminders,
+            "death_pictures": c.death_pictures,
             "pob_skill": c.pob_skill,
             "pob_patches_off": c.pob_patches_off,
         });
@@ -2486,6 +2508,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
         "road": app.road.state(),
+        "deaths": app.deaths.state(),
         "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
         // Each listing's "Travel to Hideout", by the trade site's id.
