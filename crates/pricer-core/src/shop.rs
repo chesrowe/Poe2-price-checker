@@ -211,6 +211,12 @@ pub struct Worth {
     pub basis: String,
 }
 
+/// A search that finds about this many has hit the most the site counts
+/// (10,000), and what it then shows as cheapest isn't: two such searches for
+/// Djinn Baryas began at 2 and at 5 exalted, the wider one at 5
+/// (2026-12-26). A little under, since the user's own are taken off.
+const TOO_MANY: u64 = 9_900;
+
 impl Worth {
     /// From a trade search's listings; `None` when they say nothing (none
     /// found, or no rates).
@@ -219,7 +225,7 @@ impl Worth {
         Some(Worth {
             fast: exalted(&e.fast, rates)?,
             fair: exalted(&e.fair, rates)?,
-            unsure: e.confidence == Confidence::Low,
+            unsure: e.confidence == Confidence::Low || summary.total >= TOO_MANY,
             at_least: e.at_least,
             worthless: summary.worthless,
             basis: e.basis(),
@@ -792,6 +798,38 @@ mod tests {
         assert_eq!(kept.shops[0].items[0].worth, Some(None));
     }
 
+    /// A Prospero's Coin as the trade site lists one (its details from a
+    /// real listing): no properties or requirements after its name. It is
+    /// searched for by its base, with its mods.
+    #[test]
+    fn an_item_with_nothing_after_its_name_keeps_its_base() {
+        let coin = json!({
+            "name": "", "typeLine": " Prospero's Coin - Harmony Within",
+            "baseType": "Prospero's Coin", "ilvl": 81, "identified": true,
+            "corrupted": true, "rarity": "Magic", "frameTypeId": "Magic",
+            "properties": [{ "name": "[AssassinCoin|Coin]", "values": [], "displayMode": 0 }],
+            "explicitMods": [
+                { "description": "+11 to [Dexterity|Dexterity]",
+                  "mods": [{ "name": "", "tier": "P2" }] },
+                { "description": "37% of Damage is taken from Mana before Life",
+                  "mods": [{ "name": "- Harmony Within", "tier": "S1" }] },
+            ],
+        });
+        let item = parsed(&serde_json::from_value(coin).unwrap()).unwrap();
+        assert_eq!(item.base_type.as_deref(), Some("Prospero's Coin"));
+        assert_eq!(item.item_level, Some(81));
+        assert_eq!(item.mods.len(), 2);
+        // The same with a level needed: that line isn't the base either.
+        let ring = json!({
+            "name": "", "typeLine": "Ruby Ring", "baseType": "Ruby Ring", "ilvl": 80,
+            "rarity": "Normal",
+            "requirements": [{ "name": "Level", "values": [["60", 0]] }],
+        });
+        let item = parsed(&serde_json::from_value(ring).unwrap()).unwrap();
+        assert_eq!(item.base_type.as_deref(), Some("Ruby Ring"));
+        assert_eq!(item.item_level, Some(80));
+    }
+
     #[test]
     fn a_price_is_judged_against_what_sells() {
         let says = |j: Judged| (j.verdict, j.suggest);
@@ -958,6 +996,39 @@ mod tests {
         assert_eq!(shown(1000.0, Some(200.0)).to_string(), "5 div");
     }
 
+    /// A search that found more than the site sorts is no sure price.
+    #[test]
+    fn a_search_that_found_too_many_is_unsure() {
+        let rates = crate::price::tests::rates();
+        let found: Vec<FetchResult> = (0..10)
+            .map(|i| {
+                serde_json::from_value(json!({
+                    "id": format!("i{i}"),
+                    "listing": {
+                        "account": { "name": format!("S{i}#1") }, "fee": 9,
+                        "price": { "amount": 5, "currency": "exalted" },
+                    },
+                    "item": { "typeLine": "Djinn Barya", "baseType": "Djinn Barya" },
+                }))
+                .unwrap()
+            })
+            .collect();
+        let unsure = |total| {
+            let s = crate::price::summarize(
+                &found,
+                total,
+                false,
+                Some(&rates),
+                "exalted",
+                at(NOW),
+                Default::default(),
+            );
+            Worth::from_summary(&s, &rates).unwrap().unsure
+        };
+        assert!(!unsure(40));
+        assert!(unsure(10_000));
+    }
+
     #[test]
     fn listed_items_read_as_a_price_check_reads_them() {
         use crate::item::Rarity;
@@ -974,6 +1045,14 @@ mod tests {
         assert_eq!(
             (barya.name.as_str(), &barya.rarity),
             ("Djinn Barya", &Rarity::Currency)
+        );
+        // Among those that open as high an area: the campaign's are others.
+        let options = crate::query::QueryOptions::from_config(&crate::Config::default(), None);
+        let request = crate::query::build(&barya, &options).to_request();
+        let request = serde_json::to_value(request).unwrap();
+        assert_eq!(
+            request["query"]["filters"]["misc_filters"]["filters"]["area_level"]["min"],
+            80.0
         );
         let orbs = read(json!({
             "typeLine": "Chaos Orb", "baseType": "Chaos Orb", "frameTypeId": "Currency",

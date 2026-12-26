@@ -69,7 +69,8 @@ pub struct ShopTab {
     /// Items the user wants priced now, out of turn.
     wanted: Vec<String>,
     not_before: Option<Instant>,
-    skip: HashMap<String, Instant>,
+    /// Items whose check failed: left until then, and why.
+    skip: HashMap<String, (Instant, String)>,
     pub pause: Duration,
     /// Whether requests may be sent: not from a harness or preview run on
     /// the real site (it would spend the user's quota).
@@ -186,7 +187,7 @@ impl ShopTab {
             return Some(Ask::Read(account));
         }
         let at = Instant::now();
-        self.skip.retain(|_, until| *until > at);
+        self.skip.retain(|_, (until, _)| *until > at);
         while let Some(id) = self.wanted.pop() {
             let found = self
                 .shop()
@@ -299,12 +300,25 @@ impl ShopTab {
                         | NetError::FailedRecently { .. }
                 );
                 if !waits {
-                    self.skip
-                        .insert(id.to_owned(), Instant::now() + FAILED_WAIT);
+                    let until = Instant::now() + FAILED_WAIT;
+                    self.skip.insert(id.to_owned(), (until, e.to_string()));
                 }
-                self.refused(&e);
+                if crate::shop::about_the_item(&e) {
+                    // The others are still worth asking about, at the same
+                    // pace: its row says why it has no price.
+                    tracing::warn!(error = %e, item = self.title_of(id), "an item in the shop couldn't be priced");
+                    self.failed = None;
+                    self.not_before = Some(Instant::now() + self.pause);
+                } else {
+                    self.refused(&e);
+                }
             }
         }
+    }
+
+    fn title_of(&self, id: &str) -> Option<String> {
+        let item = self.shop()?.items.iter().find(|i| i.listing.id == id)?;
+        Some(item.title())
     }
 
     /// A request failed: nothing more is sent until the wait it names is
@@ -363,6 +377,7 @@ impl ShopTab {
                 "worth": i.worth.clone().flatten(),
                 "verdict": j.verdict,
                 "suggest": j.suggest,
+                "failed": self.skip.get(&i.listing.id).map(|(_, why)| why),
             })).collect::<Vec<_>>()),
             "gone": shop.map(|s| s.gone.iter().map(|g| g.item.title()).collect::<Vec<_>>()),
             "sales": shop.map(|s| &s.sales),
@@ -437,7 +452,8 @@ pub fn contents(ui: &mut Ui, s: &mut ShopTab, icons: &mut Icons, height: f32) ->
                     ui.label(text.color(colour(judged.verdict)));
                 }
                 let working = s.pricing.as_deref() == Some(&item.listing.id);
-                row(ui, shop, item, judged, working, icons, now, &mut used);
+                let why = s.skip.get(&item.listing.id).map(|(_, why)| why.as_str());
+                row(ui, shop, item, judged, working, why, icons, now, &mut used);
             }
             if let Some((share, sales)) = shop.lean() {
                 super::look::separator(ui);
@@ -677,6 +693,7 @@ fn row(
     item: &Item,
     judged: Judged,
     working: bool,
+    failed: Option<&str>,
     icons: &mut Icons,
     now: SystemTime,
     used: &mut Option<Used>,
@@ -714,6 +731,13 @@ fn row(
                     Some(Some(w)) => facts.push(worth_text(shop, w)),
                 }
                 ui.label(RichText::new(facts.join(" · ")).small().color(MUTED));
+                if let Some(why) = failed {
+                    ui.label(
+                        RichText::new(format!("couldn't be priced: {why}"))
+                            .small()
+                            .color(BAD),
+                    );
+                }
                 if working {
                     ui.spinner();
                 } else if ui
@@ -833,8 +857,9 @@ mod tests {
             status: 400,
         };
         s.priced("a", Err(refused), now);
-        assert_eq!(s.next_ask(now), None);
-        s.not_before = None;
+        // The site is up and refused only that item: the next goes on.
+        assert!(s.failed.is_none());
+        assert_eq!(s.skip["a"].1, "trade answered HTTP 400");
         assert!(matches!(s.next_ask(now), Some(Ask::Price(l)) if l.id == "bb"));
     }
 

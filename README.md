@@ -576,6 +576,9 @@ the trade site, the ones worth changing first:
   is changed in the game, in your shop tab: the app only looks.
 - **Compare** opens the trade search the item was priced by, and **Price
   again** prices it now.
+- An item the trade site won't search for says why, and the others go on.
+  "Worth roughly" means the prices found are few, far apart, or cut short
+  (the site stops counting at 10,000 matches).
 - **Did these sell?** When an item leaves your shop, the tab asks. A
   **Sold** is kept as a real sale; from five sales on, the prices suggested
   here move towards what your items really go for. (The price panel's own

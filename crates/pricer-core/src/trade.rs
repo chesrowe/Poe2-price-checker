@@ -231,6 +231,8 @@ pub struct MiscFilters {
     pub sanctified: Option<Choice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gem_level: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_level: Option<Range>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

@@ -140,6 +140,10 @@ pub fn copy_text(class: Option<&str>, rarity: &str, item: &FetchedItem) -> Strin
         out.push(item.name.trim().to_owned());
     }
     out.push(item.type_line.trim().to_owned());
+    // Always, as the game does: with no properties to follow, the next line
+    // ("Item Level: 81") was read as the item's base, and the trade site
+    // refused the search for it (a Prospero's Coin in Ches's shop).
+    out.push(SEPARATOR.into());
 
     let mut section = Vec::new();
     for p in item.properties.iter().filter(|p| !p.values.is_empty()) {

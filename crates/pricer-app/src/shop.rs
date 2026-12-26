@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use pricer_core::Config;
 use pricer_core::price::{age_text, listing_age};
 use pricer_core::shop::Reading;
+use pricer_net::NetError;
 use pricer_net::pricer::{Pricer, ShopQuote};
 
 /// The pause before each request after the first. The published limits
@@ -25,6 +26,20 @@ pub fn pause() -> Duration {
         Duration::ZERO
     } else {
         PAUSE
+    }
+}
+
+/// Whether a failed price check says something of the item alone (the site
+/// is up and refused the search made for it), so that the others are still
+/// worth asking about.
+pub fn about_the_item(e: &NetError) -> bool {
+    match e {
+        NetError::Api { .. } | NetError::NotExchanged { .. } => true,
+        // 403 blocks the app and 429 counts its requests, whatever was asked.
+        NetError::Status { status, .. } => {
+            (400..500).contains(status) && ![401, 403, 429].contains(status)
+        }
+        _ => false,
     }
 }
 
@@ -52,8 +67,11 @@ pub fn run(
         .build()?;
     let shop = runtime.block_on(pricer.shop(&account, pause()))?;
     if price {
-        // As the window does it, one at a time and as slowly; an item that
-        // fails ends it, since the next would most likely be refused too.
+        // As the Market's tab does it, one at a time and as slowly. An item
+        // the site refuses is listed with why; any other failure would meet
+        // the next item too, so it ends the pricing, and what was priced by
+        // then is still printed.
+        let mut failed = std::collections::HashMap::new();
         let now = SystemTime::now();
         let mut kept = pricer_core::shop::Shop::default();
         kept.update(
@@ -68,8 +86,15 @@ pub fn run(
             if i > 0 && !pause().is_zero() {
                 std::thread::sleep(pricer_core::kalguuran::PAUSE);
             }
-            let (worth, url) = runtime.block_on(pricer.shop_worth(listing))?;
-            kept.priced(&listing.id, worth, url, now);
+            match runtime.block_on(pricer.shop_worth(listing)) {
+                Ok((worth, url)) => kept.priced(&listing.id, worth, url, now),
+                Err(e) => {
+                    failed.insert(listing.id.clone(), e.to_string());
+                    if !about_the_item(&e) {
+                        break;
+                    }
+                }
+            }
         }
         let judged: Vec<_> = kept
             .judged(now)
@@ -82,6 +107,7 @@ pub fn run(
                     "verdict": judged.verdict,
                     "suggest": judged.suggest,
                     "url": item.url,
+                    "failed": failed.get(&item.listing.id),
                 })
             })
             .collect();
