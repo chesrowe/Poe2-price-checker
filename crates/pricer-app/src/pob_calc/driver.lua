@@ -5865,6 +5865,270 @@ local function bejewelled(item)
 	end
 	return false
 end
+-- The Check-up window: the facts about the build it judges
+-- (pricer_core::checkup says what's wrong and how to put it right; nothing
+-- is judged here). All of it is in the other windows already, a piece in
+-- each: Ches was 3 Dexterity short for a day, with a support switched off,
+-- before anyone looked in the right one (2026-12-25).
+--
+-- `gem_sockets`: how many support sockets each skill gem has, as the
+-- character import noted it; PoB keeps no such number.
+function ops.checkup(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local function list() return setmetatable({}, { __jsontype = "array" }) end
+	local itemsTab, skillsTab, spec = b.itemsTab, b.skillsTab, b.spec
+	local env = b.calcsTab.mainEnv or {}
+	local player = env.player or {}
+	local out = b.calcsTab.mainOutput or {}
+	-- The weapon set PoB worked the numbers out in: the main skill's, not
+	-- always the one in use.
+	local in_use = tonumber(env.weaponSet) or tonumber(itemsTab.activeItemSet and itemsTab.activeItemSet.weaponSet) or 1
+	local level = tonumber(b.characterLevel) or 1
+	-- Read first: the skills' lists below have PoB work the build out
+	-- again in the other weapon set, which writes its warnings anew.
+	b:RefreshStatList()
+	local warnings = list()
+	for _, line in ipairs(b.controls.warnings.lines or {}) do
+		warnings[#warnings + 1] = StripEscapes(tostring(line))
+	end
+
+	-- Everything worn, and each slot with nothing in it.
+	local slots = list()
+	-- What the build's own words say a slot is left empty for ("while your
+	-- Off Hand is empty", the Hollow Palm Technique): read by the core.
+	local bare = list()
+	local function bare_line(text)
+		local plain = StripEscapes(tostring(text))
+		local low = plain:lower()
+		if low:find("unarmed", 1, true) or low:find("empty", 1, true) or low:find("no equipped", 1, true)
+			or low:find("not wearing", 1, true) then
+			bare[#bare + 1] = plain
+		end
+	end
+	for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+		local shown = not slot.inactive and (slot.weaponSet or not slot.shown or slot.shown())
+		-- PoB knows a third weapon set only builds with a passive for it have.
+		if (slot.weaponSet or 1) > weapon_set_count(b) then shown = false end
+		-- The tree's jewel sockets are looked at below, by passive.
+		if shown and not slot.nodeId and not slot.slotName:match("^Jewel ") then
+			local item = itemsTab.items[slot.selItemId or 0]
+			local fact = {
+				slot = slot.slotName,
+				weapon_set = slot.weaponSet,
+				-- The jewel sockets of a Bejewelled item are slots of their own.
+				within = slot.parentSlot and slot.parentSlot.slotName or nil,
+			}
+			if item then
+				local tags = item.base and item.base.tags or {}
+				local takes_runes = (tonumber(item.base and item.base.socketLimit) or 0) > 0 and not bejewelled(item)
+				fact.name = StripEscapes(tostring(item.title or item.name or "?"))
+				fact.base = item.baseName
+				fact.type = item.type
+				fact.two_handed = tags.twohand and true or false
+				fact.gear = (item.base and (item.base.weapon or item.base.armour)) and true or false
+				fact.corrupted = (item.corrupted or item.mirrored) and true or false
+				fact.quality = tonumber(item.quality) or 0
+				if takes_runes then
+					fact.sockets = tonumber(item.itemSocketCount) or 0
+					local empty = 0
+					for i = 1, fact.sockets do
+						if (item.runes[i] or "None") == "None" then empty = empty + 1 end
+					end
+					fact.empty_sockets = empty
+					-- What Artificer's Orbs can bring it to, uncorrupted
+					-- (rare_of, in the optimizer, says how that's known).
+					fact.most_sockets = (tags.twohand or item.type == "Body Armour") and 2 or 1
+				end
+				if is_anointable(item) then
+					fact.anointable = true
+					fact.anointed = itemsTab:getAnoint(item)[1] ~= nil
+				end
+				for _, lines in ipairs({ item.implicitModLines, item.explicitModLines, item.enchantModLines }) do
+					for _, l in ipairs(lines or {}) do bare_line(l.line or "") end
+				end
+			end
+			slots[#slots + 1] = fact
+		end
+	end
+
+	-- Attributes: how much there is, what's needed, and what needs more
+	-- than there is, by PoB's own table (CalcPerform's requirements).
+	local attributes = list()
+	local names = { Str = "Strength", Dex = "Dexterity", Int = "Intelligence" }
+	-- The attribute passives taken, by what each was set to: one can be set
+	-- to another attribute, the cheapest way out of a small shortfall. A
+	-- weapon set's own passives are left out: they help in one set only.
+	local passives = {}
+	local jewel_sockets_empty = 0
+	local gives = 5
+	for id, node in pairs(spec.allocNodes or {}) do
+		for _, line in ipairs(node.sd or {}) do bare_line(line) end
+		if node.isAttribute and (tonumber(node.allocMode) or 0) == 0 then
+			local over = spec.hashOverrides and spec.hashOverrides[id]
+			local name = over and over.dn and StripEscapes(tostring(over.dn)) or node.dn
+			passives[tostring(name)] = (passives[tostring(name)] or 0) + 1
+			local n = tostring((over and over.sd or node.sd or {})[1] or ""):match("%+(%d+) to %a+")
+			gives = tonumber(n) or gives
+		end
+		local socket = itemsTab.sockets and itemsTab.sockets[id]
+		if socket and not itemsTab.items[spec.jewels[id] or 0] then
+			jewel_sockets_empty = jewel_sockets_empty + 1
+		end
+	end
+	for _, a in ipairs({ "Str", "Dex", "Int" }) do
+		local have = tonumber(out[a]) or 0
+		local need = tonumber(out["Req" .. a]) or 0
+		local needs = list()
+		if need > have then
+			for _, r in ipairs(env.requirementsTable or {}) do
+				local want = tonumber(r[a]) or 0
+				local entry
+				if r.source == "Item" then
+					local weapon = r.sourceItem.base and r.sourceItem.base.weapon
+					want = want * (tonumber(weapon and out.GlobalWeaponAttributeRequirements or out.GlobalItemAttributeRequirements) or 1)
+					entry = { kind = "item", name = StripEscapes(tostring(r.sourceItem.title or r.sourceItem.name or "?")) }
+				elseif r.source == "Gem" then
+					want = want * (tonumber(out.GlobalGemAttributeRequirements) or 1)
+					entry = { kind = "gem", name = StripEscapes(tostring(r.sourceGem.nameSpec or "?")) }
+				else
+					entry = { kind = "supports", name = "" }
+				end
+				if entry and math.floor(want) > have then
+					entry.need = math.floor(want)
+					needs[#needs + 1] = entry
+				end
+			end
+		end
+		-- PoB counts the weapons of the set it works out only.
+		local other = 0
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local item = itemsTab.items[slot.selItemId or 0]
+			if item and slot.weaponSet and slot.weaponSet ~= in_use and not slot.parentSlot and not slot.inactive then
+				local want = math.floor((tonumber((item.requirements or {})[a:lower() .. "Mod"]) or 0)
+					* (tonumber(out.GlobalWeaponAttributeRequirements) or 1))
+				other = math.max(other, want)
+			end
+		end
+		attributes[#attributes + 1] = {
+			name = names[a], have = have, need = need, needs = needs, other_set = other,
+			passives = passives[names[a]] or 0,
+			-- What one such passive comes to with "increased Dexterity".
+			passive_gives = gives * (player.modDB and calcLib.mod(player.modDB, nil, a) or 1),
+			flat = gives,
+		}
+	end
+
+	local resists = list()
+	for _, r in ipairs({ "Fire", "Cold", "Lightning", "Chaos" }) do
+		resists[#resists + 1] = {
+			name = r,
+			have = tonumber(out[r .. "Resist"]) or 0,
+			short = tonumber(out["Missing" .. r .. "Resist"]) or 0,
+		}
+	end
+
+	-- The skill groups. A support's effect is only known for the groups of
+	-- the weapon set PoB worked out (`read`), so this too comes before any
+	-- other set is.
+	local known = {}
+	for _, s in ipairs(type(req.gem_sockets) == "table" and req.gem_sockets or {}) do
+		local n = tonumber(s.sockets)
+		-- Two gems of one name: the fewer, so no socket is made up.
+		if s.name and n and (not known[s.name] or n < known[s.name]) then known[s.name] = n end
+	end
+	local skills = list()
+	local groups = skillsTab.socketGroupList or {}
+	local usable_of = {}
+	for g, group in ipairs(groups) do
+		if group.enabled ~= false then
+			local set = skillsTab.GetSocketGroupWeaponSet and skillsTab:GetSocketGroupWeaponSet(group) or in_use
+			local read = set == in_use and #(group.displaySkillList or {}) > 0
+			local first
+			local supports, idle = 0, list()
+			for _, gem in ipairs(group.gemList or {}) do
+				local ge = gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)
+				local name = gem.gemData and gem.gemData.name or gem.nameSpec
+				if ge and ge.support then
+					supports = supports + 1
+					local shown = gem.displayEffect
+					if read and gem.enabled ~= false and shown then
+						-- A support that brings a skill of its own (Impaling
+						-- Blade, Reprieve) changes nothing on the skill it is
+						-- in: PoB counts it as no help, and it works all the
+						-- same.
+						local brings = gem.gemData and gem.gemData.tags and gem.gemData.tags.grants_active_skill
+						local why = shown.superseded and "superseded"
+							or not brings and (not shown.isSupporting or not next(shown.isSupporting)) and "no_effect" or nil
+						if why then idle[#idle + 1] = { name = StripEscapes(tostring(name)), why = why } end
+					end
+				elseif name and name ~= "" then
+					first = first or gem
+				end
+			end
+			if first and not group.source then
+				local ge = first.grantedEffect or (first.gemData and first.gemData.grantedEffect)
+				local name = StripEscapes(tostring(first.gemData and first.gemData.name or first.nameSpec))
+				-- The highest level of the gem the character can use, up to
+				-- where a gem gets without corruption.
+				local best = 0
+				for n, l in pairs(ge and ge.levels or {}) do
+					if n <= (first.gemData and tonumber(first.gemData.naturalMaxLevel) or 0)
+						and (tonumber(l.levelRequirement) or 0) <= level then
+						best = math.max(best, n)
+					end
+				end
+				local fact = {
+					name = name, level = tonumber(first.level) or 0, best_level = best,
+					main = tonumber(b.mainSocketGroup) == g or nil,
+					supports = supports, sockets = known[name], idle = idle, usable = true,
+				}
+				skills[#skills + 1] = fact
+				usable_of[#usable_of + 1] = { fact = fact, group = group }
+			end
+		end
+	end
+
+	-- Points: as the optimizer and PoB's tree count them.
+	local spare = spare_points(b)
+	local _, ascendancy_used = spec:CountAllocNodes()
+	local sets = weapon_set_points(spec)
+	local answer = {
+		ok = true,
+		level = level,
+		class = spec.curClassName,
+		ascendancy = spec.curAscendClassName,
+		weapon_set = in_use,
+		slots = slots,
+		bare = bare,
+		attributes = attributes,
+		resists = resists,
+		chaos_immune = out.ChaosInoculation and true or false,
+		-- Not `skills`: build_facts puts the skill picker's list there.
+		gems = skills,
+		spirit_free = json_number(tonumber(out.SpiritUnreserved)),
+		empty_charms = tonumber(out.EmptyCharms) or 0,
+		empty_jewel_sockets = jewel_sockets_empty,
+		spare_points = spare,
+		ascendancy_used = tonumber(ascendancy_used) or 0,
+		set_points = { sets[1], sets[2] },
+		warnings = warnings,
+		edits = edit_state(),
+	}
+	-- Whether any of the weapons worn can use each skill. Last: PoB works
+	-- the build out in the other set to tell.
+	if skillsTab.IsSocketGroupWeaponSetValid then
+		for _, u in ipairs(usable_of) do
+			local usable = false
+			for set = 1, weapon_set_count(b) do
+				usable = usable or skillsTab:IsSocketGroupWeaponSetValid(u.group, set) and true or false
+			end
+			u.fact.usable = usable
+		end
+	end
+	return build_facts(b, answer)
+end
+
 -- Damage over time, and life regeneration and leech: goals worth asking
 -- for just when a build has none.
 local OPT_FROM_NOTHING = {

@@ -3,7 +3,7 @@
 //! being played, so nothing here sends anyone to Path of Building (Ches,
 //! 2026-12-23: nothing may expect it to be installed or used).
 //!
-//! Ten windows show this and none of them has the importer, so the app
+//! Every build window shows this and none has the importer, so the app
 //! leaves its state in egui's memory (shared by every window) each frame
 //! ([`tell`]) and picks the press up from there ([`take_press`]).
 

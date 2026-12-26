@@ -106,6 +106,8 @@ crates/
     route.rs                           poe.ninja exchange / unique / trade search
     free_search.rs                     a trade search by hand (`trade-search`): flags and
                                        a raw query -> the site's JSON; stats by their words
+    checkup.rs                         the Check-up: a build's facts -> what's wrong, worst first,
+                                       each with its fix (facts only, never taste)
     sheet.rs                           the Character and Calcs windows: PoB's sidebar lines,
                                        its Calcs tab, breakdowns, its colour codes
     pob_config.rs                      the Configuration window: PoB's options as it shows them
@@ -258,6 +260,8 @@ crates/
                                        unless `long_search_while_playing`, waiting while
                                        the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
+    checkup.rs                         `checkup`: the Check-up from the command line; what's hidden
+                                       in it (cache pob-calc/checkup-hidden.json), rewards missed
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
     trade_search.rs                    `trade-search`: a quick trade search by hand, for agents
@@ -269,7 +273,8 @@ crates/
                                        the Market window; app_windows.rs: what each window
                                        asks for and does with an answer, called every frame;
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
-                                       (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
+                                       (PoB's sidebar); calcs.rs: the Calcs window; checkup.rs:
+                                       the Check-up window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gem_icons.rs: gems'
                                        pictures, from the game's tables, and every skill's icon

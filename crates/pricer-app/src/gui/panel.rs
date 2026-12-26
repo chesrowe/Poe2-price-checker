@@ -73,6 +73,8 @@ pub enum Content {
     Trader,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
+    /// The Check-up window, for a harness run.
+    Checkup,
     /// The Character window, for a harness run.
     Sheet,
     /// The Calcs window, for a harness run.
@@ -469,6 +471,7 @@ pub fn draw(
         | Content::LootFilter
         | Content::Trader
         | Content::Menu
+        | Content::Checkup
         | Content::Sheet
         | Content::Calcs
         | Content::Rotation

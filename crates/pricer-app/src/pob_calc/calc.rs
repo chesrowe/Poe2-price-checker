@@ -770,6 +770,22 @@ impl Calc {
         serde_json::from_value(v).context("PoB's sidebar answer")
     }
 
+    /// What the Check-up window judges (`pricer_core::checkup`), for the
+    /// skill `main`: the loaded build's, plan included.
+    pub fn checkup(&mut self, main: Option<SkillAt>) -> Result<checkup::Facts> {
+        let mut request = json!({ "op": "checkup" });
+        // PoB keeps no count of support sockets; the import noted them.
+        if let Some((build, _)) = &self.loaded {
+            let build = self.copy_of.as_deref().unwrap_or(build);
+            request["gem_sockets"] = json!(crate::gem_sockets::of(&self.calc_dir, build));
+        }
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's check-up answer")
+    }
+
     /// The sidebar's stats as numbers, for the skill `main`: what two
     /// builds are compared by.
     pub fn stat_values(

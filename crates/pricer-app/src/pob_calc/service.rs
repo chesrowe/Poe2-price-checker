@@ -480,6 +480,7 @@ pub(super) fn run_trader(
         TraderAsk::MapEffect(runs) => c
             .map_effect(runs, main)
             .map(|a| TraderAnswer::MapEffect(Box::new(a))),
+        TraderAsk::Checkup => c.checkup(main).map(|f| TraderAnswer::Checkup(Box::new(f))),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Rotation(rotation) => c
             .work_rotation(&build, rotation, main)

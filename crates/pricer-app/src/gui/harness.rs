@@ -29,6 +29,7 @@
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
+//!   "checkup",                        // the Check-up window, in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "rotation",                       // the Skill rotation window, in the panel
@@ -230,6 +231,8 @@ pub enum Step {
     /// The passive tree window closed, the menu's list in its place: what
     /// it goes on working out is seen from there.
     CloseTree,
+    /// The Check-up window, drawn in the panel.
+    Checkup,
     /// The Character window, drawn in the panel.
     Sheet,
     /// The Calcs window, drawn in the panel.
@@ -1325,6 +1328,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Checkup => {
+                app.checkup.open = true;
+                app.open = Some(Open::new(0, None, Content::Checkup, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Sheet => {
                 app.sheet.open = true;
                 app.open = Some(Open::new(0, None, Content::Sheet, self.anchor()));
@@ -2216,6 +2225,7 @@ fn ready(app: &App) -> bool {
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
+        Content::Checkup => app.checkup.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::Rotation => app.rotation.settled(),
@@ -2292,6 +2302,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
+            Content::Checkup => json!({ "kind": "checkup" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::Rotation => json!({ "kind": "rotation" }),
@@ -2422,6 +2433,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "news": r.news,
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
+        "checkup": app.checkup.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
         "rotation": app.rotation.state(),
