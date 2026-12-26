@@ -495,6 +495,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       change is in the config file and stays after a restart.
       Automated: `waystone_marks` script, being fixed. Staying after a
       restart is not in it.
+- [ ] A waystone's panel says what the map does to you ("You in this map")
+      and which mods hurt you most, and the numbers for a map without mods
+      are the Character window's. Automated: `waystone_effect` script and
+      `a_waystones_mods_change_the_build_and_leave_it_alone`. Whether the
+      mods called out are the ones that feel worst is for a person.
 - [ ] The starter lists suit your build; say which mods to add or drop.
       Not automated: a judgement, for a person.
 - [x] Link forms: poe2db's `us/Name_With_Underscores` pages load for a
@@ -1762,6 +1767,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       refunds allowed: a find from "whole passive trees", put in the plan,
       shows in the Character or Skill rotation window the number its row
       said, and the tree's points and refunds are within what you set.
+- [ ] On your own character, a search with refunds allowed: the note under
+      the result names the passives it leaves alone because the app can't
+      count them, and none of them is among the refunds. In the game, with
+      the plan followed, every skill that reserves Spirit is still on.
 - [ ] With a long search's finds showing: each find's inventory lights
       the slots it changes, hovering one compares with what's worn, and
       the inventory sits beside the find's other changes in a wide window,

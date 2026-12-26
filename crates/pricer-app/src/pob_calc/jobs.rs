@@ -122,6 +122,9 @@ pub enum TraderAsk {
     },
     /// PoB's sidebar (the Character window's).
     Sheet,
+    /// The build in a map with a waystone's mods (the panel's waystone
+    /// check): one run for each set of changes (`map_effect::Asked::runs`).
+    MapEffect(Vec<pricer_core::map_effect::Knobs>),
     /// The facts the Check-up window judges.
     Checkup,
     /// PoB's Calcs tab (the Calcs window's).
@@ -233,6 +236,7 @@ impl TraderAsk {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
+            TraderAsk::MapEffect(_) => "Waystone check",
             TraderAsk::Checkup => "Check-up",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Rotation(_) => "Skill rotation",
@@ -276,6 +280,7 @@ pub enum TraderAnswer {
     Passives(PassivesInfo),
     Sheet(SheetInfo),
     Breakdown(Breakdown),
+    MapEffect(Box<pricer_core::map_effect::Answer>),
     Checkup(Box<checkup::Facts>),
     Calcs(CalcsInfo),
     Rotation(Box<pricer_core::rotation::RotationWorked>),

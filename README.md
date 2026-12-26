@@ -348,6 +348,21 @@ player resistances, Temporal Chains, elemental penetration and more
 monster crit chance, and want more rare monsters. In the config they're `waystone_avoid` and
 `waystone_want`: each mod line with its numbers as `#`.
 
+**You in this map:** with your character in the app, the waystone check also
+shows what the map does to you, by Path of Building's calculation: the biggest
+physical, elemental and chaos hits you survive in a map without mods and in
+this one, your effective hit pool, life regeneration, leech and energy shield
+recharge when they change, how many monster hits crit, and how much longer
+kills take. Under each mod is what it does on its own, and the few that hurt
+your character most say "Hurts you". A hit is measured as the monster would
+deal it without the map's mods. It never says whether to run the map: what a
+particular monster hits for isn't known. Mods with no number say so in words:
+curses (the waystone doesn't say how strong; for Elemental Weakness you see
+your spare resistance), ground effects, extra projectiles, monster speed,
+poison and bleeding, "Armoured" and "Evasive". A broken armour line says
+what's left with all your armour broken, and isn't in the total. From the
+command line: `poe2-pricer waystone --file item.txt`.
+
 **Links out:** the panel's title row links the item to poe2db (mods, tiers
 and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
 a currency's or gem's own. Each link lights up under the pointer.
@@ -1501,14 +1516,20 @@ better ones instead, all of them to start with; the weakest go first, swaps keep
 coming while they gain, and the tree view lists them under "Refund";
 each swapped passive also shows "+x% in the plan", what it's worth in
 the finished plan, since its own number counts from where the refunds
-before it left the build).
+before it left the build). Not refunded, and named under the result: a
+passive with a line the app can't count, and those of a weapon set none of
+the skills searched for use (they'd look worth nothing); refund those by
+hand if you don't want them. Nor is one your gear or skills need.
 Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met (the weapon in your other weapon set included), and a build that starts
 short of one is brought up to it first: an attribute passive gives the missing
 attribute, one close by is taken, or a support makes way for one you can use.
 If nothing it may change makes up for it, the result says how much is
-short. Resistances and movement speed may not drop (untick to allow
+short. The Spirit your skills reserve stays covered too. An item isn't
+swapped out if it grants a skill searched for or holds passives of your
+tree, and an off-hand a new two-hander leaves no hand for gets a "Take off"
+row. Resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
 says how long it lasts, before and after), nor may enemy hits stun you more

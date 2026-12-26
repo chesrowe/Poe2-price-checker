@@ -477,6 +477,9 @@ pub(super) fn run_trader(
             answer.map(TraderAnswer::Passives)
         }
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
+        TraderAsk::MapEffect(runs) => c
+            .map_effect(runs, main)
+            .map(|a| TraderAnswer::MapEffect(Box::new(a))),
         TraderAsk::Checkup => c.checkup(main).map(|f| TraderAnswer::Checkup(Box::new(f))),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Rotation(rotation) => c
