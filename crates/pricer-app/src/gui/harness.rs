@@ -33,6 +33,7 @@
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
+//!   "close_window",                   // the window drawn in the panel closed: it has no x there
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
 //!   "checkup",                        // the Check-up window, in the panel
 //!   "sheet",                          // the Character window, in the panel
@@ -245,6 +246,10 @@ pub enum Step {
     /// The passive tree window closed, the menu's list in its place: what
     /// it goes on working out is seen from there.
     CloseTree,
+    /// The window drawn in the panel closed, as its own x does outside the
+    /// harness: drawn in the panel it has only a title, no x to click, and
+    /// a notice or the death note waits for the panel to be free.
+    CloseWindow,
     /// The Check-up window, drawn in the panel.
     Checkup,
     /// The Character window, drawn in the panel.
@@ -1425,6 +1430,28 @@ impl Harness {
                 app.open = Some(Open::new(0, None, Content::Menu, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
+            }
+            Step::CloseWindow => {
+                // Only the windows whose scripts need it: another's `open`
+                // left set would be a window half closed, so it is refused.
+                let closed = match app.open.as_ref().map(|o| &o.content) {
+                    Some(Content::Road) => {
+                        app.road.open = false;
+                        true
+                    }
+                    Some(Content::Deaths) => {
+                        app.deaths.open = false;
+                        true
+                    }
+                    _ => false,
+                };
+                if closed {
+                    app.close();
+                    self.stale = AFTER_INPUT_FRAMES;
+                    self.next("");
+                } else {
+                    self.fail(app, ctx, "no window that close_window can close".into());
+                }
             }
             Step::Road => {
                 app.road.open = true;
