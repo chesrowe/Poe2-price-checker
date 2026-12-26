@@ -204,6 +204,22 @@ fn a_copy_of_pobs_source_tells_the_check_up_its_facts() {
         .unwrap();
     assert!(!viper.usable);
     assert!(ids(&facts).contains(&"unusable-skills".to_owned()));
+    // Level 90 is enough for a level 20 Herald of Plague, but it needs 157
+    // Dexterity by then: only what the build's own allows is suggested.
+    let facts = add(&mut calc, "Herald of Plague", 0);
+    let dex = facts
+        .attributes
+        .iter()
+        .find(|a| a.name == "Dexterity")
+        .unwrap();
+    assert!(dex.have < 157.0, "{dex:?}");
+    let herald = facts
+        .gems
+        .iter()
+        .find(|g| g.name == "Herald of Plague")
+        .unwrap();
+    assert!(herald.best_level < 20, "{herald:?} with {dex:?}");
+    assert!(herald.reserves && !viper.reserves);
     // A support that brings a skill of its own (Impaling Blade) isn't idle.
     let groups = calc.skills(None).unwrap().groups;
     let at = groups
