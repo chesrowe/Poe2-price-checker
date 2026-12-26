@@ -10,7 +10,9 @@
 use eframe::egui::{self, Color32, CursorIcon, Rect, ResizeDirection, Sense, Ui, vec2};
 
 /// How tall the bar is, in points.
-pub const HEIGHT: f32 = 32.0;
+/// (The game's own bar is 43 at the size its art is drawn: a little less
+/// here, as these windows cover the game.)
+pub const HEIGHT: f32 = 36.0;
 /// How wide the game's close button is drawn in it.
 const CLOSE_SIDE: f32 = 24.0;
 /// How far in from each edge a drag resizes the window.
@@ -180,11 +182,13 @@ pub fn show_with(ui: &mut Ui, title: &str, settings: bool, fold: &mut Fold) -> B
         }))
         .show(ui, |ui| {
             let full = ui.max_rect();
-            ui.painter().hline(
-                full.x_range().expand(10.0),
-                full.bottom(),
-                egui::Stroke::new(1.0, LINE),
-            );
+            // The game's own title bar over the whole width, margins and all.
+            let whole = Rect::from_min_max(full.min - vec2(10.0, 0.0), full.max + vec2(6.0, 0.0));
+            let art = super::look::paint_piece(ui, "title", "normal", whole, Color32::WHITE);
+            if !art {
+                ui.painter()
+                    .hline(whole.x_range(), full.bottom(), egui::Stroke::new(1.0, LINE));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let close = super::look::close_button(ui, CLOSE_SIDE)
                     .unwrap_or_else(|| ui.small_button("x"))
@@ -205,13 +209,20 @@ pub fn show_with(ui: &mut Ui, title: &str, settings: bool, fold: &mut Fold) -> B
                 let handle = ui.allocate_rect(room, Sense::click_and_drag());
                 handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
                 let font = egui::FontId::new(16.0, super::look::small_caps());
-                ui.painter_at(room).text(
-                    egui::pos2(room.left(), room.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    title,
-                    font,
-                    TEXT,
-                );
+                let colour = if art { super::look::TITLE } else { TEXT };
+                let name = ui.painter().layout_no_wrap(title.to_owned(), font, colour);
+                // In the game's bar the name is in the window's middle, as
+                // the game writes it, unless that is under the buttons;
+                // never left of the bar's own start.
+                let left = if art {
+                    (whole.center().x - name.size().x / 2.0)
+                        .min(room.right() - name.size().x - 4.0)
+                        .max(room.left())
+                } else {
+                    room.left()
+                };
+                let at = egui::pos2(left, room.center().y - name.size().y / 2.0);
+                ui.painter_at(room).galley(at, name, colour);
                 if handle.drag_started() {
                     begin(ui.ctx(), Hold::Move);
                 }

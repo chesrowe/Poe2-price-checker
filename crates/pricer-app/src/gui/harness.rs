@@ -66,6 +66,10 @@
 //!   {"scroll": [0, -120]},            // the wheel, where the pointer is (negative: down)
 //!   {"type": "divine"}, {"key": "Enter"}, {"key": "ctrl+a"},
 //!   {"shot": "panel.png"},            // the window's rendered frame
+//!   {"window": "Items"},              // from now on the app's real windows, on the run's
+//!                                     // screen, with this tab up (not in the panel: to
+//!                                     // look at, the other steps don't reach it)
+//!   {"window_shot": {"tab": "Items", "to": "items.png"}},  // that window as drawn (no screen needed)
 //!   {"tree": "widgets.json"},         // every labelled or clickable widget: role, label, value, bounds
 //!                                     // (`.txt`: one line a widget, easier to read)
 //!   {"state": "state.json"},          // the app's own state: item, content, plan, quotes, market
@@ -304,6 +308,15 @@ pub enum Step {
     Type(String),
     Key(String),
     Shot(PathBuf),
+    /// The app's real windows from now on, not their screens in the panel,
+    /// with this tab up. The widgets the other steps read and click are
+    /// still the panel's: this is to look at a window, frame and all.
+    Window(String),
+    /// A picture of the window that tab is in, as it is on the screen.
+    WindowShot {
+        tab: String,
+        to: PathBuf,
+    },
     Tree(PathBuf),
     State(PathBuf),
     Expect(Target),
@@ -1904,6 +1917,28 @@ impl Harness {
             Step::Shot(path) => {
                 let path = self.path(&path);
                 self.request_shot(ctx, path);
+            }
+            Step::Window(tab) => {
+                if app.show_real_window(&tab) {
+                    self.next(&tab);
+                } else {
+                    self.fail(app, ctx, format!("no window has a tab {tab:?}"));
+                }
+            }
+            Step::WindowShot { tab, to } => {
+                let path = self.path(&to);
+                match app.window_picture(&tab) {
+                    Some(image) => match super::preview::save_png(&image, &path, false) {
+                        Ok(()) => self.next(&path.display().to_string()),
+                        Err(e) => self.fail(app, ctx, e),
+                    },
+                    // It may not be up, or not painted, yet.
+                    None if elapsed < FIND_TIMEOUT => ctx.request_repaint(),
+                    None => {
+                        app.window_shot = None;
+                        self.fail(app, ctx, format!("no window with {tab:?} was drawn"));
+                    }
+                }
             }
             Step::Tree(path) => {
                 let path = self.path(&path);

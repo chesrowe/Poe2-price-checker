@@ -81,7 +81,7 @@ fn frame(entry: menu::Entry) -> Frame {
             title: menu::Entry::Character.label(),
             // The passive tree (900 wide in a window of its own) with the
             // character's sheet beside it.
-            size: [1160.0, 860.0],
+            size: [1240.0, 860.0],
             min: [560.0, 420.0],
             place: Place::Config(|c| {
                 [
@@ -374,7 +374,7 @@ impl App {
 
     /// Shows a screen, opening its window if needed; never closes it.
     pub(super) fn show_entry(&mut self, entry: menu::Entry) {
-        if self.harness.is_some() {
+        if self.harness.is_some() && self.in_panel() {
             // In the panel, where a pick always opens.
             self.menu_pick(entry);
         } else {
@@ -394,7 +394,7 @@ impl App {
     /// whether it is on screen for this one. A preview or harness run has
     /// its screens in the panel, opened there.
     pub(super) fn do_window_asks(&mut self) {
-        if self.preview.is_some() || self.harness.is_some() {
+        if self.in_panel() {
             self.window_asks.clear();
             return;
         }
@@ -628,16 +628,32 @@ impl App {
                         // No box to type in: the game gets the keyboard back.
                         return;
                     }
+                    // Across the whole window, over the character's sheet
+                    // too: My character's nine tabs don't fit beside it.
+                    if window.is_some() && !out {
+                        let ground =
+                            egui::Frame::new()
+                                .fill(look::TAB_GROUND)
+                                .inner_margin(egui::Margin {
+                                    left: 8,
+                                    right: 8,
+                                    top: 6,
+                                    bottom: 0,
+                                });
+                        let pressed = egui::Panel::top("tabs")
+                            .resizable(false)
+                            .show_separator_line(false)
+                            .frame(ground)
+                            .show(ui, |ui| strip(ui, &tabs, true));
+                        self.window_asks.extend(pressed.inner);
+                    }
                     if at == menu::Entry::Character {
                         self.sheet_side(ui, entry);
                     }
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let pressed = match window {
-                            Some(window) if out => put_back(ui, entry, window),
-                            Some(_) => strip(ui, &tabs, true),
-                            None => None,
-                        };
-                        self.window_asks.extend(pressed);
+                    framed(egui::CentralPanel::default(), ui, |ui| {
+                        if let Some(window) = window.filter(|_| out) {
+                            self.window_asks.extend(put_back(ui, entry, window));
+                        }
                         // The screens share the window: without a name of
                         // its own each would scroll to where the last was.
                         ui.push_id(entry.label(), |ui| {
@@ -647,6 +663,9 @@ impl App {
                         });
                     });
                     title_bar::resize_edges(ui);
+                    if let Some((_, shot)) = self.window_shot.as_ref().filter(|(w, _)| *w == at) {
+                        take_picture(ui, shot);
+                    }
                     typing = ui.ctx().text_edit_focused();
                 },
             );
@@ -656,10 +675,14 @@ impl App {
             ctx.request_repaint();
         }
         kept.placed.follow_fold(look.title);
-        let saved = match look.place {
+        let mut saved = match look.place {
             Place::Config(of) => of(&mut self.config()).map(|v| *v),
             Place::Run([x, y]) => *self.run_places.entry(at).or_insert([x, y, 0, 0]),
         };
+        if self.harness.is_some() {
+            // On the run's own screen, not in the user's way.
+            [saved[0], saved[1]] = [self.stage.0 + 40, self.stage.1 + 40];
+        }
         let min = points_to_pixels(ctx, look.min);
         if let Some(place) = kept.placed.keep(true, look.title, saved, hold, min) {
             match look.place {
@@ -732,6 +755,7 @@ impl App {
                         self.window_asks.push((menu::Entry::Sheet, Act::Lift));
                     }
                 });
+                look::separator(ui);
                 look::across(ui, |ui| {
                     let beside = sheet::Beside::Tab {
                         plan: has_plan(tab),
@@ -739,6 +763,43 @@ impl App {
                     sheet::contents(ui, &mut self.sheet, f32::INFINITY, beside);
                 });
             });
+    }
+
+    /// Whether the screens are drawn in the panel: a preview's and a harness
+    /// run's are, unless the script asked for the real window (`window`).
+    pub(super) fn in_panel(&self) -> bool {
+        self.preview.is_some() || (self.harness.is_some() && !self.real_windows)
+    }
+
+    /// A harness run's `window` step: from now on the app's real windows,
+    /// `name`'s (a window or a tab of one) up. Whether there is such a one.
+    pub(super) fn show_real_window(&mut self, name: &str) -> bool {
+        let tabs = menu::Entry::TABBED.iter().flat_map(|(_, tabs)| *tabs);
+        let Some(entry) = tabs.copied().find(|e| e.tab_label() == name) else {
+            return false;
+        };
+        self.real_windows = true;
+        self.show_entry(entry);
+        true
+    }
+
+    /// The window with the tab `name` as it is drawn: asked for at the first
+    /// call, there a frame or so later, then forgotten. Taken from what the
+    /// app paints, not from the screen, which is white while the monitors
+    /// are asleep (so were the first pictures, on Ches's PC).
+    pub(super) fn window_picture(&mut self, name: &str) -> Option<egui::ColorImage> {
+        let (window, _) = menu::Entry::TABBED
+            .iter()
+            .find(|(_, tabs)| tabs.iter().any(|e| e.tab_label() == name))?;
+        let (_, shot) = self
+            .window_shot
+            .get_or_insert_with(|| (*window, WindowShot::default()));
+        let picture = shot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        self.window_shot = None;
+        Some(picture)
     }
 
     /// After every window of a frame: those closed since are forgotten, and
@@ -757,27 +818,78 @@ impl App {
     }
 }
 
+/// Where a window's picture is put once it is painted.
+pub(super) type WindowShot = std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>;
+
+/// Reads this window's picture into `shot` when all of it is painted: eframe
+/// takes `ViewportCommand::Screenshot` for the panel's window alone, not for
+/// the ones shown from within it. So a paint of its own, over everything else.
+fn take_picture(ui: &egui::Ui, shot: &WindowShot) {
+    let shot = shot.clone();
+    let read = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+        let picture = painter.read_screen_rgba(info.screen_size_px);
+        *shot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(picture);
+    });
+    let top = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("window shot"));
+    ui.ctx().layer_painter(top).add(egui::PaintCallback {
+        rect: ui.ctx().content_rect(),
+        callback: std::sync::Arc::new(read),
+    });
+}
+
 /// The tab shown, its line, and one the mouse is over.
 const CURRENT: Color32 = Color32::from_rgb(40, 34, 24);
 const LINE: Color32 = Color32::from_rgb(200, 180, 130);
 const HOVERED: Color32 = Color32::from_rgb(58, 48, 30);
 const TAB_HEIGHT: f32 = 28.0;
+/// With the game's art: its tab, and the picture on it.
+const ART_TAB_HEIGHT: f32 = 34.0;
+const ICON: f32 = 22.0;
 /// Room at each side of a tab's words, and between them and its marks.
 const PAD: f32 = 12.0;
 const GAP: f32 = 6.0;
 /// The arrow that lifts a tab out, and its count's circle.
 const ARROW: f32 = 12.0;
 
+/// What a window shows, in the game's heavy frame with its corners when its
+/// art is there.
+fn framed(panel: egui::CentralPanel, ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
+    /// From the frame's outer edge to what it holds: its side is 8 points
+    /// thick, and its corners' ornaments reach over a little more.
+    const IN: f32 = 14.0;
+    if look::current(ui.ctx()).is_none() {
+        panel.show(ui, draw);
+        return;
+    }
+    let margin = egui::Frame::new().fill(look::GROUND).inner_margin(IN + 4.0);
+    panel.frame(margin).show(ui, |ui| {
+        let edge = ui.max_rect().expand(IN);
+        look::paint_piece(ui, "frame-ornate", "normal", edge, Color32::WHITE);
+        draw(ui);
+    });
+}
+
 /// The row of tabs across the top of a window. `lift`: the current one has
 /// the arrow that lifts it out (not in the panel, for a harness run).
 pub(super) fn strip(ui: &mut egui::Ui, tabs: &[Tab], lift: bool) -> Option<(menu::Entry, Act)> {
     let mut asked = None;
+    let art = look::current(ui.ctx()).is_some();
     let row = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+        // The game's tab is clear at both its ends: closer, so that they
+        // stand as they do in the stash.
+        let between = if art { -8.0 } else { 2.0 };
+        ui.spacing_mut().item_spacing = egui::vec2(between, 2.0);
+        let size = TabSize::to_fit(ui, tabs, lift, art, between);
         for tab in tabs {
-            asked = one_tab(ui, tab, lift).or(asked);
+            asked = one_tab(ui, tab, lift, size).or(asked);
         }
     });
+    if art {
+        // The game's tabs stand on what they open, with no line between.
+        return asked;
+    }
     let line = row.response.rect;
     ui.painter().hline(
         ui.max_rect().x_range(),
@@ -788,48 +900,160 @@ pub(super) fn strip(ui: &mut egui::Ui, tabs: &[Tab], lift: bool) -> Option<(menu
     asked
 }
 
-fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act)> {
-    let name = tab.entry.tab_label();
-    let font = if look::current(ui.ctx()).is_some() {
-        egui::FontId::new(16.0, look::small_caps())
-    } else {
-        egui::FontId::proportional(14.0)
+/// How big the tabs of a row are drawn.
+#[derive(Clone, Copy)]
+struct TabSize {
+    font: f32,
+    icon: f32,
+    pad: f32,
+}
+
+impl TabSize {
+    const PLAIN: Self = Self {
+        font: 14.0,
+        icon: 0.0,
+        pad: PAD,
     };
-    let colour = if tab.current {
+
+    /// With the game's art, its words `font` points high.
+    fn art(font: f32) -> Self {
+        let scale = font / 16.0;
+        Self {
+            font,
+            icon: ICON * scale,
+            // The art's own rounded ends take some of the room.
+            pad: (PAD + 3.0) * scale,
+        }
+    }
+
+    /// As big as lets all of `tabs` stand in one row, down to words that
+    /// still read well: My character's nine don't fit the window's usual
+    /// width full size. In less room yet they take a second row.
+    fn to_fit(ui: &egui::Ui, tabs: &[Tab], lift: bool, art: bool, between: f32) -> Self {
+        if !art {
+            return Self::PLAIN;
+        }
+        let room = ui.available_width();
+        // Half a point at a time: the font is drawn anew for each size.
+        (25..=32)
+            .rev()
+            .map(|half| Self::art(half as f32 / 2.0))
+            .find(|size| {
+                let wide = tabs.iter().map(|t| size.width(ui, t, lift) + between);
+                wide.sum::<f32>() <= room
+            })
+            .unwrap_or(Self::art(12.5))
+    }
+
+    fn font(self) -> egui::FontId {
+        if self.icon > 0.0 {
+            egui::FontId::new(self.font, look::small_caps())
+        } else {
+            egui::FontId::proportional(self.font)
+        }
+    }
+
+    fn width(self, ui: &egui::Ui, tab: &Tab, lift: bool) -> f32 {
+        let wide = |text: &str, font| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
+                .size()
+                .x
+        };
+        let mut width = 2.0 * self.pad + wide(tab.entry.tab_label(), self.font());
+        width += if self.icon > 0.0 {
+            self.icon + GAP
+        } else {
+            0.0
+        };
+        if let Some(note) = tab.note.filter(|_| !tab.current) {
+            width += GAP + wide(note, egui::FontId::proportional(NOTE_FONT));
+        }
+        width += if tab.news > 0 { GAP + ARROW } else { 0.0 };
+        width += if has_arrow(tab, lift) {
+            GAP + ARROW
+        } else {
+            0.0
+        };
+        width
+    }
+}
+
+/// What a tab is doing ("working"), in small words.
+const NOTE_FONT: f32 = 11.0;
+
+/// Moves it out, or (muted, on one already out) says it is.
+fn has_arrow(tab: &Tab, lift: bool) -> bool {
+    tab.out || (lift && tab.current)
+}
+
+fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool, size: TabSize) -> Option<(menu::Entry, Act)> {
+    let name = tab.entry.tab_label();
+    let art = look::current(ui.ctx()).is_some();
+    // On the game's art, the colours it writes on its stash tabs: dark on
+    // the open one, which is light.
+    let colour = if art && tab.current {
+        Color32::from_rgb(59, 44, 27)
+    } else if art && !tab.out {
+        Color32::from_rgb(227, 205, 151)
+    } else if tab.current {
         Color32::from_rgb(255, 226, 150)
     } else if tab.out {
         panel::MUTED
     } else {
         panel::PRICE
     };
-    let words = ui.painter().layout_no_wrap(name.to_owned(), font, colour);
+    let words = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), size.font(), colour);
     // What it is doing is only news while it isn't the one looked at.
     let note = tab.note.filter(|_| !tab.current).map(|note| {
         ui.painter().layout_no_wrap(
             note.to_owned(),
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(NOTE_FONT),
             panel::PRICE,
         )
     });
-    // Moves it out, or (muted, on one already out) says it is.
-    let arrow = tab.out || (lift && tab.current);
-    let mut width = 2.0 * PAD + words.size().x;
-    width += note.as_ref().map_or(0.0, |n| GAP + n.size().x);
-    width += if tab.news > 0 { GAP + ARROW } else { 0.0 };
-    width += if arrow { GAP + ARROW } else { 0.0 };
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, TAB_HEIGHT), egui::Sense::click());
+    let arrow = has_arrow(tab, lift);
+    let width = size.width(ui, tab, lift);
+    let height = if art { ART_TAB_HEIGHT } else { TAB_HEIGHT };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, tab.current, name));
     let painter = ui.painter();
-    if response.hovered() || tab.current {
+    if art {
+        // The game's tab is white, made to be coloured: its own two colours,
+        // and one between them under the pointer.
+        let tint = if tab.current {
+            Color32::from_rgb(227, 205, 151)
+        } else if response.hovered() {
+            Color32::from_rgb(135, 114, 77)
+        } else {
+            Color32::from_rgb(98, 82, 54)
+        };
+        look::paint_piece(ui, "tab", "normal", rect, tint);
+    } else if response.hovered() || tab.current {
         let fill = if tab.current { CURRENT } else { HOVERED };
         painter.rect_filled(rect, 3.0, fill);
     }
-    if tab.current {
+    if tab.current && !art {
         painter.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(2.0, LINE));
     }
-    let mut x = rect.left() + PAD;
+    let mut x = rect.left() + size.pad;
     let y = rect.center().y;
+    if art {
+        // Dark on the light tab, as its words are.
+        let tint = if tab.current {
+            Color32::from_rgb(70, 54, 34)
+        } else {
+            Color32::WHITE
+        };
+        let at = egui::Rect::from_min_size(
+            egui::pos2(x, y - size.icon / 2.0),
+            egui::Vec2::splat(size.icon),
+        );
+        look::paint_piece(ui, tab.entry.icon(), "normal", at, tint);
+        x += size.icon + GAP;
+    }
     let mut put = |galley: std::sync::Arc<egui::Galley>| {
         let size = galley.size();
         painter.galley(egui::pos2(x, y - size.y / 2.0), galley, colour);
@@ -869,7 +1093,7 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
                 .on_hover_text("Open this tab in a window of its own (closing it puts it back)");
             button
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Own window"));
-            let colour = if button.hovered() {
+            let colour = if button.hovered() && !art {
                 Color32::WHITE
             } else {
                 colour

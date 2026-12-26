@@ -1,0 +1,19 @@
+{
+  "about": "The app's real windows, frame and all, which the other scripts draw in the panel: each window with tabs comes up and paints (in the game's art where the game is).",
+  "needs": ["pob"],
+  "steps": [
+    {"config": {"character_window_width": 1550, "character_window_height": 1075}},
+    {"window": "Items"},
+    {"wait_ms": 6000},
+    {"window_shot": {"tab": "Items", "to": "window-items.png"}},
+    {"window": "Optimizer"},
+    {"wait_ms": 4000},
+    {"window_shot": {"tab": "Optimizer", "to": "window-upgrades.png"}},
+    {"window": "Boss times"},
+    {"wait_ms": 1000},
+    {"window_shot": {"tab": "Boss times", "to": "window-progress.png"}},
+    {"window": "General"},
+    {"wait_ms": 1000},
+    {"window_shot": {"tab": "General", "to": "window-settings.png"}}
+  ]
+}

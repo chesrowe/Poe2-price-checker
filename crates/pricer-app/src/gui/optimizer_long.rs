@@ -695,8 +695,7 @@ pub(super) fn start_button(ui: &mut Ui, o: &mut Optimizer, unsaved: bool) {
             "Each set-up is a search of its own, kept beside the others",
         )
     };
-    if ui
-        .add_enabled(why.is_none(), super::gold_button(label))
+    if super::gold_button(ui, why.is_none(), label)
         .on_hover_text(hover)
         .on_disabled_hover_text(why.unwrap_or_default())
         .clicked()
