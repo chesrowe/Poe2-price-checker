@@ -36,6 +36,7 @@ mod pob_import;
 mod rotation;
 mod screen;
 mod self_update;
+mod shop;
 mod trade_search;
 mod trader;
 mod tree_art;
@@ -1032,6 +1033,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Your own items for sale, as the trade site lists them (one search,
+    /// then ten listings a fetch, spaced out).
+    Shop {
+        /// The seller (default: the account signed in to GGG).
+        #[arg(long, value_name = "NAME#1234")]
+        account: Option<String>,
+        /// Trade league (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+        /// Print the listings as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the config file's path and settings, writing the defaults on first run.
     Config,
 }
@@ -1174,6 +1188,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     backtest::run(&config, &sample, outcomes.as_deref())?;
                 }
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Shop {
+            account,
+            league,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            shop::run(&config, &paths.cache_dir, account, league, json)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::TradeSearch {

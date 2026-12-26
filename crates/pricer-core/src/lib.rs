@@ -56,6 +56,7 @@ pub mod rotation;
 pub mod route;
 pub mod runeshape;
 pub mod sheet;
+pub mod shop;
 pub mod socketables;
 pub mod stats;
 pub mod steps;

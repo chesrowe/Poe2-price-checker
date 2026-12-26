@@ -24,6 +24,7 @@ use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::runeshape;
+use pricer_core::shop;
 use pricer_core::trade::FetchResult;
 use pricer_core::trader;
 use pricer_core::{Config, ListingStatus};
@@ -149,6 +150,23 @@ pub struct CouldBe {
     /// poe.ninja's price, when it has one.
     pub price: Option<Money>,
     pub listing_count: Option<u32>,
+}
+
+/// The user's own listings ([`Pricer::shop`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShopQuote {
+    pub league: String,
+    pub listings: Vec<FetchResult>,
+    /// How many the trade site says the seller has.
+    pub total: u64,
+    /// How many of them weren't read: past what the searches can show, or
+    /// a fetch that failed or was refused.
+    pub missing: u64,
+    /// Listings the site answered that are another seller's: left out, and
+    /// counted because any at all means its seller filter didn't hold.
+    pub others: u64,
+    /// Why the fetching ended early, if it did.
+    pub stopped: Option<String>,
 }
 
 /// What the bulk exchange offers for a stackable.
@@ -828,6 +846,82 @@ impl Pricer {
             search_id: found.id,
             fetched: results.len(),
             summary,
+        })
+    }
+
+    /// Everything `account` has for sale ([`pricer_core::shop`]): a search
+    /// (more for a shop of over a hundred), then fetches of ten, with
+    /// `pause` before each request but the first. A whole shop is far more
+    /// than a price check asks for, and faster collectors drew 600 s
+    /// penalties (`kalguuran::PAUSE`), so the caller sets the pace.
+    /// Anonymous: anyone may search for a seller (rule 7).
+    ///
+    /// A failure after the first search keeps what was read and says so
+    /// ([`ShopQuote::stopped`]): the caller must not take what is missing
+    /// for sold.
+    pub async fn shop(&self, account: &str, pause: Duration) -> Result<ShopQuote, NetError> {
+        let league = self.league().await?;
+        let mut found = shop::Found::default();
+        let mut stopped = None;
+        // The fetch names the search its ids came from: the first one's id
+        // is right for all but a large shop's, whose ids are fetched under
+        // the search that showed them.
+        let mut batches: Vec<(String, Vec<String>)> = Vec::new();
+        let mut first = true;
+        while let Some(part) = found.next_search() {
+            if !first {
+                tokio::time::sleep(pause).await;
+            }
+            let before = found.ids.len();
+            match self
+                .trade
+                .search_value(&league, &shop::request(account, part), None)
+                .await
+            {
+                Ok(answer) => {
+                    found.take(&answer.result, answer.total);
+                    for batch in found.ids[before..].chunks(FETCH_BATCH) {
+                        batches.push((answer.id.clone(), batch.to_vec()));
+                    }
+                }
+                Err(e) if first => return Err(e),
+                Err(e) => {
+                    stopped = Some(e.to_string());
+                    break;
+                }
+            }
+            first = false;
+        }
+        let mut listings = Vec::new();
+        let mut others = 0;
+        for (search, ids) in &batches {
+            tokio::time::sleep(pause).await;
+            match self.trade.fetch_signed_in(search, ids, None).await {
+                Ok(results) => {
+                    for r in results {
+                        if shop::is_own(&r, account) {
+                            listings.push(r);
+                        } else {
+                            others += 1;
+                        }
+                    }
+                }
+                Err(e) => {
+                    stopped = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+        Ok(ShopQuote {
+            league,
+            total: found.total,
+            missing: found
+                .total
+                .saturating_sub(listings.len() as u64)
+                .saturating_sub(others),
+            listings,
+            others,
+            stopped,
         })
     }
 

@@ -1617,3 +1617,45 @@ async fn a_refused_item_list_isnt_asked_for_with_every_gem() {
         assert_eq!(price.unwrap().exalted, None);
     }
 }
+
+/// The shop helper's read: one seller's listings, each checked to be that
+/// seller's, and what couldn't be read counted (never taken for sold).
+#[tokio::test]
+async fn a_shop_is_only_the_seller_s_and_a_failed_fetch_is_counted() {
+    let sites = Sites::new().await;
+    let ids: Vec<String> = (0..12).map(|i| format!("i{i}")).collect();
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""account":{"input":"Me#1"}"#))
+        .respond_with(json(
+            serde_json::json!({"id": "Q1", "total": 12, "result": ids}).to_string(),
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    // Nine of the user's and one that isn't.
+    let first: Vec<_> = (0..10)
+        .map(|i| {
+            let seller = if i == 3 { "Them#2" } else { "me#1" };
+            serde_json::json!({"id": format!("i{i}"), "listing": {"account": {"name": seller}}, "item": {}})
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", ids[..10].join(","))))
+        .respond_with(json(serde_json::json!({ "result": first }).to_string()))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/i10,i11"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer_with(|c| c.league = "Standard".into());
+    let shop = pricer
+        .shop("Me#1", std::time::Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(shop.listings.len(), 9);
+    assert_eq!((shop.total, shop.others, shop.missing), (12, 1, 2));
+    assert!(shop.stopped.is_some());
+}

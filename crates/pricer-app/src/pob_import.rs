@@ -281,6 +281,15 @@ pub async fn trade_bearer(contact_email: &str, cache_dir: &Path) -> Result<Beare
     Ok(Bearer::new(&token.access_token))
 }
 
+/// The signed-in account's name (`Name#1234`), as GGG gave it with the
+/// sign-in; none when signed out. For the shop helper: only the name leaves
+/// the sign-in, never the token.
+pub fn account_name(cache_dir: &Path) -> Option<String> {
+    load_token(&token_file(cache_dir))?
+        .account
+        .filter(|name| !name.trim().is_empty())
+}
+
 /// Whether a sign-in is kept.
 pub fn signed_in(cache_dir: &Path) -> bool {
     token_file(cache_dir).exists()
