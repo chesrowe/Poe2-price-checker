@@ -16,7 +16,7 @@ use crate::icons;
 const FILE: &str = "craft.json";
 
 /// Bumped when the way a table is read changes.
-const LAYOUT: &str = "4";
+const LAYOUT: &str = "5";
 
 /// The environment variable that points Craft of Exile's client at another
 /// server (tests, the harness's stand-in).
@@ -94,6 +94,23 @@ pub fn pob_uniques(pob_dir: &Path) -> Vec<pricer_core::craft::uniques::UniqueDef
     uniques
 }
 
+/// Which Bloodforged modifiers each base takes, from the same copy
+/// (`Data/ModBloodmarked.lua` and `Data/Bases`). Empty when it isn't there,
+/// or is from before 1.0: the Bloodvials then say why they can't be used.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pob_blood(pob_dir: &Path) -> pricer_core::craft::forge::Blood {
+    let data = pob_dir.join("Data");
+    let Ok(mods) = std::fs::read_to_string(data.join("ModBloodmarked.lua")) else {
+        return Default::default();
+    };
+    let bases: Vec<String> = std::fs::read_dir(data.join("Bases"))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok())
+        .collect();
+    pricer_core::craft::forge::Blood::parse_pob(&mods, bases.iter().map(String::as_str))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +131,30 @@ mod tests {
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].name, "Andvarius");
         assert_eq!(read[0].lines.len(), 1);
+    }
+
+    /// Against a clone of Path of Building (`POE2_PRICER_POB_DIR`): how many
+    /// Bloodforged modifiers each base takes agrees with a published table
+    /// (poe2crafting.com, 2026-12-26), whose odds are one in that many.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2"]
+    fn a_copy_of_pobs_source_gives_the_bloodforged_modifiers_of_each_base() {
+        let Ok(dir) = std::env::var("POE2_PRICER_POB_DIR") else {
+            panic!("set POE2_PRICER_POB_DIR to a clone");
+        };
+        let dir = PathBuf::from(dir);
+        let src = dir.join("src");
+        let blood = pob_blood(if src.is_dir() { &src } else { &dir });
+        for (base, count) in [
+            ("Weapons/OneHandWeapons/Daggers/FourDagger1", 4),
+            ("Rings/FourRing1", 5),
+            ("Amulets/FourAmulet1", 9),
+            ("Belts/FourBelt1", 8),
+            ("Armours/Helmets/FourHelmetStrInt5Endgame", 3),
+            ("Armours/BodyArmours/FourBodyInt5", 5),
+        ] {
+            let id = format!("Metadata/Items/{base}");
+            assert_eq!(blood.pool(&id, None).len(), count, "{base}");
+        }
     }
 }

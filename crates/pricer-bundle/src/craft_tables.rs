@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use pricer_core::craft::desc;
 use pricer_core::craft::omens::OmenKind;
 use pricer_core::craft::{Affix, BaseDef, CraftData, CurrencyDef, ModDef, StatRange};
-use pricer_core::craft::{abyss, vaal};
+use pricer_core::craft::{abyss, forge, vaal};
 
 use crate::dat::Dat;
 use crate::{Error, GameFiles};
@@ -44,6 +44,9 @@ const ITEM_DOMAIN: u32 = 1;
 /// The domain of the prefixes and suffixes only a desecration reveals
 /// (Ulaman's, Amanamu's and Kurgal's, among others).
 const DESECRATED_DOMAIN: u32 = 28;
+/// The domain of the Bloodforged suffixes, which only a Bloodmark becomes
+/// (`forge`). Path of Building's exporter calls it `Bloodmarked`.
+const BLOODFORGED_DOMAIN: u32 = 30;
 
 /// Reads it all from the install (`files` opened for [`FILES`]).
 pub fn read(files: &GameFiles) -> Result<CraftData, Error> {
@@ -89,6 +92,7 @@ pub fn read_with(read: &dyn Fn(&str) -> Result<Vec<u8>, Error>) -> Result<CraftD
         omens,
         essences,
         currencies,
+        blood: Default::default(),
     })
 }
 
@@ -153,7 +157,7 @@ fn mods(dat: &Dat, stats: &[String], families: &[String]) -> Result<Vec<ModDef>,
         // Sacrifice upgrades (kept with the uniques' type, 3).
         let (affix, enchant) = match (dat.i32(row, 106)?, domain) {
             (1, ITEM_DOMAIN | DESECRATED_DOMAIN) => (Affix::Prefix, false),
-            (2, ITEM_DOMAIN | DESECRATED_DOMAIN) => (Affix::Suffix, false),
+            (2, ITEM_DOMAIN | DESECRATED_DOMAIN | BLOODFORGED_DOMAIN) => (Affix::Suffix, false),
             (5, ITEM_DOMAIN) => (Affix::Prefix, true),
             (3, ITEM_DOMAIN) if dat.string(row, 0)?.starts_with("CorruptionUpgrade") => {
                 (Affix::Prefix, true)
@@ -242,8 +246,8 @@ type Currencies = (Vec<CurrencyDef>, Vec<CurrencyDef>, Vec<CurrencyDef>);
 
 /// `CurrencyItems`: the item 0 (a base item; its name at 32), what it
 /// does 56. The omens the simulator applies ([`OmenKind`]), the essences
-/// and alloys, and the Vaal Orb, Architect's Orb, Orbs of Sacrifice and
-/// bones.
+/// and alloys, and the Vaal Orb, Architect's Orb, Orbs of Sacrifice,
+/// bones and reforging materials.
 fn currency(dat: &Dat, bases: &Dat) -> Result<Currencies, Error> {
     let mut omens = Vec::new();
     let mut essences = Vec::new();
@@ -253,7 +257,10 @@ fn currency(dat: &Dat, bases: &Dat) -> Result<Currencies, Error> {
             continue;
         };
         let id = bases.string(base, 0)?;
-        if vaal::Corrupting::from_id(&id).is_some() || abyss::Bone::from_id(&id).is_some() {
+        if vaal::Corrupting::from_id(&id).is_some()
+            || abyss::Bone::from_id(&id).is_some()
+            || forge::Material::from_id(&id).is_some()
+        {
             let name = bases.string(base, 32)?;
             let text = shown(&dat.string(row, 56)?);
             others.push(CurrencyDef { id, name, text });
@@ -414,6 +421,11 @@ mod tests {
                 "Metadata/Items/Currency/AbyssalBenchTicketWeaponLow",
                 "Gnawed Jawbone",
             ),
+            base(
+                &mut put,
+                "Metadata/Items/Currency/ConquerorsReforgeWeaponHigh",
+                "Sovereign Iron",
+            ),
         ];
         let bases = Dat::parse(table(&base_rows, &var), "bases").unwrap();
         let mut var = Vec::new();
@@ -431,6 +443,7 @@ mod tests {
         let incubator = put("Adds an incubated Essence item to an equippable item");
         let vaal_text = put("Modifies an item unpredictably and [Corrupted|Corrupts] it");
         let bone = put("[Abyssalify|Desecrates] a [ItemRarity|Rare] Weapon or [Quiver]");
+        let iron = put("Replaces a modifier with a [Forgemark|Perfect Forgemark]");
         let row = |base: u64, text: [u8; 8]| {
             let mut r = base.to_le_bytes().to_vec();
             r.extend([0; 48]);
@@ -444,6 +457,7 @@ mod tests {
             row(3, incubator),
             row(4, vaal_text),
             row(5, bone),
+            row(6, iron),
         ];
         let items = Dat::parse(table(&rows, &var), "currency").unwrap();
         let (omens, essences, others) = currency(&items, &bases).unwrap();
@@ -454,7 +468,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ("Vaal Orb", "Modifies an item unpredictably and Corrupts it"),
-                ("Gnawed Jawbone", "Desecrates a Rare Weapon or Quiver")
+                ("Gnawed Jawbone", "Desecrates a Rare Weapon or Quiver"),
+                (
+                    "Sovereign Iron",
+                    "Replaces a modifier with a Perfect Forgemark"
+                )
             ]
         );
         assert_eq!(omens.len(), 1, "only omens");

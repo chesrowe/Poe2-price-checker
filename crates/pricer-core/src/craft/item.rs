@@ -4,6 +4,7 @@
 
 use super::coe::CoeData;
 use super::desc::{Descriptions, Value};
+use super::forge::Mark;
 use super::orbs::{CraftItem, Rarity, Sockets};
 use super::pool::{self, Entry, ItemMod};
 use super::{Affix, BaseDef, CraftData, ModDef};
@@ -64,6 +65,16 @@ pub fn from_parsed<'a>(
             });
         }
     }
+    // And the Bloodforged ones (only a Bloodmark becomes one).
+    for id in data.blood.pool(&base.id, None) {
+        if let Some(m) = data.mod_by_id(id) {
+            pool.push(Entry {
+                m,
+                weight: 0,
+                tags: &[],
+            });
+        }
+    }
     // Essence mods too (Perfect essences' are of their own), so a mod an
     // essence added is matched.
     for e in &coe.essences {
@@ -112,7 +123,7 @@ pub fn from_parsed<'a>(
             item::Affix::Prefix => Affix::Prefix,
             item::Affix::Suffix => Affix::Suffix,
         };
-        mods.push(match_mod(m, affix, &pool, descriptions));
+        mods.push(match_marked(m, affix, &pool, descriptions));
     }
     mods.sort_by_key(|m| m.affix == Affix::Suffix);
     Ok((
@@ -180,6 +191,29 @@ fn match_enchant(m: &ParsedMod, pool: &[Entry], d: &Descriptions) -> ItemMod {
         crafted: false,
         desecrated: false,
         veil: None,
+        forge: None,
+    }
+}
+
+/// [`match_mod`], or the mark the copy's lines name ([`Mark::from_line`]).
+/// An Upgrading Forgemark's line is taken off the modifier it is on.
+fn match_marked(m: &ParsedMod, affix: Affix, pool: &[Entry], d: &Descriptions) -> ItemMod {
+    let Some((at, mark)) = m
+        .lines
+        .iter()
+        .enumerate()
+        .find_map(|(i, l)| Some((i, Mark::from_line(&l.text)?)))
+    else {
+        return match_mod(m, affix, pool, d);
+    };
+    if mark != Mark::Upgrade || m.lines.len() == 1 {
+        return super::session::marked(affix, mark);
+    }
+    let mut kept = m.clone();
+    kept.lines.remove(at);
+    ItemMod {
+        forge: Some(mark),
+        ..match_mod(&kept, affix, pool, d)
     }
 }
 
@@ -201,6 +235,7 @@ fn match_mod(m: &ParsedMod, affix: Affix, pool: &[Entry], d: &Descriptions) -> I
         crafted: m.kind == ModKind::Crafted,
         desecrated: m.kind == ModKind::Desecrated,
         veil: None,
+        forge: None,
     };
     // Same name and affix; the tier the copy shows first. Only a mod that
     // shows exactly the item's lines counts: a name alone could be an
@@ -499,7 +534,13 @@ fn finish(head: Vec<String>, kept: Vec<Vec<String>>, at: usize, item: &CraftItem
         mods.push("{ Unique Modifier }".to_owned());
         mods.extend(item.unique_lines.iter().map(super::uniques::Rolled::text));
     }
-    for m in item.mods.iter().filter(|m| m.veil.is_none()) {
+    // An Unrevealed modifier or a mark has nothing for Path of Building to
+    // count (a mark on a kept modifier has: `id` is there).
+    for m in item
+        .mods
+        .iter()
+        .filter(|m| m.veil.is_none() && (m.forge.is_none() || m.id.is_some()))
+    {
         let side = match m.affix {
             Affix::Prefix => "Prefix",
             Affix::Suffix => "Suffix",
@@ -560,6 +601,7 @@ mod tests {
             crafted: false,
             desecrated: false,
             veil: None,
+            forge: None,
         }
     }
 
