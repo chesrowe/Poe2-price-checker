@@ -147,7 +147,7 @@ impl Run {
 }
 
 fn per_hour(gained: f64, measured: i64) -> Option<f64> {
-    (measured >= MEASURED_LEAST).then(|| gained / measured as f64 * 3600.0)
+    (measured >= MEASURED_LEAST).then_some(gained / measured as f64 * 3600.0)
 }
 
 /// Runs with something in common (the map, or a waystone mod), added up.
