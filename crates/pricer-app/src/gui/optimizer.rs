@@ -64,6 +64,8 @@ use serde_json::{Value, json};
 
 use super::craft::stable;
 
+#[path = "optimizer_buys.rs"]
+mod buys;
 #[path = "optimizer_compare.rs"]
 mod compare;
 #[path = "optimizer_long.rs"]
@@ -256,6 +258,8 @@ pub struct Optimizer {
     run_skills: (Option<String>, Option<String>),
     /// "Compare with my build", of a search's result or a find.
     compare: compare::Comparison,
+    /// "Next five buys", of a search's result or a find.
+    buying: buys::Buying,
     /// The build in use now (from the app).
     pub build_now: Option<PathBuf>,
     /// The build whose weapon set 2 settings are in `ask` (they're read
@@ -427,6 +431,7 @@ impl Optimizer {
             run_text: Err("no search yet".into()),
             run_skills: (None, None),
             compare: compare::Comparison::default(),
+            buying: buys::Buying::default(),
             build_now: None,
             weapon_sets_for: None,
             edits: Vec::new(),
@@ -982,6 +987,9 @@ impl Optimizer {
         let mut compare = std::mem::take(&mut self.compare);
         compare.next_ask(|ask| self.ask(ask));
         self.compare = compare;
+        let mut buying = std::mem::take(&mut self.buying);
+        buying.next_ask(|ask| self.ask(ask));
+        self.buying = buying;
         std::mem::take(&mut self.asks)
     }
 
@@ -1047,7 +1055,10 @@ impl Optimizer {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
-        if self.long.find_sent(id, &answer) || self.compare.answered(id, &answer) {
+        if self.long.find_sent(id, &answer)
+            || self.compare.answered(id, &answer)
+            || self.buying.answered(id, &answer)
+        {
             return;
         }
         if self.asking_icons == Some(id) {
@@ -1251,6 +1262,7 @@ impl Optimizer {
             && self.editing == 0
             && !self.long.sending()
             && !self.compare.working()
+            && !self.buying.working()
             && !self.running()
             && !(self.open && self.facts.is_none() && self.problem.is_none())
     }
@@ -1438,6 +1450,7 @@ impl Optimizer {
             RowId::Find((_, at, _)) => format!("find {at}"),
         }));
         v["rows_closed"] = json!(self.rows_closed);
+        v["next_buys"] = self.buying.state();
         // Only while it's ticked, as a harness check can ask whether it's
         // there, not whether it's null.
         if let Some(seconds) = self.recovery() {
@@ -3682,6 +3695,18 @@ fn compare_ask(o: &Optimizer, best: &OptimizeInfo) -> Result<crate::pob_calc::Co
     })
 }
 
+/// The quick result to put in the order to buy it, without what's ticked
+/// off.
+fn buys_ask(o: &Optimizer, best: &OptimizeInfo) -> Result<crate::pob_calc::NextBuysAsk, String> {
+    let tree = !o.tree_left_out;
+    Ok(crate::pob_calc::NextBuysAsk::new(
+        o.run_text.clone()?,
+        pricer_core::next_buys::buys(best, &o.left_out, tree, o.priced_ok()),
+        o.run_ask.as_ref().ok_or("search again first")?,
+        o.run_skills.0.clone(),
+    ))
+}
+
 /// The quick result is in the plan: save or drop it, right by the results
 /// (Ches couldn't find Drop plan: it was only in other windows).
 fn save_or_drop(ui: &mut Ui, o: &mut Optimizer) {
@@ -3802,6 +3827,10 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
                     let ask = compare_ask(o, best);
                     o.compare.toggle(compare::Of::Search, ask);
                 }
+                if buys::button(ui, o, &compare::Of::Search, !running) {
+                    let ask = buys_ask(o, best);
+                    o.buying.toggle(compare::Of::Search, ask);
+                }
                 planner_button(ui, o, best, running || other_build);
             });
             match &o.planner {
@@ -3901,7 +3930,9 @@ fn results(
 /// The score a search's result ended at, on the same scale as a long
 /// search's finds of that set-up.
 fn end_score(best: &OptimizeInfo) -> f64 {
-    best.moves.last().map_or(0.0, |m| m.score_after)
+    best.score_end
+        .or(best.moves.last().map(|m| m.score_after))
+        .unwrap_or(0.0)
 }
 
 /// The rows, best first: the quick answer once (the window's own when it
@@ -4107,12 +4138,16 @@ fn row_head(ui: &mut Ui, rank: usize, head: &Head, open: bool, tip: impl FnOnce(
     pressed
 }
 
-fn quick_head(o: &Optimizer, best: &OptimizeInfo) -> Head {
-    let goal = best.goal.as_deref().unwrap_or("damage");
-    let label = match goal {
+/// The name of the goal a quick result was searched for.
+fn quick_label(best: &OptimizeInfo) -> String {
+    match best.goal.as_deref().unwrap_or("damage") {
         "damage" => best.build.dps_label().to_owned(),
-        _ => best.goal_label(goal),
-    };
+        goal => best.goal_label(goal),
+    }
+}
+
+fn quick_head(o: &Optimizer, best: &OptimizeInfo) -> Head {
+    let label = quick_label(best);
     let sides = match (&best.before, &best.after, &o.run_ask) {
         (Some(b), Some(a), Some(ask)) => pricer_core::build_compare::sides(&label, ask, b, a),
         _ => Vec::new(),
@@ -4173,6 +4208,24 @@ fn quick_body(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, best: &Optim
         ui.add_space(6.0);
     }
     let priced = o.priced_ok().cloned();
+    if o.buying.is_open(&compare::Of::Search) {
+        let ask = buys_ask(o, best);
+        o.buying.follow(&compare::Of::Search, ask);
+        let searched = o.run_ask.clone();
+        buys::show(
+            ui,
+            o,
+            &buys::Bought {
+                of: &compare::Of::Search,
+                moves: &best.moves,
+                ask: searched.as_ref(),
+                label: &quick_label(best),
+                slots: &inventory,
+                priced: priced.as_ref(),
+            },
+        );
+        ui.add_space(6.0);
+    }
     if items_moved && matches!(o.tab, None | Some(Group::Gear)) {
         ui.vertical_centered(|ui| {
             super::inventory::show(ui, &inventory, &best.moves, priced.as_ref());
@@ -4471,34 +4524,7 @@ fn row(
                         );
                     }
                     if let Some(bought) = &m.listing {
-                        // The seller on a line of its own, and the buttons
-                        // on one that doesn't wrap: in a wrapping line each
-                        // button (its own scope) got only the width left
-                        // over, and "Travel" ran down it a letter a line.
-                        if !bought.seller().is_empty() {
-                            ui.label(
-                                RichText::new(format!("sold by {}", bought.seller()))
-                                    .small()
-                                    .color(MUTED),
-                            );
-                        }
-                        ui.horizontal(|ui| {
-                            if stable(ui, ("optimizer-listing-open", at), |ui| {
-                                ui.small_button("Open on trade site")
-                            })
-                            .on_hover_text("This listing on the trade site, in your browser")
-                            .clicked()
-                            {
-                                o.open_failed = None;
-                                o.open_listing = Some(Box::new(bought.result.clone()));
-                            }
-                            // Ches's ask (2026-12-19): travel straight to the
-                            // seller of what the optimizer found to buy.
-                            stable(ui, ("optimizer-listing-travel", at), |ui| {
-                                super::travel::button(ui, &bought.result, "Travel")
-                            });
-                        });
-                        super::travel::note(ui, [bought.result.id.as_str()]);
+                        listing_buttons(ui, o, bought, ("optimizer", at));
                     }
                     if let Some(rare) = &m.rare {
                         let open = o.rare_open == Some(at);
@@ -4638,6 +4664,44 @@ fn row(
             },
         );
     });
+}
+
+/// A bought rare's seller, its page and the way to its hideout. `id`: the
+/// list it's in and its move, as two lists on screen can have the same.
+fn listing_buttons(
+    ui: &mut Ui,
+    o: &mut Optimizer,
+    bought: &pricer_core::optimize::Bought,
+    id: (&'static str, usize),
+) {
+    // The seller on a line of its own, and the buttons
+    // on one that doesn't wrap: in a wrapping line each
+    // button (its own scope) got only the width left
+    // over, and "Travel" ran down it a letter a line.
+    if !bought.seller().is_empty() {
+        ui.label(
+            RichText::new(format!("sold by {}", bought.seller()))
+                .small()
+                .color(MUTED),
+        );
+    }
+    ui.horizontal(|ui| {
+        if stable(ui, ("listing-open", id), |ui| {
+            ui.small_button("Open on trade site")
+        })
+        .on_hover_text("This listing on the trade site, in your browser")
+        .clicked()
+        {
+            o.open_failed = None;
+            o.open_listing = Some(Box::new(bought.result.clone()));
+        }
+        // Ches's ask (2026-12-19): travel straight to the
+        // seller of what the optimizer found to buy.
+        stable(ui, ("listing-travel", id), |ui| {
+            super::travel::button(ui, &bought.result, "Travel")
+        });
+    });
+    super::travel::note(ui, [bought.result.id.as_str()]);
 }
 
 /// A gem's text, as Path of Building's own gem tooltip has it (its

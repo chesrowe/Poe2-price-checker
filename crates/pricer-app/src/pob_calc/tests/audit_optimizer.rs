@@ -11,7 +11,7 @@
 use super::*;
 use pricer_core::optimize::{OptimizeInfo, OptimizeRequest};
 use pricer_core::pob::{Change, NewItem};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A build to try advice on, its folder kept for as long as it is used.
 pub(super) struct Player {
@@ -855,4 +855,70 @@ fn a_shield_a_two_hander_takes_the_hand_of_is_said_to_come_off() {
     let made = p.calc.output(&["Life".into()], false, Some(at)).unwrap().1;
     let made = made["Life"].as_f64().unwrap();
     assert!(close(said, made), "life: said {said}, made {made}");
+}
+
+/// A result put in the order to buy it (`next_buys`): every step still
+/// meets what the build met, by PoB, the numbers run on to the finished
+/// result's, and the app's own score of a build is the search's.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn the_next_buys_hold_at_every_step() {
+    use pricer_core::next_buys::{BUYS, buys, score};
+    let mut p = Player::new(|x| x);
+    let ask = OptimizeRequest {
+        goal: "damage".into(),
+        balance: Some(0.75),
+        rares: false,
+        passives: false,
+        seconds: 20,
+        ..OptimizeRequest::default()
+    };
+    let info = p.calc.optimize(&ask, None, &mut |_| {}).unwrap();
+    let build = p.calc.loaded.clone().unwrap().0;
+    // The search's own score of where it ended, against the app's.
+    let (before, after) = (info.before.as_ref().unwrap(), info.after.as_ref().unwrap());
+    let ends = info.score_end.unwrap() / info.goal_start.unwrap();
+    let ours = score(&ask, before, after);
+    assert!((ours / ends - 1.0).abs() < 1e-6, "{ours} {ends}");
+    // Prices of their own for each: the later, the dearer.
+    let mut all = buys(&info, &BTreeSet::new(), true, None);
+    for (at, b) in all.iter_mut().enumerate().filter(|(_, b)| !b.free) {
+        b.price = Some(1.0 + at as f64);
+    }
+    let of = NextBuysAsk::new(std::fs::read_to_string(build).unwrap(), all, &ask, None);
+    let dir = std::env::var("POE2_PRICER_POB_DIR").unwrap();
+    let pob = find(&dir).unwrap();
+    let calc_dir = p.calc.calc_dir.clone();
+    let mut told = 0;
+    let n = of
+        .work_out(None, &|| Calc::start(&pob, &calc_dir), &mut |n| {
+            assert!(n.working);
+            told += 1;
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(told, 1 + n.steps.len());
+    assert!((n.before.score / before.score - 1.0).abs() < 1e-6);
+    assert!(
+        (n.all.score / after.score - 1.0).abs() < 0.01,
+        "{} {}",
+        n.all.score,
+        after.score
+    );
+    assert!(n.steps.iter().filter(|s| !s.free).count() <= BUYS && n.steps.len() > 2);
+    let mut last = 1.0;
+    for s in &n.steps {
+        let now = score(&ask, &n.before, &s.after);
+        assert!(now > last, "{s:?}");
+        last = now;
+        assert!(s.after.short.is_empty(), "{s:?}");
+        for (was, is, ends) in [
+            (n.before.fire, s.after.fire, n.all.fire),
+            (n.before.cold, s.after.cold, n.all.cold),
+            (n.before.lightning, s.after.lightning, n.all.lightning),
+        ] {
+            // (The finished result may give one up; no step gives up more.)
+            assert!(is >= was || is >= ends, "{s:?}");
+        }
+    }
 }

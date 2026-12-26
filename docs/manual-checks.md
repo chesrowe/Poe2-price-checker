@@ -1799,6 +1799,13 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       is offered. "Send to in-game planner" on a find, and in the passive
       tree window while the find is shown, writes "<build>
       (optimizer).build" with a plan open or not. Needs PoB.
+- [ ] On your own character, goal your bossing rotation: "Next five buys"
+      under a search's result and under a long search's find. The steps
+      come one after another, the item tooltips compare with what you
+      wear, a Lineage gem has its price, and a price check meanwhile takes
+      no longer than usual. Buy the first step in game: no requirement
+      turns red and no resistance drops under its cap. (Harness,
+      `optimizer_next_buys`: uniques on the fixture build.)
 - [ ] On your own character: "Compare with my build" on a long search's
       find, one from before this version too: its rotations' DPS are what
       the Skill rotation window says now and with the find in the plan, and

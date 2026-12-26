@@ -920,6 +920,7 @@ mod tests {
             score_after: 0.0,
             price: None,
             net: None,
+            lineage: false,
             way: Vec::new(),
             wanted: false,
             switched: false,
