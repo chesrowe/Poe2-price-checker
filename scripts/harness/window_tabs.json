@@ -1,0 +1,27 @@
+{
+  "about": "The Upgrades window's tabs: its menu row opens it on the optimizer, a click on the other tab shows Trade for items and one back the optimizer, and the row opens it on the tab it was left on.",
+  "steps": [
+    "menu",
+    {"wait": "ready"},
+    {"click": {"label": "Upgrades", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "optimizer"}},
+    {"tree": "tabs.txt"},
+    {"shot": "optimizer.png"},
+    {"click": {"label": "Trade for items", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trader"}},
+    {"shot": "trader.png"},
+    {"click": {"label": "Optimizer", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "optimizer"}},
+    {"click": {"label": "Trade for items", "role": "Button"}},
+    {"wait": "ready"},
+    "menu",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/menu/13/open", "equals": true}},
+    {"click": {"label": "Upgrades", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trader"}}
+  ]
+}

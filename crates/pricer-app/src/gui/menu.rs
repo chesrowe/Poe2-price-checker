@@ -64,7 +64,7 @@ const TIP_IDLE: &str = "Hover a row to see what it opens";
 const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button";
 
 /// A window the menu opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Entry {
     Market,
     LootFilter,
@@ -83,10 +83,13 @@ pub enum Entry {
     Trader,
     Craft,
     Settings,
+    /// The window with the optimizer and the Trader as its tabs. It has no
+    /// hotkey of its own: each tab's opens it there.
+    Upgrades,
 }
 
 impl Entry {
-    /// Every entry, in the list's order.
+    /// Every screen with a hotkey, in the order of `Config::window_hotkeys`.
     pub const ALL: [Entry; 17] = [
         Entry::Market,
         Entry::LootFilter,
@@ -107,6 +110,41 @@ impl Entry {
         Entry::Settings,
     ];
 
+    /// The list's rows (and the tray's), in order: the windows. What is a
+    /// tab of one has no row of its own (Ches, 2026-12-26: as few windows
+    /// as possible).
+    pub const ROWS: [Entry; 16] = [
+        Entry::Market,
+        Entry::LootFilter,
+        Entry::Campaign,
+        Entry::Checkup,
+        Entry::Road,
+        Entry::Sheet,
+        Entry::Calcs,
+        Entry::Rotation,
+        Entry::PobConfig,
+        Entry::Skills,
+        Entry::Items,
+        Entry::Tree,
+        Entry::Build,
+        Entry::Upgrades,
+        Entry::Craft,
+        Entry::Settings,
+    ];
+
+    /// The windows with tabs, and theirs in order.
+    pub const TABBED: [(Entry, &'static [Entry]); 1] =
+        [(Entry::Upgrades, &[Entry::Optimizer, Entry::Trader])];
+
+    /// Its name on its tab, where the window's title says the rest.
+    pub fn tab_label(self) -> &'static str {
+        match self {
+            Entry::Optimizer => "Optimizer",
+            Entry::Trader => "Trade for items",
+            other => other.label(),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Entry::Market => "Market at a glance",
@@ -126,10 +164,11 @@ impl Entry {
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Settings => "Settings",
+            Entry::Upgrades => "Upgrades",
         }
     }
 
-    fn tip(self) -> &'static str {
+    pub fn tip(self) -> &'static str {
         match self {
             Entry::Market => "poe.ninja's prices by category, your favourites and recent checks",
             Entry::LootFilter => {
@@ -182,6 +221,10 @@ impl Entry {
                 "The crafting simulator: the item last opened in it, or one from any base"
             }
             Entry::Settings => "The app's settings",
+            Entry::Upgrades => {
+                "What to change next: the build optimizer, and the best items on \
+                 the trade site for each slot"
+            }
         }
     }
 }
@@ -614,9 +657,23 @@ mod tests {
         assert!(outside((5, 5), &[]), "nothing found: anywhere is outside");
     }
 
+    /// Folding windows into tabs loses none: each screen with a hotkey is a
+    /// row of its own or a tab of one, never both.
+    #[test]
+    fn every_screen_is_a_row_or_a_tab_of_one() {
+        for entry in Entry::ALL {
+            let windows = Entry::TABBED
+                .iter()
+                .filter(|(window, tabs)| Entry::ROWS.contains(window) && tabs.contains(&entry))
+                .count();
+            let rows = Entry::ROWS.iter().filter(|e| **e == entry).count();
+            assert_eq!(windows + rows, 1, "{entry:?}");
+        }
+    }
+
     /// Every row, as the list shows them, with a hotkey on each.
     fn every_row() -> Vec<Row> {
-        Entry::ALL
+        Entry::ROWS
             .iter()
             .map(|&entry| Row {
                 entry,
@@ -683,7 +740,7 @@ mod tests {
         rows[12].enabled = false;
         let m = measure(&ctx, &rows, &egui::FontId::proportional(16.0));
         ctx.fonts_mut(|fonts| {
-            for tip in Entry::ALL
+            for tip in Entry::ROWS
                 .iter()
                 .map(|e| e.tip())
                 .chain([TIP_DISABLED, TIP_IDLE])

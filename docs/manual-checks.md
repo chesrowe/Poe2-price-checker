@@ -1114,7 +1114,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 
 - [ ] Each window in the menu (Market, Loot filter, Campaign, Character,
       Calcs, Skill rotation, Configuration, Skills, Items, Passive tree,
-      Build, Build optimizer, Trade for items, Crafting simulator,
+      Build, Upgrades, Crafting simulator,
       Settings): the arrow beside the close button folds it to its title
       bar, with no strip under it on a monitor of another scale; the bar
       drags; the arrow or a double click opens it out to the size it had.
@@ -1127,6 +1127,23 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       the size it was left at, several times over (it shrank each time).
 - [ ] A window closed from the menu opens again where it was, not at a place
       of Windows' choosing.
+
+### Windows with tabs (Upgrades)
+
+- [ ] (Harness, `window_tabs`) Upgrades opens from the menu on the
+      Optimizer tab; a click changes tab; it opens again on the tab it was
+      left on.
+- [ ] The arrow on the current tab opens it in a window of its own beside
+      Upgrades, which shows the other tab. Closing it, "Put back in
+      Upgrades", or a click on its muted tab puts it back.
+- [ ] Each tab's own hotkey (Settings) opens Upgrades on that tab, moves an
+      open window to the tab, opens a folded one out, and closes the window
+      when that tab is showing.
+- [ ] A quick search started, then the other tab: the Optimizer tab says
+      "working", then "ready", as does the menu's row with the window closed.
+- [ ] Both windows open again where they were left. A box typed in takes the
+      keyboard; a click elsewhere in the window, changing tab or closing the
+      window gives it back to the game.
 
 ### Next passives
 

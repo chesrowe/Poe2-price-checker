@@ -495,7 +495,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Upgrades,
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -504,7 +504,16 @@ it opens and closes that window, and shows on its row. The app takes these
 keys only while the game or one of its windows is in front, so they don't
 reach the game then but work as usual in other programs; one that is the
 price hotkey's or another window's is refused. The tray's menu opens the
-same windows except the simulator.
+same windows.
+
+**Windows with tabs:** screens that belong together share one window.
+Upgrades has two tabs, Optimizer and Trade for items. The menu opens it on
+the tab it was left on; a tab's own hotkey opens it on that tab, moves an
+open window to it, and closes the window when that tab is showing. The
+small arrow on the current tab lifts it out into a window of its own, to
+see both at once; closing that window (or "Put back in Upgrades") puts the
+tab back. A search goes on while you look at another tab or close the
+window: its tab and the menu's row say "working", then "ready".
 
 ### Market at a glance
 
@@ -1550,7 +1559,7 @@ every build the app sent off the game's list at any time (only files the app
 wrote: a poe.ninja export there stays). Nothing of the game's is read or
 changed. Optional hotkey: `build_hotkey`.
 
-**Build optimizer:** "Build optimizer (PoB)" in the menu
+**Build optimizer:** Upgrades in the menu, the Optimizer tab,
 button's list or the tray opens a window that
 lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, or any
@@ -1900,7 +1909,7 @@ key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs your
 character's build.
 
-**Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
+**Trade for items (Path of Building's Trader):** Upgrades, the Trade for items tab,
 in the menu button's list or the tray's menu opens a window
 like Path of Building's "Trade for these items": a row for each gear slot
 of your PoB build, with what you wear there. "Find best" has Path of

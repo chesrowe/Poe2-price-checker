@@ -201,7 +201,6 @@ pub struct Optimizer {
     /// A text box has the keyboard (the window takes it from the game
     /// while one is typed in); whether the window has it now.
     pub typing: bool,
-    pub keyboard: bool,
     /// The goals and points the build has (PoB's answer).
     facts: Option<Result<OptimizeInfo, String>>,
     asking: Option<u64>,
@@ -331,6 +330,8 @@ pub struct Optimizer {
     rare_ticks: Vec<bool>,
     /// When the running search started, for its clock.
     run_started: Option<Instant>,
+    /// Its result was on screen: nothing left to call "ready".
+    run_seen: bool,
     /// What the last Save plan / Drop plan pressed here did, said once it's
     /// done (Ches couldn't find Drop plan: it now sits by the results).
     plan_done: Option<&'static str>,
@@ -399,7 +400,6 @@ impl Optimizer {
         Optimizer {
             open: false,
             typing: false,
-            keyboard: false,
             facts: None,
             asking: None,
             next: 0,
@@ -462,6 +462,7 @@ impl Optimizer {
             rare_open: None,
             rare_ticks: Vec::new(),
             run_started: None,
+            run_seen: false,
             plan_done: None,
             sending_planner: false,
             planner: None,
@@ -1174,17 +1175,27 @@ impl Optimizer {
         matches!(self.run, Some(Run::Running { .. }))
     }
 
-    /// The bar's words: folded, how the search is doing, since a window
+    /// What its tab and the menu's row say of it while it isn't looked at:
+    /// a search goes on with the window closed or on another tab.
+    pub fn menu_note(&self) -> Option<&'static str> {
+        if self.running() || self.long.running().next().is_some() {
+            Some("working")
+        } else {
+            (matches!(self.run, Some(Run::Done(Ok(_)))) && !self.run_seen).then_some("ready")
+        }
+    }
+
+    /// The bar's words, folded: how the search is doing, since a window
     /// folded out of the way while it runs is watched for just that.
-    fn bar_title(&self, folded: bool) -> String {
+    pub fn bar_title(&self) -> String {
         match &self.run {
-            Some(Run::Running { .. }) if folded => {
+            Some(Run::Running { .. }) => {
                 let seconds = self.run_started.map_or(0, |t| t.elapsed().as_secs());
                 format!("{WINDOW_TITLE}: searching, {}", clock(seconds))
             }
             // Why is said in the window: a bar has no room for it.
-            Some(Run::Done(Err(_))) if folded => format!("{WINDOW_TITLE}: failed"),
-            Some(Run::Done(Ok(_))) if folded => format!("{WINDOW_TITLE}: ready"),
+            Some(Run::Done(Err(_))) => format!("{WINDOW_TITLE}: failed"),
+            Some(Run::Done(Ok(_))) => format!("{WINDOW_TITLE}: ready"),
             _ => WINDOW_TITLE.to_owned(),
         }
     }
@@ -1218,6 +1229,7 @@ impl Optimizer {
         self.tab = None;
         self.rare_open = None;
         self.run_started = Some(Instant::now());
+        self.run_seen = false;
         self.plan_done = None;
         self.planner = None;
         self.skip = None;
@@ -1521,51 +1533,6 @@ impl Optimizer {
         }
         v
     }
-}
-
-pub fn window(
-    ctx: &egui::Context,
-    o: &mut Optimizer,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard (but while a box is typed in).
-        .with_active(false)
-        // Wide enough for two change toggles side by side and the results'
-        // columns (the mockup Ches approved is 600 wide).
-        .with_inner_size([600.0, 820.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("optimizer"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, &o.bar_title(fold.folded()), fold);
-                if bar.closed {
-                    o.open = false;
-                    return;
-                }
-                if bar.folded {
-                    // No box to type in: the game gets the keyboard back.
-                    o.typing = false;
-                    if o.running() {
-                        // The clock in the bar counts on.
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_secs(1));
-                    }
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, o, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-                o.typing = ui.ctx().text_edit_focused();
-            },
-        )
-    });
-    hold
 }
 
 /// The edge of a box that's on (a change ticked, the running search): the
@@ -4798,6 +4765,7 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
 
 /// The tab strip at the window's top.
 pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
+    o.run_seen = !o.running();
     o.long.refresh(o.build_now.as_deref());
     // The long searches' files change on their own: look again in a moment.
     ui.ctx().request_repaint_after(long::READ_EVERY);
@@ -5295,14 +5263,31 @@ mod tests {
     #[test]
     fn a_folded_window_says_how_the_search_is_doing() {
         let mut o = Optimizer::new();
-        assert_eq!(o.bar_title(true), "Build optimizer");
+        assert_eq!(o.bar_title(), "Build optimizer");
         o.started(PathBuf::from("b.xml"), None);
-        assert_eq!(o.bar_title(true), "Build optimizer: searching, 0 s");
-        assert_eq!(o.bar_title(false), "Build optimizer");
+        assert_eq!(o.bar_title(), "Build optimizer: searching, 0 s");
         o.event(OptimizeEvent::Done(Ok(OptimizeInfo::default())));
-        assert_eq!(o.bar_title(true), "Build optimizer: ready");
+        assert_eq!(o.bar_title(), "Build optimizer: ready");
         o.event(OptimizeEvent::Done(Err("no".into())));
-        assert_eq!(o.bar_title(true), "Build optimizer: failed");
+        assert_eq!(o.bar_title(), "Build optimizer: failed");
+    }
+
+    /// Its tab and the menu's row tell of a search nobody is looking at,
+    /// until its results have been on screen.
+    #[test]
+    fn a_search_out_of_sight_says_when_it_is_ready() {
+        let mut o = Optimizer::new();
+        assert_eq!(o.menu_note(), None);
+        o.started(PathBuf::from("b.xml"), None);
+        assert_eq!(o.menu_note(), Some("working"));
+        o.event(OptimizeEvent::Done(Ok(OptimizeInfo::default())));
+        assert_eq!(o.menu_note(), Some("ready"));
+        o.run_seen = true;
+        assert_eq!(o.menu_note(), None);
+        // The next search's results are news again.
+        o.started(PathBuf::from("b.xml"), None);
+        o.event(OptimizeEvent::Done(Ok(OptimizeInfo::default())));
+        assert_eq!(o.menu_note(), Some("ready"));
     }
 
     /// A budget kept as 50 exalted, and prices that come in divines (the
