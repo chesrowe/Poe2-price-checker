@@ -70,4 +70,4 @@ pub(crate) use process::*;
 pub use service::*;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

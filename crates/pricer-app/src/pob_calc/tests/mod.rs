@@ -7,7 +7,7 @@ mod edit;
 mod import;
 mod long_search;
 mod mechanics;
-mod optimizer;
+pub(crate) mod optimizer;
 mod rotation;
 mod trader;
 

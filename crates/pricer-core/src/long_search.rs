@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::optimize::{Move, Numbers, OptimizeRequest};
+use crate::pob::Change;
 
 /// How many distinct finds are kept (the window and `--status` show them).
 pub const TOP: usize = 10;
@@ -301,6 +302,11 @@ impl FocusNote {
 pub struct LongState {
     #[serde(default)]
     pub version: u32,
+    /// Its finds are known to keep the passives an off-hand needs
+    /// ([`LongState::drop_refunds_of`]). Missing: a search kept from before
+    /// 2026-12-26, whose finds may not.
+    #[serde(default)]
+    pub refunds_checked: bool,
     /// The build file searched.
     #[serde(default)]
     pub build: String,
@@ -395,6 +401,7 @@ impl LongState {
     pub fn new(build: String, build_hash: String, ask: OptimizeRequest, now: u64) -> LongState {
         LongState {
             version: VERSION,
+            refunds_checked: true,
             build,
             build_hash,
             ask,
@@ -522,22 +529,93 @@ impl LongState {
     /// the workers' cursors, and tried again from there.
     pub fn build_changed(&mut self, hash: String, now: u64) -> Vec<Combo> {
         for f in std::mem::take(&mut self.top) {
-            if !f.combo.is_empty() && self.retry.iter().all(|w| w.combo != f.combo) {
-                self.retry.push(f);
+            self.try_again(f);
+        }
+        self.seed = None;
+        self.base = None;
+        // The old build's; the first find on the new one brings its own.
+        self.before = None;
+        self.forget_scores();
+        self.build_hash = hash;
+        self.note(
+            "Your build changed: what was found is tried again on it",
+            now,
+        );
+        self.to_retry()
+    }
+
+    /// Drops the finds that refunded one of `held`: the build's passives a
+    /// worn off-hand can't be held without. Until v0.1.240 the search took
+    /// such a refund (Giant's Blood under two two-handers) for free, and the
+    /// score it gave is of a build the game empties a hand of. Kept, it would
+    /// stay the best for good, as no real build reaches it, and where the
+    /// search starts from: a friend of Ches's was told to refund it
+    /// (2026-12-26). Their combinations are tried again. How many went.
+    ///
+    /// Once per search (`refunds_checked`): later finds are made by the rule
+    /// itself, and one that swapped the off-hand may have refunded the
+    /// passive rightly. Dropping that too, this once, only costs a retry.
+    pub fn drop_refunds_of(&mut self, held: &[u32], now: u64) -> usize {
+        if std::mem::replace(&mut self.refunds_checked, true) {
+            return 0;
+        }
+        let gone = |f: &Find| {
+            held.iter().any(|id| {
+                if f.tree_alloc.is_empty() {
+                    // A find with no tree kept says it by its changes alone.
+                    f.moves
+                        .iter()
+                        .any(|m| matches!(m.change, Change::Dealloc { node, .. } if node == *id))
+                } else {
+                    !f.tree_alloc.contains(id)
+                }
+            })
+        };
+        let mut dropped = 0;
+        for f in std::mem::take(&mut self.top) {
+            if gone(&f) {
+                dropped += 1;
+                self.try_again(f);
+            } else {
+                self.top.push(f);
             }
+        }
+        for start in [&mut self.seed, &mut self.base] {
+            if start.as_ref().is_some_and(gone) {
+                *start = None;
+                dropped += 1;
+            }
+        }
+        if dropped > 0 {
+            // The workers measure against the best they had, gone with it.
+            self.forget_scores();
+            self.note(
+                "Finds that refunded a passive your off-hand needs were dropped, and are worked out again",
+                now,
+            );
+        }
+        dropped
+    }
+
+    /// Puts a find among those to try again: its combination, if it has one.
+    fn try_again(&mut self, f: Find) {
+        if !f.combo.is_empty() && self.retry.iter().all(|w| w.combo != f.combo) {
+            self.retry.push(f);
         }
         // As many as are ever kept: a build changing every half hour
         // before any is tried mustn't pile them up. The newest builds'
         // finds are the better guess, so the oldest go.
         let over = self.retry.len().saturating_sub(TOP);
         self.retry.drain(..over);
-        self.seed = None;
-        self.base = None;
+    }
+
+    /// Forgets every score the workers and the focuses measure against, for
+    /// when what was scored no longer stands. Where they are in the stages
+    /// stays.
+    fn forget_scores(&mut self) {
         for note in self.foci.values_mut() {
             (note.from, note.best) = (None, None);
         }
-        // The old build's; the first find on the new one brings its own.
-        self.before = None;
         for w in self.workers.values_mut() {
             for c in w.cursors_mut().filter_map(|c| c.as_object_mut()) {
                 c.remove("best");
@@ -550,17 +628,19 @@ impl LongState {
                 }
             }
         }
-        self.build_hash = hash;
+    }
+
+    /// A line in the tally that isn't a new best.
+    fn note(&mut self, text: &str, now: u64) {
         self.tally.push(TallyEntry {
             at: now,
             seconds: self.seconds,
             stage: String::new(),
             score: 0.0,
             items: Vec::new(),
-            note: Some("Your build changed: what was found is tried again on it".into()),
+            note: Some(text.into()),
             start: None,
         });
-        self.to_retry()
     }
 
     /// Keeps the search to one kind of change from now on (none: every
@@ -891,6 +971,49 @@ mod tests {
 
     fn state() -> LongState {
         LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 100)
+    }
+
+    /// A search kept from before the off-hand rule: what refunded Giant's
+    /// Blood goes, from the list and from where the search starts, and so do
+    /// the scores the workers would hold everything else to.
+    #[test]
+    fn finds_that_refunded_what_the_off_hand_needs_are_dropped() {
+        const HELD: u32 = 7;
+        let with = |mut f: Find, tree: &[u32]| {
+            f.tree_alloc = tree.to_vec();
+            f
+        };
+        let mut s = state();
+        s.workers.entry(0).or_default().at(
+            None,
+            serde_json::json!({"stage": "trees", "best": 200.0, "seed_score": 180.0,
+                "trees": {"round": 2}}),
+        );
+        s.add_find(with(find("seed", 180.0, &[]), &[1, 2]), 1);
+        s.add_find(with(find("trees", 200.0, &[]), &[1, 3]), 2);
+        s.add_find(with(find("pairs", 190.0, &["Ring A"]), &[1, 2]), 3);
+        s.add_find(with(find("pairs", 185.0, &["Ring B"]), &[1, HELD]), 4);
+        let before = s.clone();
+        // A search of this version has nothing to drop.
+        assert_eq!(s.drop_refunds_of(&[HELD], 5), 0);
+        assert_eq!(s, before);
+        // One of an older version: its file doesn't say.
+        s.refunds_checked = false;
+        assert_eq!(s.drop_refunds_of(&[HELD], 5), 3);
+        assert_eq!(s.best(), Some(185.0));
+        assert!(s.seed.is_none());
+        assert_eq!(s.to_retry().len(), 1, "Ring A's combination again");
+        let cursor = s.workers[&0].cursor.as_object().unwrap();
+        assert!(!cursor.contains_key("best") && !cursor.contains_key("seed_score"));
+        assert_eq!(cursor["trees"]["round"], 2);
+        assert!(s.tally.last().unwrap().note.is_some());
+        // Once: and a build that needs no such passive loses nothing.
+        assert_eq!(s.drop_refunds_of(&[HELD], 6), 0);
+        let mut s = before;
+        s.refunds_checked = false;
+        assert_eq!(s.drop_refunds_of(&[], 5), 0);
+        assert_eq!(s.best(), Some(200.0));
+        assert!(s.seed.is_some());
     }
 
     /// Kept to the passives, then to every kind again (Ches, 2026-12-24):
