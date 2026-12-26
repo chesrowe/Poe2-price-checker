@@ -343,6 +343,11 @@ pub struct Rotation {
     /// fresh pack is fought from the start there already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fight: Option<f64>,
+    /// The traps set before the boss wakes ([`Opener`] says why it's apart
+    /// from the steps). None (the default, and every rotation kept before
+    /// 2026-12-26): none are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<Opener>,
 }
 
 /// The least and the most seconds [`Rotation::fight`] can be: under the
@@ -709,6 +714,37 @@ impl Rotation {
                 });
             }
         }
+        // The traps set before the boss wakes: `free`, as their throwing
+        // is over when the fight begins (and so is the swap to their weapon
+        // set). One the build no longer has is left out rather than failing
+        // the whole rotation: the steps don't need it, and the optimizer
+        // tries builds without it.
+        //
+        // The steps are in the list's order whatever order they're thrown
+        // in: PoB's answers are kept by step, and the same ones then serve
+        // for every order compared ([`Rotation::openers_by_first`]).
+        let mut at = Vec::new();
+        let given = self.opener_given();
+        for skill in THROWN_TRAPS {
+            let count = given.map_or(0, |o| o.count(skill));
+            if count == 0 || build.skill_named(skill).is_none() {
+                continue;
+            }
+            steps.push(Step {
+                skill: (*skill).to_owned(),
+                free: true,
+                ..Step::default()
+            });
+            at.push((*skill, steps.len() - 1));
+        }
+        let counts: Vec<(usize, u32)> = given
+            .iter()
+            .flat_map(|o| &o.traps)
+            .filter_map(|t| {
+                let (_, step) = at.iter().find(|(skill, _)| *skill == t.skill)?;
+                Some((*step, t.count))
+            })
+            .collect();
         // Enemies that die are a map's packs, not a boss: PoB works every
         // step out against a non-boss enemy (its "Is the enemy a Boss?"
         // left unset is a Pinnacle boss: more resistance, less damage
@@ -735,6 +771,7 @@ impl Rotation {
             filler,
             filler_unpoisoned,
             triggered,
+            opener: in_turn(&counts),
         }
     }
 

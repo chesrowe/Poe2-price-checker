@@ -784,6 +784,12 @@ enum Command {
         /// account with --kills.
         #[arg(long, value_name = "SECONDS|off")]
         fight: Option<String>,
+        /// Traps set before the boss wakes, going off as you break Stealth
+        /// and costing the fight no time ("Shrapnel Trap x4, Poison Trap
+        /// x3": one of each in turn, the first named first), or `off` / `on` for the ones the rotation has. Needs a
+        /// fight's length (--fight); the DPS without them is shown too.
+        #[arg(long, value_name = "TRAPS|off|on")]
+        opener: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -835,8 +841,8 @@ enum Command {
     /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
     /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
     /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off",
-    /// "tough":8|"off","enemy":"rare","fight":10|"off"}. Exits 1 if a variant
-    /// failed (its error is in the output; the others still run).
+    /// "tough":8|"off","enemy":"rare","fight":10|"off",
+    /// "opener":"Shrapnel Trap x4"|"off"}. Exits 1 if a variant failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: your character's, else the newest).
         #[arg(long, value_name = "PATH")]
@@ -902,6 +908,9 @@ enum Command {
         /// As `rotation --fight`.
         #[arg(long, value_name = "SECONDS|off")]
         fight: Option<String>,
+        /// As `rotation --opener`.
+        #[arg(long, value_name = "TRAPS|off|on")]
+        opener: Option<String>,
         /// Only PoB's stats: leave the rotation out (quicker).
         #[arg(long, conflicts_with_all = ["step", "name"])]
         no_rotation: bool,
@@ -1730,6 +1739,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             tough,
             enemy,
             fight,
+            opener,
             name,
             copy,
             paste,
@@ -1753,6 +1763,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 tough,
                 enemy,
                 fight,
+                opener,
                 name,
                 copy,
                 paste,
@@ -1786,6 +1797,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             tough,
             enemy,
             fight,
+            opener,
             no_rotation,
             saved,
             json,
@@ -1814,6 +1826,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     tough,
                     enemy,
                     fight,
+                    opener,
                 },
                 no_rotation,
                 saved,

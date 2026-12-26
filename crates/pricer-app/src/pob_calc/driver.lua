@@ -6183,6 +6183,11 @@ heard = {
 		PoisonStacks = "multiplierPoisonOnEnemy",
 		ComboStacks = "multiplierCombo",
 		ImpaleExtractedPast8Sec = "conditionImpaleExtractedPast8Sec",
+		-- A trap's place as Stealth breaks (patches/trap_order.lua): one
+		-- setting, a condition for each place.
+		FirstTrap = "stealthTrapOrder",
+		SecondTrap = "stealthTrapOrder",
+		ThirdTrap = "stealthTrapOrder",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -13129,6 +13134,27 @@ rotation_numbers_of = function(env, out)
 	facts.cooldown = num(out.Cooldown) or num(out.TrapCooldown)
 	local stored = num(out.StoredUses)
 	if stored and stored > 1 then facts.stored_uses = stored end
+	-- How many traps can lie at once (7, and what adds to it on the tree and
+	-- the trap, for the weapon set it's thrown from): the traps set before a
+	-- boss wakes are counted up to it. PoB has it on every skill.
+	local types = skill.activeEffect and skill.activeEffect.grantedEffect and skill.activeEffect.grantedEffect.skillTypes
+	if types and types[SkillType.ThrowsTrap] then
+		-- PoB 0.28 looks the game's own 7 up in the wrong table (it's in
+		-- gameConstants, CalcSetup asks characterConstants), so it starts
+		-- from 0: only what adds to it was counted. Put back while its
+		-- lookup finds nothing.
+		local base = data.characterConstants or {}
+		local limit = num(out.ActiveTrapLimit) or 0
+		if not (base["base_number_of_traps_allowed"] or base["TrapBaseLimit"]) then
+			limit = limit + (num((data.gameConstants or {})["TrapBaseLimit"]) or 7)
+		end
+		if limit > 0 then facts.trap_limit = limit end
+		-- How many times more it goes off on average, for its chance to
+		-- Rearm (patches/trap_order.lua; past 100% surpassing).
+		local cfg = skill.skillCfg
+		local rearm = num(skill.skillModList:Sum("BASE", cfg, "TrapRearmChance", "HazardRearmChance"))
+		if rearm and rearm > 0 then facts.trap_rearm = rearm / 100 end
+	end
 	-- The weapon set PoB worked the skill out with (the set its group is
 	-- in), and how long a weapon swap takes (PoB's WeaponSwapSpeed, in ms:
 	-- 250 ms base, sped up by "increased Weapon Swap Speed"): the rotation
@@ -13304,12 +13330,21 @@ rotation_numbers_of = function(env, out)
 				-- each enemy in the cloud, every time (not PoB's stacks for
 				-- a skill used at its speed), held up while the cloud lasts
 				-- (its skill duration, PoB's Duration: 8 s for Poison Trap).
+				-- PoB reads such clouds itself since 0.28 (its output's
+				-- GasCloudPoison) and the patch steps aside: until 2026-12-26
+				-- its flag was all that was looked for, so on PoB 0.28 a
+				-- Poison Trap came to a twentieth of its poison. Still only
+				-- for what a trap sets off, as the patch says why.
 				local gas = false
 				pcall(function() gas = mods:Flag(cfg, "GasCloudPoison") and true or false end)
+				if out.GasCloudPoison and types and types[SkillType.TriggeredByTrap] then gas = true end
 				if gas and kind == "Poison" then
 					local a = facts.ailments[#facts.ailments]
 					a.per_use = 1
 					a.gas = true
+					-- "as Necrotic Poison": no limit but the one from clouds.
+					a.necrotic = true
+					a.limit = nil
 					a.cloud = num(out.Duration)
 				end
 			end
@@ -13701,6 +13736,14 @@ function ops.rotation(req)
 					got.attack_hit = set_off.attack_hit
 					got.extracts = set_off.extracts
 					got.crit_chance = set_off.crit_chance
+					-- A trap that Rearms goes off again: its hit, and the
+					-- ailments of it, that many times over. A gas cloud's
+					-- poison isn't: only one counts on a target.
+					local times = 1 + (throw.trap_rearm or 0)
+					if got.hit then got.hit = got.hit * times end
+					for _, a in ipairs(got.ailments or {}) do
+						if not a.gas and a.per_use then a.per_use = a.per_use * times end
+					end
 					got.reinflict = set_off.reinflict
 					-- The trap's area is what it sets off (Poison Trap's
 					-- cloud, Shrapnel Trap's shards), not the throw's.

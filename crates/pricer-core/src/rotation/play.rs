@@ -102,6 +102,13 @@ pub(super) fn use_time(n: &StepNumbers, step: &Step) -> f64 {
     }
 }
 
+/// Uses the skill stores against its cooldown, at least one.
+pub(super) fn stored_uses(n: &StepNumbers) -> usize {
+    n.stored_uses
+        .filter(|u| u.is_finite() && *u >= 1.0)
+        .map_or(1, |u| (u.round() as usize).min(20))
+}
+
 /// What can differ from one enemy of the pack to the next and changes
 /// PoB's numbers for a hit on it: whether it is an Opening Blow, whether
 /// the enemy is Parried.
@@ -239,6 +246,9 @@ pub(super) struct Play<'a> {
     /// Since when a wait for a cooldown has been passing (none: no wait
     /// is), for the fight's ends that come in the middle of one.
     pub(super) waiting_since: Option<f64>,
+    /// What there is to say of the traps set before the fight
+    /// ([`Play::open`]).
+    pub(super) opener_notes: Vec<String>,
 }
 
 impl<'a> Play<'a> {
@@ -258,7 +268,7 @@ impl<'a> Play<'a> {
     /// [`Play::hook`] for a hook that answers nothing: no list made (the
     /// play-out calls hooks several times a use, and the optimizer plays
     /// a rotation out for every build it tries).
-    fn each(&mut self, mut f: impl FnMut(&mut dyn Mechanic, &mut Self)) {
+    pub(super) fn each(&mut self, mut f: impl FnMut(&mut dyn Mechanic, &mut Self)) {
         let mut mechanics = std::mem::take(&mut self.mechanics);
         for m in mechanics.iter_mut() {
             f(m.as_mut(), self);
@@ -619,22 +629,19 @@ impl<'a> Play<'a> {
         // fight asks ([`Play::mark_at`]), so nothing is copied otherwise.
         let before = (!self.ends.is_empty()).then(|| (self.hits.clone(), self.pack_hits.clone()));
         self.uses_made += 1;
-        let (settings, poisoned) = self.settings_for(i, now);
+        let (settings, poisoned) = self.settings_for(i, now, None);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = answer.closest(&settings);
-        let key = serde_json::to_string(&settings).unwrap_or_default();
-        self.used_under[i]
-            .entry(key)
-            .or_insert_with(|| (0, settings.clone()))
-            .0 += 1;
-        if poisoned {
-            self.poisoned_uses[i] += 1;
-        }
         self.uses[i] += 1;
         // A mechanic may hold the use back to land later (a trap thrown
         // in Stealth goes off when Stealth ends).
         let mut held = false;
         self.each(|m, play| held |= m.holds(play, i, n));
+        // What a use held back is worked out under is what it lands under
+        // ([`Play::set_off`]): a trap thrown in Stealth isn't Stealth's.
+        if !held {
+            self.used_as(i, &settings, poisoned);
+        }
         let others = self.others_numbers(i, n, &settings);
         let mut u = Use {
             step: i,
@@ -669,8 +676,8 @@ impl<'a> Play<'a> {
         // thrown in it go off, after its own hit).
         let mut released = Vec::new();
         self.each(|m, play| released.extend(m.released(play)));
-        for j in released {
-            self.set_off(j);
+        for (j, order) in released {
+            self.set_off(j, order);
         }
         // Not for a triggered use (it takes no time): one that happens
         // while another use's time passes leaves that one under way.
@@ -697,7 +704,9 @@ impl<'a> Play<'a> {
     /// a crit lately, the Darkness; the main target Poisoned), noted as
     /// missing if PoB hasn't worked them out; and whether the main target
     /// is Poisoned.
-    fn settings_for(&mut self, i: usize, now: f64) -> (Settings, bool) {
+    /// `order`: its place among the traps breaking Stealth sets off
+    /// ([`TRAP_ORDER`]); none: it isn't one.
+    fn settings_for(&mut self, i: usize, now: f64, order: Option<usize>) -> (Settings, bool) {
         let step = &self.steps[i];
         let poisoned = self.enemies[0].poisoned(now);
         let mut lately: Vec<&'static str> = Vec::new();
@@ -730,6 +739,9 @@ impl<'a> Play<'a> {
         // before the rotation could tell, 2026-12-22).
         if self.enemies[0].opens() {
             settings.insert(OPENING_BLOW.into(), true.into());
+        }
+        if let Some(k) = order.filter(|k| (1..=TRAP_ORDER_MAX).contains(k)) {
+            settings.insert(TRAP_ORDER.into(), k.into());
         }
         self.want(i, &settings);
         (settings, poisoned)
@@ -904,9 +916,10 @@ impl<'a> Play<'a> {
     /// A use held back (a trap thrown in Stealth) lands now, under the
     /// settings now (no longer Ambushing), and what it triggers comes
     /// with it.
-    fn set_off(&mut self, i: usize) {
+    fn set_off(&mut self, i: usize, order: Option<usize>) {
         let now = self.now;
-        let (settings, poisoned) = self.settings_for(i, now);
+        let (settings, poisoned) = self.settings_for(i, now, order);
+        self.used_as(i, &settings, poisoned);
         let n = self.numbers[i].closest(&settings);
         let step = &self.steps[i];
         let others = self.others_numbers(i, n, &settings);
@@ -927,16 +940,26 @@ impl<'a> Play<'a> {
         self.resolve_deaths(now);
     }
 
+    /// Notes that a use of step `i` landed under `settings`, for what the
+    /// outcome says of the step.
+    fn used_as(&mut self, i: usize, settings: &Settings, poisoned: bool) {
+        let key = serde_json::to_string(settings).unwrap_or_default();
+        self.used_under[i]
+            .entry(key)
+            .or_insert_with(|| (0, settings.clone()))
+            .0 += 1;
+        if poisoned {
+            self.poisoned_uses[i] += 1;
+        }
+    }
+
     /// One of the stored uses of `step`'s skill is spent at `now`: the
     /// soonest up goes, and its cooldown starts once the uses already
     /// coming back are back (they come back one at a time, as PoE2's
     /// cooldowns with stored uses do: four Shrapnel Traps thrown at once
     /// are all back 4 cooldowns later, not one).
     pub(super) fn spend_use(&mut self, step: &Step, n: &StepNumbers, cd: f64, now: f64) {
-        let stored = n
-            .stored_uses
-            .filter(|u| u.is_finite() && *u >= 1.0)
-            .map_or(1, |u| (u.round() as usize).min(20));
+        let stored = stored_uses(n);
         let uses = self
             .ready
             .entry(step_key(step))
@@ -1184,6 +1207,10 @@ pub fn simulate_rotation(
             rotation.tough_given(),
             rotation.enemy,
             length,
+            // By the rotation asked about, not by `played`: the same
+            // answers serve for it without its opener and in the long run
+            // (RotationWorked::from_known).
+            rotation.opener_given().map_or(&[], |_| &played.opener),
         )
     };
     if !rotation.kills {
@@ -1229,13 +1256,15 @@ pub(super) fn simulate_all(
         None,
         None,
         Length::Settled(SETTLED),
+        &[],
     )
 }
 
 /// [`simulate_all`], one enemy of each pack `tough` times as hard to kill
 /// ([`Rotation::tough`]; only counts with a `life`). Kept apart so the
 /// many callers that never have a tough enemy (the tests, the skills used
-/// alone) keep their arguments. Played for `length`.
+/// alone) keep their arguments. Played for `length`, the steps `opener`
+/// used before it begins ([`Play::open`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn simulate_enemies(
     steps: &[Step],
@@ -1249,6 +1278,7 @@ pub(super) fn simulate_enemies(
     tough: Option<f64>,
     enemy: Option<Enemy>,
     length: Length,
+    opener: &[usize],
 ) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
@@ -1343,12 +1373,17 @@ pub(super) fn simulate_enemies(
         at_ends: Vec::new(),
         under_way: None,
         waiting_since: None,
+        opener_notes: Vec::new(),
     };
     play.enemies = play.fresh_pack();
     // Cycles: until the ailments have long settled (`seconds`, and at
     // least 6), measured over the second half.
     let mut cycle_starts = vec![0.0];
     let mut marks: Vec<Mark> = vec![play.mark()];
+    // After the first mark, so its traps count in the fight.
+    if !opener.is_empty() {
+        play.open(opener);
+    }
     let mut first_cycle_damage = 0.0;
     let mut end_poisons = (0.0, 0.0);
     let mut cycles = 0;
@@ -1463,6 +1498,7 @@ pub(super) fn simulate_enemies(
             Length::Fight(seconds) => Some(FightResult {
                 seconds,
                 long_dps: None,
+                no_opener_dps: None,
             }),
             Length::Settled(_) => None,
         },
@@ -1511,10 +1547,15 @@ pub(super) fn simulate_enemies(
             continue;
         }
         let by_itself = triggered.iter().find(|t| t.step == i);
+        // A name's count is all of them thrown, though a fight's "uses" are
+        // by the cycle.
+        let before = opener.iter().filter(|&&j| j == i).count();
         let r = StepResult {
             place: i,
+            before_fight: before as u32,
             label: match by_itself {
                 Some(t) => format!("{} ({})", step.skill, t.kind.label(&t.by)),
+                None if before > 0 => format!("{} x{before}, before the fight", step.skill),
                 None if Some(i) == filler_unpoisoned => format!(
                     "{}, while a cooldown runs and the enemy isn't Poisoned",
                     step.label()
@@ -1614,6 +1655,7 @@ pub(super) fn simulate_enemies(
     for m in &play.mechanics {
         m.notes(&play, cycles, &mut result.notes);
     }
+    result.notes.append(&mut play.opener_notes);
     if pack == 1 {
         result.pack_dps = result.dps;
     }
@@ -1683,6 +1725,7 @@ pub fn alone(
             None,
             None,
             fight.map_or(Length::Settled(SETTLED), Length::Fight),
+            &[],
         ) {
             out.push((step.skill.clone(), r.dps, r.pack_dps));
         }

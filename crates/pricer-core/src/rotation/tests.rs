@@ -10,6 +10,8 @@ fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumber
         name: None,
         use_time: Some(use_time),
         cooldown: None,
+        trap_limit: None,
+        trap_rearm: None,
         hit: Some(hit),
         mana_cost: None,
         ailments,
@@ -3458,6 +3460,7 @@ fn at_one_life(rotation: &Rotation, played: &Played, known: &[StepAnswer]) -> Ro
         rotation.tough_given(),
         rotation.enemy,
         Length::Settled(90.0),
+        &[],
     )
     .unwrap()
 }
@@ -3716,6 +3719,7 @@ fn opening_fight(
         tough,
         enemy,
         Length::Settled(90.0),
+        &[],
     )
     .unwrap()
 }
@@ -3780,6 +3784,7 @@ fn each_enemy_of_a_pack_has_its_own_opening_blow() {
         None,
         None,
         Length::Settled(90.0),
+        &[],
     )
     .unwrap();
     // First cycle: 500, then 10 to the main target and 1,000 to each of
@@ -3825,6 +3830,7 @@ fn the_other_enemies_opening_blow_is_asked_for() {
         None,
         None,
         Length::Settled(90.0),
+        &[],
     )
     .unwrap();
     for i in [0, 1] {
@@ -4715,4 +4721,272 @@ fn a_fights_length_is_set_by_name_wherever_the_rotation_is_kept() {
     assert_eq!(kept.builds["b"].fight, Some(10.0));
     assert_eq!(kept.others["b"][0].fight, Some(20.0));
     assert_eq!(kept.names("b"), ["Bossing", "Mapping"]);
+}
+
+/// A build with two traps, and a rotation of one strike a second for 100
+/// in a 10 s fight; each trap hits for its own amount.
+fn with_opener(opener: Option<Opener>, trap: StepNumbers) -> (Rotation, Played, Vec<StepAnswer>) {
+    let rotation = Rotation {
+        steps: vec![step("Strike")],
+        fight: Some(10.0),
+        opener,
+        ..Rotation::default()
+    };
+    let build = calc_build(&[
+        ("Strike", 1, 1),
+        ("Shrapnel Trap", 2, 1),
+        ("Poison Trap", 3, 1),
+    ]);
+    let played = rotation.played_with(&build);
+    let known = played
+        .steps
+        .iter()
+        .map(|s| match s.skill.as_str() {
+            "Strike" => one(numbers(1.0, 100.0, vec![])),
+            _ => one(trap.clone()),
+        })
+        .collect();
+    (rotation, played, known)
+}
+
+fn a_trap(hit: f64) -> StepNumbers {
+    StepNumbers {
+        trap: true,
+        keeps_stealth: true,
+        cooldown: Some(4.0),
+        stored_uses: Some(4.0),
+        trap_limit: Some(7.0),
+        ..numbers(0.6, hit, vec![])
+    }
+}
+
+fn opener(text: &str) -> Option<Opener> {
+    Some(Opener::parse(text).unwrap())
+}
+
+/// Traps set while the boss couldn't be hurt go off as it wakes: their
+/// damage is all in the fight and their throwing takes none of it (Ches,
+/// 2026-12-26).
+#[test]
+fn traps_set_before_the_fight_cost_it_no_time() {
+    let (r, played, known) = with_opener(opener("Shrapnel Trap x4, Poison Trap x3"), a_trap(500.0));
+    let out = simulate_rotation(&r, &played, &known).unwrap();
+    // 7 x 500 over 10 s, beside the strike's 100 a second untouched.
+    assert!(close(out.dps, 450.0), "{}", out.dps);
+    assert!(close(out.steps[0].hit_dps, 100.0), "{:?}", out.steps[0]);
+    let labels: Vec<_> = out.steps.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(
+        labels[1..],
+        [
+            "Shrapnel Trap x4, before the fight",
+            "Poison Trap x3, before the fight"
+        ]
+    );
+    assert_eq!(out.steps[1].before_fight, 4);
+    // The same answers play the fight without them.
+    let without = simulate_rotation(&r.without_opener(), &played, &known).unwrap();
+    assert!(close(without.dps, 100.0), "{}", without.dps);
+}
+
+/// Off, in the long run and on enemies that die it counts for nothing, and
+/// Path of Building isn't asked about the traps.
+#[test]
+fn an_opener_counts_only_when_on_and_in_a_fight_with_a_length() {
+    let on = with_opener(opener("Poison Trap x3"), a_trap(500.0)).0;
+    assert!(on.opener_given().is_some());
+    let mut off = on.clone();
+    off.opener.as_mut().unwrap().off = true;
+    let long = Rotation {
+        fight: None,
+        ..on.clone()
+    };
+    let dying = Rotation {
+        kills: true,
+        ..on.clone()
+    };
+    let build = calc_build(&[("Strike", 1, 1), ("Poison Trap", 3, 1)]);
+    assert_eq!(on.played_with(&build).opener.len(), 3);
+    for r in [&off, &long, &dying] {
+        assert!(r.opener_given().is_none());
+        let played = r.played_with(&build);
+        assert!(played.opener.is_empty());
+        assert!(played.steps.iter().all(|s| s.skill == "Strike"));
+    }
+    // A trap the build hasn't got (the trap weapon taken off, say) leaves
+    // the rest of the rotation working.
+    let gone = on.played_with(&calc_build(&[("Strike", 1, 1)]));
+    assert!(gone.opener.is_empty());
+}
+
+/// Thrown past the limit, the oldest are gone. One of each in turn: of 4
+/// and 3 with a limit of 5, the first Shrapnel and the first Poison go.
+#[test]
+fn traps_past_the_limit_dont_count() {
+    let trap = StepNumbers {
+        trap_limit: Some(5.0),
+        ..a_trap(500.0)
+    };
+    let (r, played, known) = with_opener(opener("Shrapnel Trap x4, Poison Trap x3"), trap);
+    let out = simulate_rotation(&r, &played, &known).unwrap();
+    assert!(close(out.dps, 100.0 + 250.0), "{}", out.dps);
+    assert!(close(out.steps[1].hit_dps, 150.0));
+    assert!(close(out.steps[2].hit_dps, 100.0));
+    assert!(
+        out.notes.iter().any(|n| n.contains("last 5 of the 7")),
+        "{:?}",
+        out.notes
+    );
+}
+
+/// A trap that's a step of the fight too starts it on cooldown for the ones
+/// set before, but for no more than it stores: 7 thrown over a long intro
+/// aren't 7 cooldowns to wait.
+#[test]
+fn an_openers_traps_start_the_fight_on_cooldown() {
+    let first = |count: u32| {
+        let trap = a_trap(500.0);
+        let mut r = with_opener(None, trap.clone()).0;
+        r.steps = vec![step("Shrapnel Trap")];
+        r.wait = true;
+        r.fight = Some(100.0);
+        r.opener = (count > 0).then(|| {
+            let mut o = Opener::default();
+            o.set("Shrapnel Trap", count);
+            o
+        });
+        let played = r.played_with(&calc_build(&[("Shrapnel Trap", 2, 1)]));
+        let known = vec![one(trap); played.steps.len()];
+        let out = simulate_rotation(&r, &played, &known).unwrap();
+        out.steps[0].hit_dps * 100.0 / 500.0
+    };
+    // In the fight itself: 4 stored and one every 4 s, or only those that
+    // come back.
+    let (fresh, spent, more) = (first(0), first(4), first(7));
+    assert!((fresh - spent - 4.0).abs() < 0.3, "{fresh} {spent}");
+    assert!(close(spent, more), "{spent} {more}");
+}
+
+/// Which weapon set's bonuses a trap has once you've swapped back isn't
+/// settled: the outcome says what it took.
+#[test]
+fn a_trap_from_the_other_weapon_set_says_so() {
+    let trap = StepNumbers {
+        weapon_set: Some(2.0),
+        ..a_trap(500.0)
+    };
+    let (r, played, mut known) = with_opener(opener("Poison Trap"), trap);
+    let said = |known: &[StepAnswer]| {
+        let out = simulate_rotation(&r, &played, known).unwrap();
+        // No swap is paid for: it's over before the fight.
+        assert!(close(out.dps, 150.0), "{}", out.dps);
+        out.notes.iter().any(|n| n.contains("swap back"))
+    };
+    known[0].variants[0].weapon_set = Some(1.0);
+    assert!(said(&known));
+    known[0].variants[0].weapon_set = Some(2.0);
+    assert!(!said(&known));
+}
+
+#[test]
+fn an_opener_reads_as_it_is_written() {
+    let o = Opener::parse("shrapnel trap x4, Weaver's Trap").unwrap();
+    assert_eq!(o.label(), "Shrapnel Trap x4, Weaver's Trap x1");
+    assert_eq!(Opener::parse(&o.label()), Ok(o));
+    for bad in ["", "Viper Strike x2", "Poison Trap x0", "Poison Trap x99"] {
+        assert!(Opener::parse(bad).is_err(), "{bad}");
+    }
+    // None is written for a rotation without one: a long search's file is
+    // named by what it was asked.
+    let plain = serde_json::to_string(&Rotation::default()).unwrap();
+    assert!(!plain.contains("opener"));
+}
+
+/// The first three traps set off as Stealth breaks are told their place, in
+/// the order thrown, after the hit that breaks it; with no Stealth in the
+/// rotation they go off all the same, but in no place that counts.
+#[test]
+fn an_openers_traps_go_off_in_turn_as_stealth_breaks() {
+    let (mut r, _, _) = with_opener(opener("Poison Trap x2, Shrapnel Trap x2"), a_trap(500.0));
+    let build = calc_build(&[
+        ("Shroud", 4, 1),
+        ("Strike", 1, 1),
+        ("Shrapnel Trap", 2, 1),
+        ("Poison Trap", 3, 1),
+    ]);
+    let asked = |r: &Rotation| -> Vec<(String, Option<i64>)> {
+        let played = r.played_with(&build);
+        let known: Vec<_> = played
+            .steps
+            .iter()
+            .map(|s| match s.skill.as_str() {
+                "Strike" | "Shroud" => one(numbers(1.0, 100.0, vec![])),
+                _ => one(a_trap(500.0)),
+            })
+            .collect();
+        let out = simulate_rotation(r, &played, &known).unwrap();
+        out.missing
+            .iter()
+            .map(|(i, s)| {
+                let place = s.get(TRAP_ORDER).and_then(serde_json::Value::as_i64);
+                (played.steps[*i].skill.clone(), place)
+            })
+            .filter(|(skill, _)| skill.contains("Trap"))
+            .collect()
+    };
+    let placed = |skill: &str, k: Option<i64>| (skill.to_owned(), k);
+    assert!(
+        asked(&r).iter().all(|(_, k)| k.is_none()),
+        "{:?}",
+        asked(&r)
+    );
+    r.steps.insert(0, Step::new("Shroud"));
+    // One of each in turn; the fourth has no place.
+    assert_eq!(
+        asked(&r),
+        [
+            placed("Poison Trap", Some(1)),
+            placed("Shrapnel Trap", Some(2)),
+            placed("Poison Trap", Some(3)),
+            placed("Shrapnel Trap", None),
+        ]
+    );
+    let orders = r.by_first_trap();
+    assert_eq!(orders[0].0, "Shrapnel Trap");
+    assert_eq!(asked(&orders[0].1)[0], placed("Shrapnel Trap", Some(1)));
+    // One kind: nothing to pick.
+    r.opener = opener("Poison Trap x3");
+    assert!(r.by_first_trap().is_empty());
+    assert!(r.beside_opener(&build).len() == 2);
+}
+
+/// Two gas clouds on one enemy: the one with more left to deal is the one
+/// that counts, whichever came first.
+#[test]
+fn the_stronger_of_two_gas_clouds_counts() {
+    let cloud = |dps: f64| AilmentNumbers {
+        necrotic: Some(true),
+        gas: Some(true),
+        cloud: Some(8.0),
+        ..poison(1.0, dps, 2.0, None)
+    };
+    let dealt = |first: f64, second: f64| {
+        let mut t = Target {
+            by_step: vec![0.0],
+            ..Target::default()
+        };
+        t.inflict(&numbers(1.0, 0.0, vec![cloud(first)]), 0.0, 0, 0.0);
+        t.inflict(&numbers(1.0, 0.0, vec![cloud(second)]), 0.0, 0, 0.0);
+        t.pass(0.0, 20.0);
+        t.by_step[0]
+    };
+    assert!(
+        close(dealt(150.0, 100.0), 1500.0),
+        "{}",
+        dealt(150.0, 100.0)
+    );
+    assert!(
+        close(dealt(100.0, 150.0), 1500.0),
+        "{}",
+        dealt(100.0, 150.0)
+    );
 }

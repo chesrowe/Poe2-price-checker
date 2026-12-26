@@ -56,6 +56,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         include_str!("patches/herald_of_plague.lua"),
     ),
     ("multitrap", include_str!("patches/multitrap.lua")),
+    ("trap_order", include_str!("patches/trap_order.lua")),
     ("missing_life", include_str!("patches/missing_life.lua")),
     ("unknown_gems", include_str!("patches/unknown_gems.lua")),
     ("rage", include_str!("patches/rage.lua")),

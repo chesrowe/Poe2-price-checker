@@ -78,6 +78,17 @@ impl RotationWorked {
         unknown_settings: Vec<String>,
     ) -> RotationWorked {
         let played = rotation.played_with(&last.build);
+        // Before the build's facts are moved. A kind the build has no more
+        // is no choice: its order plays the others alone.
+        let by_first: Vec<(String, Rotation, Played)> = rotation
+            .by_first_trap()
+            .into_iter()
+            .filter(|(skill, _)| last.build.skill_named(skill).is_some())
+            .map(|(skill, r)| {
+                let played = r.played_with(&last.build);
+                (skill, r, played)
+            })
+            .collect();
         let mut worked = RotationWorked::without(last.build, None);
         worked.unknown_settings = unknown_settings;
         worked.skill_parts = last.skill_parts;
@@ -118,9 +129,23 @@ impl RotationWorked {
                         fight: None,
                         ..rotation.clone()
                     };
-                    fight.long_dps = simulate_rotation(&long, &played, known)
-                        .ok()
-                        .map(|l| if l.pack > 1 { l.pack_dps } else { l.dps });
+                    let shown = |of: &Rotation, played: &Played| {
+                        simulate_rotation(of, played, known)
+                            .ok()
+                            .map(|l| if l.pack > 1 { l.pack_dps } else { l.dps })
+                    };
+                    fight.long_dps = shown(&long, &played);
+                    if !played.opener.is_empty() {
+                        fight.no_opener_dps = shown(&rotation.without_opener(), &played);
+                    }
+                    if by_first.len() > 1 {
+                        r.opener_first = by_first
+                            .iter()
+                            .filter_map(|(skill, r, played)| {
+                                Some((skill.clone(), shown(r, played)?))
+                            })
+                            .collect();
+                    }
                 }
                 worked.result = Some(r);
                 worked.alone = alone(
@@ -155,6 +180,10 @@ pub struct StepResult {
     /// the JSON.
     #[serde(skip)]
     pub place: usize,
+    /// Traps of this kind set before the fight ([`Opener`]); 0: a step of
+    /// the fight itself.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub before_fight: u32,
     pub label: String,
     /// The skill PoB worked out (its display name).
     pub name: String,
@@ -222,12 +251,29 @@ pub struct RotationResult {
     /// the long run: every rate here is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fight: Option<FightResult>,
+    /// The fight's DPS (the pack's, on a pack) with each kind of the traps
+    /// set before it thrown first, when there are several kinds
+    /// ([`Rotation::by_first_trap`]). Filled in as `one_target` is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opener_first: Vec<(String, f64)>,
     /// On a pack: the same rotation on one enemy alone ([`OneTarget`]).
     /// Filled in for the window and the command line
     /// ([`RotationWorked::from_known`]), not by every play-out: the
     /// optimizer plays the rotation thousands of times and never shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub one_target: Option<OneTarget>,
+}
+
+impl RotationResult {
+    /// Every order of the opener's traps comes to the same (to a part in ten
+    /// thousand: which trap poisons first can move the last digits).
+    pub fn opener_makes_no_difference(&self) -> bool {
+        let all = || self.opener_first.iter().map(|(_, d)| *d);
+        match (all().reduce(f64::max), all().reduce(f64::min)) {
+            (Some(most), Some(least)) => most - least <= most * 1e-4,
+            _ => true,
+        }
+    }
 }
 
 /// The fight a rotation's outcome is counted over.
@@ -242,6 +288,10 @@ pub struct FightResult {
     /// for whoever shows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub long_dps: Option<f64>,
+    /// The same fight without the traps set before it ([`Opener`]), so what
+    /// they add shows; none: none are counted. Filled in with `long_dps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_opener_dps: Option<f64>,
 }
 
 /// How fast a rotation whose enemies die kills them, over the same

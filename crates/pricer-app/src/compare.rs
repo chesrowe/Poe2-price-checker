@@ -113,6 +113,9 @@ pub struct VariantSpec {
     /// As `rotation --fight`: seconds, or `"off"`.
     #[serde(default)]
     pub fight: Option<Value>,
+    /// As `rotation --opener`: the traps, `"off"` or `"on"`.
+    #[serde(default)]
+    pub opener: Option<String>,
 }
 
 impl VariantSpec {
@@ -143,6 +146,7 @@ impl VariantSpec {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             }),
+            opener: self.opener.clone(),
         }
     }
 }
@@ -176,6 +180,7 @@ pub fn parse_variant_arg(arg: &str) -> Result<VariantSpec> {
             tough: None,
             enemy: None,
             fight: None,
+            opener: None,
         },
         Value::Object(mut map) => {
             map.entry("name")
@@ -249,6 +254,12 @@ pub struct RotationOut {
     pub fight_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub long_dps: Option<f64>,
+    /// The same fight without the traps set before it (`opener`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_opener_dps: Option<f64>,
+    /// The DPS with each kind of those traps thrown first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opener_first: Vec<(String, f64)>,
     /// When the enemies die (`kills`): seconds to kill a whole pack, and
     /// Plague Bursts a pack.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -404,6 +415,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         tough: None,
         enemy: None,
         fight: None,
+        opener: None,
     };
     let all =
         std::iter::once((&base_spec, rotations.clone())).chain(specs.iter().zip(variant_rotations));
@@ -594,6 +606,8 @@ fn work_variant(
                     cycle_seconds: Some(res.cycle_seconds),
                     fight_seconds: res.fight.map(|f| f.seconds),
                     long_dps: res.fight.and_then(|f| f.long_dps),
+                    no_opener_dps: res.fight.and_then(|f| f.no_opener_dps),
+                    opener_first: res.opener_first.clone(),
                     pack_seconds: res.kills.as_ref().and_then(|k| k.pack_seconds),
                     bursts_per_pack: res.kills.as_ref().and_then(|k| k.bursts_per_pack),
                     tough_seconds: res.kills.as_ref().and_then(|k| k.tough_seconds),
