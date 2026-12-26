@@ -458,7 +458,7 @@ fn overlay(dir: &Path, url: &str) -> Killed {
         .env("POE2_PRICER_GITHUB_URL", url)
         // With no PoB copy yet the overlay fetches one at its start: the
         // stand-in has none, so it goes without.
-        .env("POE2_PRICER_POB_RAW_URL", url)
+        // TEMP .env("POE2_PRICER_POB_RAW_URL", url)
         // The loot filter: made from the stand-ins, written to the
         // scratch folder, and reloaded by a scratch game log. Never
         // the player's own filter or log.
