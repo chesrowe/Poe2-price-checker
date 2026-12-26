@@ -836,14 +836,12 @@ fn enemies_label(n: u32, whole: &str) -> String {
     }
 }
 
-/// The distances the window offers, in metres: close enough together where
+/// The distances the window offers, in metres: every one up to 8, where
 /// supports change (Close Combat fades from 1 to 3.5 metres, Longshot grows
-/// from 3.5 to 7), and up to 12, where accuracy stops falling. A list rather
-/// than a slider, as nobody measures a throw closer than this; the command
-/// line takes any.
-const DISTANCES: &[f64] = &[
-    1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0,
-];
+/// from 3.5 to 7), then up to 12, where accuracy stops falling. A short list
+/// rather than a slider, as nobody measures a throw closer than this; the
+/// command line takes any.
+const DISTANCES: &[f64] = &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0];
 
 /// "7 m", or where the distance comes from when the step has none.
 fn distance_label(distance: Option<f64>) -> String {
@@ -864,6 +862,8 @@ fn distance_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
         );
         egui::ComboBox::from_id_salt(("rotation-distance", i))
             .selected_text(distance_label(was))
+            // Tall enough for the whole list, so no choice is hidden.
+            .height(320.0)
             .show_ui(ui, |ui| {
                 for d in std::iter::once(None).chain(DISTANCES.iter().copied().map(Some)) {
                     ui.selectable_value(&mut step.distance, d, distance_label(d));
