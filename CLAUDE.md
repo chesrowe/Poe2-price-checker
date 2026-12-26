@@ -66,7 +66,8 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    DPAPI in `account.dat`, never in the config, a log, a test or a fixture,
    and is sent only to GGG's token endpoint and character API, and (with
    the `account:trade` scope) with the Trader's searches and fetches on the
-   real trade site: the site refuses a weighted search to anyone not signed
+   real trade site (the upgrade watch's weighted searches too: the same
+   searches, at most 6 an hour): the site refuses a weighted search to anyone not signed
    in, and the user chose on 2026-12-16 that these go signed in, as PoB's
    own Trader's do. Never to a stand-in. Everything else (price checks'
    searches and fetches, the exchange) stays anonymous.
@@ -74,7 +75,9 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
    the listings come from at least 10 sellers, never more than 100 listings
-   (EE2's ceiling). A refused or failed fetch ends the fetching; what was
+   (EE2's ceiling). The upgrade watch looks only when the limits leave room
+   for a whole check besides (`Limiter::spare_wait`): a check never waits
+   for it. A refused or failed fetch ends the fetching; what was
    found is kept. (The user relaxed the old 20-listing cap on 2026-12-11.)
 9. **No test reaches a live server by default.** Live checks are `#[ignore]`
    tests, run by hand with `--ignored`.
@@ -183,6 +186,8 @@ crates/
                                        documented JSON): its shape, checks, file name
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
+    upgrade_watch.rs                   "Tell me about upgrades": what to look for next and how often,
+                                       when a find is a real upgrade (refused), what's kept (Watch)
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
     config.rs                          Config, its TOML, validation
     craft/                             the crafting simulator: the game's mods and
@@ -277,6 +282,9 @@ crates/
     planner.rs                         the build (plan included) sent to the game's
                                        Documents\...\BuildPlanner folder; `planner`
     trader.rs                          `trader`: the Trader from the command line
+    upgrade_watch.rs                   one look of the upgrade watch: a search and a fetch into room
+                                       the limits have to spare, scored and really worn by a helper of
+                                       its own (cache upgrades.json); `upgrades`
     optimize.rs                        `optimize`: the build optimizer from the command line
     long_search.rs                     `optimize --long`: the long search (workers at low
                                        priority, paused while the game is in front
@@ -321,7 +329,9 @@ crates/
                                        dropdown.rs: long drop-down lists with a search box;
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
-                                       the Trader's window; travel.rs: the Travel to
+                                       the Trader's window; upgrade_watch.rs: its strip
+                                       "Tell me about upgrades", the finds and the note
+                                       over the game (in town only); travel.rs: the Travel to
                                        Hideout buttons every window shares; login.rs: the
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:

@@ -536,6 +536,20 @@ impl Build {
             .collect()
     }
 
+    /// As [`Build::equipped`], the weapons of the sets not in use too: the
+    /// upgrade watch looks after the slots of any set.
+    pub fn worn_in_every_set(&self) -> Vec<(&str, &PobItem)> {
+        let set = self
+            .sets
+            .iter()
+            .find(|s| s.id == self.active_set)
+            .or(self.sets.first());
+        set.into_iter()
+            .flat_map(|s| &s.slots)
+            .filter_map(|(slot, id)| Some((slot.as_str(), self.items.get(id)?)))
+            .collect()
+    }
+
     pub fn stat(&self, name: &str) -> Option<f64> {
         self.stats.get(name).copied()
     }

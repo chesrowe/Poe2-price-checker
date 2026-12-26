@@ -483,6 +483,52 @@ impl Calc {
         Ok(scores)
     }
 
+    /// The build's numbers by the Trader's weights, kept in the helper for
+    /// [`Calc::trade_worn`] to compare with once an item is worn.
+    pub fn trade_worn_mark(
+        &mut self,
+        options: &SearchOptions,
+        main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
+    ) -> Result<()> {
+        self.ask_worn(true, options, main, rotation).map(|_| ())
+    }
+
+    /// What the build, as edited since [`Calc::trade_worn_mark`], gained by
+    /// the Trader's weights; `rotation` as for [`Calc::trade_query`],
+    /// settled anew on the build as it is now.
+    pub fn trade_worn(
+        &mut self,
+        options: &SearchOptions,
+        main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
+    ) -> Result<pricer_core::upgrade_watch::Worn> {
+        let v = self.ask_worn(false, options, main, rotation)?;
+        serde_json::from_value(v).context("PoB's numbers for the item worn")
+    }
+
+    fn ask_worn(
+        &mut self,
+        mark: bool,
+        options: &SearchOptions,
+        main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
+    ) -> Result<Value> {
+        let mut request = json!({
+            "op": "trade_worn",
+            "mark": mark,
+            "weights": options.weights,
+        });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        if let Some(w) = options.weapon_set {
+            request["weapon_set"] = json!(w);
+        }
+        let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
+        self.ask_rotating(request, SCORE_TIMEOUT, rotating)
+    }
+
     /// PoB's uniques that help most in `slot`, best first
     /// (driver.lua's `trade_uniques`): of these `kinds` for a weapon slot
     /// (none: the kind worn), without the ones named in `skip`; `rotation`

@@ -46,6 +46,7 @@ mod shop;
 mod trade_search;
 mod trader;
 mod tree_art;
+mod upgrade_watch;
 mod waystone;
 
 use std::path::PathBuf;
@@ -418,6 +419,32 @@ enum Command {
         #[arg(long, requires = "slot")]
         kind: Option<String>,
         /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Looks for upgrades within a budget, as the Trader's "Tell me about
+    /// upgrades" does: one search and one fetch a look, each good find
+    /// really worn in a copy of the build. Nothing is changed or kept.
+    Upgrades {
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The most to pay, such as "3 divine" (default: the config's).
+        #[arg(long)]
+        budget: Option<String>,
+        /// The least gain, in percent (default: the config's).
+        #[arg(long)]
+        least: Option<u32>,
+        /// The stats to weigh, as `trader --weights`.
+        #[arg(long)]
+        weights: Option<String>,
+        /// The kept skill rotation RotationDPS plays out, by name.
+        #[arg(long)]
+        rotation: Option<String>,
+        /// How many looks, one after the other (each is a trade search).
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=12))]
+        looks: u8,
+        /// Print each look as a line of JSON.
         #[arg(long)]
         json: bool,
     },
@@ -1552,6 +1579,35 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 rotation,
                 jewel,
                 kind,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Upgrades {
+            file,
+            budget,
+            least,
+            weights,
+            rotation,
+            looks,
+            json,
+        }) => {
+            let mut config = load_config(&config_path)?.config;
+            if let Some(b) = budget {
+                config.upgrade_budget = b;
+            }
+            if let Some(l) = least {
+                config.upgrade_least = l;
+            }
+            if let Some(w) = weights {
+                config.trader_weights = w;
+            }
+            upgrade_watch::run(upgrade_watch::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                looks: usize::from(looks),
+                rotation,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

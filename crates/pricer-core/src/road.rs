@@ -532,6 +532,11 @@ impl Road {
         self.moved_on
     }
 
+    /// Whether the player is in a town or hideout; `None` before any area.
+    pub fn resting(&self) -> Option<bool> {
+        self.place.as_ref().map(|p| is_rest(&p.id))
+    }
+
     /// How many times an area was entered or the game left, since the app
     /// started. A number rather than the place itself: the same map gone
     /// back into is a move too.

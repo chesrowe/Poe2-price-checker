@@ -206,6 +206,18 @@ pub struct Config {
     /// The Trader looks for uniques that help too, ranked with the rares
     /// (its window's "Uniques too").
     pub trader_uniques: bool,
+    /// The Trader keeps looking for upgrades by itself, a few searches an
+    /// hour, and says when one is for sale (its window's "Tell me when an
+    /// upgrade is for sale"). Off by default: it searches the trade site
+    /// with nobody asking each time, which is the player's to choose.
+    pub upgrade_watch: bool,
+    /// The most one upgrade may cost: `3 divine` (empty: not set, and the
+    /// watch waits for it).
+    pub upgrade_budget: String,
+    /// The least an upgrade must gain, in percent of the Trader's score.
+    pub upgrade_least: u32,
+    /// The slots the watch leaves alone (`Ring 1`).
+    pub upgrade_skip: Vec<String>,
     /// Long searches go on while the game is in front, rather than pause
     /// (the build optimizer has the tick, under "Keep searching"). Off by
     /// default: a search uses up to half the processor, and whoever hasn't
@@ -337,6 +349,10 @@ impl Default for Config {
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_uniques: true,
+            upgrade_watch: false,
+            upgrade_budget: String::new(),
+            upgrade_least: crate::upgrade_watch::DEFAULT_LEAST,
+            upgrade_skip: Vec::new(),
             long_search_while_playing: false,
             trader_required: String::new(),
             auto_update: true,
@@ -672,6 +688,22 @@ const KEYS: &[(&str, &str)] = &[
         "the Trader looks for uniques that help too (tick it in its window)",
     ),
     (
+        "upgrade_watch",
+        "look for upgrades within the budget now and then (tick it in the Trader)",
+    ),
+    (
+        "upgrade_budget",
+        "the most one upgrade may cost, such as \"3 divine\" (set in the Trader)",
+    ),
+    (
+        "upgrade_least",
+        "the least an upgrade must gain, in percent (1-100)",
+    ),
+    (
+        "upgrade_skip",
+        "slots not looked at for upgrades (untick them in the Trader)",
+    ),
+    (
         "long_search_while_playing",
         "long searches go on while the game is in front, not pause",
     ),
@@ -866,6 +898,17 @@ impl Config {
         }
         if !(1..=crate::trader::MAX_LISTINGS as u32).contains(&self.trader_listings) {
             return invalid("trader_listings", "must be between 1 and 100");
+        }
+        if !(1..=100).contains(&self.upgrade_least) {
+            return invalid("upgrade_least", "must be between 1 and 100");
+        }
+        if !self.upgrade_budget.trim().is_empty()
+            && crate::upgrade_watch::Budget::parse(&self.upgrade_budget).is_none()
+        {
+            return invalid(
+                "upgrade_budget",
+                "must be an amount and exalted, chaos or divine, such as \"3 divine\"",
+            );
         }
         if !UI_SCALE_PCT.contains(&self.ui_scale_pct) {
             return invalid("ui_scale_pct", "must be between 50 and 300");
@@ -1151,6 +1194,10 @@ mod tests {
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,
+            upgrade_watch: true,
+            upgrade_budget: "3 divine".into(),
+            upgrade_least: 8,
+            upgrade_skip: vec!["Ring 1".into()],
             long_search_while_playing: true,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),
             auto_update: false,

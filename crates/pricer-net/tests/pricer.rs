@@ -1321,6 +1321,67 @@ async fn a_uniques_listings_take_one_search_and_one_fetch() {
     assert!(pricer.unique_listings(&query("Odd"), 5).await.is_err());
 }
 
+/// The upgrade watch sends one search, whatever comes back: too few aren't
+/// searched for again, and "too complex" only makes the next one smaller.
+#[tokio::test]
+async fn the_upgrade_watch_never_searches_twice_in_a_look() {
+    let sites = Sites::new().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            json(search_answer("q1", &ids("a", 2), 2))
+                .insert_header("X-Rate-Limit-Policy", "trade-search-request-limit")
+                .insert_header("X-Rate-Limit-Rules", "Ip")
+                .insert_header("X-Rate-Limit-Ip", "10:10:60")
+                .insert_header("X-Rate-Limit-Ip-State", "6:10:0"),
+        )
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let two = ids("a", 2);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", two.join(","))))
+        .respond_with(json(weighted_fetch(&two, 60.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let found = pricer
+        .watch_search(&weighted_query(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(found.result, two);
+    let listings = pricer
+        .watch_fetch(&found.id, &found.result, false, None)
+        .await
+        .unwrap();
+    assert_eq!(listings.len(), 2);
+    // The site counts 6 of 10 used: a price check's three still fit, but
+    // the watch's next search isn't sent into the room left for them.
+    let e = pricer
+        .watch_search(&serde_json::json!({ "name": "Goldrim" }), true, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, pricer_net::NetError::RateLimited { .. }), "{e}");
+}
+
+#[tokio::test]
+async fn an_upgrade_search_too_complex_is_smaller_the_next_time() {
+    let sites = Sites::new().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(ResponseTemplate::new(400).set_body_raw(
+            r#"{"error":{"code":2,"message":"Query is too complex"}}"#,
+            "application/json",
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let e = pricer.watch_search(&query_of(20), false, None).await;
+    assert!(e.unwrap_err().to_string().contains("too complex"));
+}
+
 #[tokio::test]
 async fn the_real_site_without_a_sign_in_is_refused_before_anything_is_sent() {
     let cache = tempfile::tempdir().unwrap();

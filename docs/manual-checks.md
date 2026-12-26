@@ -2058,6 +2058,23 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       pricer-app --bin poe2-pricer a_copy_of_pobs_source_edits -- --ignored
       --nocapture` (after `cargo build -p pricer-app`).
 
+### Told about upgrades (the strip at the top of Trade for items)
+
+- [ ] (Harness, `upgrades`) Ticked with a budget, one search and one fetch
+      find crossbows for the fixture build, listed with price, changes and
+      Travel; the x puts one away.
+- [ ] (Harness, `upgrades_note`) Found while the log says map, the note
+      waits for the hideout.
+- [ ] Signed in to GGG, with a real budget: within a few looks the status
+      line names slots ("Last looked at Ring 1") and no error.
+- [ ] While it is on, price checks answer as fast as before, and never say
+      "Rate limited" for its sake.
+- [ ] A look that starts Path of Building while you play: no stutter. With
+      less than 2 GB of memory free the line says it is waiting for memory.
+- [ ] A find's note over the game in the hideout: the keyboard stays with
+      the game, "Travel to hideout" works, and the item, once bought and
+      imported, gains about what the note said.
+
 ### The Trader (Path of Building's "Trade for these items")
 
 - [ ] (Harness, `trader`) The Trader lists the fixture build's slots;

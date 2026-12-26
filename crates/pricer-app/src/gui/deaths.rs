@@ -577,49 +577,11 @@ fn unsure(ui: &mut Ui, recap: &Recap) {
 /// The note in its own small window at the top of the game's screen, where
 /// it is clear of the summary in the middle; what was pressed in it.
 pub fn note_window(ctx: &egui::Context, d: &mut DeathJournal, game_title: &str) -> Option<Press> {
-    if d.on.is_none() {
-        let game = win::foreground().filter(|(_, title)| title == game_title);
-        d.on = game
-            .and_then(|(game, _)| win::work_area_of(game))
-            .or_else(|| {
-                let (x, y) = win::cursor();
-                win::work_area_at(x, y)
-            });
-    }
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(NOTE_TITLE)
-        .with_always_on_top()
-        .with_taskbar(false)
-        // The game keeps the keyboard, and stays in front for the picture.
-        .with_active(false)
-        .with_resizable(false)
-        .with_inner_size([NOTE_WIDTH, 120.0]);
-    let (press, size, ppp) = ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("you died"),
-        builder,
-        |ui, _class| {
-            let shown = egui::Frame::central_panel(ui.style())
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_width(NOTE_WIDTH - 24.0);
-                    note(ui, d)
-                });
-            let height = shown.response.rect.height();
-            (
-                shown.inner,
-                [NOTE_WIDTH, height.ceil()],
-                ui.ctx().pixels_per_point(),
-            )
-        },
-    );
-    if let (Some(window), Some(on)) = (win::find(NOTE_TITLE), d.on) {
-        win::set_styles(window, true);
-        let (w, h) = super::placed::in_pixels(size, ppp);
-        let at = (on.left + (on.right - on.left - w) / 2, on.top + 8);
-        if win::window_size(window) != Some((w, h)) || win::window_at(window) != Some(at) {
-            win::place(window, at.0, at.1, w, h);
-        }
-    }
+    let mut on = d.on;
+    let press = super::placed::top_note(ctx, NOTE_TITLE, NOTE_WIDTH, &mut on, game_title, |ui| {
+        note(ui, d)
+    });
+    d.on = on;
     press
 }
 

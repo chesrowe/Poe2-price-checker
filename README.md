@@ -51,7 +51,8 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   bleeding, blinded, your charges and buffs...), its Skills tab (try
   gems as a plan) and its Items tab (try other gear as a plan), where to spend your
   next passive points, which support gems to use, and PoB's "Trade for
-  these items" (weighted searches for upgrades, put into your build).
+  these items" (weighted searches for upgrades, put into your build), and
+  told when an upgrade within your budget is for sale.
   Planned changes are kept as a plan until you save or drop them. The
   **Check-up** window goes through all of it for you and lists what's
   wrong with your character, worst first, with how to fix each.
@@ -1946,6 +1947,32 @@ the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` pick
 rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel, `--slot "Weapon 2" --kind Focus`
 for a focus).
 
+**Told about upgrades:** tick "Tell me about upgrades" at the top of Trade
+for items, set the most you'd pay for one item ("Up to 3 divine") and the
+least it must gain ("Better by 5%"). While the game is open, the app then
+looks at the trade site about six times an hour, one slot at a time, for
+instant buyouts that make your character better by the window's search
+weights (the line under it says which, and the rotation, which is
+remembered for each build). "Slots..." leaves slots out. An item that
+scores well is first put on in a copy of your build, and you only hear of
+it if it still holds: not if it leaves you short of Strength, Dexterity,
+Intelligence or Spirit, under a resistance cap, slower, without a skill you
+use, or costs more than 5% of anything you weigh. When there is one, a small
+note comes up in town or your hideout (never in a map) with its price, what
+it changes and "Travel to hideout", and goes by itself after 45 seconds.
+Everything found stays listed at the top of the window for six hours, and
+is counted on the menu button until you have looked; the x puts one away.
+Buying is always yours to do: the app never travels by itself.
+
+These looks never hold up a price check: one only goes out when the trade
+site's limits have room to spare for a whole price check besides. Each is at
+most one search and one fetch. The searches for rares go with your GGG
+sign-in, as "Find best" does; those for uniques go without. Path of Building
+is started for a look only when there is something new to weigh, at low
+priority, and not when the PC is short of memory (the line under the box says
+so). `poe2-pricer upgrades --budget "3 divine" --looks 3` does a few looks
+from the command line, for agents.
+
 ### Endgame tracker
 
 "Endgame tracker" in the menu button's list or the tray has three tabs, the
@@ -2177,6 +2204,7 @@ poe2-pricer optimize --long --status             # where every long search is, i
 poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
+poe2-pricer upgrades --budget "3 divine" --looks 3  # looks for upgrades for sale, as the overlay does in the background (for agents; --json)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
@@ -2285,6 +2313,10 @@ key (`alert_move_pct: invalid type …`).
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_uniques` | `true` | The Trader looks for uniques that help too, ranked with the rares ("Uniques too" in its window) |
+| `upgrade_watch` | `false` | Look for upgrades for sale in the background ("Tell me about upgrades" in the Trader's window) |
+| `upgrade_budget` | `""` | The most to pay for one, such as `3 divine` (exalted, chaos or divine); empty = no looks |
+| `upgrade_least` | `5` | The least an upgrade must gain, in percent, 1 to 100 |
+| `upgrade_skip` | `[]` | Slots not looked at ("Slots..." beside it) |
 | `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" in the build optimizer) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |

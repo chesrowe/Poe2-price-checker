@@ -29,13 +29,14 @@ use pricer_net::pricer::TraderFound;
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED, PRICE, RISING};
+use super::upgrade_watch::Upgrades;
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Trade for items";
 
 /// A rare's name, a unique's.
-const RARE: Color32 = Color32::from_rgb(232, 220, 120);
-const UNIQUE: Color32 = Color32::from_rgb(200, 120, 60);
+pub const RARE: Color32 = Color32::from_rgb(232, 220, 120);
+pub const UNIQUE: Color32 = Color32::from_rgb(200, 120, 60);
 
 /// The trade site's statuses, as the Trader offers them.
 const STATUSES: [(&str, &str); 3] = [
@@ -591,6 +592,35 @@ impl Trader {
             && self.want_prices.is_empty()
             && !self.asking_stats
             && !(self.open && self.info.is_none() && self.problem.is_none())
+    }
+
+    /// What the search weights weigh, in words, the rotation by its name:
+    /// `Skill rotation DPS (Bossing with knives), Effective Hit Pool`.
+    /// Empty until PoB told the stats' names.
+    fn weighs(&self) -> String {
+        let Some(Ok(info)) = &self.info else {
+            return String::new();
+        };
+        let mut out = Vec::new();
+        for w in &self.weights {
+            let Some(stat) = info.stats.iter().find(|s| s.stat == w.stat) else {
+                continue;
+            };
+            // The one the picker shows: the pick, else the first.
+            let rotation = (w.stat == trader::ROTATION_STAT)
+                .then(|| {
+                    let named =
+                        |c: &&trader::RotationChoice| Some(&c.name) == self.rotation.as_ref();
+                    let all = &info.rotations;
+                    all.iter().find(named).or(all.first())
+                })
+                .flatten();
+            out.push(match rotation {
+                Some(r) => format!("{} ({})", stat.label, r.name),
+                None => stat.label.clone(),
+            });
+        }
+        out.join(", ")
     }
 
     pub fn options(&self) -> SearchOptions {
@@ -1330,7 +1360,12 @@ impl Trader {
 }
 
 /// The window, while open. Closing it sets `t.open` false.
-pub fn window(ctx: &egui::Context, t: &mut Trader, fold: &mut super::title_bar::Fold) {
+pub fn window(
+    ctx: &egui::Context,
+    t: &mut Trader,
+    upgrades: &mut Upgrades,
+    fold: &mut super::title_bar::Fold,
+) {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
@@ -1349,7 +1384,7 @@ pub fn window(ctx: &egui::Context, t: &mut Trader, fold: &mut super::title_bar::
                 return;
             }
             egui::CentralPanel::default().show(ui, |ui| {
-                super::look::across(ui, |ui| contents(ui, t, f32::INFINITY))
+                super::look::across(ui, |ui| contents(ui, t, upgrades, f32::INFINITY))
             });
             super::title_bar::resize_edges(ui);
         },
@@ -1358,11 +1393,19 @@ pub fn window(ctx: &egui::Context, t: &mut Trader, fold: &mut super::title_bar::
 
 /// The Trader: in its window, or in the panel for a harness run. The rows
 /// are at most `height` tall.
-pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
+pub fn contents(ui: &mut Ui, t: &mut Trader, upgrades: &mut Upgrades, height: f32) {
     if let Some(problem) = &t.problem {
         super::no_build::show(ui, problem);
         return;
     }
+    // Above what waits for PoB: what was found is there to be read at once.
+    let slots: Vec<(String, String)> = t
+        .rows
+        .iter()
+        .map(|r| (r.slot.clone(), r.label.clone()))
+        .collect();
+    super::upgrade_watch::strip(ui, upgrades, &slots, &t.weighs());
+    super::look::separator(ui);
     match &t.info {
         None => {
             ui.horizontal(|ui| {
@@ -2242,7 +2285,7 @@ fn score_label(ui: &mut Ui, s: &Score) {
 }
 
 /// A listing's tooltip: price and seller, PoB's verdict, the item.
-fn tooltip(ui: &mut Ui, f: &Found) {
+pub fn tooltip(ui: &mut Ui, f: &Found) {
     ui.set_max_width(420.0);
     ui.label(RichText::new(f.title()).strong());
     if let Some(p) = &f.result.listing.price {

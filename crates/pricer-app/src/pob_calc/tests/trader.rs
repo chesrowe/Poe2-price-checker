@@ -725,6 +725,37 @@ fn a_copy_of_pobs_source_trades_by_the_rotations_dps() {
         "{:?}",
         a.lines
     );
+    // Really worn (the upgrade watch), it gains what its score said, by the
+    // rotation and by PoB's own stats; taken off again, nothing.
+    let both = SearchOptions {
+        weights: [
+            options.weights.clone(),
+            pricer_core::trader::default_weights(),
+        ]
+        .concat(),
+        ..options.clone()
+    };
+    let scored = calc
+        .trade_score("Ring 1", &[attack.to_owned()], &both, main, Some(&rotation))
+        .unwrap()[0]
+        .score
+        .unwrap();
+    calc.trade_worn_mark(&both, main, Some(&rotation)).unwrap();
+    calc.edit(
+        &Change::Equip {
+            slot: "Ring 1".into(),
+            item: attack.to_owned(),
+        },
+        main,
+    )
+    .unwrap();
+    let on = calc.trade_worn(&both, main, Some(&rotation)).unwrap();
+    assert!((on.score.unwrap() - scored).abs() < 0.5, "{scored} {on:?}");
+    assert_eq!(on.details.len(), 3, "{on:?}");
+    assert_eq!(on.speed_before, on.speed);
+    calc.undo(main).unwrap();
+    let off = calc.trade_worn(&both, main, Some(&rotation)).unwrap();
+    assert!(off.score.unwrap().abs() < 0.01, "{off:?}");
     // The helper is still in step: PoB's own weights work after.
     let plain = SearchOptions {
         weights: pricer_core::trader::default_weights(),

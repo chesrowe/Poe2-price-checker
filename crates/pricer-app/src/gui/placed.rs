@@ -22,6 +22,66 @@ pub(super) fn rescaled((w, h): (i32, i32), was: f32, now: f32) -> (i32, i32) {
     in_pixels([w as f32 / was, h as f32 / was], now)
 }
 
+/// A note over the game: a small window with no title bar at the top of the
+/// game's screen, `width` points wide and as tall as what `add` puts in it.
+/// It never takes the keyboard from the game. `title` is never seen: it is
+/// how the window is found. `on` is the screen it is on, which the caller
+/// keeps while the note is up and clears after, so that the next one finds
+/// its screen again. What `add` returns.
+pub(super) fn top_note<R>(
+    ctx: &egui::Context,
+    title: &str,
+    width: f32,
+    on: &mut Option<win::Area>,
+    game_title: &str,
+    mut add: impl FnMut(&mut egui::Ui) -> R,
+) -> R {
+    if on.is_none() {
+        let game = win::foreground().filter(|(_, title)| title == game_title);
+        *on = game
+            .and_then(|(game, _)| win::work_area_of(game))
+            .or_else(|| {
+                let (x, y) = win::cursor();
+                win::work_area_at(x, y)
+            });
+    }
+    let builder = title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(title)
+        .with_always_on_top()
+        .with_taskbar(false)
+        // The game keeps the keyboard, and stays in front.
+        .with_active(false)
+        .with_resizable(false)
+        .with_inner_size([width, 120.0]);
+    let (inner, size, ppp) = ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of(title),
+        builder,
+        |ui, _class| {
+            let shown = egui::Frame::central_panel(ui.style())
+                .inner_margin(12.0)
+                .show(ui, |ui| {
+                    ui.set_width(width - 24.0);
+                    add(ui)
+                });
+            let height = shown.response.rect.height();
+            (
+                shown.inner,
+                [width, height.ceil()],
+                ui.ctx().pixels_per_point(),
+            )
+        },
+    );
+    if let (Some(window), Some(on)) = (win::find(title), *on) {
+        win::set_styles(window, true);
+        let (w, h) = in_pixels(size, ppp);
+        let at = (on.left + (on.right - on.left - w) / 2, on.top + 8);
+        if win::window_size(window) != Some((w, h)) || win::window_at(window) != Some(at) {
+            win::place(window, at.0, at.1, w, h);
+        }
+    }
+    inner
+}
+
 /// A window of its own that opens where it was last left, at the size it
 /// was last given, and (for one the app moves itself, which never takes
 /// the keyboard) follows a drag on its bar or edges.
