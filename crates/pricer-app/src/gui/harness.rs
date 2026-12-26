@@ -2556,7 +2556,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "config_file": saved,
         "hotkey": hotkey,
     })
-    // Apart: `json!` takes only so many keys at once.
 }
 
 /// Drops the OS's own pointer events, so only the script's pointer counts.
