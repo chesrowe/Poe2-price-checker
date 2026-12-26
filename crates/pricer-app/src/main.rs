@@ -28,6 +28,7 @@ mod log_capture;
 mod logging;
 mod long_search;
 mod loot_filter;
+mod maps;
 mod optimize;
 mod passives;
 mod paths;
@@ -1051,6 +1052,18 @@ enum Command {
         #[arg(long, value_name = "PNG", conflicts_with = "character")]
         picture: Option<PathBuf>,
     },
+    /// The map tracker as JSON: a character's maps, newest first (time,
+    /// deaths, experience, the waystone's mods where known), and the
+    /// averages by map and by waystone mod. Reads the game's log and what
+    /// the overlay kept; writes nothing.
+    Maps {
+        /// The log file (default: the game's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one who ran a map last).
+        #[arg(long)]
+        character: Option<String>,
+    },
     /// The Road to 100 window's numbers as JSON: the character's
     /// experience, its pace and maps to the next level, what a death costs
     /// in play, the omen. Reads the game's log and what GGG last answered;
@@ -2055,6 +2068,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Some(picture) => boss_times::read_picture(&picture)?,
                 None => boss_times::run(&paths.cache_dir, character.as_deref())?,
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Maps { file, character }) => {
+            let config = load_config(&config_path)?.config;
+            maps::run(
+                &config.game_dir,
+                &paths.cache_dir,
+                file,
+                character.as_deref(),
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Road { file, character }) => {

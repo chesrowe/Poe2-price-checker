@@ -30,6 +30,7 @@ mod items;
 pub mod login;
 mod look;
 mod loot_filter;
+mod maps;
 mod market;
 mod menu;
 mod news_note;
@@ -478,6 +479,8 @@ struct App {
     next_alert: u64,
     /// The menu button's window and drag.
     menu_button: Floating,
+    /// The map tracker (the Endgame tracker's Maps tab).
+    maps: maps::MapTracker,
     /// The boss timer, its floating hourglass and its key.
     boss_timer: boss_timer::BossTimer,
     boss_button: Floating,
@@ -764,6 +767,7 @@ impl App {
             renewed: None,
             next_alert: 1,
             menu_button: Floating::default(),
+            maps: maps::MapTracker::new(&ctx, &cache_dir, !read_only),
             boss_timer: boss_timer::BossTimer::new(&ctx, &cache_dir, !read_only),
             boss_button: Floating::default(),
             timer_key: None,
@@ -838,8 +842,11 @@ impl App {
             config.game_dir.clone(),
             app.paths.cache_dir.clone(),
             !app.paths.user_data_read_only,
-            app.deaths.teller(),
-            app.boss_timer.teller(),
+            road::Tellers {
+                deaths: app.deaths.teller(),
+                bosses: app.boss_timer.teller(),
+                maps: app.maps.teller(),
+            },
         );
         if harness.is_some() {
             app.harness = harness;
@@ -1281,6 +1288,8 @@ impl App {
                 // replaces the one before).
                 self.open_site_for = std::mem::take(&mut self.open_site_next).then_some(id);
                 self.checked_items.started(id, (*item).clone());
+                // A waystone checked in the hideout goes with the next map.
+                self.maps.checked(&item);
                 self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
             }
             ToUi::Checked { id, result } => {
@@ -2215,6 +2224,7 @@ impl App {
                                 &mut self.road,
                                 &mut self.deaths,
                                 &mut self.boss_timer,
+                                &mut self.maps,
                                 &mut self.icons,
                                 CRAFT_PANEL_HEIGHT,
                             );
@@ -3073,7 +3083,9 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
-                    Content::Road => self.road.settled() && self.deaths.settled(),
+                    Content::Road => {
+                        self.road.settled() && self.deaths.settled() && self.maps.settled()
+                    }
                     Content::DeathNote => self.deaths.settled(),
                     Content::UpgradeNote | Content::FlipNote => true,
                     Content::LootFilter => self.loot_filter.settled(),

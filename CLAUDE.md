@@ -181,6 +181,8 @@ crates/
                                        storm.rs: storms that hit by themselves;
                                        withered.rs: Withered building up;
                                        lives.rs: enemies that die, averaged over a range of lives)
+    maps.rs                            the map tracker: runs, the waystone that goes with one,
+                                       averages by map and by mod
     boss_times.rs                      the boss timer: the clock, the kills timed by hand, the
                                        averages (map and pinnacle apart) a rotation can follow
     boss_watch.rs                      the boss timer by itself: where the boss's bar and "Map
@@ -250,6 +252,7 @@ crates/
                                        account_xp.json), the log followed into cache road.json; `road`
     deaths.rs                          the death journal's files (cache deaths/: journal.json, the
                                        pictures); `deaths`, `deaths --picture`
+    maps.rs                            the map tracker's file (cache maps.json); `maps`
     boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`,
                                        `boss-times --picture`
     recap.rs                           a picture of the screen (GDI) and Windows' own text reading
@@ -351,7 +354,7 @@ crates/
                                        the crafting simulator's window; road.rs: the Endgame
                                        tracker (a tab each: the Road to 100, with the omen's
                                        reminders, deaths.rs: the Death journal, with the
-                                       note after a death, and boss_timer.rs: Boss times,
+                                       note after a death, maps.rs: Maps, and boss_timer.rs: Boss times,
                                        with the hourglass over the game); campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:

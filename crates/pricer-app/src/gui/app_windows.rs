@@ -1639,6 +1639,7 @@ impl App {
             &mut self.road,
             &mut self.deaths,
             &mut self.boss_timer,
+            &mut self.maps,
             &mut self.icons,
             &mut self.road_window.fold,
         );
