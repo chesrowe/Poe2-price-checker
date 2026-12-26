@@ -77,7 +77,9 @@ pub(super) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     ))
 }
 
-/// An 8-bit RGBA PNG's size and pixels, unmultiplied.
+/// An 8-bit PNG's size and pixels as RGBA, unmultiplied. The app's own
+/// pictures have transparency; a screenshot from another program, handed to
+/// `--picture`, often has none, and is then opaque.
 pub(crate) fn png_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
     let mut reader = png::Decoder::new(Cursor::new(bytes))
         .read_info()
@@ -87,12 +89,14 @@ pub(crate) fn png_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
         .ok_or("the image is too large")?;
     let mut buf = vec![0; size];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    if (info.color_type, info.bit_depth) != (png::ColorType::Rgba, png::BitDepth::Eight) {
-        return Err(format!(
-            "{:?} {:?}, not 8-bit RGBA",
-            info.color_type, info.bit_depth
-        ));
-    }
     buf.truncate(info.buffer_size());
-    Ok(([info.width, info.height], buf))
+    let rgba = match (info.color_type, info.bit_depth) {
+        (png::ColorType::Rgba, png::BitDepth::Eight) => buf,
+        (png::ColorType::Rgb, png::BitDepth::Eight) => buf
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        (color, depth) => return Err(format!("{color:?} {depth:?}, not 8-bit RGB or RGBA")),
+    };
+    Ok(([info.width, info.height], rgba))
 }
