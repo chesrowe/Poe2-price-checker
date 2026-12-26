@@ -183,8 +183,8 @@ pub fn show(ui: &mut Ui, o: &mut Optimizer, of: &Bought) {
         }
         ui.label(
             RichText::new(
-                "The most for your money first. Your requirements and resistances still hold \
-                 after every step.",
+                "The most for your money first. No step costs you a requirement or resistance \
+                 you meet now.",
             )
             .color(MUTED),
         );
