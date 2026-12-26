@@ -28,14 +28,14 @@
     {"wait_ms": 500},
     {"shot": "optimizer-next-buys.png"},
     {"tree": "optimizer-next-buys-tree.txt"},
-    {"scroll": [0, -500]},
-    {"wait_ms": 300},
-    {"shot": "optimizer-next-buys-below.png"},
     {"click": {"label": "Hide the next buys", "role": "Button", "exact": true}},
     {"expect_gone": "Your next five buys"},
     {"click": {"label": "Next five buys", "role": "Button", "exact": true}},
     {"wait_ms": 300},
     {"expect_state": {"path": "/optimizer/next_buys/working", "equals": false}},
-    {"expect_state": {"path": "/optimizer/next_buys/order/steps/0/free", "equals": false}}
+    {"expect_state": {"path": "/optimizer/next_buys/order/steps/0/free", "equals": false}},
+    {"scroll": [0, -500]},
+    {"wait_ms": 300},
+    {"shot": "optimizer-next-buys-below.png"}
   ]
 }
