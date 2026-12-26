@@ -991,11 +991,16 @@ enum Command {
         picture: Option<PathBuf>,
     },
     /// The boss timer's kills and averages as JSON, newest first: how long
-    /// the player's bosses take to die, by their own presses.
+    /// the player's bosses take to die.
     BossTimes {
         /// Only this character's.
         #[arg(long)]
         character: Option<String>,
+        /// Instead, look for a boss's health bar and the "Map Completed"
+        /// notice in this picture (PNG) of the whole screen, as the timer
+        /// does when it starts and stops by itself (Windows only).
+        #[arg(long, value_name = "PNG", conflicts_with = "character")]
+        picture: Option<PathBuf>,
     },
     /// The Road to 100 window's numbers as JSON: the character's
     /// experience, its pace and maps to the next level, what a death costs
@@ -1949,8 +1954,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             )?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::BossTimes { character }) => {
-            boss_times::run(&paths.cache_dir, character.as_deref())?;
+        Some(Command::BossTimes { character, picture }) => {
+            match picture {
+                Some(picture) => boss_times::read_picture(&picture)?,
+                None => boss_times::run(&paths.cache_dir, character.as_deref())?,
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Road { file, character }) => {

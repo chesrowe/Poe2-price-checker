@@ -831,6 +831,8 @@ impl App {
             app.harness = harness;
             return Ok(app);
         }
+        // Not in a scripted run: there is no game there to look at.
+        boss_timer::watch(app.boss_timer.teller());
         app.register_hotkey(&config.hotkey);
         // Get Path of Building started and the build loaded now, so the
         // first price check doesn't wait for it.

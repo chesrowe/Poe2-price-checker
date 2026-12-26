@@ -175,6 +175,9 @@ crates/
                                        lives.rs: enemies that die, averaged over a range of lives)
     boss_times.rs                      the boss timer: the clock, the kills timed by hand, the
                                        averages (map and pinnacle apart) a rotation can follow
+    boss_watch.rs                      the boss timer by itself: where the boss's bar and "Map
+                                       Completed" are on any screen, the life left read off a
+                                       picture, a fight followed from look to look
     build_compare.rs                   a build against itself with a search's changes: every
                                        stat now and after, rotations, what the score is
     pack_layout.rs                     where the enemies stand: preset layouts in metres,
@@ -237,9 +240,11 @@ crates/
                                        account_xp.json), the log followed into cache road.json; `road`
     deaths.rs                          the death journal's files (cache deaths/: journal.json, the
                                        pictures); `deaths`, `deaths --picture`
-    boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`
+    boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`,
+                                       `boss-times --picture`
     recap.rs                           a picture of the screen (GDI) and Windows' own text reading
-                                       (Windows.Media.Ocr) of the game's Death Summary in it
+                                       (Windows.Media.Ocr) of the game's Death Summary in it,
+                                       and of a boss's bar and "Map Completed"
     pob.rs                             the PoB build in use: found, read again when saved; `pob`,
                                        `pob-edit` (edits, undo, save: Calc::edit/undo/save)
     pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
@@ -346,6 +351,7 @@ fixtures/items/   item texts copied from the game (EE2's, plus a few hand-writte
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/http/lists/ the trade site's own mod and currency lists (recorded, whole), for the harness
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
+fixtures/boss_watch/ a boss's bar and the "Map Completed" notice (drawn)
 fixtures/recap/   the game's Death Summary, cut from Ches's screenshot (recorded)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)

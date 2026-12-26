@@ -1392,6 +1392,11 @@ impl App {
             .follow_timer(averages, !self.paths.user_data_read_only);
         let config = self.config();
         self.boss_timer.key = config.boss_timer_hotkey.trim().to_owned();
+        self.boss_timer.watch_for(
+            config
+                .boss_timer_auto
+                .then_some(config.window_title.as_str()),
+        );
         self.boss_timer.tick(ctx);
         // A preview or harness run has it in the Boss times tab.
         if self.preview.is_some() || self.harness.is_some() {

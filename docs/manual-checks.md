@@ -1319,6 +1319,13 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       is easy to read over a fight, a drag moves it and it stays there, and
       it's gone with the game out of front. A pinnacle boss's kill says
       "Pinnacle". Dying or leaving while it runs says "not counted".
+- [ ] The boss timer by itself (2026-12-26): with "Start and stop the boss
+      timer by itself" on, a map boss's fight starts at the first hit (not
+      while it talks) and stops at the kill, and is listed once "Map
+      Completed" shows. Compare three with a recording: each within half a
+      second. Another unique killed in the map isn't listed. The game runs
+      as smoothly as with it off, and the log has no "a look at the boss's
+      bar is slow". With HDR on, too.
 - [ ] Opening Blows (2026-12-22): in the Skill rotation window with
       "Enemies die", a clicked step's "Worked out with" says "Opening
       Blow" or "Opening Blow on N% of enemies hit", and Next passives ranked by

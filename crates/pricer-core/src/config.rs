@@ -65,6 +65,10 @@ pub struct Config {
     /// Where it sits, as the menu button's place.
     pub boss_timer_x: i32,
     pub boss_timer_y: i32,
+    /// Whether the boss timer starts and stops by itself, by looking at the
+    /// boss's bar on the screen (`boss_watch`). Off until asked for: it
+    /// takes pictures of the screen, and is younger than the presses.
+    pub boss_timer_auto: bool,
     /// The key that starts and stops the boss timer; empty: none (any key
     /// picked here could be one the player uses in the game).
     pub boss_timer_hotkey: String,
@@ -253,6 +257,7 @@ impl Default for Config {
             // Just below the menu button.
             boss_timer_x: 16,
             boss_timer_y: 280,
+            boss_timer_auto: false,
             boss_timer_hotkey: String::new(),
             panel_x: 1300,
             panel_y: 120,
@@ -455,6 +460,10 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("boss_timer_x", "where it is; drag it to move it"),
     ("boss_timer_y", ""),
+    (
+        "boss_timer_auto",
+        "starts and stops the boss timer by the boss's health bar on the screen (true/false)",
+    ),
     (
         "boss_timer_hotkey",
         "starts and stops the boss timer (e.g. F6); empty = none",
@@ -1060,6 +1069,7 @@ mod tests {
             boss_timer_button: false,
             boss_timer_x: 12,
             boss_timer_y: 34,
+            boss_timer_auto: true,
             boss_timer_hotkey: "Ctrl+F12".into(),
             menu_button: false,
             game_look: false,
