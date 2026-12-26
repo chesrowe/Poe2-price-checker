@@ -1,5 +1,5 @@
 {
-  "about": "The Road to 100: nobody known at first; a level-up in the game's log names the character, GGG's answers give the experience, and two maps since the level-up the pace (20% of the level over two maps, so the 80% left is eight; a map gone back into counts once, another player's death not at all), the maps to the next level and what a death costs. The omen ticked as active is used up by a death, which reminds on screen (by itself, with the death journal's note off: deaths.json has the two together), unless the reminders are off (kept in the config).",
+  "about": "The Road to 100: nobody known at first; a level-up in the game's log names the character, GGG's answers give the experience, and two maps since the level-up the pace (20% of the level over two maps, so the 80% left is eight; a map gone back into counts once, another player's death not at all), the maps to the next level and what a death costs. The omen ticked as active is used up by a death, which reminds on screen, unless the reminders are off (kept in the config).",
   "steps": [
     {"config": {"death_pictures": false}},
     "road",

@@ -1,4 +1,4 @@
-//! The Road to 100 window: how far the character is, how fast it goes, how
+//! The Endgame tracker's window, and its first tab, the Road to 100: how far the character is, how fast it goes, how
 //! many maps the next level takes, and what a death would cost in minutes
 //! of play (`pricer_core::road` does the sums). It also reminds of the
 //! Omen of Amelioration, on screen, when one was just used up or missed.
@@ -16,16 +16,31 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::price::Money;
 use pricer_core::road::{self, Omen, Reminder, View};
 
+use super::deaths::DeathJournal;
 use super::panel::{BAD, MUTED, PRICE};
 use super::textures::Icons;
 
-pub const WINDOW_TITLE: &str = "Road to 100";
+/// The window holds what the endgame's log tells, a tab each, rather than a
+/// window each: Ches asked for as few windows as possible (2026-12-26). A map
+/// tracker is planned as the next tab, so the name isn't any one tab's.
+pub const WINDOW_TITLE: &str = "Endgame tracker";
+
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tab {
+    /// This file's: the pace to level 100.
+    #[default]
+    Road,
+    /// The death journal (`deaths.rs`).
+    Deaths,
+}
 
 /// What is as it should be: the omen active, what it leaves of a death.
 const GOOD: Color32 = Color32::from_rgb(120, 200, 120);
 
 /// The least size, in points.
-pub const MIN_SIZE: [f32; 2] = [320.0, 260.0];
+pub const MIN_SIZE: [f32; 2] = [340.0, 280.0];
 
 /// How often the log is looked at for new lines.
 const POLL: Duration = Duration::from_secs(1);
@@ -52,6 +67,8 @@ struct Known {
 
 pub struct RoadWindow {
     pub open: bool,
+    /// The tab shown; it stays as left while the app runs.
+    pub tab: Tab,
     known: Arc<Mutex<Known>>,
     started: bool,
     was_open: bool,
@@ -73,6 +90,7 @@ impl RoadWindow {
     pub fn new(remind: bool) -> RoadWindow {
         RoadWindow {
             open: false,
+            tab: Tab::default(),
             known: Arc::new(Mutex::new(Known {
                 status: Some("Reading the game's log...".into()),
                 ..Known::default()
@@ -167,6 +185,7 @@ impl RoadWindow {
         let k = self.known.lock().unwrap();
         serde_json::json!({
             "open": self.open,
+            "tab": self.tab,
             "status": k.status,
             "view": k.view,
             "remind": self.remind,
@@ -320,6 +339,7 @@ fn follow(
 pub fn window(
     ctx: &egui::Context,
     r: &mut RoadWindow,
+    deaths: &mut DeathJournal,
     icons: &mut Icons,
     fold: &mut super::title_bar::Fold,
 ) -> Option<super::title_bar::Hold> {
@@ -328,7 +348,7 @@ pub fn window(
         .with_always_on_top()
         // The game keeps the keyboard.
         .with_active(false)
-        .with_inner_size([380.0, 470.0])
+        .with_inner_size([440.0, 540.0])
         .with_min_inner_size(fold.least(MIN_SIZE));
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
@@ -344,7 +364,7 @@ pub fn window(
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, r, icons, f32::INFINITY))
+                    super::look::across(ui, |ui| contents(ui, r, deaths, icons, f32::INFINITY))
                 });
                 super::title_bar::resize_edges(ui);
             },
@@ -353,9 +373,30 @@ pub fn window(
     hold
 }
 
-/// The window's contents: in its window, or in the panel for a harness
-/// run, at most `height` tall.
-pub fn contents(ui: &mut Ui, r: &mut RoadWindow, icons: &mut Icons, height: f32) {
+/// The window's contents, its tabs first: in its window, or in the panel for
+/// a harness run, each tab's list at most `height` tall.
+pub fn contents(
+    ui: &mut Ui,
+    r: &mut RoadWindow,
+    deaths: &mut DeathJournal,
+    icons: &mut Icons,
+    height: f32,
+) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut r.tab, Tab::Road, "Road to 100")
+            .on_hover_text("Your XP an hour, the maps to your next level, what a death costs");
+        ui.selectable_value(&mut r.tab, Tab::Deaths, "Death journal")
+            .on_hover_text("Every death: when, where, and what killed you");
+    });
+    super::look::separator(ui);
+    match r.tab {
+        Tab::Road => pace_to_100(ui, r, icons, height),
+        Tab::Deaths => super::deaths::contents(ui, deaths, height),
+    }
+}
+
+/// The Road to 100's tab.
+fn pace_to_100(ui: &mut Ui, r: &mut RoadWindow, icons: &mut Icons, height: f32) {
     let known = Arc::clone(&r.known);
     let mut k = known.lock().unwrap();
     if let Some(status) = &k.status {

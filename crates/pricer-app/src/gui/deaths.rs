@@ -1,4 +1,5 @@
-//! The death journal's window, and the note that asks for a picture of the
+//! The death journal, a tab of the Endgame tracker (`road.rs` draws the
+//! window), and the note that asks for a picture of the
 //! game's Death Summary after a death.
 //!
 //! The deaths come from the log's reader, the Road to 100's (`road.rs`
@@ -25,13 +26,10 @@ use super::panel::{BAD, MUTED, PRICE};
 use super::win::{self, Area};
 use crate::recap::{Picture, Problem};
 
-pub const WINDOW_TITLE: &str = "Death journal";
 /// The note's window. Never shown (it has no title bar): it is how the
 /// window is found.
 pub const NOTE_TITLE: &str = "poe2-pricer: you died";
 
-/// The least size, in points.
-pub const MIN_SIZE: [f32; 2] = [340.0, 260.0];
 /// How wide the note is, in points. Its height is what its words take.
 const NOTE_WIDTH: f32 = 400.0;
 
@@ -234,8 +232,8 @@ impl Teller {
     }
 }
 
-pub struct DeathWindow {
-    pub open: bool,
+/// The journal as shown, and the note.
+pub struct DeathJournal {
     tell: Teller,
     /// The character picked in the window; none: who died last.
     character: Option<String>,
@@ -253,13 +251,12 @@ pub struct DeathWindow {
     pub picture_from: Option<PathBuf>,
 }
 
-impl DeathWindow {
+impl DeathJournal {
     /// `save`: whether to keep the journal (not on a run on the user's own
     /// cache that must not write it).
-    pub fn new(ctx: &egui::Context, cache_dir: &Path, save: bool, ask: bool) -> DeathWindow {
+    pub fn new(ctx: &egui::Context, cache_dir: &Path, save: bool, ask: bool) -> DeathJournal {
         let journal = crate::deaths::load(cache_dir);
-        DeathWindow {
-            open: false,
+        DeathJournal {
             tell: Teller {
                 known: Arc::new(Mutex::new(Known {
                     ready: journal.is_some(),
@@ -393,7 +390,6 @@ impl DeathWindow {
         let k = self.tell.known.lock().unwrap();
         let name = self.showing(&k.journal);
         serde_json::json!({
-            "open": self.open,
             "ready": k.ready,
             "ask": k.ask,
             "key": self.key,
@@ -487,7 +483,7 @@ fn when(t: &LogTime) -> String {
 }
 
 /// The note's words and buttons.
-pub fn note(ui: &mut Ui, d: &mut DeathWindow) -> Option<Press> {
+pub fn note(ui: &mut Ui, d: &mut DeathJournal) -> Option<Press> {
     d.tick(ui.ctx());
     let k = d.tell.known.lock().unwrap();
     let n = k.note.as_ref()?;
@@ -580,7 +576,7 @@ fn unsure(ui: &mut Ui, recap: &Recap) {
 
 /// The note in its own small window at the top of the game's screen, where
 /// it is clear of the summary in the middle; what was pressed in it.
-pub fn note_window(ctx: &egui::Context, d: &mut DeathWindow, game_title: &str) -> Option<Press> {
+pub fn note_window(ctx: &egui::Context, d: &mut DeathJournal, game_title: &str) -> Option<Press> {
     if d.on.is_none() {
         let game = win::foreground().filter(|(_, title)| title == game_title);
         d.on = game
@@ -627,7 +623,7 @@ pub fn note_window(ctx: &egui::Context, d: &mut DeathWindow, game_title: &str) -
     press
 }
 
-impl DeathWindow {
+impl DeathJournal {
     /// The note is closed, or gone by itself.
     pub fn close_note(&mut self) {
         self.tell.known.lock().unwrap().note = None;
@@ -640,45 +636,8 @@ impl DeathWindow {
     }
 }
 
-/// The window, while open. Closing it sets `d.open` false.
-pub fn window(
-    ctx: &egui::Context,
-    d: &mut DeathWindow,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard.
-        .with_active(false)
-        .with_inner_size([460.0, 560.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("deaths"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    d.open = false;
-                    return;
-                }
-                if bar.folded {
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, d, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-            },
-        )
-    });
-    hold
-}
-
-/// The window's contents: in its window, or in the panel for a harness
-/// run, at most `height` tall.
-pub fn contents(ui: &mut Ui, d: &mut DeathWindow, height: f32) {
+/// The tab's contents, the list at most `height` tall.
+pub fn contents(ui: &mut Ui, d: &mut DeathJournal, height: f32) {
     let known = Arc::clone(&d.tell.known);
     let mut k = known.lock().unwrap();
     let mut ask = k.ask;
@@ -907,10 +866,10 @@ fn picture(
 mod tests {
     use super::*;
 
-    fn teller(ask: bool) -> (DeathWindow, Teller, tempfile::TempDir) {
+    fn teller(ask: bool) -> (DeathJournal, Teller, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
-        let d = DeathWindow::new(&ctx, dir.path(), true, ask);
+        let d = DeathJournal::new(&ctx, dir.path(), true, ask);
         let t = d.teller();
         (d, t, dir)
     }

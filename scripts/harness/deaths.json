@@ -1,5 +1,5 @@
 {
-  "about": "The death journal: a death in the game's log is written down and brings up one note, which has the omen's reminder in it too. A picture without the summary says so and can be taken again; one of a real summary (fixtures/recap) is read by Windows, and the numbers are in the journal. The next death's note goes when the area is left; turned off, there is none, and the death is still written down.",
+  "about": "The death journal: a death in the game's log is written down and brings up one note, which has the omen's reminder in it too. A picture without the summary says so and can be taken again; one of a real summary (fixtures/recap) is read by Windows, and the numbers are in the journal. The journal is a tab of the Endgame tracker, beside the Road to 100. The next death's note goes when the area is left; turned off, there is none, and the death is still written down.",
   "steps": [
     "deaths",
     {"wait": "ready"},
@@ -37,6 +37,15 @@
     {"expect_text": "cost 2.5% of the level"},
     {"expect_text": "3,381"},
     {"shot": "journal.png"},
+    {"click": "Road to 100"},
+    {"wait_ms": 300},
+    {"expect_state": {"path": "/road/tab", "equals": "road"}},
+    {"expect_text": "only tells the level-ups"},
+    {"expect_no_text": "3,381"},
+    {"shot": "road-tab.png"},
+    {"click": "Death journal"},
+    {"wait_ms": 300},
+    {"expect_text": "1 death"},
     "close_window",
     {"wait_ms": 500},
     {"client_log": ["2026/12/25 10:09:00 1 a [INFO Client 1] : Hero has been slain."]},

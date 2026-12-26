@@ -267,7 +267,6 @@ struct MenuIds {
     market: MenuId,
     campaign: MenuId,
     road: MenuId,
-    deaths: MenuId,
     trader: MenuId,
     checkup: MenuId,
     sheet: MenuId,
@@ -359,9 +358,7 @@ struct App {
     road_window: Placed,
     /// The Death journal, and the note after a death; the picture's key
     /// while the note asks for one.
-    deaths: deaths::DeathWindow,
-    deaths_iconed: bool,
-    deaths_window: Placed,
+    deaths: deaths::DeathJournal,
     recap_key: Option<HotKey>,
     /// What the key was last asked to be, so one that can't be had isn't
     /// asked for every frame.
@@ -594,7 +591,6 @@ impl App {
                 market: none(),
                 campaign: none(),
                 road: none(),
-                deaths: none(),
                 trader: none(),
                 checkup: none(),
                 sheet: none(),
@@ -673,9 +669,7 @@ impl App {
             road: road::RoadWindow::new(config.omen_reminders),
             road_iconed: false,
             road_window: Placed::default(),
-            deaths: deaths::DeathWindow::new(&ctx, &cache_dir, !read_only, config.death_pictures),
-            deaths_iconed: false,
-            deaths_window: Placed::default(),
+            deaths: deaths::DeathJournal::new(&ctx, &cache_dir, !read_only, config.death_pictures),
             recap_key: None,
             recap_key_for: None,
             death_note_press: None,
@@ -1504,8 +1498,6 @@ impl App {
             self.campaign.open = !self.campaign.open;
         } else if *id == self.menu.road {
             self.road.open = !self.road.open;
-        } else if *id == self.menu.deaths {
-            self.deaths.open = !self.deaths.open;
         } else if *id == self.menu.trader {
             self.trader.open = !self.trader.open;
         } else if *id == self.menu.checkup {
@@ -2109,19 +2101,13 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            road::contents(ui, &mut self.road, &mut self.icons, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Deaths) {
-                            panel::drag_title(
+                            road::contents(
                                 ui,
-                                egui::RichText::new(deaths::WINDOW_TITLE)
-                                    .strong()
-                                    .size(15.0),
+                                &mut self.road,
+                                &mut self.deaths,
+                                &mut self.icons,
+                                CRAFT_PANEL_HEIGHT,
                             );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            deaths::contents(ui, &mut self.deaths, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::DeathNote) {
@@ -2952,8 +2938,8 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
-                    Content::Road => self.road.settled(),
-                    Content::Deaths | Content::DeathNote => self.deaths.settled(),
+                    Content::Road => self.road.settled() && self.deaths.settled(),
+                    Content::DeathNote => self.deaths.settled(),
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
@@ -3263,7 +3249,6 @@ impl App {
                     menu::Entry::Market => (self.market.open, true, self.market_news()),
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
                     menu::Entry::Road => (self.road.open, true, 0),
-                    menu::Entry::Deaths => (self.deaths.open, true, 0),
                     menu::Entry::LootFilter => (self.loot_filter.open, true, 0),
                     menu::Entry::Checkup => (self.checkup.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
@@ -3313,10 +3298,6 @@ impl App {
                 menu::Entry::Road => {
                     self.road.open = true;
                     Content::Road
-                }
-                menu::Entry::Deaths => {
-                    self.deaths.open = true;
-                    Content::Deaths
                 }
                 menu::Entry::LootFilter => {
                     self.loot_filter.open = true;
@@ -3384,7 +3365,6 @@ impl App {
             menu::Entry::Market => self.market.open = !self.market.open,
             menu::Entry::Campaign => self.campaign.open = !self.campaign.open,
             menu::Entry::Road => self.road.open = !self.road.open,
-            menu::Entry::Deaths => self.deaths.open = !self.deaths.open,
             menu::Entry::LootFilter => self.loot_filter.open = !self.loot_filter.open,
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
@@ -4001,8 +3981,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
-    let road = MenuItem::new("Road to 100", true, None);
-    let deaths = MenuItem::new("Death journal", true, None);
+    let road = MenuItem::new(road::WINDOW_TITLE, true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let checkup = MenuItem::new("Check-up: what to fix", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
@@ -4025,9 +4004,8 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &price_clipboard,
         &market,
         &campaign,
-        &road,
-        &deaths,
         &checkup,
+        &road,
         &sheet,
         &calcs,
         &rotation,
@@ -4052,7 +4030,6 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         market: market.id().clone(),
         campaign: campaign.id().clone(),
         road: road.id().clone(),
-        deaths: deaths.id().clone(),
         trader: trader.id().clone(),
         checkup: checkup.id().clone(),
         sheet: sheet.id().clone(),

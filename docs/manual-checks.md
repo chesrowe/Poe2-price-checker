@@ -1051,6 +1051,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The death journal
 
+Its list is the Endgame tracker's second tab, beside the Road to 100.
+
 - [ ] (Harness, `deaths`; Windows' text reading of a real summary at 4K,
       1440p and 1080p sizes, `recap.rs`'s tests) A death brings up one note
       with the omen's word in it; the picture's numbers get in the journal.

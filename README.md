@@ -483,7 +483,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Road to 100, Death journal, Check-up, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -1861,10 +1861,14 @@ the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` pick
 rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel, `--slot "Weapon 2" --kind Focus`
 for a focus).
 
-### Road to 100
+### Endgame tracker
 
-"Road to 100" in the menu button's list or the tray shows how the
-character you're playing is getting on:
+"Endgame tracker" in the menu button's list or the tray has two tabs, the
+Road to 100 and the Death journal. Optional hotkey: `road_hotkey`.
+
+#### Road to 100
+
+How the character you're playing is getting on:
 
 - **How far:** the percent of the level, and of all the experience to
   level 100 (level 92 is about halfway).
@@ -1887,11 +1891,10 @@ Your experience comes from GGG, so sign in under Settings > Character
 import. GGG saves it from time to time, so it can trail the game a little.
 Without a sign-in the pace goes by your level-ups alone. What a death costs
 and what low maps give are players' figures: GGG doesn't publish them.
-Optional hotkey: `road_hotkey`.
 
-### Death journal
+#### Death journal
 
-"Death journal" in the menu button's list or the tray lists every death of
+This tab lists every death of
 your character, newest first: when, in which area and at what level, and
 what it cost. Deaths from before you had the app are there too, as far back
 as the game's log goes.
@@ -1917,7 +1920,7 @@ it only while the note asks for a picture. Another key is `recap_hotkey`
 
 Nothing is read from the game's memory and nothing is sent to it. The game
 must be in Windowed or Windowed Fullscreen, and Windows needs a language with
-text reading (English has it). Optional hotkey: `deaths_hotkey`. For agents:
+text reading (English has it). For agents:
 `poe2-pricer deaths` prints it as JSON, and `poe2-pricer deaths --picture
 summary.png` reads one picture (Windows).
 
@@ -2141,12 +2144,11 @@ key (`alert_move_pct: invalid type …`).
 | `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
-| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Road to 100 window |
-| `deaths_window_x`, `deaths_window_y`, `deaths_window_width`, `deaths_window_height` | `540`, `140`, `0`, `0` | The same for the Death journal |
+| `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
+| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Endgame tracker |
 | `death_pictures` | `true` | After a death, ask for a picture of the game's Death Summary (the Death journal's box) |
 | `recap_hotkey` | `"F8"` | The key that takes that picture, held only while the note asks for it; empty = only the note's button |
-| `omen_reminders` | `true` | Remind on screen when no Omen of Amelioration is ticked as active, and after a death that used one up or had none (the Road to 100 window's "Remind me on screen") |
-| `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
+| `omen_reminders` | `true` | Remind on screen when no Omen of Amelioration is ticked as active, and after a death that used one up or had none (the Road to 100's "Remind me on screen") |
 | `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `calcs_window_x`, `calcs_window_y`, `calcs_window_width`, `calcs_window_height` | `620`, `100`, `0`, `0` | The same for the Calcs window |
 | `rotation_window_x`, `rotation_window_y`, `rotation_window_width`, `rotation_window_height` | `640`, `120`, `0`, `0` | The same for the Skill rotation window |
@@ -2162,7 +2164,7 @@ key (`alert_move_pct: invalid type …`).
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `road_hotkey`, `deaths_hotkey`, `checkup_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |

@@ -1325,8 +1325,8 @@ impl App {
         }
     }
 
-    /// The Death journal's window, while open, and the note after a death,
-    /// open or not.
+    /// The note after a death, and the journal's box as ticked in its tab.
+    /// The journal itself is shown by [`Self::show_road`].
     pub(super) fn show_deaths(&mut self, ctx: &egui::Context) {
         if let Some(ask) = self.deaths.take_ask() {
             self.change_config("the death pictures", |c| c.death_pictures = ask);
@@ -1335,43 +1335,6 @@ impl App {
         // The Settings have the box too.
         self.deaths.set_ask(config.death_pictures);
         self.show_death_note(ctx, &config);
-        if !self.deaths.open {
-            self.deaths_iconed = false;
-            self.deaths_window = Placed::default();
-            return;
-        }
-        // A preview or harness run shows it in the panel.
-        if self.preview.is_some() || self.harness.is_some() {
-            return;
-        }
-        let hold = deaths::window(ctx, &mut self.deaths, &mut self.deaths_window.fold);
-        self.deaths_window.follow_fold(deaths::WINDOW_TITLE);
-        let saved = [
-            config.deaths_window_x,
-            config.deaths_window_y,
-            config.deaths_window_width,
-            config.deaths_window_height,
-        ];
-        let min = points_to_pixels(ctx, deaths::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.deaths_window
-                .keep(self.deaths.open, deaths::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Death journal is", |c| {
-                (c.deaths_window_x, c.deaths_window_y) = (x, y);
-                (c.deaths_window_width, c.deaths_window_height) = (w, h);
-            });
-        }
-        if self.deaths_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(deaths::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.deaths_iconed {
-                self.deaths_iconed = win::use_exe_icon(window);
-            }
-        }
     }
 
     /// The note that asks for a picture of the Death Summary, while there
@@ -1409,13 +1372,14 @@ impl App {
             Some(deaths::Press::Close) => self.deaths.close_note(),
             Some(deaths::Press::Journal) => {
                 self.deaths.close_note();
-                self.deaths.open = true;
+                self.road.open = true;
+                self.road.tab = road::Tab::Deaths;
             }
             None => {}
         }
     }
 
-    /// The Road to 100 window, while open, and its reminders on screen,
+    /// The Endgame tracker, while open, and the omen's reminders on screen,
     /// open or not.
     pub(super) fn show_road(&mut self, ctx: &egui::Context) {
         if let Some(remind) = self.road.take_remind() {
@@ -1453,6 +1417,7 @@ impl App {
         let hold = road::window(
             ctx,
             &mut self.road,
+            &mut self.deaths,
             &mut self.icons,
             &mut self.road_window.fold,
         );
@@ -1468,7 +1433,7 @@ impl App {
             self.road_window
                 .keep(self.road.open, road::WINDOW_TITLE, saved, hold, min)
         {
-            self.change_config("where the Road to 100 window is", |c| {
+            self.change_config("where the Endgame tracker is", |c| {
                 (c.road_window_x, c.road_window_y) = (x, y);
                 (c.road_window_width, c.road_window_height) = (w, h);
             });
