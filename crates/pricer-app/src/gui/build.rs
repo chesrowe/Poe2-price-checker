@@ -7,7 +7,8 @@
 //! until Share is pressed. "Send to in-game planner" writes the build
 //! (plan included) as a PoE2 Build Planner file in the game's Documents
 //! folder (`crate::planner`), where the passive tree's "Build Planner"
-//! lists it: a file on the PC, sent nowhere.
+//! lists it: a file on the PC, sent nowhere. The History tab is
+//! [`super::build_history`]'s.
 //!
 //! The window asks; the app does: [`BuildWindow::take_asks`] are the
 //! helper's jobs, [`BuildWindow::take_sets`] the notes saved,
@@ -21,6 +22,7 @@ use pricer_core::pob::{Change, NotesInfo};
 use pricer_net::pob_share::ShareSite;
 use serde_json::{Value, json};
 
+use super::build_history::HistoryTab;
 use super::panel::{BAD, MUTED};
 use crate::build_asks::{About, Came, Queue, answer_of};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
@@ -31,8 +33,16 @@ pub const WINDOW_TITLE: &str = "Build";
 /// [`crate::pob_calc::TRADER`], so none replaces another's).
 pub const BUILD: u64 = 1 << 52;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Share,
+    History,
+}
+
 pub struct BuildWindow {
     pub open: bool,
+    pub tab: Tab,
+    pub history: HistoryTab,
     about: About<NotesInfo>,
     asking_code: Option<u64>,
     /// The in-game planner's file being written, and what came of it (the
@@ -66,9 +76,11 @@ pub struct BuildWindow {
 }
 
 impl BuildWindow {
-    pub fn new() -> BuildWindow {
+    pub fn new(history: HistoryTab) -> BuildWindow {
         BuildWindow {
             open: false,
+            tab: Tab::Share,
+            history,
             about: About::new(),
             asking_code: None,
             asking_planner: None,
@@ -195,7 +207,8 @@ impl BuildWindow {
     }
 
     pub fn settled(&self) -> bool {
-        !self.about.asking()
+        !(self.open && self.tab == Tab::History && !self.history.settled())
+            && !self.about.asking()
             && self.asking_code.is_none()
             && self.asking_planner.is_none()
             && self.queue.is_empty()
@@ -218,6 +231,7 @@ impl BuildWindow {
             "draft": self.draft,
             "site": self.site.label(),
             "sharing": self.sharing,
+            "history": self.history.state(),
         });
         match &self.about.info {
             Some(Ok(n)) => {
@@ -289,6 +303,17 @@ pub fn window(
 pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
     if let Some(problem) = &b.problem {
         super::no_build::show(ui, problem);
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut b.tab, Tab::Share, "Notes and share")
+            .on_hover_text("Your notes, a code or link to share, the in-game planner");
+        ui.selectable_value(&mut b.tab, Tab::History, "History")
+            .on_hover_text("How your damage and toughness grew, and what changed when");
+    });
+    super::look::separator(ui);
+    if b.tab == Tab::History {
+        super::build_history::contents(ui, &mut b.history, height);
         return;
     }
     let notes = match &b.about.info {
@@ -564,7 +589,7 @@ mod tests {
     // builds, and saving them wrote them into the other build.
     #[test]
     fn notes_typed_for_one_build_dont_follow_to_another() {
-        let mut b = BuildWindow::new();
+        let mut b = BuildWindow::new(HistoryTab::new(std::path::PathBuf::new(), false));
         b.open = true;
         b.refresh();
         answer(&mut b, "build A's notes");
@@ -583,7 +608,7 @@ mod tests {
     /// build (or its plan) changes: what was sent is no longer the build.
     #[test]
     fn a_send_to_the_planner_is_shown_until_the_build_changes() {
-        let mut b = BuildWindow::new();
+        let mut b = BuildWindow::new(HistoryTab::new(std::path::PathBuf::new(), false));
         let id = b.queue.ask(TraderAsk::Planner { name: None });
         b.asking_planner = Some(id);
         assert!(!b.settled());
@@ -609,7 +634,7 @@ mod tests {
     /// would be handed out.
     #[test]
     fn a_code_or_link_on_its_way_goes_with_the_build() {
-        let mut b = BuildWindow::new();
+        let mut b = BuildWindow::new(HistoryTab::new(std::path::PathBuf::new(), false));
         let id = b.queue.ask(TraderAsk::BuildCode);
         b.asking_code = Some(id);
         b.sharing = true;

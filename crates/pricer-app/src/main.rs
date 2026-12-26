@@ -5,6 +5,7 @@ mod backtest;
 mod boss_times;
 #[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
 mod build_asks;
+mod build_history;
 mod campaign;
 mod check;
 mod checkup;
@@ -485,6 +486,34 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// The build's history, as the Build window's History tab has it: the
+    /// character at each import that changed it, with its damage and
+    /// toughness, as JSON. Entries are named by their time (unix seconds).
+    BuildHistory {
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Keep this build file in its character's history first.
+        #[arg(long, value_name = "PATH")]
+        add: Option<PathBuf>,
+        /// When the added build was the character's, in unix seconds
+        /// (default: when its file was saved).
+        #[arg(long, value_name = "UNIX", requires = "add")]
+        at: Option<u64>,
+        /// The skill rotation the damage is of, by name, or "main
+        /// skill" for that skill alone (default: the config's build_history_damage, else a
+        /// boss rotation).
+        #[arg(long, value_name = "NAME")]
+        rotation: Option<String>,
+        /// Work out the numbers that aren't by today's rules first: half a
+        /// minute an entry and more with a skill rotation.
+        #[arg(long)]
+        work: bool,
+        /// Compare two entries instead: every stat that differs, and what
+        /// changed on the character.
+        #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with = "work")]
+        compare: Option<Vec<u64>>,
     },
     /// The next passive points (Windows): each passive the PoB build's
     /// tree reaches within a few points, with what Path of Building says
@@ -1682,6 +1711,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 file,
                 all,
                 json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::BuildHistory {
+            file,
+            add,
+            at,
+            rotation,
+            work,
+            compare,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let picked = Some(config.build_history_damage.clone()).filter(|d| !d.is_empty());
+            build_history::run(build_history::Request {
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                add,
+                at,
+                rotation: rotation.or(picked),
+                work,
+                compare: compare.map(|c| (c[0], c[1])),
+                config,
             })?;
             Ok(ExitCode::SUCCESS)
         }
