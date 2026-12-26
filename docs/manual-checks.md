@@ -1732,6 +1732,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       refunds allowed: a find from "whole passive trees", put in the plan,
       shows in the Character or Skill rotation window the number its row
       said, and the tree's points and refunds are within what you set.
+- [ ] On your own character, a search with refunds allowed: the note under
+      the result names the passives it leaves alone because the app can't
+      count them, and none of them is among the refunds. In the game, with
+      the plan followed, every skill that reserves Spirit is still on.
 - [ ] With a long search's finds showing: each find's inventory lights
       the slots it changes, hovering one compares with what's worn, and
       the inventory sits beside the find's other changes in a wide window,
