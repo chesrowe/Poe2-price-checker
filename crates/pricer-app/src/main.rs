@@ -14,6 +14,7 @@ mod config_file;
 mod craft_data;
 mod deaths;
 mod exceptional_scan;
+mod flips;
 mod free_memory;
 mod game_data;
 mod game_log;
@@ -445,6 +446,27 @@ enum Command {
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=12))]
         looks: u8,
         /// Print each look as a line of JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Looks for items for sale under what others ask for much the same, to
+    /// sell on, as the Market's Flips tab does: one trade search and one
+    /// fetch a look. Nothing is kept.
+    Flips {
+        /// The most to pay for one item, such as "5 divine" (default: the
+        /// config's).
+        #[arg(long)]
+        spend: Option<String>,
+        /// The least one must make (default: the config's).
+        #[arg(long)]
+        profit: Option<String>,
+        /// How many looks, one after the other.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=20))]
+        looks: u8,
+        /// The currency exchange's gaps instead (poe.ninja only).
+        #[arg(long, conflicts_with = "looks")]
+        currency: bool,
+        /// Print it as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -1613,6 +1635,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 file,
                 looks: usize::from(looks),
                 rotation,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Flips {
+            spend,
+            profit,
+            looks,
+            currency,
+            json,
+        }) => {
+            let mut config = load_config(&config_path)?.config;
+            config.flip_spend = spend.unwrap_or(config.flip_spend);
+            config.flip_profit = profit.unwrap_or(config.flip_profit);
+            flips::run(&flips::Request {
+                config: &config,
+                cache_dir: &paths.cache_dir,
+                looks: if currency { 0 } else { looks },
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

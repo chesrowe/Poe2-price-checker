@@ -16,7 +16,9 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use pricer_core::bulk::{self, BulkBook};
+use pricer_core::currency_flips::{self, CurrencyFlips};
 use pricer_core::estimate::SearchFacts;
+use pricer_core::flips;
 use pricer_core::item::ParsedItem;
 use pricer_core::kalguuran;
 use pricer_core::market;
@@ -215,6 +217,36 @@ pub struct TraderFound {
     /// Why there may be fewer than asked for.
     pub note: Option<String>,
     pub rates: Option<Rates>,
+}
+
+/// The Flips tab's currency list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CurrencyQuote {
+    pub flips: CurrencyFlips,
+    /// How old the oldest answer in it is.
+    #[serde(skip)]
+    pub age: Duration,
+}
+
+/// How a look of the flip finder went.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FlipLook {
+    pub what: FlipKind,
+    /// It found a flip not told of before.
+    pub new: bool,
+    /// What the search found, and how many of them were read.
+    pub total: u64,
+    pub fetched: usize,
+}
+
+/// What a look of the flip finder was for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlipKind {
+    /// Cheap rares of this trade category.
+    Hunt(&'static str),
+    /// What others ask for this item.
+    Priced(String),
 }
 
 /// The most one price check sends (CLAUDE.md, rule 8: three searches, and
@@ -1567,6 +1599,201 @@ impl Pricer {
         let bearer = bearer.filter(|_| !unique && (real || self.sign_in_anywhere));
         self.room_to_spare(trade::Policy::Fetch, CHECK_FETCHES)?;
         self.trade.fetch_signed_in(search_id, ids, bearer).await
+    }
+
+    /// One look of the flip finder ([`pricer_core::flips`]), at `now` (unix
+    /// seconds): `watch` as it is after it, and how it went. One search and
+    /// one fetch at most, both anonymous, and like the upgrade watch's only
+    /// into room to spare. The prices to go by are poe.ninja's overviews,
+    /// kept an hour as any.
+    ///
+    /// `own`: the player's account when known. `Ok(None)`: nothing was due.
+    pub async fn flip_look(
+        &self,
+        mut watch: flips::Watch,
+        spend: &str,
+        profit: &str,
+        own: Option<&str>,
+        now: u64,
+    ) -> (flips::Watch, Result<Option<FlipLook>, NetError>) {
+        let result = self.flip_look_in(&mut watch, spend, profit, own, now).await;
+        (watch, result)
+    }
+
+    async fn flip_look_in(
+        &self,
+        watch: &mut flips::Watch,
+        spend: &str,
+        profit: &str,
+        own: Option<&str>,
+        now: u64,
+    ) -> Result<Option<FlipLook>, NetError> {
+        let league = self.league().await?;
+        // Without the rates no two asking prices compare, so nothing is
+        // searched for.
+        let no_rates = || NetError::NotReady("no currency rates from poe.ninja yet".into());
+        let ninja_league = self.ninja_league(&league).await?.ok_or_else(no_rates)?;
+        let rates = self.rates_for(&ninja_league).await.ok_or_else(no_rates)?;
+        let limits = flips::Limits::new(spend, profit, &rates).ok_or_else(|| {
+            NetError::NotReady("the most to spend and the least profit aren't both set".into())
+        })?;
+        watch.settle(&format!("{league}|{spend}|{profit}"), now);
+        // Before poe.ninja is asked for more: no room, no look.
+        self.watch_room()?;
+        // A category that fails is only not looked for: the rares go on.
+        let mut uniques = Vec::new();
+        for kind in flips::UNIQUE_KINDS {
+            match self.ninja.uniques(&ninja_league, kind).await {
+                Ok(o) => uniques.push(o.value),
+                Err(e) => tracing::info!(error = %e, kind, "no flips among these"),
+            }
+        }
+        let gems = self
+            .ninja
+            .exchange(&ninja_league, flips::GEM_KIND)
+            .await
+            .inspect_err(|e| tracing::info!(error = %e, "no flips among the gems"))
+            .ok();
+        let targets = flips::targets(&uniques, gems.as_ref().map(|o| &o.value), &rates, limits);
+        let Some(look) = watch.next(&targets, now) else {
+            return Ok(None);
+        };
+        // From here on it counts, whatever the site answers: a search it
+        // refuses must not be the next one too.
+        watch.tried(&look, now);
+        let rules = flips::Rules {
+            limits,
+            own,
+            rates: &rates,
+            display: &self.config.display_currency,
+            now,
+        };
+        let body = match &look {
+            flips::Look::Hunt(hunt) => hunt.search(limits.spend),
+            flips::Look::Named(target) => target.search(),
+            flips::Look::Rare(c) => {
+                let stats = self.trade.stat_list().await.ok();
+                let Some((item, _)) = flips::rating(&c.listing.item) else {
+                    return Ok(None);
+                };
+                // Its best mods, whatever the player's own checks search
+                // by, among what can be bought at once: the same sellers
+                // it would stand beside.
+                let mut options = QueryOptions::from_config(&self.config, stats.as_ref());
+                options.quick_mods = true;
+                options.collapse_listings = true;
+                options.listing_status = ListingStatus::Securable;
+                serde_json::to_value(query::build(&item, &options).to_request()).map_err(|e| {
+                    NetError::Unexpected {
+                        service: "the trade site",
+                        message: format!("no search could be made: {e}"),
+                    }
+                })?
+            }
+        };
+        let found = self.trade.search_now(&league, &body).await?;
+        let ids = match &look {
+            flips::Look::Hunt(_) => watch.unrated(&found.result, FETCH_BATCH),
+            _ => found.result.iter().take(FETCH_BATCH).cloned().collect(),
+        };
+        let listings = if ids.is_empty() {
+            Vec::new()
+        } else {
+            self.trade.fetch_now(&found.id, &ids).await?
+        };
+        let url = trade::search_page_url(&league, &found.id);
+        let (what, new) = match &look {
+            flips::Look::Hunt(hunt) => {
+                let picked = watch.hunted(&listings, &rules);
+                tracing::info!(
+                    kind = hunt.category,
+                    total = found.total,
+                    rated = listings.len(),
+                    picked,
+                    "looked for cheap rares"
+                );
+                (FlipKind::Hunt(hunt.category), false)
+            }
+            flips::Look::Named(target) => {
+                let find = flips::judge(target, &listings, found.total, &rules, &url);
+                tracing::info!(name = target.name, flip = find.is_some(), "priced a flip");
+                (
+                    FlipKind::Priced(target.name.clone()),
+                    watch.found(&look, find, now),
+                )
+            }
+            flips::Look::Rare(c) => {
+                let find = flips::judge_rare(c, &listings, found.total, &rules, &url);
+                let name = flips::title(&c.listing.item);
+                tracing::info!(
+                    name,
+                    rating = c.rating,
+                    alike = found.total,
+                    flip = find.is_some(),
+                    "priced a rare as a flip"
+                );
+                (FlipKind::Priced(name), watch.found(&look, find, now))
+            }
+        };
+        Ok(Some(FlipLook {
+            what,
+            new,
+            total: found.total,
+            fetched: listings.len(),
+        }))
+    }
+
+    /// Currency worth flipping on the game's exchange
+    /// ([`pricer_core::currency_flips`]), among what costs no more than
+    /// `spend` (`5 divine`; not set: anything). All of it poe.ninja's
+    /// answers, kept an hour as any: no trade request.
+    pub async fn currency_flips(&self, spend: &str) -> Result<CurrencyQuote, NetError> {
+        let league = self.league().await?;
+        let ninja_league =
+            self.ninja_league(&league)
+                .await?
+                .ok_or_else(|| NetError::NoNinjaLeague {
+                    league: league.clone(),
+                })?;
+        let mut overviews = Vec::new();
+        for kind in currency_flips::KINDS {
+            overviews.push((kind, self.ninja.exchange(&ninja_league, kind).await?));
+        }
+        let rates = self
+            .rates_for(&ninja_league)
+            .await
+            .ok_or_else(|| NetError::NotReady("no currency rates from poe.ninja yet".into()))?;
+        let spend = pricer_core::upgrade_watch::Budget::parse(spend)
+            .and_then(|b| rates.to_primary(b.0.amount, &b.0.currency));
+        let listed: Vec<_> = overviews.iter().map(|(k, o)| (*k, &o.value)).collect();
+        let mut age = overviews.iter().map(|(_, o)| o.age()).max();
+        let mut details = Vec::new();
+        let mut failed = None;
+        for ask in currency_flips::asks(&listed, spend) {
+            match self
+                .ninja
+                .exchange_item(&ninja_league, ask.kind, &ask.details_id)
+                .await
+            {
+                Ok(d) => {
+                    age = age.max(Some(d.age()));
+                    details.push(d.value);
+                }
+                Err(e) => {
+                    tracing::info!(error = %e, item = ask.details_id, "no markets for this");
+                    failed = Some(e);
+                }
+            }
+        }
+        // One page missing only leaves its item out; with none at all, an
+        // empty list would read as "nothing to flip".
+        match failed {
+            Some(e) if details.is_empty() => Err(e),
+            _ => Ok(CurrencyQuote {
+                flips: currency_flips::find(&details, &rates),
+                age: age.unwrap_or_default(),
+            }),
+        }
     }
 
     /// Whether a [`Self::watch_search`] could go now, and its fetch: both,

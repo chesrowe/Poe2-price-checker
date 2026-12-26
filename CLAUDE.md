@@ -75,7 +75,7 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
    the listings come from at least 10 sellers, never more than 100 listings
-   (EE2's ceiling). The upgrade watch looks only when the limits leave room
+   (EE2's ceiling). The upgrade watch and the flip finder look only when the limits leave room
    for a whole check besides (`Limiter::spare_wait`): a check never waits
    for it. A refused or failed fetch ends the fetching; what was
    found is kept. (The user relaxed the old 20-listing cap on 2026-12-11.)
@@ -150,6 +150,11 @@ crates/
     map_effect.rs                      a waystone's mods on the character: each mod -> what PoB
                                        changes (Knobs), its answers -> "You in this map"
     versus.rs                          each listing's rolls against the item's
+    flips.rs                           the flip finder: what rares, uniques and gems to look for,
+                                       when a listing is a flip (several like it ask clearly more),
+                                       what's kept (Watch, cache flips.json)
+    currency_flips.rs                  gaps between the currency exchange's markets, and rates off
+                                       their week (poe.ninja's page of an item, eight at most)
     client_log.rs                      Client.txt lines -> events; Session
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
     road.rs                            the Road to 100: experience per level, the log's maps, deaths and
@@ -297,6 +302,7 @@ crates/
                                        the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
     shop.rs                            `shop`: an account's items for sale from the command line
+    flips.rs                           `flips`: the flip finder's looks from the command line
     checkup.rs                         `checkup`: the Check-up from the command line; what's hidden
                                        in it (cache pob-calc/checkup-hidden.json), rewards missed
     rotation.rs                        `rotation`: the skill rotation from the command line;
@@ -313,7 +319,9 @@ crates/
                                        (PoB's sidebar); stash_search.rs:
                                        the Market's Stash search tab; shop.rs: the Market's My
                                        shop tab (read, then priced an item each half
-                                       minute, only while shown); calcs.rs: the Calcs window; checkup.rs:
+                                       minute, only while shown); flips.rs: the Market's Flips
+                                       tab and its note; news_note.rs: when a background watch's
+                                       note is up (the upgrade watch's too); calcs.rs: the Calcs window; checkup.rs:
                                        the Check-up window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gem_icons.rs: gems'

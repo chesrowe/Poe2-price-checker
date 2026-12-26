@@ -59,6 +59,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
 - **[My shop](#my-shop).** Everything you have for sale, checked against
   today's prices: what asks too little, too much or has sat too long, and
   what to ask instead.
+- **[Flips](#flips).** Told when something is for sale well under what others
+  ask for much the same item, and which currency costs less in one market
+  than another pays for it.
 - **[Stash search](#stash-search).** Tick what you want, such as waystones
   with at least 40% item rarity, and get the text that makes the game's
   own search box light them up, in your stash or at a vendor.
@@ -606,6 +609,37 @@ It is slow on purpose, as it shares the trade site's limits with your price
 checks: only while the tab is open, the shop is read at most every 15
 minutes by itself, and one item is priced each half minute, the dearest
 first, each good for 12 hours.
+
+### Flips
+
+The Market window's **Flips** tab finds things to buy and sell on.
+
+**Items to buy.** Tick "Tell me when something is for sale too cheap", set the
+most you'd spend on one item and the least it must make (1 divine to begin
+with). While the game is open, the app looks at the trade site every minute
+or two, mostly at rares, since those are priced by eye and easy to get wrong;
+now and then at a unique or a lineage support gem. A note comes up at the top
+of the game's screen when it finds one, in town or your hideout only, with
+**Travel to hideout** on it.
+
+- Only instant buyouts are looked at, and a find counts only when several
+  similar items from other sellers ask clearly more. What they ask is shown
+  beside it: point at a price to see that item's mods, and at the find to see
+  its own, before you travel.
+- "Sell for" is a little under the next cheapest one.
+- Plain bases and consumables are left out: bots buy those within seconds.
+- Your own price checks always come first: a look is only made when the trade
+  site's limits have room to spare for it.
+- **x** puts a find away; the rest stay listed for two hours.
+
+**Currency exchange.** What costs less in one currency than another pays for
+it (such as an omen bought with exalted and sold for divines), and what
+trades well off its average for the week. The rates are poe.ninja's, up to an
+hour old: check them on the exchange in the game, which also takes a fee in
+gold.
+
+For agents: `poe2-pricer flips --spend "5 divine" --looks 4 [--json]` and
+`poe2-pricer flips --currency`.
 
 ### Stash search
 
@@ -2332,6 +2366,9 @@ key (`alert_move_pct: invalid type …`).
 | `upgrade_budget` | `""` | The most to pay for one, such as `3 divine` (exalted, chaos or divine); empty = no looks |
 | `upgrade_least` | `5` | The least an upgrade must gain, in percent, 1 to 100 |
 | `upgrade_skip` | `[]` | Slots not looked at ("Slots..." beside it) |
+| `flip_watch` | `false` | Look for things for sale too cheap in the background (the tick in the Market's Flips tab) |
+| `flip_spend` | `""` | The most to pay for one, such as `5 divine` (exalted, chaos or divine); empty = no looks |
+| `flip_profit` | `"1 divine"` | The least one must make, sold for a little under the next cheapest |
 | `long_search_while_playing` | `false` | Long searches go on while the game is in front, rather than pause ("Keep searching while I play" in the build optimizer) |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |

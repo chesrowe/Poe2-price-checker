@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pricer_core::currency_flips::Details;
 use pricer_core::ninja::{ExchangeOverview, ItemOverview, NinjaLeague};
 use reqwest::{StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -221,6 +222,22 @@ impl NinjaClient {
             &key,
             &["stash", "current", "item", "overview"],
             &[("league", league), ("type", kind)],
+        )
+        .await
+    }
+
+    /// One exchange item's page: its price in each currency's market.
+    pub async fn exchange_item(
+        &self,
+        league: &str,
+        kind: &str,
+        details_id: &str,
+    ) -> Result<Aged<Details>, NetError> {
+        let key = format!("exchange-item-{league}-{kind}-{details_id}");
+        self.get(
+            &key,
+            &["exchange", "current", "details"],
+            &[("league", league), ("type", kind), ("id", details_id)],
         )
         .await
     }
@@ -471,6 +488,12 @@ impl Answer for ExchangeOverview {
 impl Answer for ItemOverview {
     fn looks_right(json: &serde_json::Value) -> bool {
         has_lines(json)
+    }
+}
+
+impl Answer for Details {
+    fn looks_right(json: &serde_json::Value) -> bool {
+        json.get("pairs").is_some_and(serde_json::Value::is_array)
     }
 }
 

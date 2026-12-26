@@ -248,6 +248,7 @@ impl App {
         let free = in_front
             && self.open.is_none()
             && !self.deaths.noting()
+            && !self.market.flips.has_note()
             && !self.trader.open
             && self.road.resting() != Some(false);
         let noting = self.upgrades.noting(free);
@@ -276,6 +277,92 @@ impl App {
             // panel the note was in, which so mustn't close first.
             self.trader.open = false;
             self.menu_pick(menu::Entry::Trader);
+        } else if in_panel {
+            self.open = None;
+        }
+    }
+
+    /// The flip finder: its settings kept, a look sent when one is due, the
+    /// currency list while it is on screen, and its note over the game. Its
+    /// tab is drawn by the Market's window.
+    pub(super) fn show_flips(&mut self, ctx: &egui::Context) {
+        if let Some(settings) = self.market.flips.take_changed() {
+            self.change_config("the flip finder", |c| settings.put_in(c));
+        }
+        let config = self.config();
+        self.market.flips.use_settings(&config);
+        let scripted = self.preview.is_some() || self.harness.is_some();
+        // Only while the game runs: nobody can buy anything before, and a
+        // scripted run has no game.
+        if let Some(ask) = self
+            .market
+            .flips
+            .next_look(|| scripted || win::is_open(&config.window_title))
+        {
+            // The player's own shop is no bargain for them.
+            let typed = config.shop_account.trim();
+            let own = if typed.is_empty() {
+                crate::shop::signed_in_account(&self.paths.cache_dir)
+            } else {
+                Some(typed.to_owned())
+            };
+            self.worker.flip_look(ask, own);
+        }
+        if self.market.shows_flips() && self.market.flips.next_currency(&config) {
+            let made_for = flips::FlipsTab::currency_asked_with(&config);
+            self.worker
+                .currency_flips(made_for, config.flip_spend.clone());
+        }
+        if let Some(wake) = self.market.flips.wake() {
+            ctx.request_repaint_after(wake);
+        }
+        self.show_flip_note(ctx, &config, scripted);
+    }
+
+    /// The flip finder's note, where and when the upgrade watch's would
+    /// come up ([`Self::show_upgrade_note`]), and not over that one.
+    fn show_flip_note(&mut self, ctx: &egui::Context, config: &Config, scripted: bool) {
+        let mut press = self.market.flips.take_press();
+        let in_front = scripted || self.shared.game_in_front.load(Ordering::Relaxed);
+        let free = in_front
+            && self.open.is_none()
+            && !self.deaths.noting()
+            && !self.upgrades.has_note()
+            && !self.market.shows_flips()
+            && self.road.resting() != Some(false);
+        let noting = self.market.flips.noting(free);
+        let in_panel = matches!(&self.open, Some(o) if matches!(o.content, Content::FlipNote));
+        if !noting {
+            if in_panel {
+                self.open = None;
+            }
+            return;
+        }
+        if scripted {
+            if self.open.is_none() {
+                let anchor = Anchor {
+                    area: win::work_area_at(0, 0),
+                };
+                self.open = Some(Open::new(0, None, Content::FlipNote, anchor));
+            }
+        } else if in_front {
+            press = flips::note_window(
+                ctx,
+                &mut self.market.flips,
+                &mut self.icons,
+                &config.window_title,
+            )
+            .or(press);
+        }
+        let Some(press) = press else { return };
+        self.market.flips.close_note();
+        if press == flips::Press::Open {
+            self.market.flips.show_items();
+            // As from the menu: a harness run shows the window in the
+            // panel the note was in, which so mustn't close first.
+            self.market.open = false;
+            self.menu_pick(menu::Entry::Market);
+            self.market.show_tab(market::FLIPS);
         } else if in_panel {
             self.open = None;
         }
