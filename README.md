@@ -495,8 +495,8 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Upgrades,
-Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
+windows: Market at a glance, My character, Upgrades, Crafting simulator,
+Campaign tracker, Endgame tracker, Loot filter and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
 its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
@@ -507,11 +507,14 @@ price hotkey's or another window's is refused. The tray's menu opens the
 same windows.
 
 **Windows with tabs:** screens that belong together share one window.
-Upgrades has two tabs, Optimizer and Trade for items. The menu opens it on
+My character has everything about the character you're playing: Check-up,
+Items, Skills, Passive tree, Skill rotation, Configuration, Calcs, and
+Notes and share, with the character's stats beside whichever is shown.
+Upgrades has Optimizer and Trade for items. The menu opens a window on
 the tab it was left on; a tab's own hotkey opens it on that tab, moves an
 open window to it, and closes the window when that tab is showing. The
 small arrow on the current tab lifts it out into a window of its own, to
-see both at once; closing that window (or "Put back in Upgrades") puts the
+see both at once; closing that window (or its "Put back" button) puts the
 tab back. A search goes on while you look at another tab or close the
 window: its tab and the menu's row say "working", then "ready".
 
@@ -1056,8 +1059,8 @@ saved or dropped.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 
-**Character (PoB's sidebar):** "Character (PoB)" in the menu button's
-list or the tray opens a window with Path of Building's stats for the
+**Character (PoB's sidebar):** beside My character's tabs (the arrow
+puts it away; the other one opens it in a window of its own), Path of Building's stats for the
 character you're playing, as PoB's own sidebar lists them and in its
 colours: level, class and ascendancy, passive points used (hover for the
 level and act PoB estimates), DPS, attributes, EHP and max hits, life,
@@ -1079,7 +1082,7 @@ pick which minion (for skills with a choice) and which of its skills PoB
 works out, as PoB's sidebar does. That pick is a plan change, kept in the
 skill's gem when saved. Optional hotkey: `sheet_hotkey`.
 
-**Check-up (what's wrong, and how to fix it):** "Check-up: what to fix" in
+**Check-up (what's wrong, and how to fix it):** the first tab of "My character" in
 the menu button's list or the tray goes over the character you're playing
 and lists what's wrong, worst first:
 
@@ -1106,8 +1109,7 @@ sockets are known only for an imported character. It names only
 things that are off, empty or under a limit, never how your build should be
 played. Optional hotkey: `checkup_hotkey`.
 
-**Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
-the tray opens Path of Building's Calcs tab for the character you're
+**Calcs (PoB's Calcs tab):** My character's Calcs tab opens Path of Building's Calcs tab for the character you're
 playing: every box PoB shows for your skill (Skill Hit Damage, attack
 rate, crits, accuracy, ailments, attributes, life, mana, spirit, energy
 shield, resistances, armour, evasion, block, flasks...), in its three
@@ -1115,8 +1117,7 @@ columns (Offence, Attributes and pools, Defences), with PoB's own numbers
 for the skill picked on the price panel and the build's plan. Hover a
 number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 
-**Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
-the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
+**Skill rotation:** My character's Skill rotation tab: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
 Viper's Bite) and get the damage per second of the whole rotation, with
 what each step adds. The window shows the result first (with a pack, the
 pack's DPS, then the main target's, how fast a pack dies and the same
@@ -1339,8 +1340,7 @@ for standard input) with a list of `{"name", "changes", "steps", "filler",
 A variant that fails (a change PoB refuses) says why; the rest still run,
 and the command exits 1.
 
-**Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
-menu button's list or the tray opens Path of Building's Configuration
+**Configuration (PoB's Configuration tab):** My character's Configuration tab opens Path of Building's Configuration
 for the character you're playing: every option PoB shows for your build
 and skill, by PoB's sections (General, skill options, map mods, "When in
 combat", "For effective DPS": is the enemy poisoned, bleeding, blinded,
@@ -1445,8 +1445,7 @@ now. A patch never changes PoB's files, and it steps aside by itself: a
 line PoB reads is PoB's, and once PoB reads a patch's lines itself the
 whole patch stops.
 
-**Skills (PoB's Skills tab):** "Skills (PoB)" in the menu button's list
-or the tray opens Path of Building's Skills tab for the character you're
+**Skills (PoB's Skills tab):** My character's Skills tab opens Path of Building's Skills tab for the character you're
 playing, laid out like the game's own skill menu: each socket group is a
 row in the game's art, the skill gem in its socket and its supports in
 the sockets beside it (the main skill's row trimmed in gold). Click a row
@@ -1472,8 +1471,7 @@ bleeding and ignite DPS, so attack speed counts (in Next passives and
 in the optimizer). Optional hotkey:
 `skills_hotkey`.
 
-**Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
-the tray opens Path of Building's Items tab for the character you're
+**Items (PoB's Items tab):** My character's Items tab opens Path of Building's Items tab for the character you're
 playing: what each slot wears, in its rarity's colour. Hover an item for
 PoB's own tooltip, with what taking it off would change. "Wear..." puts
 another of the build's items in a slot (PoB's tooltip says what it would
@@ -1506,8 +1504,7 @@ files (the game must be installed). Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
-**Passive tree (PoB's tree):** "Passive tree and next passives (PoB)" in the menu button's
-list or the tray opens Path of Building's passive tree for the character
+**Passive tree (PoB's tree):** My character's Passive tree tab opens Path of Building's passive tree for the character
 you're playing, laid out and drawn by PoB's own art (each passive's icon,
 its frame lit when allocated or on the way, notables' and keystones'
 glow; plain circles when zoomed far out), with PoB's
@@ -1544,8 +1541,7 @@ does (below); while a search's result is shown there ("Show on tree"), it
 sends that result, as `<build> (optimizer)`. Optional hotkey:
 `pob_tree_hotkey`.
 
-**Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's
-list or the tray shows the build's notes (Path of Building's Notes tab;
+**Build (PoB's notes and sharing):** My character's Notes and share tab shows the build's notes (Path of Building's Notes tab;
 `^xRRGGBB` colours as in PoB), saved with the build at once, or with the
 open plan. "Build code" makes Path of Building's own code for the build as
 the app has it (a plan included), to paste into any Path of Building or build site. "Share" sends
@@ -2383,6 +2379,10 @@ key (`alert_move_pct: invalid type …`).
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `shop_account` | `""` | Whose shop the Market's My shop tab shows (`Name#1234`); empty = the account signed in to GGG |
+| `character_window_x`, `character_window_y`, `character_window_width`, `character_window_height` | `420`, `90`, `0`, `0` | Where the My character window opens and its size, in pixels (0: its own size); saved when you move or resize it |
+| `sheet_sidebar` | `true` | Show the character's stats beside My character's tabs |
+| `upgrades_window_x`, `upgrades_window_y`, `upgrades_window_width`, `upgrades_window_height` | `700`, `120`, `0`, `0` | The same for the Upgrades window |
+| `trader_window_x`, `trader_window_y`, `trader_window_width`, `trader_window_height` | `760`, `160`, `0`, `0` | The same for Trade for items in a window of its own |
 | `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
 | `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Endgame tracker |
 | `death_pictures` | `true` | After a death, ask for a picture of the game's Death Summary (the Death journal's box) |

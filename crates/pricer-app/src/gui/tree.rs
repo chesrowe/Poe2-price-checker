@@ -273,10 +273,6 @@ pub struct Tree {
     hovered: Option<u32>,
     /// PoB's art for the tree: its sheets, decoded in the background.
     art: Option<Art>,
-    /// A text box has the keyboard (the window takes it from the game
-    /// while one is typed in), and whether it was given it.
-    pub typing: bool,
-    pub keyboard: bool,
 }
 
 impl Tree {
@@ -328,8 +324,6 @@ impl Tree {
             finished: false,
             hovered: None,
             art: None,
-            typing: false,
-            keyboard: false,
         }
     }
 
@@ -455,11 +449,9 @@ impl Tree {
         }
     }
 
-    /// The bar's words: folded, whether Next passives are done.
-    fn bar_title(&self, folded: bool) -> String {
-        if !folded {
-            WINDOW_TITLE.to_owned()
-        } else if let Some(since) = self.asked_power.filter(|_| self.asking_power.is_some()) {
+    /// The bar's words, folded: whether Next passives are done.
+    pub fn bar_title(&self) -> String {
+        if let Some(since) = self.asked_power.filter(|_| self.asking_power.is_some()) {
             format!("{WINDOW_TITLE}: working, {}", took(since.elapsed()))
         } else if matches!(self.power_info, Some(Err(_))) || self.problem.is_some() {
             // Said in the window: a bar has no room for why.
@@ -848,49 +840,6 @@ fn took(time: std::time::Duration) -> String {
     }
 }
 
-pub fn window(
-    ctx: &egui::Context,
-    t: &mut Tree,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard (but while a box is typed in).
-        .with_active(false)
-        .with_inner_size([900.0, 800.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("pob_tree"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, &t.bar_title(fold.folded()), fold);
-                if bar.closed {
-                    t.open = false;
-                    return;
-                }
-                if bar.folded {
-                    // No box to type in: the game gets the keyboard back.
-                    t.typing = false;
-                    if t.asking_power.is_some() {
-                        // The seconds count on.
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_secs(1));
-                    }
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, t, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-                t.typing = ui.ctx().text_edit_focused();
-            },
-        )
-    });
-    hold
-}
-
 /// PoB's tooltip for a passive, or its name and lines while PoB works
 /// the rest out.
 fn tip(ui: &mut Ui, node: &TreeNode, tip: Option<&Result<NodeTip, String>>, chosen: Option<&str>) {
@@ -1123,14 +1072,14 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             .on_hover_text(if t.preview.is_some() {
                 "Put what's shown here, its gear and skills too, on the game's own Build \
                  Planner list as \"<build> (optimizer)\". Your build and its plan stay as \
-                 they are. Sending again replaces it; the Build window can clear it."
+                 they are. Sending again replaces it; Notes and share can clear it."
             } else if planned {
                 "Put the build with these planned passives on the game's own Build \
                  Planner list, which highlights the passives to take. Sending again \
-                 replaces it; the Build window can clear it."
+                 replaces it; Notes and share can clear it."
             } else {
                 "Put the build on the game's own Build Planner list, which highlights \
-                 its passives. Sending again replaces it; the Build window can clear it."
+                 its passives. Sending again replaces it; Notes and share can clear it."
             })
             .on_disabled_hover_text(
                 "Being sent, once Path of Building is done with what it's working on",
@@ -2809,11 +2758,9 @@ mod tests {
     #[test]
     fn a_folded_window_says_how_far_it_is() {
         let mut t = opened();
-        assert_eq!(t.bar_title(false), "Passive tree");
-        assert_eq!(t.bar_title(true), "Passive tree: working, 0 s");
+        assert_eq!(t.bar_title(), "Passive tree: working, 0 s");
         t.answered(t.asking_power.unwrap(), worked_out());
-        assert_eq!(t.bar_title(true), "Passive tree: ready");
-        assert_eq!(t.bar_title(false), "Passive tree");
+        assert_eq!(t.bar_title(), "Passive tree: ready");
         assert_eq!(took(std::time::Duration::from_secs(125)), "2 min 5 s");
     }
 

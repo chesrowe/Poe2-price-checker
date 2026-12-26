@@ -68,8 +68,23 @@ struct Frame {
 /// or a tab lifted out).
 fn frame(entry: menu::Entry) -> Frame {
     match entry {
+        menu::Entry::Character => Frame {
+            title: menu::Entry::Character.label(),
+            // The passive tree (900 wide in a window of its own) with the
+            // character's sheet beside it.
+            size: [1160.0, 860.0],
+            min: [560.0, 420.0],
+            place: |c| {
+                [
+                    &mut c.character_window_x,
+                    &mut c.character_window_y,
+                    &mut c.character_window_width,
+                    &mut c.character_window_height,
+                ]
+            },
+        },
         menu::Entry::Upgrades => Frame {
-            title: "Upgrades",
+            title: menu::Entry::Upgrades.label(),
             // Wide enough for the Trader's rows, tall enough for the
             // optimizer's set-up (720 and 820 in windows of their own).
             size: [740.0, 840.0],
@@ -83,16 +98,120 @@ fn frame(entry: menu::Entry) -> Frame {
                 ]
             },
         },
-        menu::Entry::Trader => Frame {
-            title: trader::WINDOW_TITLE,
-            size: [720.0, 760.0],
-            min: [480.0, 320.0],
+        menu::Entry::Checkup => Frame {
+            title: checkup::WINDOW_TITLE,
+            size: [440.0, 640.0],
+            min: checkup::MIN_SIZE,
             place: |c| {
                 [
-                    &mut c.trader_window_x,
-                    &mut c.trader_window_y,
-                    &mut c.trader_window_width,
-                    &mut c.trader_window_height,
+                    &mut c.checkup_window_x,
+                    &mut c.checkup_window_y,
+                    &mut c.checkup_window_width,
+                    &mut c.checkup_window_height,
+                ]
+            },
+        },
+        menu::Entry::Sheet => Frame {
+            title: sheet::WINDOW_TITLE,
+            size: [360.0, 800.0],
+            min: sheet::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.sheet_window_x,
+                    &mut c.sheet_window_y,
+                    &mut c.sheet_window_width,
+                    &mut c.sheet_window_height,
+                ]
+            },
+        },
+        menu::Entry::Items => Frame {
+            title: items::WINDOW_TITLE,
+            size: [560.0, 720.0],
+            min: items::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.items_window_x,
+                    &mut c.items_window_y,
+                    &mut c.items_window_width,
+                    &mut c.items_window_height,
+                ]
+            },
+        },
+        menu::Entry::Skills => Frame {
+            title: skills::WINDOW_TITLE,
+            size: [640.0, 760.0],
+            min: skills::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.skills_window_x,
+                    &mut c.skills_window_y,
+                    &mut c.skills_window_width,
+                    &mut c.skills_window_height,
+                ]
+            },
+        },
+        menu::Entry::Tree => Frame {
+            title: tree::WINDOW_TITLE,
+            size: [900.0, 800.0],
+            min: tree::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.pob_tree_window_x,
+                    &mut c.pob_tree_window_y,
+                    &mut c.pob_tree_window_width,
+                    &mut c.pob_tree_window_height,
+                ]
+            },
+        },
+        menu::Entry::Rotation => Frame {
+            title: rotation::WINDOW_TITLE,
+            size: [640.0, 620.0],
+            min: rotation::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.rotation_window_x,
+                    &mut c.rotation_window_y,
+                    &mut c.rotation_window_width,
+                    &mut c.rotation_window_height,
+                ]
+            },
+        },
+        menu::Entry::PobConfig => Frame {
+            title: pob_config::WINDOW_TITLE,
+            size: [460.0, 820.0],
+            min: pob_config::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.pob_config_window_x,
+                    &mut c.pob_config_window_y,
+                    &mut c.pob_config_window_width,
+                    &mut c.pob_config_window_height,
+                ]
+            },
+        },
+        menu::Entry::Calcs => Frame {
+            title: calcs::WINDOW_TITLE,
+            size: [560.0, 820.0],
+            min: calcs::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.calcs_window_x,
+                    &mut c.calcs_window_y,
+                    &mut c.calcs_window_width,
+                    &mut c.calcs_window_height,
+                ]
+            },
+        },
+        menu::Entry::Build => Frame {
+            title: build::WINDOW_TITLE,
+            size: [520.0, 560.0],
+            min: build::MIN_SIZE,
+            place: |c| {
+                [
+                    &mut c.build_window_x,
+                    &mut c.build_window_y,
+                    &mut c.build_window_width,
+                    &mut c.build_window_height,
                 ]
             },
         },
@@ -111,6 +230,19 @@ fn frame(entry: menu::Entry) -> Frame {
                 ]
             },
         },
+        menu::Entry::Trader => Frame {
+            title: trader::WINDOW_TITLE,
+            size: [720.0, 760.0],
+            min: [480.0, 320.0],
+            place: |c| {
+                [
+                    &mut c.trader_window_x,
+                    &mut c.trader_window_y,
+                    &mut c.trader_window_width,
+                    &mut c.trader_window_height,
+                ]
+            },
+        },
         // The others have their own code in `app_windows.rs` still.
         other => unreachable!("{} isn't drawn here", other.label()),
     }
@@ -123,12 +255,33 @@ pub(super) fn group_of(entry: menu::Entry) -> Option<menu::Entry> {
         .find_map(|(window, tabs)| tabs.contains(&entry).then_some(*window))
 }
 
+/// Whether what `entry`'s row or key does is worked out here.
+pub(super) fn is_asked(entry: menu::Entry) -> bool {
+    let window = menu::Entry::TABBED.iter().any(|(w, _)| *w == entry);
+    window || entry == menu::Entry::Sheet || group_of(entry).is_some()
+}
+
+/// Whether a tab of My character has the plan's Save and Drop on it (the
+/// character's sheet beside it has them for the others).
+fn has_plan(tab: menu::Entry) -> bool {
+    use menu::Entry::{Calcs, Checkup, Items, Skills, Tree};
+    matches!(tab, Checkup | Items | Skills | Tree | Calcs)
+}
+
 impl App {
     /// Whether `entry`, one of the screens drawn here, is on screen.
     fn open_flag(&mut self, entry: menu::Entry) -> Option<&mut bool> {
         match entry {
             menu::Entry::Optimizer => Some(&mut self.optimizer.open),
             menu::Entry::Trader => Some(&mut self.trader.open),
+            menu::Entry::Checkup => Some(&mut self.checkup.open),
+            menu::Entry::Items => Some(&mut self.items.open),
+            menu::Entry::Skills => Some(&mut self.skills.open),
+            menu::Entry::Tree => Some(&mut self.pob_tree.open),
+            menu::Entry::Rotation => Some(&mut self.rotation.open),
+            menu::Entry::PobConfig => Some(&mut self.pob_config.open),
+            menu::Entry::Calcs => Some(&mut self.calcs.open),
+            menu::Entry::Build => Some(&mut self.build_win.open),
             _ => None,
         }
     }
@@ -156,9 +309,14 @@ impl App {
     /// its screens in the panel, opened there.
     pub(super) fn do_window_asks(&mut self) {
         if self.preview.is_some() || self.harness.is_some() {
+            self.window_asks.clear();
             return;
         }
         for (entry, act) in std::mem::take(&mut self.window_asks) {
+            if entry == menu::Entry::Sheet {
+                self.do_sheet_ask(act);
+                continue;
+            }
             let Some((window, tabs)) = self
                 .tabbed
                 .iter_mut()
@@ -192,6 +350,81 @@ impl App {
             if let Some(open) = self.open_flag(entry) {
                 *open = on;
             }
+        }
+        // (Worked out while the window is folded or on any tab: it is a
+        // glance away, and PoB answers it with the tab's own numbers.)
+        self.sheet.open = self.sheet_out || self.sheet_beside();
+    }
+
+    /// The character's sheet isn't one of My character's tabs but beside
+    /// whichever is shown, so its key and buttons have rules of their own:
+    /// as a tab's, they show it where it is or put it away.
+    fn do_sheet_ask(&mut self, act: Act) {
+        let window = menu::Entry::Character;
+        match act {
+            Act::Press if self.sheet_out => self.sheet_out = false,
+            Act::Press if self.sheet_beside() => self.press_window(window),
+            Act::Close => self.sheet_out = false,
+            Act::Lift => self.sheet_out = true,
+            Act::Show if self.sheet_out => {}
+            Act::Press | Act::Show | Act::PutBack => {
+                self.sheet_out = false;
+                self.show_sidebar(true);
+                if self.shown_tab(window).is_none() {
+                    self.press_window(window);
+                }
+            }
+        }
+        if matches!(act, Act::Press | Act::Show | Act::PutBack) {
+            let at = if self.sheet_out {
+                menu::Entry::Sheet
+            } else {
+                window
+            };
+            if let Some(kept) = self.kept_windows.get_mut(&at) {
+                kept.placed.fold.open_out();
+            }
+        }
+    }
+
+    fn press_window(&mut self, window: menu::Entry) {
+        for (w, tabs) in &mut self.tabbed {
+            if *w == window {
+                tabs.press_window();
+            }
+        }
+    }
+
+    /// The tab a window with tabs is open on.
+    fn shown_tab(&self, window: menu::Entry) -> Option<menu::Entry> {
+        let (_, tabs) = self.tabbed.iter().find(|(w, _)| *w == window)?;
+        tabs.shown()
+    }
+
+    /// The character's sheet is on screen beside My character's tabs.
+    fn sheet_beside(&self) -> bool {
+        let open = self.shown_tab(menu::Entry::Character).is_some();
+        open && !self.sheet_out && self.config().sheet_sidebar
+    }
+
+    /// My character, or anything that is part of it, is open.
+    pub(super) fn character_open(&self) -> bool {
+        self.sheet.open
+            || self.checkup.open
+            || self.items.open
+            || self.skills.open
+            || self.pob_tree.open
+            || self.rotation.open
+            || self.pob_config.open
+            || self.calcs.open
+            || self.build_win.open
+    }
+
+    fn show_sidebar(&mut self, on: bool) {
+        if self.config().sheet_sidebar != on {
+            self.change_config("the character's sheet beside the tabs", |c| {
+                c.sheet_sidebar = on;
+            });
         }
     }
 
@@ -228,31 +461,36 @@ impl App {
         folded: Option<String>,
         draw: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        let window = group_of(entry);
+        let window = match entry {
+            // Drawn here only when lifted out of it.
+            menu::Entry::Sheet => Some(menu::Entry::Character),
+            _ => group_of(entry),
+        };
         let tabs = self.tabs_of(entry);
-        let out = window.is_none() || tabs.iter().any(|t| t.current && t.out);
+        let out = tabs.is_empty() || tabs.iter().any(|t| t.current && t.out);
         let at = window.filter(|_| !out).unwrap_or(entry);
-        let frame = frame(at);
+        let look = frame(at);
         let mut kept = self.kept_windows.remove(&at).unwrap_or_default();
         let fold = &mut kept.placed.fold;
         let builder = title_bar::undecorated(egui::ViewportBuilder::default())
-            .with_title(frame.title)
+            .with_title(look.title)
             .with_always_on_top()
             // The game keeps the keyboard (but while a box is typed in).
             .with_active(false)
-            .with_inner_size(frame.size)
-            .with_min_inner_size(fold.least(frame.min));
+            .with_inner_size(look.size)
+            .with_min_inner_size(fold.least(look.min));
         let mut draw = Some(draw);
         let mut typing = false;
         let ((), hold) = title_bar::app_moved(ctx, || {
             ctx.show_viewport_immediate(
-                egui::ViewportId::from_hash_of(frame.title),
+                egui::ViewportId::from_hash_of(look.title),
                 builder,
                 |ui, _class| {
                     let title = folded
                         .as_deref()
-                        .filter(|_| fold.folded())
-                        .unwrap_or(frame.title);
+                        // Its bare name would hide which window it is.
+                        .filter(|f| fold.folded() && *f != frame(entry).title)
+                        .unwrap_or(look.title);
                     let bar = title_bar::show(ui, title, fold);
                     if bar.closed {
                         self.window_asks.push((entry, Act::Close));
@@ -265,6 +503,9 @@ impl App {
                         // No box to type in: the game gets the keyboard back.
                         return;
                     }
+                    if at == menu::Entry::Character {
+                        self.sheet_side(ui, entry);
+                    }
                     egui::CentralPanel::default().show(ui, |ui| {
                         let pressed = match window {
                             Some(window) if out => put_back(ui, entry, window),
@@ -276,7 +517,7 @@ impl App {
                         // its own each would scroll to where the last was.
                         ui.push_id(entry.label(), |ui| {
                             if let Some(draw) = draw.take() {
-                                draw(self, ui);
+                                look::across(ui, |ui| draw(self, ui));
                             }
                         });
                     });
@@ -289,12 +530,12 @@ impl App {
             // Done before the next frame's windows: there must be one.
             ctx.request_repaint();
         }
-        kept.placed.follow_fold(frame.title);
-        let saved = (frame.place)(&mut self.config()).map(|v| *v);
-        let min = points_to_pixels(ctx, frame.min);
-        if let Some(place) = kept.placed.keep(true, frame.title, saved, hold, min) {
+        kept.placed.follow_fold(look.title);
+        let saved = (look.place)(&mut self.config()).map(|v| *v);
+        let min = points_to_pixels(ctx, look.min);
+        if let Some(place) = kept.placed.keep(true, look.title, saved, hold, min) {
             self.change_config("where a window is", |c| {
-                for (now, to) in (frame.place)(c).into_iter().zip(place) {
+                for (now, to) in (look.place)(c).into_iter().zip(place) {
                     *now = to;
                 }
             });
@@ -302,7 +543,7 @@ impl App {
         if kept.placed.busy() {
             ctx.request_repaint();
         }
-        if let Some(found) = win::find(frame.title) {
+        if let Some(found) = win::find(look.title) {
             self.keyboard_while_typing(found, typing, &mut kept.keyboard);
             if !kept.iconed {
                 kept.iconed = win::use_exe_icon(found);
@@ -310,6 +551,61 @@ impl App {
         }
         kept.drawn = true;
         self.kept_windows.insert(at, kept);
+    }
+
+    /// The character's sheet down the side of My character, on its tab
+    /// `tab`; put away, a button to bring it back.
+    fn sheet_side(&mut self, ui: &mut egui::Ui, tab: menu::Entry) {
+        if self.sheet_out {
+            return;
+        }
+        if !self.config().sheet_sidebar {
+            let shown = egui::Panel::left("sheet put away")
+                .resizable(false)
+                .default_size(26.0)
+                .show(ui, |ui| {
+                    side_arrow(ui, false, "Show your character's stats here")
+                });
+            if shown.inner {
+                self.window_asks.push((menu::Entry::Sheet, Act::Show));
+            }
+            return;
+        }
+        // Never so wide that the tab beside it is squeezed out.
+        let most = (ui.available_width() * 0.45).max(200.0);
+        egui::Panel::left("sheet beside")
+            .resizable(true)
+            .default_size(300.0)
+            .size_range(200.0..=most)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if side_arrow(ui, true, "Put your character's stats away") {
+                        self.show_sidebar(false);
+                    }
+                    let tip = "Open the stats in a window of their own (closing it puts them back)";
+                    let (at, lift) =
+                        ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::click());
+                    lift.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Stats in own window")
+                    });
+                    let colour = if lift.hovered() {
+                        Color32::WHITE
+                    } else {
+                        panel::MUTED
+                    };
+                    let at = egui::Rect::from_center_size(at.center(), egui::Vec2::splat(ARROW));
+                    out_arrow(ui, at, colour);
+                    if lift.on_hover_text(tip).clicked() {
+                        self.window_asks.push((menu::Entry::Sheet, Act::Lift));
+                    }
+                });
+                look::across(ui, |ui| {
+                    let beside = sheet::Beside::Tab {
+                        plan: has_plan(tab),
+                    };
+                    sheet::contents(ui, &mut self.sheet, f32::INFINITY, beside);
+                });
+            });
     }
 
     /// After every window of a frame: those closed since are forgotten, and
@@ -390,8 +686,7 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
     width += if arrow { GAP + ARROW } else { 0.0 };
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, TAB_HEIGHT), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, tab.current, name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, tab.current, name));
     let painter = ui.painter();
     if response.hovered() || tab.current {
         let fill = if tab.current { CURRENT } else { HOVERED };
@@ -465,6 +760,29 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
         asked = Some((tab.entry, act));
     }
     asked
+}
+
+/// The button that puts the side panel away (`shown`) or brings it back: a
+/// painted chevron pointing where it goes (the game's fonts have none).
+fn side_arrow(ui: &mut egui::Ui, shown: bool, tip: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    let colour = if response.hovered() {
+        Color32::WHITE
+    } else {
+        panel::PRICE
+    };
+    let way = if shown { -3.0 } else { 3.0 };
+    let at = rect.center();
+    ui.painter().add(egui::Shape::line(
+        vec![
+            at + egui::vec2(-way, -6.0),
+            at + egui::vec2(way, 0.0),
+            at + egui::vec2(-way, 6.0),
+        ],
+        egui::Stroke::new(1.6, colour),
+    ));
+    response.on_hover_text(tip).clicked()
 }
 
 /// An arrow leaving a box, as programs mark "opens in its own window"

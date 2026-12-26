@@ -142,6 +142,14 @@ pub struct Config {
     pub optimizer_window_y: i32,
     pub optimizer_window_width: i32,
     pub optimizer_window_height: i32,
+    /// Where the My character window opens (the build's screens as tabs), and
+    /// its size. Each screen's own keys are for it lifted out into a window.
+    pub character_window_x: i32,
+    pub character_window_y: i32,
+    pub character_window_width: i32,
+    pub character_window_height: i32,
+    /// The character's sheet beside My character's tabs.
+    pub sheet_sidebar: bool,
     /// Where the Upgrades window opens (the optimizer and Trade for items as
     /// tabs), and its size. The optimizer's own above is for the optimizer
     /// lifted out of it, the Trader's below for the Trader's.
@@ -342,6 +350,11 @@ impl Default for Config {
             optimizer_window_y: 140,
             optimizer_window_width: 0,
             optimizer_window_height: 0,
+            character_window_x: 420,
+            character_window_y: 90,
+            character_window_width: 0,
+            character_window_height: 0,
+            sheet_sidebar: true,
             upgrades_window_x: 700,
             upgrades_window_y: 120,
             upgrades_window_width: 0,
@@ -644,6 +657,20 @@ const KEYS: &[(&str, &str)] = &[
         "its size (pixels; 0 = its own); resize it to change",
     ),
     ("optimizer_window_height", ""),
+    (
+        "character_window_x",
+        "where the My character window opens (pixels); move it to change",
+    ),
+    ("character_window_y", ""),
+    (
+        "character_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("character_window_height", ""),
+    (
+        "sheet_sidebar",
+        "show the character's sheet (its stats) beside My character's tabs",
+    ),
     (
         "upgrades_window_x",
         "where the Upgrades window opens (pixels); move it to change",
@@ -1242,6 +1269,11 @@ mod tests {
             optimizer_window_y: 150,
             optimizer_window_width: 520,
             optimizer_window_height: 700,
+            character_window_x: 140,
+            character_window_y: 150,
+            character_window_width: 1100,
+            character_window_height: 850,
+            sheet_sidebar: false,
             upgrades_window_x: 160,
             upgrades_window_y: 170,
             upgrades_window_width: 800,

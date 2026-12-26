@@ -1112,10 +1112,8 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 
 ### Folding windows
 
-- [ ] Each window in the menu (Market, Loot filter, Campaign, Character,
-      Calcs, Skill rotation, Configuration, Skills, Items, Passive tree,
-      Build, Upgrades, Crafting simulator,
-      Settings): the arrow beside the close button folds it to its title
+- [ ] Each window in the menu (Market, My character, Upgrades, Crafting
+      simulator, Campaign, Endgame tracker, Loot filter, Settings): the arrow beside the close button folds it to its title
       bar, with no strip under it on a monitor of another scale; the bar
       drags; the arrow or a double click opens it out to the size it had.
       Closed while folded (its x, the menu, its hotkey), it opens whole.
@@ -1128,7 +1126,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] A window closed from the menu opens again where it was, not at a place
       of Windows' choosing.
 
-### Windows with tabs (Upgrades)
+### Windows with tabs (My character, Upgrades)
 
 - [ ] (Harness, `window_tabs`) Upgrades opens from the menu on the
       Optimizer tab; a click changes tab; it opens again on the tab it was
@@ -1141,6 +1139,12 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       when that tab is showing.
 - [ ] A quick search started, then the other tab: the Optimizer tab says
       "working", then "ready", as does the menu's row with the window closed.
+- [ ] My character: the stats stay beside every tab; the arrow puts them
+      away and brings them back (still so after a restart), their edge drags,
+      and the other arrow opens them in a window of their own. Their hotkey
+      opens My character with them, and closes it when they are showing.
+- [ ] A Check-up finding's button moves My character to the tab it is fixed
+      on; "Show on the tree" in Upgrades opens My character on the tree.
 - [ ] Both windows open again where they were left. A box typed in takes the
       keyboard; a click elsewhere in the window, changing tab or closing the
       window gives it back to the game.

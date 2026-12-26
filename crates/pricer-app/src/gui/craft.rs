@@ -301,7 +301,10 @@ impl Craft {
     pub fn edit_answered(&mut self, answer: &Result<crate::pob_calc::TraderAnswer, String>) {
         self.editing = self.editing.saturating_sub(1);
         self.put = Some(match answer {
-            Ok(_) => Ok("Put in the build's plan: save or drop it in the Items window".to_owned()),
+            Ok(_) => Ok(
+                "Put in the build's plan: save or drop it in My character, on the Items tab"
+                    .to_owned(),
+            ),
             Err(e) => Err(e.clone()),
         });
     }

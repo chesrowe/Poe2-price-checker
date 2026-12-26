@@ -382,27 +382,19 @@ struct App {
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     /// The Check-up window: what's wrong with the character playing.
     checkup: checkup::Checkup,
-    checkup_iconed: bool,
     checkup_build: crate::build_asks::Seen<app_windows::Mark>,
-    checkup_window: Placed,
     /// When the campaign tracker was last asked what was missed.
     checkup_missed: Option<Instant>,
     /// The Character window: PoB's sidebar for the character playing.
     sheet: sheet::Sheet,
-    sheet_iconed: bool,
     /// The build its stats are of: its file and when it was saved.
     sheet_build: crate::build_asks::Seen<app_windows::Mark>,
-    sheet_window: Placed,
     /// The Calcs window: PoB's Calcs tab for the character playing.
     calcs: calcs::Calcs,
-    calcs_iconed: bool,
     calcs_build: crate::build_asks::Seen<app_windows::Mark>,
-    calcs_window: Placed,
     /// The Skill rotation window: the rotation's damage, step by step.
     rotation: rotation::RotationWindow,
-    rotation_iconed: bool,
     rotation_build: crate::build_asks::Seen<app_windows::Mark>,
-    rotation_window: Placed,
     /// A harness run's own clipboard (its `clipboard` step), in place of
     /// the PC's: a run on the user's PC mustn't replace what they copied,
     /// nor read it. None outside one.
@@ -410,35 +402,25 @@ struct App {
     /// The Configuration window: PoB's Configuration tab for the character
     /// playing (kept in their build, or in the plan while one is open).
     pob_config: pob_config::PobConfig,
-    pob_config_iconed: bool,
     pob_config_build: crate::build_asks::Seen<app_windows::Mark>,
-    pob_config_window: Placed,
     /// The Skills window: PoB's Skills tab for the character playing
     /// (changes are a plan until saved).
     skills: skills::Skills,
-    skills_iconed: bool,
     skills_build: crate::build_asks::Seen<app_windows::Mark>,
-    skills_window: Placed,
     /// The Items window: PoB's Items tab for the character playing
     /// (changes are a plan until saved).
     items: items::Items,
-    items_iconed: bool,
     items_build: crate::build_asks::Seen<app_windows::Mark>,
-    items_window: Placed,
     /// The passive tree window: PoB's tree for the character playing
     /// (changes are a plan until saved).
     pob_tree: tree::Tree,
-    pob_tree_iconed: bool,
     /// The build its numbers are for, and what the file said
     /// ([`crate::pob::Watched::print`]).
     pob_tree_build: crate::build_asks::Seen<app_windows::Mark>,
-    pob_tree_window: Placed,
     /// The Build window: PoB's notes, build code and share links for the
     /// character playing.
     build_win: build::BuildWindow,
-    build_win_iconed: bool,
     build_win_build: crate::build_asks::Seen<app_windows::Mark>,
-    build_win_window: Placed,
     /// The build optimizer's window, and its search (on a PoB helper of
     /// its own, running with the window closed too).
     optimizer: optimizer::Optimizer,
@@ -449,6 +431,9 @@ struct App {
     /// What was pressed on a tab, in the menu or by a hotkey, done together
     /// before the next frame's windows ([`shell`] says why).
     window_asks: Vec<(menu::Entry, shell::Act)>,
+    /// The character's sheet is in a window of its own, not beside My
+    /// character's tabs.
+    sheet_out: bool,
     /// The windows [`shell`] draws, while open.
     kept_windows: std::collections::HashMap<menu::Entry, shell::Kept>,
     /// The latest checks' items by check id, newest last: an answer is
@@ -694,43 +679,25 @@ impl App {
             upgrades_build_at: None,
             trader_build: None,
             checkup,
-            checkup_iconed: false,
             checkup_build: crate::build_asks::Seen::new(),
-            checkup_window: Placed::default(),
             checkup_missed: None,
             sheet: sheet::Sheet::new(),
-            sheet_iconed: false,
             sheet_build: crate::build_asks::Seen::new(),
-            sheet_window: Placed::default(),
             calcs: calcs::Calcs::new(),
-            calcs_iconed: false,
             calcs_build: crate::build_asks::Seen::new(),
-            calcs_window: Placed::default(),
             rotation: rotation::RotationWindow::new(),
-            rotation_iconed: false,
             rotation_build: crate::build_asks::Seen::new(),
-            rotation_window: Placed::default(),
             harness_clipboard: harness.is_some().then(String::new),
             pob_config: pob_config::PobConfig::new(),
-            pob_config_iconed: false,
             pob_config_build: crate::build_asks::Seen::new(),
-            pob_config_window: Placed::default(),
             skills: skills::Skills::new(),
-            skills_iconed: false,
             skills_build: crate::build_asks::Seen::new(),
-            skills_window: Placed::default(),
             items: items::Items::new(),
-            items_iconed: false,
             items_build: crate::build_asks::Seen::new(),
-            items_window: Placed::default(),
             pob_tree: tree::Tree::new(),
-            pob_tree_iconed: false,
             pob_tree_build: crate::build_asks::Seen::new(),
-            pob_tree_window: Placed::default(),
             build_win: build::BuildWindow::new(),
-            build_win_iconed: false,
             build_win_build: crate::build_asks::Seen::new(),
-            build_win_window: Placed::default(),
             optimizer: optimizer::Optimizer::new(),
             optimizer_run: None,
             tabbed: menu::Entry::TABBED
@@ -738,6 +705,7 @@ impl App {
                 .map(|(window, tabs)| (*window, crate::window_tabs::Tabs::new(tabs)))
                 .collect(),
             window_asks: Vec::new(),
+            sheet_out: false,
             kept_windows: std::collections::HashMap::new(),
             optimizer_build: None,
             checked_items: CheckedItems::default(),
@@ -1843,6 +1811,14 @@ impl App {
         let tab_row = self.open.as_ref().and_then(|o| match o.content {
             Content::Trader => Some(menu::Entry::Trader),
             Content::Optimizer => Some(menu::Entry::Optimizer),
+            Content::Checkup => Some(menu::Entry::Checkup),
+            Content::Calcs => Some(menu::Entry::Calcs),
+            Content::Rotation => Some(menu::Entry::Rotation),
+            Content::PobConfig => Some(menu::Entry::PobConfig),
+            Content::Skills => Some(menu::Entry::Skills),
+            Content::Items => Some(menu::Entry::Items),
+            Content::Build => Some(menu::Entry::Build),
+            Content::Tree => Some(menu::Entry::Tree),
             _ => None,
         });
         let tab_row = tab_row.map(|entry| (entry, self.tabs_of(entry)));
@@ -2026,110 +2002,39 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             self.tab_clicked = shell::strip(ui, tabs, false).map(|(e, _)| e);
+                            const HEIGHT: f32 = CRAFT_PANEL_HEIGHT;
                             match entry {
-                                menu::Entry::Trader => trader::contents(
-                                    ui,
-                                    &mut self.trader,
-                                    &mut self.upgrades,
-                                    CRAFT_PANEL_HEIGHT,
-                                ),
-                                _ => {
-                                    optimizer::contents(
+                                menu::Entry::Trader => {
+                                    trader::contents(
                                         ui,
-                                        &mut self.optimizer,
-                                        CRAFT_PANEL_HEIGHT,
+                                        &mut self.trader,
+                                        &mut self.upgrades,
+                                        HEIGHT,
                                     );
+                                }
+                                menu::Entry::Checkup => {
+                                    checkup::contents(ui, &mut self.checkup, HEIGHT)
+                                }
+                                menu::Entry::Calcs => calcs::contents(ui, &mut self.calcs, HEIGHT),
+                                menu::Entry::Rotation => {
+                                    rotation::contents(ui, &mut self.rotation, HEIGHT)
+                                }
+                                menu::Entry::PobConfig => {
+                                    pob_config::contents(ui, &mut self.pob_config, HEIGHT)
+                                }
+                                menu::Entry::Skills => {
+                                    skills::contents(ui, &mut self.skills, HEIGHT)
+                                }
+                                menu::Entry::Items => items::contents(ui, &mut self.items, HEIGHT),
+                                menu::Entry::Build => {
+                                    build::contents(ui, &mut self.build_win, HEIGHT)
+                                }
+                                menu::Entry::Tree => tree::contents(ui, &mut self.pob_tree, HEIGHT),
+                                _ => {
+                                    optimizer::contents(ui, &mut self.optimizer, HEIGHT);
                                     self.optimizer.typing = ui.ctx().text_edit_focused();
                                 }
                             }
-                            return None;
-                        }
-                        if matches!(open.content, Content::Build) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(build::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            build::contents(ui, &mut self.build_win, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Tree) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(tree::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            tree::contents(ui, &mut self.pob_tree, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Items) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(items::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            items::contents(ui, &mut self.items, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Skills) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(skills::WINDOW_TITLE)
-                                    .strong()
-                                    .size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            skills::contents(ui, &mut self.skills, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::PobConfig) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(pob_config::WINDOW_TITLE)
-                                    .strong()
-                                    .size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            pob_config::contents(ui, &mut self.pob_config, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Rotation) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(rotation::WINDOW_TITLE)
-                                    .strong()
-                                    .size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            rotation::contents(ui, &mut self.rotation, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Calcs) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(calcs::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            calcs::contents(ui, &mut self.calcs, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Checkup) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(checkup::WINDOW_TITLE)
-                                    .strong()
-                                    .size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            checkup::contents(ui, &mut self.checkup, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Sheet) {
@@ -2139,7 +2044,12 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            sheet::contents(ui, &mut self.sheet, CRAFT_PANEL_HEIGHT);
+                            sheet::contents(
+                                ui,
+                                &mut self.sheet,
+                                CRAFT_PANEL_HEIGHT,
+                                sheet::Beside::Nothing,
+                            );
                             return None;
                         }
                         if matches!(open.content, Content::LootFilter) {
@@ -3396,6 +3306,8 @@ impl App {
             menu::Entry::Trader => (self.trader.open, true, self.upgrades.unseen()),
             menu::Entry::Craft => (self.craft.open, true, 0),
             menu::Entry::Settings => (self.settings.is_some(), true, 0),
+            // Its tabs' together, as below.
+            menu::Entry::Character => (self.character_open(), true, 0),
             // Its tabs' together, those lifted out of it too: an update
             // waits for them all.
             menu::Entry::Upgrades => (
@@ -3405,7 +3317,7 @@ impl App {
             ),
         };
         let note = match entry {
-            menu::Entry::Tree => self.pob_tree.menu_note(),
+            menu::Entry::Tree | menu::Entry::Character => self.pob_tree.menu_note(),
             menu::Entry::Upgrades | menu::Entry::Optimizer => self.optimizer.menu_note(),
             _ => None,
         };
@@ -3499,7 +3411,7 @@ impl App {
                     self.open_settings();
                     Content::Settings
                 }
-                menu::Entry::Upgrades => {
+                menu::Entry::Upgrades | menu::Entry::Character => {
                     let tab = self.last_tab(entry);
                     return self.menu_pick(tab);
                 }
@@ -3513,7 +3425,7 @@ impl App {
             }
             return;
         }
-        if shell::group_of(entry).is_some() || self.tabbed.iter().any(|(w, _)| *w == entry) {
+        if shell::is_asked(entry) {
             self.window_asks.push((entry, shell::Act::Press));
             return;
         }
@@ -3523,18 +3435,9 @@ impl App {
             menu::Entry::Road => self.road.open = !self.road.open,
             menu::Entry::LootFilter => self.loot_filter.open = !self.loot_filter.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
-            menu::Entry::Checkup => self.checkup.open = !self.checkup.open,
-            menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
-            menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
-            menu::Entry::Rotation => self.rotation.open = !self.rotation.open,
-            menu::Entry::PobConfig => self.pob_config.open = !self.pob_config.open,
-            menu::Entry::Skills => self.skills.open = !self.skills.open,
-            menu::Entry::Items => self.items.open = !self.items.open,
-            menu::Entry::Tree => self.pob_tree.open = !self.pob_tree.open,
-            menu::Entry::Build => self.build_win.open = !self.build_win.open,
-            // Above: windows with tabs.
-            menu::Entry::Trader | menu::Entry::Optimizer | menu::Entry::Upgrades => {}
             menu::Entry::Settings => self.open_settings(),
+            // Above: windows with tabs.
+            _ => {}
         }
     }
 

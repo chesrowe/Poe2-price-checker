@@ -53,6 +53,11 @@ impl<E: Copy + PartialEq> Tabs<E> {
         self.out.contains(&tab)
     }
 
+    /// The tab in the window, while it is open.
+    pub fn shown(&self) -> Option<E> {
+        self.shown
+    }
+
     /// The tab the window has, or had when it was last open.
     pub fn last(&self) -> E {
         self.last

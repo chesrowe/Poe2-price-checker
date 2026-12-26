@@ -137,7 +137,7 @@ impl TraderInfo {
         };
         Some(format!(
             "Your build has {skill} on weapon set {sets} only.{numbers} \
-             Change it in the Skills window."
+             Change it on My character's Skills tab."
         ))
     }
 }
@@ -1478,7 +1478,10 @@ mod tests {
             "{note}"
         );
         assert!(!note.contains("Numbers"), "{note}");
-        assert!(note.ends_with("Change it in the Skills window."), "{note}");
+        assert!(
+            note.ends_with("Change it on My character's Skills tab."),
+            "{note}"
+        );
         // Set I picked: another skill's numbers, named.
         info.weapon_set = Some(1);
         info.build.skill = Some("Whirling Slash".into());

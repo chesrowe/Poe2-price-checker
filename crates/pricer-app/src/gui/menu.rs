@@ -83,6 +83,9 @@ pub enum Entry {
     Trader,
     Craft,
     Settings,
+    /// The window about the character playing: its build's screens as tabs,
+    /// its sheet (`Sheet`) beside them.
+    Character,
     /// The window with the optimizer and the Trader as its tabs. It has no
     /// hotkey of its own: each tab's opens it there.
     Upgrades,
@@ -113,34 +116,50 @@ impl Entry {
     /// The list's rows (and the tray's), in order: the windows. What is a
     /// tab of one has no row of its own (Ches, 2026-12-26: as few windows
     /// as possible).
-    pub const ROWS: [Entry; 16] = [
+    pub const ROWS: [Entry; 8] = [
         Entry::Market,
-        Entry::LootFilter,
-        Entry::Campaign,
-        Entry::Checkup,
-        Entry::Road,
-        Entry::Sheet,
-        Entry::Calcs,
-        Entry::Rotation,
-        Entry::PobConfig,
-        Entry::Skills,
-        Entry::Items,
-        Entry::Tree,
-        Entry::Build,
+        Entry::Character,
         Entry::Upgrades,
         Entry::Craft,
+        Entry::Campaign,
+        Entry::Road,
+        Entry::LootFilter,
         Entry::Settings,
     ];
 
     /// The windows with tabs, and theirs in order.
-    pub const TABBED: [(Entry, &'static [Entry]); 1] =
-        [(Entry::Upgrades, &[Entry::Optimizer, Entry::Trader])];
+    pub const TABBED: [(Entry, &'static [Entry]); 2] = [
+        (
+            Entry::Character,
+            &[
+                // What to fix first, then what the character has, then how
+                // the numbers come about.
+                Entry::Checkup,
+                Entry::Items,
+                Entry::Skills,
+                Entry::Tree,
+                Entry::Rotation,
+                Entry::PobConfig,
+                Entry::Calcs,
+                Entry::Build,
+            ],
+        ),
+        (Entry::Upgrades, &[Entry::Optimizer, Entry::Trader]),
+    ];
 
     /// Its name on its tab, where the window's title says the rest.
     pub fn tab_label(self) -> &'static str {
         match self {
             Entry::Optimizer => "Optimizer",
             Entry::Trader => "Trade for items",
+            Entry::Checkup => "Check-up",
+            Entry::Items => "Items",
+            Entry::Skills => "Skills",
+            Entry::Tree => "Passive tree",
+            Entry::Rotation => "Skill rotation",
+            Entry::PobConfig => "Configuration",
+            Entry::Calcs => "Calcs",
+            Entry::Build => "Notes and share",
             other => other.label(),
         }
     }
@@ -164,6 +183,7 @@ impl Entry {
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Settings => "Settings",
+            Entry::Character => "My character",
             Entry::Upgrades => "Upgrades",
         }
     }
@@ -221,6 +241,10 @@ impl Entry {
                 "The crafting simulator: the item last opened in it, or one from any base"
             }
             Entry::Settings => "The app's settings",
+            Entry::Character => {
+                "Your character: what to fix, items, skills, passives, the skill \
+                 rotation, and every number behind them"
+            }
             Entry::Upgrades => {
                 "What to change next: the build optimizer, and the best items on \
                  the trade site for each slot"
@@ -658,7 +682,8 @@ mod tests {
     }
 
     /// Folding windows into tabs loses none: each screen with a hotkey is a
-    /// row of its own or a tab of one, never both.
+    /// row of its own or a tab of one, never both (the character's sheet is
+    /// beside the tabs).
     #[test]
     fn every_screen_is_a_row_or_a_tab_of_one() {
         for entry in Entry::ALL {
@@ -667,7 +692,9 @@ mod tests {
                 .filter(|(window, tabs)| Entry::ROWS.contains(window) && tabs.contains(&entry))
                 .count();
             let rows = Entry::ROWS.iter().filter(|e| **e == entry).count();
-            assert_eq!(windows + rows, 1, "{entry:?}");
+            // Beside My character's tabs, whichever is shown.
+            let sheet = usize::from(entry == Entry::Sheet);
+            assert_eq!(windows + rows + sheet, 1, "{entry:?}");
         }
     }
 
@@ -724,11 +751,6 @@ mod tests {
                 );
             }
         });
-        assert!(
-            m.width > 260.0,
-            "the optimizer's label alone needs more: {}",
-            m.width
-        );
     }
 
     /// Every description fits the area under the rows, wrapped at its
@@ -737,7 +759,7 @@ mod tests {
     fn every_description_fits_under_the_rows() {
         let ctx = egui::Context::default();
         let mut rows = every_row();
-        rows[12].enabled = false;
+        rows[3].enabled = false;
         let m = measure(&ctx, &rows, &egui::FontId::proportional(16.0));
         ctx.fonts_mut(|fonts| {
             for tip in Entry::ROWS

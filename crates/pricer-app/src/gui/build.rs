@@ -59,10 +59,6 @@ pub struct BuildWindow {
     old_share: bool,
     link: Option<Result<String, String>>,
     open_link: Option<String>,
-    /// A text box has the keyboard (the window takes it from the game
-    /// while one is typed in), and whether it was given it.
-    pub typing: bool,
-    pub keyboard: bool,
 }
 
 impl BuildWindow {
@@ -89,8 +85,6 @@ impl BuildWindow {
             old_share: false,
             link: None,
             open_link: None,
-            typing: false,
-            keyboard: false,
         }
     }
 
@@ -247,44 +241,6 @@ impl BuildWindow {
 }
 
 pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
-
-pub fn window(
-    ctx: &egui::Context,
-    b: &mut BuildWindow,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard (but while a box is typed in).
-        .with_active(false)
-        .with_inner_size([520.0, 560.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("pob_build"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    b.open = false;
-                    return;
-                }
-                if bar.folded {
-                    // No box to type in: the game gets the keyboard back.
-                    b.typing = false;
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, b, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-                b.typing = ui.ctx().text_edit_focused();
-            },
-        )
-    });
-    hold
-}
 
 pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
     if let Some(problem) = &b.problem {
