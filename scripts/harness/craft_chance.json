@@ -2,6 +2,8 @@
   "about": "The crafting simulator's Orb of Chance: on a Normal Iron Ring it asks what it made, listing the ring's uniques and Destroyed; a unique picked makes the item that unique (logged); Undo takes it back; Destroyed leaves an item nothing can be used on, worth nothing.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_normal_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},

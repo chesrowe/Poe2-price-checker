@@ -224,7 +224,11 @@ crates/
                                        and Bloodmarks (forge.rs), a
                                        checked item matched (item.rs), and back (priced.rs), Kit and
                                        Session (what a click: orbs, omens,
-                                       essences)
+                                       essences); advisor.rs: "What should I do?": every
+                                       craft played out many times, best average profit first,
+                                       prices from a curve through a few real ones;
+                                       advisor_words.rs: a craft as numbered steps, what it
+                                       might give
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
     trade.rs, ninja.rs                 HttpTradeClient, NinjaClient
@@ -280,6 +284,9 @@ crates/
                                        frames, icons), by name: look there first when a window
                                        needs a picture, add a line for a new one (docs/ui-art.md)
     game_data.rs                       the game's tables -> cache game/data.json, applied
+    craft_advisor.rs                   the crafting advisor between its sums and its screen: the item
+                                       being crafted (known when copied again: Follow), what is
+                                       asked of the trade site and when
     craft_data.rs                      the simulator's tables -> cache game/craft.json
     campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
                                        the log followed into cache campaign.json; `campaign`
@@ -394,7 +401,8 @@ crates/
                                        Hideout buttons every window shares; login.rs: the
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:
-                                       the crafting simulator's window; the Progress
+                                       the crafting simulator (a tab of the Crafting window);
+                                       advisor.rs: its "What should I do?" tab; the Progress
                                        window's tabs: road.rs: the Road to 100, with the omen's
                                        reminders, deaths.rs: the Death journal, with the
                                        note after a death, maps.rs: Maps, and boss_timer.rs: Boss times,

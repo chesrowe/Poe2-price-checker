@@ -4,6 +4,8 @@
     "game"
   ],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {
       "price": "../../fixtures/items/ee2_normal_item.txt"
     },

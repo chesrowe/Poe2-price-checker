@@ -81,6 +81,7 @@ pub enum Entry {
     Build,
     Optimizer,
     Trader,
+    /// The crafting simulator: a tab of `Crafting`.
     Craft,
     Ask,
     Settings,
@@ -103,6 +104,11 @@ pub enum Entry {
     /// The window with the optimizer and the Trader as its tabs. It has no
     /// hotkey of its own: each tab's opens it there.
     Upgrades,
+    /// The window about crafting: what to do with an item, step by step, and
+    /// the simulator. (One window for it all: Ches, 2026-12-26.)
+    Crafting,
+    /// Its first tab: the crafting advisor.
+    Advisor,
 }
 
 impl Entry {
@@ -123,7 +129,7 @@ impl Entry {
         Entry::Build,
         Entry::Optimizer,
         Entry::Trader,
-        Entry::Craft,
+        Entry::Crafting,
         Entry::Ask,
         Entry::Settings,
     ];
@@ -135,7 +141,7 @@ impl Entry {
         Entry::Market,
         Entry::Character,
         Entry::Upgrades,
-        Entry::Craft,
+        Entry::Crafting,
         Entry::Progress,
         // A chat fits in none of the others (Ches's pick, 2026-12-26).
         Entry::Ask,
@@ -143,7 +149,7 @@ impl Entry {
     ];
 
     /// The windows with tabs, and theirs in order.
-    pub const TABBED: [(Entry, &'static [Entry]); 4] = [
+    pub const TABBED: [(Entry, &'static [Entry]); 5] = [
         (
             Entry::Character,
             &[
@@ -161,6 +167,7 @@ impl Entry {
             ],
         ),
         (Entry::Upgrades, &[Entry::Optimizer, Entry::Trader]),
+        (Entry::Crafting, &[Entry::Advisor, Entry::Craft]),
         (
             Entry::Progress,
             &[
@@ -190,6 +197,7 @@ impl Entry {
             Entry::History => "History",
             Entry::Campaign => "Campaign",
             Entry::Settings => "General",
+            Entry::Craft => "Craft by hand",
             other => other.label(),
         }
     }
@@ -219,6 +227,8 @@ impl Entry {
             Entry::Optimizer => "Build optimizer (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
+            Entry::Crafting => "Crafting",
+            Entry::Advisor => "What should I do?",
             Entry::Settings => "Settings",
             Entry::Character => "My character",
             Entry::Upgrades => "Upgrades",
@@ -285,7 +295,13 @@ impl Entry {
             }
             Entry::Trader => "Path of Building's \"Trade for these items\": upgrades for each slot",
             Entry::Craft => {
-                "The crafting simulator: the item last opened in it, or one from any base"
+                "The crafting simulator: use any orb, essence or omen on the item and see what comes"
+            }
+            Entry::Crafting => {
+                "What to do with an item to make money, step by step, and a crafting simulator"
+            }
+            Entry::Advisor => {
+                "Brings an item, and tells you what to use on it next to make the most money"
             }
             Entry::Settings => "The app's settings",
             Entry::Character => {

@@ -2,6 +2,8 @@
   "about": "The crafting simulator's omens: each is a button named for the harness, the game's text on hover; a click makes it active and replaces the other side's omen of the same orb; an active omen changes the next orb of its kind and is used up, the others wait (Sinistral Coronation: the Regal adds a prefix; Homogenising Exaltation and Greater Exaltation named in the history, the latter adding two; Greater Annulment: two removed); Undo gives an omen back.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},

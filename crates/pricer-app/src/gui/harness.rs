@@ -1405,8 +1405,9 @@ impl Harness {
                 self.next("");
             }
             Step::Crafting => {
-                app.craft.open = true;
                 app.open = Some(Open::new(0, None, Content::Craft, self.anchor()));
+                // Its tab from now on: Craft on a panel opens it there.
+                app.show_entry(super::menu::Entry::Craft);
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -2305,6 +2306,7 @@ fn ready(app: &App) -> bool {
         } => !matches!(bulk, Bulk::Asking) && !searching,
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
+        Content::Advisor => app.craft.data_settled() && app.advisor.settled(),
         Content::Campaign => app.campaign.settled(),
         Content::Road => app.road.settled() && app.deaths.settled() && app.maps.settled(),
         Content::DeathNote => app.deaths.settled(),
@@ -2386,6 +2388,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             }),
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
+            Content::Advisor => json!({ "kind": "advisor" }),
             Content::Campaign => json!({ "kind": "campaign" }),
             Content::Road => json!({ "kind": "road" }),
             Content::DeathNote => json!({ "kind": "death_note" }),
@@ -2556,6 +2559,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
     json!({
         "panel": panel,
         "craft": app.craft.state(),
+        "advisor": app.advisor.state(),
         "campaign": app.campaign.state(),
         "road": app.road.state(),
         "deaths": app.deaths.state(),

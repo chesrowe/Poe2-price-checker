@@ -706,7 +706,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                     ("My character: Notes and share", &mut c.build_hotkey),
                     ("Upgrades: Optimizer", &mut c.optimizer_hotkey),
                     ("Upgrades: Trade for items", &mut c.trader_hotkey),
-                    ("Crafting simulator", &mut c.craft_hotkey),
+                    ("Crafting", &mut c.craft_hotkey),
                     (super::ask::WINDOW_TITLE, &mut c.ask_hotkey),
                     ("Settings", &mut c.settings_hotkey),
                 ];

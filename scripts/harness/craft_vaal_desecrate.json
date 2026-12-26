@@ -2,6 +2,8 @@
   "about": "The crafting simulator's Abyss and corruption: the stand-in's Genesis Tree mod is never offered; a Gnawed bone refuses an item over level 64; a Preserved Collarbone adds an Unrevealed modifier (its side picked), revealed at the Well of Souls from up to three rolled options (Abyss mods or the ring's own, by chance; the stand-in's pool is small, and mods of a kind the ring has are left out, so two at times) as a desecrated mod; a Vaal Orb lists its outcomes with their chances, and a corruption enchantment picked corrupts the item with one of the ring's enchantments; Undo takes it back.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},

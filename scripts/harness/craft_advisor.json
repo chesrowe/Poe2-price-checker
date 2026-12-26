@@ -1,0 +1,31 @@
+{
+  "about": "What should I do?, the crafting advisor: an item price checked while it is on screen comes to it (no price panel), its steps are numbered with the price check key last and what they might give under them; prices come from the trade site; a result picked by hand becomes the item; the same item copied again goes on, another item is price checked as ever; Try it in the simulator opens it there.",
+  "needs": ["game"],
+  "steps": [
+    "menu",
+    {"wait": "ready"},
+    {"click": {"label": "Crafting", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "advisor"}},
+    {"expect_text": "Bring an item"},
+    {"shot": "advisor-empty.png"},
+    {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "advisor"}},
+    {"expect_state": {"path": "/advisor/item/base", "equals": "Iron Ring"}},
+    {"expect_state": {"path": "/advisor/answer/crafts/0/steps/0/title", "exists": true}},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 1}},
+    {"tree": "advisor.txt"},
+    {"shot": "advisor.png"},
+    {"expect_text": "Craft of Exile"},
+    {"click": "Try it in the simulator"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "craft"}},
+    {"expect_state": {"path": "/craft/session/rarity", "equals": "Magic"}},
+    {"click": {"label": "What should I do?", "role": "Tab"}},
+    {"wait": "ready"},
+    {"price": "../../fixtures/items/ee2_unique_item.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "ninja"}}
+  ]
+}

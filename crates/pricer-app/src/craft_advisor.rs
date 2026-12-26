@@ -26,6 +26,7 @@ use pricer_core::craft::advisor_words::{self as words, Outcome, Step};
 use pricer_core::craft::item::copy_text;
 use pricer_core::craft::kit::{Kit, Pool};
 use pricer_core::craft::orbs::{self, CraftItem};
+use pricer_core::craft::pool;
 use pricer_core::craft::session::Session;
 use pricer_core::item::Rarity;
 use pricer_core::price::{Money, Rates};
@@ -237,6 +238,8 @@ pub struct Advisor {
     pub answer: Option<Answer>,
     /// Which craft's steps are shown.
     pub shown: usize,
+    /// Which of its results is open, for the player to pick what came up.
+    pub picking: Option<usize>,
 }
 
 impl Advisor {
@@ -260,6 +263,7 @@ impl Advisor {
             working: None,
             answer: None,
             shown: 0,
+            picking: None,
         }
     }
 
@@ -291,6 +295,14 @@ impl Advisor {
 
     pub fn session(&self) -> Option<&Session> {
         self.item.as_ref().map(|b| &b.session)
+    }
+
+    /// The base's pool, for the tiers.
+    pub fn entries<'a>(&self, kit: &'a Kit) -> Vec<pool::Entry<'a>> {
+        self.item
+            .as_ref()
+            .map(|b| kit.entries(&b.pool))
+            .unwrap_or_default()
     }
 
     /// The item's picture and name plate come from the copy.
@@ -330,6 +342,7 @@ impl Advisor {
             b.by_hand = true;
         }
         self.shown = 0;
+        self.picking = None;
         self.answer = None;
         self.changed();
     }
@@ -452,6 +465,7 @@ impl Advisor {
                     return;
                 }
                 self.answer = None;
+                self.picking = None;
                 self.item = Some(Brought {
                     found: item,
                     session,

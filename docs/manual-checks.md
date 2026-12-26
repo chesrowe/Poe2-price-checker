@@ -926,8 +926,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] By hand: craft a mod your build wants (life on a ring, say) and
       check the DPS or life change matches what PoB shows when you paste
       the crafted item into it.
-- [ ] In the overlay: Craft opens a window of its own ("Crafting
-      simulator", on the taskbar with the app's icon), always on top; it
+- [ ] (Harness, `craft_advisor`, needs the game's files) "What should I
+      do?": an item price checked with the tab on screen comes to it, with
+      numbered steps, what they might give and other ways; "Try it in the
+      simulator" opens it there.
+- [ ] In the game: with the tab open, press the price check key on a ring,
+      do the steps, press the key on it again: no price panel opens, and the
+      next steps are for the ring as it is now. A key press on any other
+      item opens its price panel. Not automated: needs a person crafting.
+- [ ] In the game: the omens and orbs it names do what the steps say.
+- [ ] In the overlay: Craft on a price panel opens the Crafting window
+      (on the taskbar with the app's icon), always on top, on the tab it was
+      left on; it
       loads within a few seconds the first time (the game's tables and
       Craft of Exile's file), at once after.
 - [x] (2026-12-15, `craft_real`, ignored test: POE2_CRAFT_GAME_FILES,
@@ -1033,7 +1043,6 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       window is open is lit and closes it; a click on the game (or
       anywhere else) closes the list; dragging the button moves it (and
       closes the list), and it comes back there after a restart.
-      "Crafting simulator" is greyed until an item was opened in it.
       Unticking "Show the menu button" in Settings hides it. The red dot
       (favourites moved) shows on the button and on the Market row.
       Partly automated: the list's rows and what they open
@@ -1125,8 +1134,8 @@ Its list is a tab of Progress, beside the Road to 100.
 
 ### Folding windows
 
-- [ ] Each window in the menu (Market, My character, Upgrades, Crafting
-      simulator, Progress, Settings): the arrow beside the close button folds it to its title
+- [ ] Each window in the menu (Market, My character, Upgrades, Crafting,
+      Progress, Settings): the arrow beside the close button folds it to its title
       bar, with no strip under it on a monitor of another scale; the bar
       drags; the arrow or a double click opens it out to the size it had.
       Closed while folded (its x, the menu, its hotkey), it opens whole.

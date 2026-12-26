@@ -2,6 +2,8 @@
   "about": "The crafting simulator: Craft on a priced magic ring opens it with its mod matched to the game's; the orbs are buttons named for the harness, their names and uses on hover; open prefix and suffix slots are counted and shown; an Augmentation's Add picks a mod, Undo takes it back, a Regal rolls one by the weights, a Chaos removes the picked mod and adds a rolled one; Craft of Exile's stand-in is asked once.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},
