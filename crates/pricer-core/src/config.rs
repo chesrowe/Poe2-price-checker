@@ -82,6 +82,11 @@ pub struct Config {
     pub deaths_window_y: i32,
     pub deaths_window_width: i32,
     pub deaths_window_height: i32,
+    /// Where the Check-up window opens, and its size.
+    pub checkup_window_x: i32,
+    pub checkup_window_y: i32,
+    pub checkup_window_width: i32,
+    pub checkup_window_height: i32,
     /// Where the Character window opens, and its size.
     pub sheet_window_x: i32,
     pub sheet_window_y: i32,
@@ -162,6 +167,7 @@ pub struct Config {
     pub campaign_hotkey: String,
     pub road_hotkey: String,
     pub deaths_hotkey: String,
+    pub checkup_hotkey: String,
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
     pub rotation_hotkey: String,
@@ -252,6 +258,10 @@ impl Default for Config {
             deaths_window_y: 140,
             deaths_window_width: 0,
             deaths_window_height: 0,
+            checkup_window_x: 540,
+            checkup_window_y: 140,
+            checkup_window_width: 0,
+            checkup_window_height: 0,
             sheet_window_x: 580,
             sheet_window_y: 120,
             sheet_window_width: 0,
@@ -298,6 +308,7 @@ impl Default for Config {
             campaign_hotkey: String::new(),
             road_hotkey: String::new(),
             deaths_hotkey: String::new(),
+            checkup_hotkey: String::new(),
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
             rotation_hotkey: String::new(),
@@ -468,6 +479,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("deaths_window_height", ""),
     (
+        "checkup_window_x",
+        "where the Check-up window opens (pixels); move it to change",
+    ),
+    ("checkup_window_y", ""),
+    (
+        "checkup_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("checkup_window_height", ""),
+    (
         "sheet_window_x",
         "where the Character window opens (pixels); move it to change",
     ),
@@ -589,6 +610,7 @@ const KEYS: &[(&str, &str)] = &[
     ("campaign_hotkey", "the campaign tracker"),
     ("road_hotkey", "the Road to 100 window"),
     ("deaths_hotkey", "the Death journal"),
+    ("checkup_hotkey", "the Check-up window"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -873,13 +895,14 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 17] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 18] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("road_hotkey", &self.road_hotkey),
             ("deaths_hotkey", &self.deaths_hotkey),
+            ("checkup_hotkey", &self.checkup_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
             ("rotation_hotkey", &self.rotation_hotkey),
@@ -1043,6 +1066,10 @@ mod tests {
             deaths_window_y: 66,
             deaths_window_width: 470,
             deaths_window_height: 580,
+            checkup_window_x: 50,
+            checkup_window_y: 70,
+            checkup_window_width: 440,
+            checkup_window_height: 640,
             sheet_window_x: 40,
             sheet_window_y: 60,
             sheet_window_width: 360,
@@ -1089,6 +1116,7 @@ mod tests {
             campaign_hotkey: "Ctrl+Shift+C".into(),
             road_hotkey: "Ctrl+F9".into(),
             deaths_hotkey: "Ctrl+F10".into(),
+            checkup_hotkey: "Ctrl+F8".into(),
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),
             rotation_hotkey: "Ctrl+F5".into(),
@@ -1107,7 +1135,7 @@ mod tests {
             campaign_hide_done: true,
             omen_reminders: false,
             death_pictures: false,
-            recap_hotkey: "Ctrl+F8".into(),
+            recap_hotkey: "Ctrl+F11".into(),
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,

@@ -138,6 +138,89 @@ fn a_copy_of_pobs_source_answers_on_any_system() {
 /// in Ash or Frost): PoB-PoE2 shows them to every build, yet nothing in
 /// PoE2 (gear, passives, skills) gives them. One set anyway (a build
 /// from before, or a by-hand test) still shows, so it can be cleared.
+/// The Check-up's facts, on the fixture build: what is short and what needs
+/// it, gems its crossbow can and can't use, and supports that do nothing.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_tells_the_check_up_its_facts() {
+    use pricer_core::checkup::{Facts, check};
+    use pricer_core::pob::Change;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let builds = tempfile::tempdir().unwrap();
+    let a = builds.path().join("A.xml");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    std::fs::copy(fixture, &a).unwrap();
+    let mut calc = Calc::start(&pob, cache.path()).unwrap();
+    calc.load(&a).unwrap();
+    let ids =
+        |f: &Facts| -> Vec<String> { check(f, &[]).findings.into_iter().map(|f| f.id).collect() };
+
+    let facts = calc.checkup(None).unwrap();
+    assert_eq!(facts.level, 90);
+    let strength = &facts.attributes[0];
+    assert_eq!(strength.name, "Strength");
+    assert!(strength.need > strength.have && !strength.needs.is_empty());
+    assert_eq!(ids(&facts)[0], "attribute:Strength");
+    // Its crossbow uses every gem it has. The gems must be the character's
+    // own, not the skill picker's list, which goes by `skills`: with that
+    // one read, every skill was "can't use" (2026-12-26).
+    assert!(!facts.gems.is_empty());
+    assert!(facts.gems.iter().all(|g| g.usable), "{:?}", facts.gems);
+    // The temple's limbs are slots nearly every character leaves empty.
+    let empty = check(&facts, &[]).findings;
+    let empty = empty.iter().find(|f| f.id == "empty-slots").unwrap();
+    assert!(empty.details.iter().any(|d| d.text == "Helmet"));
+    assert!(!empty.details.iter().any(|d| d.text.contains("Arm ")));
+
+    let add = |calc: &mut Calc, name: &str, group: u32| {
+        let change = Change::AddGem {
+            group,
+            name: name.into(),
+            replace: None,
+        };
+        calc.edit(&change, None).unwrap();
+        calc.checkup(None).unwrap()
+    };
+    // A support for melee strikes on a crossbow skill does nothing.
+    let facts = add(&mut calc, "Fist of War I", 1);
+    let idle = &facts.gems[0].idle;
+    assert_eq!(idle.len(), 1, "{:?}", facts.gems[0]);
+    assert_eq!(
+        (idle[0].name.as_str(), idle[0].why.as_str()),
+        ("Fist of War I", "no_effect")
+    );
+    // One that helps isn't said to.
+    let facts = add(&mut calc, "Brutality I", 1);
+    assert_eq!(facts.gems[0].idle.len(), 1, "{:?}", facts.gems[0]);
+    // A melee skill can't be used with a crossbow.
+    let facts = add(&mut calc, "Viper Strike", 0);
+    let viper = facts
+        .gems
+        .iter()
+        .find(|g| g.name == "Viper Strike")
+        .unwrap();
+    assert!(!viper.usable);
+    assert!(ids(&facts).contains(&"unusable-skills".to_owned()));
+    // A support that brings a skill of its own (Impaling Blade) isn't idle.
+    let groups = calc.skills(None).unwrap().groups;
+    let at = groups
+        .iter()
+        .position(|g| g.gems.first().is_some_and(|g| g.name == "Viper Strike"))
+        .unwrap();
+    let facts = add(&mut calc, "Impaling Blade I", at as u32 + 1);
+    assert!(
+        !facts
+            .gems
+            .iter()
+            .any(|g| g.idle.iter().any(|i| i.name.starts_with("Impaling"))),
+        "{:?}",
+        facts.gems
+    );
+}
+
 #[test]
 #[ignore]
 fn a_copy_of_pobs_source_leaves_out_poe1_only_options() {

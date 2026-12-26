@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
+use pricer_core::checkup;
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::{PassivesInfo, SmallRotation};
 use pricer_core::pob::{

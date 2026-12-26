@@ -78,6 +78,8 @@ pub enum Content {
     DeathNote,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
+    /// The Check-up window, for a harness run.
+    Checkup,
     /// The Character window, for a harness run.
     Sheet,
     /// The Calcs window, for a harness run.
@@ -446,6 +448,7 @@ pub fn draw(
         | Content::Road
         | Content::Deaths
         | Content::DeathNote
+        | Content::Checkup
         | Content::Sheet
         | Content::Calcs
         | Content::Rotation

@@ -6,6 +6,7 @@ mod backtest;
 mod build_asks;
 mod campaign;
 mod check;
+mod checkup;
 mod clip_watch;
 mod compare;
 mod config_file;
@@ -413,6 +414,21 @@ enum Command {
         /// default: the kind worn.
         #[arg(long, requires = "slot")]
         kind: Option<String>,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// What is wrong with the character right now, worst first, each with
+    /// its fix, as the Check-up window lists it: attributes short, supports
+    /// doing nothing, resistances under the cap, empty slots and sockets,
+    /// points not spent, campaign rewards missed. Only the build is read.
+    Checkup {
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The findings hidden in the window too.
+        #[arg(long)]
+        all: bool,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1475,6 +1491,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 rotation,
                 jewel,
                 kind,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Checkup { file, all, json }) => {
+            checkup::run(checkup::Request {
+                config: load_config(&config_path)?.config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                all,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
