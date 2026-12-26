@@ -1158,6 +1158,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character, just imported: nothing in the list is wrong
       or made up (each can be seen in game), and "Fine" names nothing that
       isn't.
+- [ ] A gem it says could be higher takes that level in game with the
+      attributes you have now, and with no Spirit left no buff's empty
+      support socket is listed.
 - [ ] Swap a ring for one without an attribute you need, import: the
       attribute comes first, with the gems it switches off.
 - [ ] The campaign rewards it lists are the ones the Campaign tracker shows
