@@ -616,11 +616,13 @@ mod tests {
     #[test]
     fn the_time_keeps_its_width_as_it_runs() {
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ctx| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
             let at = |s| time_width(ctx, &Showing::Running(s));
             assert_eq!(at(1.1), at(48.8));
             assert!(at(61.0) >= at(9.0));
             assert_eq!(time_width(ctx, &Showing::Idle), 0.0);
         });
+        // egui panics when a frame's textures are dropped unlooked at.
+        output.textures_delta.clear();
     }
 }

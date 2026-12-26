@@ -2544,13 +2544,15 @@ mod tests {
         assert_eq!((of("Third"), of("Mapping")), (Some(10.0), Some(25.0)));
         assert_eq!(of("Fourth"), None);
 
-        // The boss timer's average: for the ones that follow it, shown or
-        // not, and kept.
+        // The boss timer's average: for the ones that follow it, shown
+        // ("Fourth", picked up from elsewhere just now) or not, and kept.
+        // "Third", typed by hand, stays.
+        assert_eq!(w.rotation.name, "Fourth");
         let timed = FightLength {
             seconds: Some(10.0),
             timed: true,
         };
-        w.set_fight(build, "Third", timed);
+        w.set_fight(build, "Fourth", timed);
         w.set_fight(build, "Mapping", timed);
         let averages = Averages {
             map: Some(Average {
@@ -2568,8 +2570,8 @@ mod tests {
         assert_eq!(w.rotation.fight, Some(7.0));
         let kept = crate::rotation::read_kept(&store);
         let of = |name: &str| kept.named(&key, Some(name)).unwrap().fight;
-        assert_eq!((of("Third"), of("Mapping")), (Some(7.0), Some(7.0)));
-        assert_eq!(of("Fourth"), None);
+        assert_eq!((of("Fourth"), of("Mapping")), (Some(7.0), Some(7.0)));
+        assert_eq!(of("Third"), Some(10.0));
         // And no write a frame.
         let times = w.kept_times();
         w.follow_timer(averages, true);
