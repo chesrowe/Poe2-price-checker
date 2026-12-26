@@ -202,6 +202,19 @@ impl Service {
                         });
                         continue;
                     }
+                    // Its own thread as well, telling each step as it is
+                    // settled.
+                    if let Some(TraderAsk::NextBuys(_)) = &job.trader {
+                        let (tx, wake) = (trader_tx.clone(), Arc::clone(&wake));
+                        std::thread::spawn(move || {
+                            next_buys_aside(&job, &|answer| {
+                                if tx.send((job.id, answer)).is_ok() {
+                                    wake_all(&wake);
+                                }
+                            });
+                        });
+                        continue;
+                    }
                     // The rankings' own helper, if it runs or there is
                     // memory for it. (By now the edits asked before this
                     // job are done, and their plan is in its file, which
@@ -520,7 +533,9 @@ pub(super) fn run_trader(
             .and_then(|made| crate::planner::write(&made, None))
             .map(TraderAnswer::Planner),
         // [`Service`] gives these to [`run_aside`]: they need no build here.
-        TraderAsk::PlannerBuild(_) | TraderAsk::Compare(_) => Err(anyhow!("not done here")),
+        TraderAsk::PlannerBuild(_) | TraderAsk::Compare(_) | TraderAsk::NextBuys(_) => {
+            Err(anyhow!("not done here"))
+        }
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
         TraderAsk::TreeAlloc => c.tree_alloc(main).map(|mut t| {
             // To pick one for the tree's numbers, before any was asked.
@@ -630,6 +645,42 @@ pub(super) fn headline_dps(
 /// What driver.lua's passives op says when the build's own rotation
 /// worked out to 0 DPS (kept in step with it: the app swaps in the reason).
 pub(super) const NO_ROTATION_DAMAGE: &str = "the rotation deals no damage";
+
+/// Puts a search's result in the order to buy it, on a PoB of its own,
+/// `answer`ing with each step as it is settled.
+///
+/// Not under `run_aside`'s lock: this takes minutes, and "Send to in-game
+/// planner" or a comparison pressed meanwhile would seem to do nothing.
+/// One at a time among themselves, as each is another PoB in memory; one
+/// given up lets go within a step.
+fn next_buys_aside(job: &Job, answer: &dyn Fn(Result<TraderAnswer, String>)) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(TraderAsk::NextBuys(ask)) = &job.trader else {
+        return;
+    };
+    let start = || {
+        let dir = resolve(job.cache_dir())?;
+        // Below normal priority: the game wants the processor first.
+        Calc::start_with(&dir, &job.calc_dir, true)
+    };
+    let told = |n: &pricer_core::next_buys::NextBuys| {
+        answer(Ok(TraderAnswer::NextBuys(Box::new(n.clone()))));
+    };
+    let skill = ask.skill.as_deref().or(Some(job.skill.as_str()));
+    match ask.work_out(skill, &start, &mut |n| told(n)) {
+        Ok(Some(n)) => told(&n),
+        // Nobody waits for it.
+        Ok(None) => {}
+        Err(e) => {
+            let e = format!("{e:#}");
+            tracing::warn!(error = %e, "the next buys");
+            answer(Err(e));
+        }
+    }
+}
 
 /// Does what a search's result is asked for (`PlannerBuild`, `Compare`)
 /// with a PoB of its own.

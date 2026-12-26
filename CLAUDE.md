@@ -169,6 +169,8 @@ crates/
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
+    next_buys.rs                       "Next five buys": a search's result in the order to buy it,
+                                       nothing broken after any step (PoB behind the Bench trait)
     steps.rs                           the optimizer's steps in order and by name, and the groups
                                        it can be kept to ("Work on": passives, gear, gems, runes)
     rotation/                          the skill rotation: steps, PoB's numbers per step,
@@ -273,7 +275,8 @@ crates/
                                        calc.rs: Calc, one helper asked one thing at a time;
                                        service.rs: Service, the overlay's helpers and their queue;
                                        jobs.rs: what's asked (Job, TraderAsk) and answered;
-                                       optimize.rs: the optimizer's runs; plan.rs: unsaved
+                                       optimize.rs: the optimizer's runs;
+                                       next_buys.rs: PoB for the order to buy in; plan.rs: unsaved
                                        changes kept beside a build; host.rs: PoB's Lua and the
                                        patches run in the helper; process.rs: starting it;
                                        rankings (Next passives) on a second helper,
@@ -342,7 +345,8 @@ crates/
                                        a helper of its own: pob_calc::OptimizeRun;
                                        optimizer_long.rs: its long searches (the strip, their finds'
                                        rows, the others kept);
-                                       optimizer_compare.rs: "Compare with my build");
+                                       optimizer_compare.rs: "Compare with my build";
+                                       optimizer_buys.rs: "Next five buys");
                                        no_build.rs: what a build window shows with no build;
                                        rotation.rs: the Skill rotation window
                                        (pack_grid.rs: its layout picker and grid picture);

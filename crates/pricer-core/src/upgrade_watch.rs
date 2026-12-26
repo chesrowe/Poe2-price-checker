@@ -520,6 +520,98 @@ pub struct Worn {
     pub speed: Option<f64>,
 }
 
+/// Something a change to the build breaks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Break {
+    /// What of the build it is ("Fire resistance", "Strength"), the same
+    /// however far it falls: the next buys ask whether a build further on
+    /// breaks it too.
+    pub what: String,
+    /// In plain words, of "it" ("it leaves you 12 Strength short").
+    pub why: String,
+}
+
+/// What `after` breaks that `before` had: attributes for the gems and gear,
+/// Spirit, the elemental resistances' caps, movement speed (as multipliers,
+/// where known) and skills that can't be used any more.
+///
+/// Apart from [`refused`] since the optimizer's next buys (`next_buys`) hold
+/// each buy to the same rules: one place says what a player mustn't lose.
+pub fn breaks(
+    before: &Facts,
+    after: &Facts,
+    speed_before: Option<f64>,
+    speed: Option<f64>,
+) -> Vec<Break> {
+    let mut out = Vec::new();
+    let mut add = |what: String, why: String| out.push(Break { what, why });
+    for a in &after.attributes {
+        let old = before.attributes.iter().find(|b| b.name == a.name);
+        // The other weapon set's needs count as much: its weapon would be
+        // red the moment the player swaps.
+        for (set, need, had) in [
+            ("", a.need, old.map(|o| o.need - o.have)),
+            (
+                " for your other weapon set",
+                a.other_set,
+                old.map(|o| o.other_set - o.have),
+            ),
+        ] {
+            let short = need - a.have;
+            if short > 0.5 && short > had.unwrap_or(0.0).max(0.0) + 0.5 {
+                add(
+                    format!("{}{set}", a.name),
+                    format!("it leaves you {:.0} {} short{set}", short.ceil(), a.name),
+                );
+            }
+        }
+    }
+    if let Some(free) = after.spirit_free
+        && free < -0.5
+        && free < before.spirit_free.unwrap_or(0.0) - 0.5
+    {
+        add(
+            "Spirit".into(),
+            format!("it leaves you {:.0} Spirit short", -free),
+        );
+    }
+    for r in &after.resists {
+        let old = before.resists.iter().find(|b| b.name == r.name);
+        // Chaos resistance aside from the others: hardly any build has it at
+        // its cap, so "further under the cap" would refuse most items. Its
+        // worth is in the effective hit pool, which is weighed.
+        if r.name == "Chaos" {
+            continue;
+        }
+        if r.short > old.map_or(0.0, |o| o.short) + 0.5 {
+            add(
+                format!("{} resistance", r.name),
+                format!(
+                    "it leaves {} resistance {:.0}% under its cap",
+                    r.name, r.short
+                ),
+            );
+        }
+    }
+    if let (Some(was), Some(is)) = (speed_before, speed)
+        && is < was - 0.005
+    {
+        add(
+            "movement speed".into(),
+            format!(
+                "it slows you down by {:.0}% movement speed",
+                (was - is) * 100.0
+            ),
+        );
+    }
+    for g in before.gems.iter().filter(|g| g.usable) {
+        if after.gems.iter().any(|a| a.name == g.name && !a.usable) {
+            add(g.name.clone(), format!("{} can't be used with it", g.name));
+        }
+    }
+    out
+}
+
 /// Why an item that scored well isn't an upgrade: what wearing it breaks,
 /// in plain words; empty for one that holds. Only what gets *worse* counts:
 /// a build already short of Strength isn't helped by hearing nothing.
@@ -543,62 +635,11 @@ pub fn refused(before: &Facts, after: &Facts, worn: &Worn, least: f64) -> Vec<St
             d.label
         ));
     }
-    for a in &after.attributes {
-        let old = before.attributes.iter().find(|b| b.name == a.name);
-        // The other weapon set's needs count as much: its weapon would be
-        // red the moment the player swaps.
-        for (set, need, had) in [
-            ("", a.need, old.map(|o| o.need - o.have)),
-            (
-                " for your other weapon set",
-                a.other_set,
-                old.map(|o| o.other_set - o.have),
-            ),
-        ] {
-            let short = need - a.have;
-            if short > 0.5 && short > had.unwrap_or(0.0).max(0.0) + 0.5 {
-                why.push(format!(
-                    "it leaves you {:.0} {} short{set}",
-                    short.ceil(),
-                    a.name
-                ));
-            }
-        }
-    }
-    if let Some(free) = after.spirit_free
-        && free < -0.5
-        && free < before.spirit_free.unwrap_or(0.0) - 0.5
-    {
-        why.push(format!("it leaves you {:.0} Spirit short", -free));
-    }
-    for r in &after.resists {
-        let old = before.resists.iter().find(|b| b.name == r.name);
-        // Chaos resistance aside from the others: hardly any build has it at
-        // its cap, so "further under the cap" would refuse most items. Its
-        // worth is in the effective hit pool, which is weighed.
-        if r.name == "Chaos" {
-            continue;
-        }
-        if r.short > old.map_or(0.0, |o| o.short) + 0.5 {
-            why.push(format!(
-                "it leaves {} resistance {:.0}% under its cap",
-                r.name, r.short
-            ));
-        }
-    }
-    if let (Some(was), Some(is)) = (worn.speed_before, worn.speed)
-        && is < was - 0.005
-    {
-        why.push(format!(
-            "it slows you down by {:.0}% movement speed",
-            (was - is) * 100.0
-        ));
-    }
-    for g in before.gems.iter().filter(|g| g.usable) {
-        if after.gems.iter().any(|a| a.name == g.name && !a.usable) {
-            why.push(format!("{} can't be used with it", g.name));
-        }
-    }
+    why.extend(
+        breaks(before, after, worn.speed_before, worn.speed)
+            .into_iter()
+            .map(|b| b.why),
+    );
     why
 }
 
