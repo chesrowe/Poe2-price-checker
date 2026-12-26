@@ -25,6 +25,10 @@ pub const ENDGAME: u32 = 65;
 /// Ascendancy points a character can have in all.
 const ASCENDANCY_POINTS: u32 = 8;
 
+/// The least Spirit a support that reserves any takes (Path of Building's
+/// gem data: 10 to 40).
+const LEAST_SUPPORT_SPIRIT: f64 = 10.0;
+
 /// The helper's answer to `checkup`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Facts {
@@ -166,9 +170,16 @@ pub struct SkillFact {
     pub name: String,
     #[serde(default)]
     pub level: u32,
-    /// The highest level of the gem the character's level allows.
+    /// The highest level of the gem the character's level and attributes
+    /// allow.
     #[serde(default)]
     pub best_level: u32,
+    /// The level with what gear and passives add, as the game shows it.
+    #[serde(default)]
+    pub shown_level: Option<u32>,
+    /// It stays on and reserves Spirit.
+    #[serde(default)]
+    pub reserves: bool,
     #[serde(default)]
     pub main: bool,
     #[serde(default)]
@@ -539,7 +550,12 @@ fn skills(facts: &Facts, r: &mut Report) {
     let mut empty = Vec::new();
     let mut sockets = 0;
     let mut empty_main = false;
-    for s in &facts.gems {
+    // A support on a skill that stays on takes Spirit too: with none left,
+    // its sockets are empty because they have to be (Ches, 2026-12-26).
+    let spirit = facts
+        .spirit_free
+        .is_some_and(|free| free >= LEAST_SUPPORT_SPIRIT);
+    for s in facts.gems.iter().filter(|s| spirit || !s.reserves) {
         let free = s.sockets.unwrap_or(0).saturating_sub(s.supports);
         if free > 0 {
             sockets += free;
@@ -566,10 +582,19 @@ fn skills(facts: &Facts, r: &mut Report) {
         .map(|s| {
             Detail::skill(
                 &s.name,
-                format!(
-                    "{}: level {}, you can use {}",
-                    s.name, s.level, s.best_level
-                ),
+                // The game shows a gem with its gear's levels on top, so a
+                // level 14 gem reads 19 there: both are said, or the list
+                // looks wrong.
+                match s.shown_level.filter(|shown| *shown > s.level) {
+                    Some(shown) => format!(
+                        "{}: the gem is level {} ({shown} with your bonuses), it could be {}",
+                        s.name, s.level, s.best_level
+                    ),
+                    None => format!(
+                        "{}: level {}, it could be {}",
+                        s.name, s.level, s.best_level
+                    ),
+                },
             )
         })
         .collect();
@@ -591,11 +616,12 @@ fn skills(facts: &Facts, r: &mut Report) {
                 Weight::Polish
             },
             title: format!(
-                "{} below what your level allows",
+                "{} below what you can use",
                 count(behind.len() as u32, "skill gem")
             ),
             details: behind,
-            fix: "Use a higher uncut skill gem on it. Check the attributes it will need.".into(),
+            fix: "Use a higher uncut skill gem on it: you have the level and the attributes."
+                .into(),
             place: Some(Place::Skills),
         });
     }
@@ -1339,6 +1365,8 @@ mod tests {
                 main: true,
                 supports: 3,
                 sockets: Some(5),
+                shown_level: Some(22),
+                reserves: false,
                 idle: vec![IdleSupport {
                     name: "Fork".into(),
                     why: "no_effect".into(),
@@ -1374,6 +1402,16 @@ mod tests {
         let empty = check(&buff, &[]).findings.remove(2);
         assert_eq!(empty.place, Some(Place::Skills));
         assert!(empty.fix.contains("Spirit"), "{}", empty.fix);
+        // A buff's sockets, with no Spirit for a support in them.
+        buff.gems[0].reserves = true;
+        buff.spirit_free = Some(3.0);
+        assert!(!ids(&buff).contains(&"empty-support-sockets".to_owned()));
+        buff.spirit_free = Some(12.0);
+        assert!(ids(&buff).contains(&"empty-support-sockets".to_owned()));
+        assert_eq!(
+            r.findings[3].details[0].text,
+            "Viper Strike: the gem is level 17 (22 with your bonuses), it could be 19"
+        );
         assert_eq!(r.findings[3].details.len(), 1, "one level behind is fine");
         assert_eq!(
             r.findings[1].details[0].skill.as_deref(),

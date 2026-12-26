@@ -3670,6 +3670,94 @@ local function json_number(v)
 	return v
 end
 
+-- The build in maps with other mods on them (pricer_core::map_effect, which
+-- knows what each waystone mod is): one answer per set of changes asked for,
+-- the first being a map without any. Nothing of the build changes: the mods
+-- are put at the end of the lists the Configuration tab hands to each
+-- calculation, and its options for the enemy's hits set, only while one runs.
+-- (Adding them to the build's "Custom Modifiers" instead would need them as
+-- text, and PoB's parser has no words for most enemy mods.)
+function ops.map_effect(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local tab = b.configTab
+	local input, placeholder = tab.input, tab.placeholder or {}
+	local types = { "Physical", "Lightning", "Cold", "Fire", "Chaos" }
+	local minion = is_minion(b)
+	local calc = b.calcsTab:GetMiscCalculator()
+	-- The headline damage is told by the stat of the plain map throughout.
+	local dps_stat = nil
+	-- What one hit of each type deals in a plain map, all of them together:
+	-- the scale every run's hit pool is told in.
+	local plain_hit = nil
+
+	local function run(knobs)
+		local lists = { tab.modList, tab.enemyModList }
+		local lengths = { #lists[1], #lists[2] }
+		local was = {}
+		local function set(var, value)
+			if was[var] == nil then was[var] = { value = input[var] } end
+			input[var] = value
+		end
+		local function option(var)
+			return tonumber(input[var]) or tonumber(placeholder[var]) or 0
+		end
+		local ok, out = pcall(function()
+			for _, m in ipairs(knobs.mods or {}) do
+				lists[m.enemy and 2 or 1]:NewMod(m.name, m.kind, m.value, "Map mod")
+			end
+			for t, v in pairs(knobs.pen or {}) do
+				set("enemy" .. t .. "Pen", option("enemy" .. t .. "Pen") + v)
+			end
+			-- Extra damage of all the monster deals, not of its physical
+			-- part alone as PoB's "DamageGainAs" for enemies has it: put
+			-- on that type's hit, for the hit pool.
+			local all = 0
+			for _, t in ipairs(types) do all = all + option("enemy" .. t .. "Damage") end
+			local more = {}
+			for t, v in pairs(knobs.extra or {}) do
+				more["enemy" .. t .. "Damage"] = option("enemy" .. t .. "Damage") + all * v / 100
+			end
+			for var, v in pairs(more) do set(var, v) end
+			return calc({})
+		end)
+		for i, list in ipairs(lists) do
+			for at = #list, lengths[i] + 1, -1 do list[at] = nil end
+		end
+		for var, old in pairs(was) do input[var] = old.value end
+		if not ok then error(out, 0) end
+
+		if not dps_stat then dps_stat = headline(out, minion, b) end
+		plain_hit = plain_hit or tonumber(out.totalEnemyDamageIn)
+		local hits = setmetatable({}, { __jsontype = "object" })
+		local over = setmetatable({}, { __jsontype = "object" })
+		for _, t in ipairs(types) do
+			hits[t] = json_number(out[t .. "MaximumHitTaken"])
+			over[t] = json_number(out[t .. "ResistOverCap"])
+		end
+		local before_death = tonumber(out.TotalNumberOfHits)
+		return {
+			hits = hits,
+			over_cap = over,
+			-- PoB's hit pool is hits survived times what each deals before
+			-- the enemy's modifiers. A map's extra damage was put into the
+			-- latter above, so the plain map's is used for every run.
+			ehp = before_death and plain_hit and json_number(before_death * plain_hit),
+			life_regen = json_number(out.LifeRegenRecovery),
+			life_leech = json_number(out.LifeLeechGainRate),
+			es_recharge = json_number(out.EnergyShieldRecharge),
+			dps = json_number(stat_value(minion and out.Minion or out, dps_stat)),
+			crit = json_number(out.EnemyCritChance),
+			armour = json_number(out.Armour),
+			curse_avoid = json_number(out.CurseAvoidChance),
+		}
+	end
+
+	local runs = setmetatable({}, { __jsontype = "array" })
+	for i, knobs in ipairs(req.runs or {}) do runs[i] = run(knobs) end
+	return build_facts(b, { ok = true, runs = runs })
+end
+
 -- PoB's raw numbers (calcsTab.mainOutput, what the sidebar is drawn from)
 -- by their keys, for the skill `main`: for `compare`, which agents use to
 -- weigh build variants against each other. Raw keys rather than the
@@ -5990,16 +6078,33 @@ function ops.checkup(req)
 				local ge = first.grantedEffect or (first.gemData and first.gemData.grantedEffect)
 				local name = StripEscapes(tostring(first.gemData and first.gemData.name or first.nameSpec))
 				-- The highest level of the gem the character can use, up to
-				-- where a gem gets without corruption.
+				-- where a gem gets without corruption: by the character's
+				-- level and attributes, as a gem that needs Dexterity the
+				-- build doesn't have is no improvement (Ches, 2026-12-26).
+				local eased = tonumber(out.GlobalGemAttributeRequirements) or 1
+				local function meets(at)
+					for _, a in ipairs({ "Str", "Dex", "Int" }) do
+						local multi = first.gemData and tonumber(first.gemData["req" .. a]) or 0
+						local need = calcLib.getGemStatRequirement(at, multi, false)
+						if math.floor(need * eased) > (tonumber(out[a]) or 0) then return false end
+					end
+					return true
+				end
 				local best = 0
 				for n, l in pairs(ge and ge.levels or {}) do
+					local at = tonumber(l.levelRequirement) or 0
 					if n <= (first.gemData and tonumber(first.gemData.naturalMaxLevel) or 0)
-						and (tonumber(l.levelRequirement) or 0) <= level then
+						and at <= level and meets(at) then
 						best = math.max(best, n)
 					end
 				end
+				-- With what gear and passives add, the level the game shows.
+				local shown = read and first.displayEffect and tonumber(first.displayEffect.level)
+				local types = ge and ge.skillTypes or {}
 				local fact = {
 					name = name, level = tonumber(first.level) or 0, best_level = best,
+					shown_level = shown or nil,
+					reserves = types[SkillType.HasReservation] and not types[SkillType.ReservationBecomesCost] or nil,
 					main = tonumber(b.mainSocketGroup) == g or nil,
 					supports = supports, sockets = known[name], idle = idle, usable = true,
 				}

@@ -1,0 +1,177 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/waystone_dangerous.txt
+---
+{
+  "class": "Waystones",
+  "rarity": "Rare",
+  "name": "Desolate Route",
+  "base_type": "Waystone (Tier 15)",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "waystone_tier": 15,
+    "other": [
+      {
+        "name": "Revives Available",
+        "value": "0"
+      },
+      {
+        "name": "Monster Effectiveness",
+        "value": "+30%"
+      }
+    ]
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Painful",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "28% increased Monster Damage",
+          "rolls": [
+            {
+              "value": 28.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Unknown",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters deal 28% of Damage as Extra Fire",
+          "rolls": [
+            {
+              "value": 28.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Unknown",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monster Damage Penetrates 15% Elemental Resistances",
+          "rolls": [
+            {
+              "value": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Destruction",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters have 293% increased Critical Hit Chance",
+          "rolls": [
+            {
+              "value": 293.0,
+              "min": 260.0,
+              "max": 300.0
+            }
+          ]
+        },
+        {
+          "text": "+26% to Monster Critical Damage Bonus",
+          "rolls": [
+            {
+              "value": 26.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "Unknown",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "-10% maximum Player Resistances",
+          "rolls": [
+            {
+              "value": -10.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "Unknown",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Players have 40% less Recovery Rate of Life and Energy Shield",
+          "rolls": [
+            {
+              "value": 40.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "Unknown",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Players are periodically Cursed with Elemental Weakness",
+          "unscalable": true
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Shattering",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters Break Armour equal to 36% of Physical Damage dealt",
+          "rolls": [
+            {
+              "value": 36.0,
+              "min": 30.0,
+              "max": 45.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

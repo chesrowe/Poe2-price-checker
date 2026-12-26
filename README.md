@@ -345,6 +345,21 @@ player resistances, Temporal Chains, elemental penetration and more
 monster crit chance, and want more rare monsters. In the config they're `waystone_avoid` and
 `waystone_want`: each mod line with its numbers as `#`.
 
+**You in this map:** with your character in the app, the waystone check also
+shows what the map does to you, by Path of Building's calculation: the biggest
+physical, elemental and chaos hits you survive in a map without mods and in
+this one, your effective hit pool, life regeneration, leech and energy shield
+recharge when they change, how many monster hits crit, and how much longer
+kills take. Under each mod is what it does on its own, and the few that hurt
+your character most say "Hurts you". A hit is measured as the monster would
+deal it without the map's mods. It never says whether to run the map: what a
+particular monster hits for isn't known. Mods with no number say so in words:
+curses (the waystone doesn't say how strong; for Elemental Weakness you see
+your spare resistance), ground effects, extra projectiles, monster speed,
+poison and bleeding, "Armoured" and "Evasive". A broken armour line says
+what's left with all your armour broken, and isn't in the total. From the
+command line: `poe2-pricer waystone --file item.txt`.
+
 **Links out:** the panel's title row links the item to poe2db (mods, tiers
 and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
 a currency's or gem's own. Each link lights up under the pointer.
@@ -988,11 +1003,14 @@ and lists what's wrong, worst first:
   cap, a skill none of your weapons can use, a gear slot with nothing in it,
   a skill you can't pay for.
 - **Worth fixing:** passive or ascendancy points not spent, support gems
-  that do nothing, empty support, rune, jewel, charm and flask slots, Spirit
-  left over, an amulet with no anoint, campaign rewards you went past.
-- **Small improvements:** gems well below what your level allows, quality
-  under 20%, items that could have another rune socket, free weapon set
-  passives. (Quality, sockets and anoints only from level 65.)
+  that do nothing, empty support, rune, jewel, charm and flask slots (a
+  support socket on a skill that reserves Spirit only if you have some
+  left), Spirit left over, an amulet with no anoint, campaign rewards you
+  went past.
+- **Small improvements:** gems well below what your level and attributes
+  allow (the gem's own level, and beside it the one the game shows with your
+  bonuses), quality under 20%, items that could have another rune socket,
+  free weapon set passives. (Quality, sockets and anoints only from level 65.)
 
 Each has a button that opens the window to fix it in, and **Hide**, for
 what you mean to be so (kept for that build; "Show" at the bottom brings
