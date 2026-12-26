@@ -744,7 +744,6 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
             .show(ui, |ui| {
                 let boxes: [(&str, &mut String); 18] = [
                     ("Market at a glance", &mut c.market_hotkey),
-                    (super::ask::WINDOW_TITLE, &mut c.ask_hotkey),
                     ("Loot filter", &mut c.loot_filter_hotkey),
                     ("Campaign tracker", &mut c.campaign_hotkey),
                     ("Check-up", &mut c.checkup_hotkey),
@@ -763,6 +762,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                     ("Build optimizer (PoB)", &mut c.optimizer_hotkey),
                     ("Trade for items (PoB)", &mut c.trader_hotkey),
                     ("Crafting simulator", &mut c.craft_hotkey),
+                    (super::ask::WINDOW_TITLE, &mut c.ask_hotkey),
                     ("Settings", &mut c.settings_hotkey),
                 ];
                 for (name, keys) in boxes {

@@ -6,6 +6,7 @@ mod backtest;
 mod boss_times;
 #[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
 mod build_asks;
+mod build_history;
 mod build_part;
 mod campaign;
 mod check;
@@ -463,7 +464,8 @@ enum Command {
         /// The least one must make (default: the config's).
         #[arg(long)]
         profit: Option<String>,
-        /// How many looks, one after the other.
+        /// How many looks, a minute and a half apart: faster, and the trade
+        /// site blocks the player's price checks too.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=20))]
         looks: u8,
         /// The currency exchange's gaps instead (poe.ninja only).
@@ -520,6 +522,34 @@ enum Command {
         /// The cheaper of the two models.
         #[arg(long)]
         cheaper: bool,
+    },
+    /// The build's history, as the Build window's History tab has it: the
+    /// character at each import that changed it, with its damage and
+    /// toughness, as JSON. Entries are named by their time (unix seconds).
+    BuildHistory {
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Keep this build file in its character's history first.
+        #[arg(long, value_name = "PATH")]
+        add: Option<PathBuf>,
+        /// When the added build was the character's, in unix seconds
+        /// (default: when its file was saved).
+        #[arg(long, value_name = "UNIX", requires = "add")]
+        at: Option<u64>,
+        /// The skill rotation the damage is of, by name, or "main
+        /// skill" for that skill alone (default: the config's build_history_damage, else a
+        /// boss rotation).
+        #[arg(long, value_name = "NAME")]
+        rotation: Option<String>,
+        /// Work out the numbers that aren't by today's rules first: half a
+        /// minute an entry and more with a skill rotation.
+        #[arg(long)]
+        work: bool,
+        /// Compare two entries instead: every stat that differs, and what
+        /// changed on the character.
+        #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with = "work")]
+        compare: Option<Vec<u64>>,
     },
     /// The next passive points (Windows): each passive the PoB build's
     /// tree reaches within a few points, with what Path of Building says
@@ -1755,6 +1785,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 } else {
                     pricer_core::ask::cost::Brain::Best
                 },
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::BuildHistory {
+            file,
+            add,
+            at,
+            rotation,
+            work,
+            compare,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let picked = Some(config.build_history_damage.clone()).filter(|d| !d.is_empty());
+            build_history::run(build_history::Request {
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                add,
+                at,
+                rotation: rotation.or(picked),
+                work,
+                compare: compare.map(|c| (c[0], c[1])),
+                config,
             })?;
             Ok(ExitCode::SUCCESS)
         }

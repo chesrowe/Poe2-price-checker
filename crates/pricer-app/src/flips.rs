@@ -2,12 +2,13 @@
 //! (`pricer_core::flips` has the rules; the overlay's tab is `gui::flips`).
 //! Nothing is kept: the overlay's own finds and pace stay as they are.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use pricer_core::Config;
-use pricer_core::flips::Watch;
+use pricer_core::flips::{EVERY, Find, Watch};
 use pricer_core::upgrade_watch::Budget;
 use pricer_net::pricer::Pricer;
 
@@ -52,12 +53,13 @@ pub fn run(req: &Request) -> Result<()> {
         bail!("set the most to spend first: --spend \"5 divine\"");
     }
     let mut watch = Watch::default();
+    let mut shown_before = BTreeSet::new();
     for i in 0..req.looks {
-        // The overlay's looks are 90 s apart; a run of a few by hand may go
-        // a little faster, but not at once (`crate::shop::pause` says why).
-        let pause = crate::shop::pause();
-        if i > 0 && pause > Duration::ZERO {
-            std::thread::sleep(pause);
+        // The overlay's own pace, however long the run: at 10 s the 16th
+        // look had the site block every price check for ten minutes
+        // (2026-12-26). A stand-in has no such limit.
+        if i > 0 && !crate::check::trade_is_a_stand_in() {
+            std::thread::sleep(Duration::from_secs(EVERY));
         }
         let (after, result) = runtime.block_on(pricer.flip_look(
             watch,
@@ -88,17 +90,26 @@ pub fn run(req: &Request) -> Result<()> {
             let asks: Vec<_> = look.read.iter().map(|r| shown(&r.ask)).collect();
             println!("  asks {}; they ask {}", shown(&look.ask), asks.join(", "));
         }
-    }
-    if req.json {
-        println!("{}", serde_json::json!({ "finds": watch.finds }));
-    }
-    for f in watch.finds.iter().filter(|_| !req.json) {
-        let price = f.price().map_or_else(String::new, |p| p.to_string());
-        println!(
-            "{}: buy for {price}, sell for {} (makes {}; next ask {}) {}",
-            f.name, f.resale, f.profit, f.next, f.url
-        );
+        // At once, not at the end: an error in a later look mustn't lose it.
+        for f in &watch.finds {
+            if shown_before.insert(f.listing.id.clone()) {
+                print_find(f, req.json);
+            }
+        }
     }
     eprintln!("({} requests sent)", pricer.requests_sent());
     Ok(())
+}
+
+/// A find, its mods and the others' too with `json`.
+fn print_find(f: &Find, json: bool) {
+    if json {
+        println!("{}", serde_json::json!({ "find": f }));
+        return;
+    }
+    let price = f.price().map_or_else(String::new, |p| p.to_string());
+    println!(
+        "FLIP {}: buy for {price}, sell for {} (makes {}; next ask {}) {}",
+        f.name, f.resale, f.profit, f.next, f.url
+    );
 }

@@ -417,6 +417,10 @@ pub struct Candidate {
     pub listing: FetchResult,
     /// The ratings of its best mods together ([`rating`]).
     pub rating: f64,
+    /// What it might make, in exalted, by what the others of its hunt ask
+    /// ([`Watch::hunted`]): only for whose turn is first.
+    #[serde(default)]
+    pub guess: f64,
     /// When it was found (unix seconds).
     pub at: u64,
 }
@@ -810,7 +814,7 @@ pub struct Watch {
     looked: BTreeMap<String, u64>,
     /// How strict each kind's hunts are, by category.
     strict: BTreeMap<String, Strictness>,
-    /// Rares waiting to be priced, the best first.
+    /// Rares waiting to be priced, the best bargain first.
     candidates: Vec<Candidate>,
     /// Rares rated already, by listing id -> when: a hunt goes on to those
     /// it hasn't seen.
@@ -956,32 +960,59 @@ impl Watch {
             .collect()
     }
 
-    /// Takes in what a hunt found: the few that rate best wait to be
-    /// priced, none when they are the dross ([`Strictness`]). How many wait.
+    /// Takes in what a hunt found: the few that look the best bargains wait
+    /// to be priced, none when they are the dross ([`Strictness`]). How many
+    /// wait.
+    ///
+    /// A bargain is one asking less than the hunt's typical one, a better
+    /// item being worth more by its rating. By the rating alone, an amulet
+    /// for a chaos was passed over for three hardly better ones at 2 to 5
+    /// divines, which nobody would call cheap (2026-12-26).
     pub fn hunted(&mut self, hunt: &Hunt, hunted: &Hunted, rules: &Rules) -> usize {
         if self.too_cheap(hunt, hunted, rules) {
             return 0;
         }
-        let mut good: Vec<Candidate> = Vec::new();
+        let mut good: Vec<(f64, Candidate)> = Vec::new();
         for l in hunted.listings {
             self.rated.insert(l.id.clone(), rules.now);
             let Some((_, rating)) = rating(&l.item).filter(|(_, r)| *r >= LEAST_RATING) else {
                 continue;
             };
+            let ask = l.listing.price.as_ref();
+            let Some(ask) = ask.and_then(|p| asked(p, rules.rates)) else {
+                continue;
+            };
             if buyable(l, rules.own) {
-                good.push(Candidate {
+                let candidate = Candidate {
                     listing: l.clone(),
                     rating,
+                    guess: 0.0,
                     at: rules.now,
-                });
+                };
+                good.push((ask, candidate));
             }
         }
-        good.sort_by(|a, b| b.rating.total_cmp(&a.rating));
+        let typical = |mut all: Vec<f64>| {
+            all.sort_by(f64::total_cmp);
+            all.get(all.len() / 2).copied().unwrap_or(0.0)
+        };
+        let usual_ask = typical(good.iter().map(|(ask, _)| *ask).collect());
+        let usual_rating = typical(good.iter().map(|(_, c)| c.rating).collect());
+        let mut good: Vec<Candidate> = good
+            .into_iter()
+            .map(|(ask, mut c)| {
+                // Rated at least `LEAST_RATING`, so never divided by 0.
+                c.guess = usual_ask * (c.rating / usual_rating) - ask;
+                c
+            })
+            // Asking more than its like go for: not worth a look.
+            .filter(|c| c.guess >= 0.0)
+            .collect();
+        good.sort_by(|a, b| b.guess.total_cmp(&a.guess));
         good.truncate(HANDED_ON);
         let found = good.len();
         self.candidates.extend(good);
-        self.candidates
-            .sort_by(|a, b| b.rating.total_cmp(&a.rating));
+        self.candidates.sort_by(|a, b| b.guess.total_cmp(&a.guess));
         found
     }
 
@@ -1351,6 +1382,31 @@ mod tests {
             w.tried(&look, 1000);
         }
         assert!(matches!(w.next(&[], 1000), Some(Look::Hunt(_))));
+    }
+
+    /// Look 11 on the real site (2026-12-26), a chaos among divines.
+    #[test]
+    fn the_cheapest_for_what_it_is_gets_priced_first() {
+        let rates = rates();
+        let r = rules(&rates);
+        let better = [
+            GOOD[0],
+            GOOD[1],
+            GOOD[2],
+            ("20% increased Cast Speed", "S1"),
+        ];
+        let listings = [
+            ring("fair", 200.0, &GOOD),
+            ring("better", 260.0, &better),
+            ring("dear", 500.0, &better),
+            ring("cheap", 5.0, &GOOD),
+            ring("dear2", 490.0, &GOOD),
+        ];
+        let mut w = Watch::default();
+        w.hunted(&HUNTS[0], &of(&listings), &r);
+        let order: Vec<_> = w.candidates.iter().map(|c| &*c.listing.id).collect();
+        assert_eq!(order[0], "cheap");
+        assert!(!order.contains(&"dear2"), "{order:?}");
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod app_windows;
 mod ask;
 mod boss_timer;
 mod build;
+mod build_history;
 mod calcs;
 mod campaign;
 mod capture;
@@ -568,6 +569,8 @@ impl App {
             scripted,
             Arc::clone(&clip),
         );
+        let build_history =
+            build_history::HistoryTab::new(paths.cache_dir.clone(), !paths.user_data_read_only);
         let shop = shop::ShopTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let stash = stash_search::StashTab::new(&paths.cache_dir, !paths.user_data_read_only);
         let flips = flips::FlipsTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
@@ -768,7 +771,7 @@ impl App {
             pob_tree_iconed: false,
             pob_tree_build: crate::build_asks::Seen::new(),
             pob_tree_window: Placed::default(),
-            build_win: build::BuildWindow::new(),
+            build_win: build::BuildWindow::new(build_history),
             build_win_iconed: false,
             build_win_build: crate::build_asks::Seen::new(),
             build_win_window: Placed::default(),
@@ -4212,7 +4215,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let skills = MenuItem::new("Skills (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
     let pob_tree = MenuItem::new("Passive tree and next passives (PoB)", true, None);
-    let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
+    let build_win = MenuItem::new("Build: notes, share, history (PoB)", true, None);
     let optimizer = MenuItem::new("Build optimizer (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);

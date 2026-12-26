@@ -498,8 +498,8 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Ask Claude, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
-Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
+windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+Crafting simulator, Ask Claude and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
 its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
@@ -1099,6 +1099,26 @@ the character as last imported, with the build's plan on top. The support
 sockets are known only for an imported character. It names only
 things that are off, empty or under a limit, never how your build should be
 played. Optional hotkey: `checkup_hotkey`.
+
+**Build history (how you grew):** the Build window's **History** tab.
+Every import that finds something new on your character (a level, an item, a
+gem, a passive) is kept, and the tab charts your damage per second and your
+toughness (PoB's effective hit pool) over the days, with your level beneath.
+Click two dates, on a chart or in the list, to see what changed between
+them: levels, items, gems, passives, and every stat they moved.
+
+"Damage by" picks what the damage is of: one of your skill rotations (a
+boss one at first, if you have one) or the main skill alone. Every build,
+old ones too, is counted by today's rules (today's rotation, Configuration
+and Path of Building), so that only your character moves the lines. That
+takes a while with a rotation, so the numbers fill in while the tab is
+open, the last of each day first; a hollow point is waiting for its new
+number. The history starts with your first import after updating; nothing
+in it is ever deleted, and your own builds are only read. It is kept in the
+cache's `build-history` folder, about 10 KB an entry. For scripts,
+`poe2-pricer build-history` prints it as JSON (`--work` works the numbers
+out, `--compare FROM TO` compares two entries, `--add build.xml` puts an
+older build in).
 
 **Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
 the tray opens Path of Building's Calcs tab for the character you're
@@ -2435,7 +2455,8 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `ask_cheaper` | `false` | Ask Claude uses the cheaper model; picked in its window |
-| `market_hotkey`, `ask_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `ask_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `build_history_damage` | `""` | The skill rotation the build history's damage is of, by name, or `main skill` (picked in the Build window's History tab); empty = a boss rotation, if there is one |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |

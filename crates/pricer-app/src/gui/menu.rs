@@ -67,7 +67,6 @@ const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Market,
-    Ask,
     LootFilter,
     Campaign,
     Checkup,
@@ -83,6 +82,7 @@ pub enum Entry {
     Optimizer,
     Trader,
     Craft,
+    Ask,
     Settings,
 }
 
@@ -90,7 +90,6 @@ impl Entry {
     /// Every entry, in the list's order.
     pub const ALL: [Entry; 18] = [
         Entry::Market,
-        Entry::Ask,
         Entry::LootFilter,
         Entry::Campaign,
         Entry::Checkup,
@@ -106,6 +105,7 @@ impl Entry {
         Entry::Optimizer,
         Entry::Trader,
         Entry::Craft,
+        Entry::Ask,
         Entry::Settings,
     ];
 

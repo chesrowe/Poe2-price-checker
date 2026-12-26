@@ -170,6 +170,10 @@ pub struct Config {
     /// empty, or a name the build doesn't have, = the one picked in the
     /// Skill rotation window. Picked there, beside Rank by.
     pub passives_rotation: String,
+    /// Which of the build's skill rotations the build history's damage is
+    /// of, by name, or `main skill` for that skill alone; empty = a boss
+    /// rotation, if there is one. Picked in the History tab.
+    pub build_history_damage: String,
     /// Hotkeys that open and close each of the app's windows (as the menu
     /// button's rows do) while the game or one of the app's windows is in
     /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
@@ -360,6 +364,7 @@ impl Default for Config {
             settings_hotkey: String::new(),
             passives_rank: String::new(),
             passives_rotation: String::new(),
+            build_history_damage: String::new(),
             campaign_hide_done: false,
             omen_reminders: true,
             death_pictures: true,
@@ -687,6 +692,10 @@ const KEYS: &[(&str, &str)] = &[
         "the skill rotation Next passives ranks by, by name (pick it there); empty = the Skill rotation window's",
     ),
     (
+        "build_history_damage",
+        "the skill rotation the build history's damage is of, by name (pick it there), or main skill; empty = a boss rotation",
+    ),
+    (
         "campaign_hide_done",
         "the Campaign window's Hide done box (tick it there)",
     ),
@@ -1004,7 +1013,6 @@ impl Config {
     pub fn window_hotkeys(&self) -> [(&'static str, &str); 18] {
         [
             ("market_hotkey", &self.market_hotkey),
-            ("ask_hotkey", &self.ask_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("checkup_hotkey", &self.checkup_hotkey),
@@ -1020,6 +1028,7 @@ impl Config {
             ("optimizer_hotkey", &self.optimizer_hotkey),
             ("trader_hotkey", &self.trader_hotkey),
             ("craft_hotkey", &self.craft_hotkey),
+            ("ask_hotkey", &self.ask_hotkey),
             ("settings_hotkey", &self.settings_hotkey),
         ]
     }
@@ -1240,6 +1249,7 @@ mod tests {
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             passives_rotation: "Bossing".into(),
+            build_history_damage: "main skill".into(),
             campaign_hide_done: true,
             omen_reminders: false,
             death_pictures: false,

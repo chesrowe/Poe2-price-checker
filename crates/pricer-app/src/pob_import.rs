@@ -482,6 +482,13 @@ pub fn import(req: &Request) -> Result<Outcome> {
             None
         }
     };
+    // The build history. A build that couldn't be kept there is no reason
+    // to say the import failed: the character is imported.
+    match crate::build_history::record(&req.cache_dir, &summary.name, &imported.xml, now_unix()) {
+        Ok(true) => tracing::info!(character = %summary.name, "kept in the build history"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = format!("{e:#}"), "keeping the build history"),
+    }
     Ok(Outcome {
         build: target.path().to_owned(),
         character: summary.name,

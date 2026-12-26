@@ -1,0 +1,41 @@
+{
+  "about": "The Build window's History tab on the fixture build as three imports left it: the numbers worked out by Path of Building, two dates clicked in the list, what changed between them (gear, a gem, the level) and the stats it moved, and the damage told by something else.",
+  "needs": ["pob"],
+  "build_history": [
+    {"at": 1766500000},
+    {"at": 1766600000, "change": [["level=\"90\"", "level=\"91\""], ["+60 to maximum Life", "+80 to maximum Life"]]},
+    {"at": 1766700000, "change": [["variantId=\"HighVelocityRounds\" level=\"20\"", "variantId=\"HighVelocityRounds\" level=\"19\""]]}
+  ],
+  "steps": [
+    "build_window",
+    {"wait": "ready"},
+    {"click": "History"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/build_window/history/left", "equals": 0}},
+    {"expect_state": {"path": "/build_window/history/waiting", "equals": null}},
+    {"expect_state": {"path": "/build_window/history/damage_of", "equals": "main skill"}},
+    {"expect_state": {"path": "/build_window/history/entries/0/changed", "equals": ""}},
+    {"expect_state": {"path": "/build_window/history/entries/1/changed", "equals": "Level 91, Gloves improved or changed"}},
+    {"expect_state": {"path": "/build_window/history/entries/2/changed", "equals": "High Velocity Rounds changed"}},
+    {"expect_state": {"path": "/build_window/history/entries/1/todays", "equals": true}},
+    {"shot": "history.png"},
+    {"tree": "history.txt"},
+    {"click": {"role": "Button", "label": "Dec", "nth": 0}},
+    {"click": {"role": "Button", "label": "Dec", "nth": 2}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/build_window/history/picked/0", "equals": 1766700000}},
+    {"expect_state": {"path": "/build_window/history/picked/1", "equals": 1766500000}},
+    {"expect_state": {"path": "/build_window/history/compared/error", "exists": false}},
+    {"expect_state": {"path": "/build_window/history/compared/changes/0/kind", "equals": "level"}},
+    {"expect_state": {"path": "/build_window/history/compared/changes/1/kind", "equals": "reworked"}},
+    {"expect_state": {"path": "/build_window/history/compared/changes/2/kind", "equals": "skill"}},
+    {"expect_state": {"path": "/build_window/history/compared/stats", "contains": "Life"}},
+    {"shot": "history-compared.png"},
+    {"click": "Close comparison"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/build_window/history/picked/0", "exists": false}},
+    {"click": "Notes and share"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/build_window/notes", "contains": "Hand-written"}}
+  ]
+}

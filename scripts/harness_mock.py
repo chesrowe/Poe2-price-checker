@@ -54,6 +54,36 @@ def pob_env(script: Path, pob_dir):
     return {"POE2_PRICER_POB_DIR": "" if without or pob_dir is None else str(Path(pob_dir).resolve())}
 
 
+# The character the fixture build is given for a history: any hash does.
+HISTORY_OF = "5fe31b26242a06e1c8bb51ec3dcf446354f0099f"
+
+
+def seed_history(script: Path, out: Path, base_cmd, env):
+    """A script's `"build_history"`: the fixture build as it was imported on
+    several dates, `[{"at": <unix>, "change": [["was", "now"], ...]}, ...]`,
+    each with the changes of those before it too. (A harness run is never
+    signed in, so it can't import.) They go in through the app's own
+    command, and the last is the build the run plays with. Its file, or
+    None without a history."""
+    data = json.loads(script.read_text(encoding="utf-8"))
+    seeds = data.get("build_history") if isinstance(data, dict) else None
+    if not seeds:
+        return None
+    xml = Path(POB_BUILD).read_text(encoding="utf-8").replace(
+        '<Import exportParty="false"/>',
+        f'<Import exportParty="false" lastCharacterHash="{HISTORY_OF}"/>')
+    build = out / "history-build.xml"
+    for seed in seeds:
+        for was, now in seed.get("change", []):
+            if was not in xml:
+                sys.exit(f"{script.name}: the build has no {was!r} to change")
+            xml = xml.replace(was, now)
+        build.write_text(xml, encoding="utf-8")
+        subprocess.run([*base_cmd, "build-history", "--file", str(build), "--add", str(build),
+                        "--at", str(seed["at"])], env=env, check=True, capture_output=True)
+    return build
+
+
 DEFAULT_EXE = REPO / "target" / "release" / "poe2-pricer.exe"
 
 
@@ -94,6 +124,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     shutil.rmtree(cache / "loot_filter", ignore_errors=True)
     # Skill rotations start from nothing too.
     (cache / "pob-calc" / "rotations.json").unlink(missing_ok=True)
+    # And the build history.
+    shutil.rmtree(cache / "build-history", ignore_errors=True)
     # The login window's browser profile sits beside the cache: a login kept
     # from the last run would skip the login page.
     shutil.rmtree(out / "browser", ignore_errors=True)
@@ -127,7 +159,10 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
                POE2_PRICER_NEVERSINK_URL=f"{url}/neversink/",
                POE2_PRICER_FILTER_DIR=str(filters),
                POE2_PRICER_POB_BUILD=POB_BUILD, **pob_env(script, pob_dir or app_pob()))
-    cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
+    base_cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache)]
+    if build := seed_history(script, out, base_cmd, env):
+        env["POE2_PRICER_POB_BUILD"] = build.as_posix()
+    cmd = [*base_cmd, "harness",
            "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
            "--screen", screen]
     try:
