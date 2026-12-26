@@ -15,6 +15,7 @@
 //! one by the estimated weights.
 
 pub mod abyss;
+pub mod advisor;
 pub mod coe;
 pub mod desc;
 pub mod forge;
