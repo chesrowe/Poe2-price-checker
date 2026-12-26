@@ -2996,7 +2996,9 @@ mod tests {
                     events: event.into_iter().collect(),
                     ..Default::default()
                 };
-                let _ = ctx.run_ui(input, |ui| required(ui, &mut t));
+                // (egui panics over font textures dropped unpainted.)
+                let mut out = ctx.run_ui(input, |ui| required(ui, &mut t));
+                out.textures_delta.clear();
             }
             assert_eq!(t.required[0].min, Some(wanted), "typed {typed}");
         }
@@ -3022,6 +3024,11 @@ mod tests {
                 t.answered(id, Ok(answer));
             }
         };
+        // Listings of its own: with the first row's, the best would be
+        // left alone as taken there, and the pick kept by chance.
+        for (f, id) in t.rows[1].found.iter_mut().zip(["c", "d"]) {
+            f.result.id = id.into();
+        }
         // The second listing, not the best.
         t.rows[0].picked = Some(0);
         t.rows[1].picked = Some(1);

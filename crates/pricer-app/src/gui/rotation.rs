@@ -410,6 +410,7 @@ impl RotationWindow {
     fn edited(&mut self) {
         // "Copied" would now be about an older version of it.
         self.note = None;
+        self.rotation.forget_gone_fillers();
         self.keep();
         self.refresh();
     }

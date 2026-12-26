@@ -320,6 +320,9 @@ impl Items {
     /// The edited item anointed with a notable (`None`: the anoint off),
     /// written by PoB.
     fn anoint(&mut self, notable: Option<String>) {
+        if self.asking_add.is_some() {
+            return;
+        }
         let Some(ed) = &self.editor else { return };
         let id = self.queue.ask(TraderAsk::AnointItem {
             item: ed.text.trim().to_owned(),
@@ -328,8 +331,13 @@ impl Items {
         self.asking_add = Some((id, ed.id));
     }
 
-    /// A mod to add to the edited item, worked out by PoB.
+    /// A mod to add to the edited item, worked out by PoB. One at a time:
+    /// PoB adds it to the text it's sent, so another before that text is
+    /// back would be added to one without the first.
     fn add_mod(&mut self, source: &str, mod_id: &str) {
+        if self.asking_add.is_some() {
+            return;
+        }
         let Some(ed) = &self.editor else { return };
         let id = self.queue.ask(TraderAsk::AddItemMod {
             item: ed.text.trim().to_owned(),
@@ -971,13 +979,15 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             ui.spinner();
         }
     });
-    let db = match &it.db {
+    // What's listed is of the kind it was asked for: just after a switch
+    // it's still the other kind's, and "Add" must add that.
+    let (kind, db) = match &it.db {
         None => return,
         Some((_, Err(e))) => {
             ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
             return;
         }
-        Some((_, Ok(db))) => db.clone(),
+        Some((q, Ok(db))) => (q.0, db.clone()),
     };
     let shown = db.items.len();
     ui.label(
@@ -989,7 +999,6 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
         .small()
         .color(MUTED),
     );
-    let kind = it.db_kind;
     let mut hovered: Option<(String, NewItem)> = None;
     egui::Grid::new("pob-items-finder-found")
         .num_columns(4)
@@ -1096,6 +1105,10 @@ fn editor_for(info: &ItemsInfo, id: u32) -> Option<Editor> {
 /// tooltip for the edited text on Save's hover), save it in the plan, or
 /// take it out of the build.
 fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderAsk>) {
+    // While PoB writes the text again (a mod, an anoint or a rune just put
+    // in), its answer takes the text's place: what was typed or picked
+    // meanwhile would go, and Save would keep the text from before.
+    let writing = it.asking_add.is_some();
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Edit an item").strong());
         let picked = it.editor.as_ref().map(|e| e.id);
@@ -1122,6 +1135,9 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
                 }
             },
         );
+        if writing {
+            ui.spinner();
+        }
     });
     // The item may be gone (undone, dropped, removed).
     if it
@@ -1131,12 +1147,20 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     {
         it.editor = None;
     }
-    let Some(ed) = it.editor.as_mut() else {
+    if it.editor.is_none() {
         ui.label(
             RichText::new("Or press Edit beside a worn item.")
                 .small()
                 .color(MUTED),
         );
+        return;
+    }
+    ui.add_enabled_ui(!writing, |ui| editor_open(ui, it, edits));
+}
+
+/// [`editor`], with an item picked: its text and what can be done to it.
+fn editor_open(ui: &mut Ui, it: &mut Items, edits: &mut Vec<TraderAsk>) {
+    let Some(ed) = it.editor.as_mut() else {
         return;
     };
     ui.label(
