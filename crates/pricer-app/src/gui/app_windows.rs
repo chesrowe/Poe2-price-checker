@@ -459,6 +459,63 @@ impl App {
         }
     }
 
+    /// The "Ask Claude" window, while open (in the panel for a harness
+    /// run): what its answer says is taken in, and what the player agreed to
+    /// there done, whether it is open or not.
+    pub(super) fn show_ask(&mut self, ctx: &egui::Context) {
+        if !self.ask.open {
+            self.ask_iconed = false;
+            self.ask_window = Placed::default();
+        } else {
+            // Kept current only while it can be asked something.
+            let build = self.pob.current(&crate::pob::place());
+            let path = self.pob.path().map(std::path::Path::to_owned);
+            let names = self.campaign.characters();
+            let config = self.config();
+            self.ask.configure(&config, build.and(path), names);
+        }
+        self.ask.listen();
+        for wanted in self.ask.take_dos() {
+            match wanted {
+                ask::Do::Change(change) => {
+                    let edit = crate::pob_calc::TraderAsk::Edit(change);
+                    if !self.ask_plan(ask::ASK, edit) {
+                        self.ask
+                            .edit_answered(Some("there is no build to change".into()));
+                    }
+                }
+                ask::Do::Rotation(code) => {
+                    // Its window may never have been opened, and then knows
+                    // no build to add it to.
+                    if let Some(path) = self.pob.path().map(std::path::Path::to_owned) {
+                        self.rotation.set_build(&path);
+                        self.rotation.pasted(Some(&code));
+                    }
+                }
+                ask::Do::Open(url) => self.market_use(market::MarketUse::Open(url)),
+                ask::Do::Copy(text) => {
+                    if let Err(e) = self.copy_out(text) {
+                        tracing::warn!(error = %e, "the bug report wasn't copied");
+                    }
+                }
+                ask::Do::Cheaper(on) => {
+                    self.change_config("which Claude is asked", |c| c.ask_cheaper = on);
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.ask.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        ask::window(ctx, &mut self.ask, &mut self.ask_window.fold);
+        self.ask_window.follow_fold(ask::WINDOW_TITLE);
+        if !self.ask_iconed
+            && let Some(window) = win::find(ask::WINDOW_TITLE)
+        {
+            self.ask_iconed = win::use_exe_icon(window);
+        }
+    }
+
     /// The Check-up window, while open (in the panel for a harness run):
     /// asked again when the build is saved, switched or planned on.
     pub(super) fn show_checkup(&mut self, ctx: &egui::Context) {

@@ -11,6 +11,7 @@
 //! running and shows again without the window library activating it.
 
 mod app_windows;
+mod ask;
 mod boss_timer;
 mod build;
 mod calcs;
@@ -101,6 +102,7 @@ const MAP: u64 = 1 << 47;
 const _: () = {
     let bits = [
         MAP,
+        ask::ASK,
         checkup::CHECKUP,
         rotation::ROTATION,
         optimizer::OPTIMIZER,
@@ -279,6 +281,7 @@ struct MenuIds {
     campaign: MenuId,
     road: MenuId,
     trader: MenuId,
+    ask: MenuId,
     checkup: MenuId,
     sheet: MenuId,
     calcs: MenuId,
@@ -395,6 +398,10 @@ struct App {
     trader_window: Placed,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The "Ask Claude" window.
+    ask: ask::AskWindow,
+    ask_iconed: bool,
+    ask_window: Placed,
     /// The Check-up window: what's wrong with the character playing.
     checkup: checkup::Checkup,
     checkup_iconed: bool,
@@ -626,6 +633,7 @@ impl App {
                 campaign: none(),
                 road: none(),
                 trader: none(),
+                ask: none(),
                 checkup: none(),
                 sheet: none(),
                 calcs: none(),
@@ -646,6 +654,12 @@ impl App {
         } else {
             tray(&ctx)
         };
+        let ask = ask::AskWindow::new(
+            paths.config_file.clone(),
+            paths.cache_dir.clone(),
+            !paths.user_data_read_only,
+            worker.runtime(),
+        );
         let (cache_dir, read_only) = (paths.cache_dir.clone(), paths.user_data_read_only);
         let icons = textures::Icons::new(paths.cache_dir.clone());
         gem_icons::set_cache_dir(paths.cache_dir.clone());
@@ -717,6 +731,9 @@ impl App {
             trader_iconed: false,
             trader_window: Placed::default(),
             trader_build: None,
+            ask,
+            ask_iconed: false,
+            ask_window: Placed::default(),
             checkup,
             checkup_iconed: false,
             checkup_build: crate::build_asks::Seen::new(),
@@ -1613,6 +1630,8 @@ impl App {
             self.road.open = !self.road.open;
         } else if *id == self.menu.trader {
             self.trader.open = !self.trader.open;
+        } else if *id == self.menu.ask {
+            self.ask.open = !self.ask.open;
         } else if *id == self.menu.checkup {
             self.checkup.open = !self.checkup.open;
         } else if *id == self.menu.sheet {
@@ -2164,6 +2183,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             calcs::contents(ui, &mut self.calcs, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Ask) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(ask::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            ask::contents(ui, &mut self.ask, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Checkup) {
@@ -2948,6 +2977,9 @@ impl eframe::App for App {
                 if id & craft::CRAFT_PLAN != 0 {
                     self.craft.edit_answered(&answer);
                 }
+                if id & ask::ASK != 0 {
+                    self.ask.edit_answered(answer.as_ref().err().cloned());
+                }
                 if id & build::BUILD != 0 {
                     self.build_win.set_answered(&answer);
                 }
@@ -3091,6 +3123,7 @@ impl eframe::App for App {
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
+                    Content::Ask => self.ask.settled(),
                     Content::Checkup => self.checkup.settled(),
                     Content::Sheet => self.sheet.settled(),
                     Content::Calcs => self.calcs.settled(),
@@ -3132,6 +3165,7 @@ impl eframe::App for App {
         self.show_trader(&ctx);
         self.show_upgrades(&ctx);
         self.show_flips(&ctx);
+        self.show_ask(&ctx);
         self.show_checkup(&ctx);
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
@@ -3420,6 +3454,7 @@ impl App {
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
                     menu::Entry::Road => (self.road.open, true, 0),
                     menu::Entry::LootFilter => (self.loot_filter.open, true, 0),
+                    menu::Entry::Ask => (self.ask.open, true, 0),
                     menu::Entry::Checkup => (self.checkup.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
                     menu::Entry::Calcs => (self.calcs.open, true, 0),
@@ -3481,6 +3516,10 @@ impl App {
                     self.craft.open = true;
                     Content::Craft
                 }
+                menu::Entry::Ask => {
+                    self.ask.open = true;
+                    Content::Ask
+                }
                 menu::Entry::Checkup => {
                     self.checkup.open = true;
                     Content::Checkup
@@ -3538,6 +3577,7 @@ impl App {
             menu::Entry::LootFilter => self.loot_filter.open = !self.loot_filter.open,
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
+            menu::Entry::Ask => self.ask.open = !self.ask.open,
             menu::Entry::Checkup => self.checkup.open = !self.checkup.open,
             menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
             menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
@@ -4163,6 +4203,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let campaign = MenuItem::new("Campaign tracker", true, None);
     let road = MenuItem::new(road::WINDOW_TITLE, true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
+    let ask = MenuItem::new(ask::WINDOW_TITLE, true, None);
     let checkup = MenuItem::new("Check-up: what to fix", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
@@ -4184,6 +4225,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &price_clipboard,
         &market,
         &campaign,
+        &ask,
         &checkup,
         &road,
         &sheet,
@@ -4211,6 +4253,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         campaign: campaign.id().clone(),
         road: road.id().clone(),
         trader: trader.id().clone(),
+        ask: ask.id().clone(),
         checkup: checkup.id().clone(),
         sheet: sheet.id().clone(),
         calcs: calcs.id().clone(),

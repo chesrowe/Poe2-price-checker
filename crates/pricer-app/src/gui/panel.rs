@@ -81,6 +81,8 @@ pub enum Content {
     FlipNote,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
+    /// The "Ask Claude" window, for a harness run.
+    Ask,
     /// The Check-up window, for a harness run.
     Checkup,
     /// The Character window, for a harness run.
@@ -481,6 +483,7 @@ pub fn draw(
         | Content::LootFilter
         | Content::Trader
         | Content::Menu
+        | Content::Ask
         | Content::Checkup
         | Content::Road
         | Content::DeathNote

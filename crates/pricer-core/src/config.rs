@@ -174,6 +174,7 @@ pub struct Config {
     /// button's rows do) while the game or one of the app's windows is in
     /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
     pub market_hotkey: String,
+    pub ask_hotkey: String,
     pub campaign_hotkey: String,
     pub checkup_hotkey: String,
     pub road_hotkey: String,
@@ -210,6 +211,8 @@ pub struct Config {
     /// The Trader looks for uniques that help too, ranked with the rares
     /// (its window's "Uniques too").
     pub trader_uniques: bool,
+    /// "Ask Claude" asks the cheaper Claude rather than the best one.
+    pub ask_cheaper: bool,
     /// The Trader keeps looking for upgrades by itself, a few searches an
     /// hour, and says when one is for sale (its window's "Tell me when an
     /// upgrade is for sale"). Off by default: it searches the trade site
@@ -338,6 +341,7 @@ impl Default for Config {
             pob_skill: String::new(),
             pob_patches_off: Vec::new(),
             market_hotkey: String::new(),
+            ask_hotkey: String::new(),
             campaign_hotkey: String::new(),
             checkup_hotkey: String::new(),
             road_hotkey: String::new(),
@@ -363,6 +367,7 @@ impl Default for Config {
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_uniques: true,
+            ask_cheaper: false,
             upgrade_watch: false,
             upgrade_budget: String::new(),
             upgrade_least: crate::upgrade_watch::DEFAULT_LEAST,
@@ -653,6 +658,7 @@ const KEYS: &[(&str, &str)] = &[
         "market_hotkey",
         "opens/closes Market at a glance (e.g. Ctrl+M); empty = none",
     ),
+    ("ask_hotkey", "the Ask Claude window"),
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("checkup_hotkey", "the Check-up window"),
@@ -707,6 +713,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "trader_uniques",
         "the Trader looks for uniques that help too (tick it in its window)",
+    ),
+    (
+        "ask_cheaper",
+        "Ask Claude uses the cheaper Claude (pick it in its window)",
     ),
     (
         "upgrade_watch",
@@ -991,9 +1001,10 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 17] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 18] {
         [
             ("market_hotkey", &self.market_hotkey),
+            ("ask_hotkey", &self.ask_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("checkup_hotkey", &self.checkup_hotkey),
@@ -1210,6 +1221,7 @@ mod tests {
             pob_skill: "Fragmentation Rounds".into(),
             pob_patches_off: vec!["shade".into()],
             market_hotkey: "Ctrl+M".into(),
+            ask_hotkey: "Ctrl+Shift+K".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
             checkup_hotkey: "Ctrl+F8".into(),
             road_hotkey: "Ctrl+F9".into(),
@@ -1235,6 +1247,7 @@ mod tests {
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,
+            ask_cheaper: true,
             upgrade_watch: true,
             upgrade_budget: "3 divine".into(),
             upgrade_least: 8,

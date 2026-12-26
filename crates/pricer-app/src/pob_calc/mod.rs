@@ -58,7 +58,7 @@ mod jobs;
 mod native;
 mod optimize;
 mod plan;
-mod process;
+pub(crate) mod process;
 mod service;
 pub mod stopped;
 

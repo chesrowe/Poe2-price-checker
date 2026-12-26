@@ -97,6 +97,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     # The login window's browser profile sits beside the cache: a login kept
     # from the last run would skip the login page.
     shutil.rmtree(out / "browser", ignore_errors=True)
+    # "Ask Claude" starts without a key.
+    (out / "claude.dat").unlink(missing_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     client_log = out / "Client.txt"
     client_log.write_text("", encoding="utf-8")
@@ -119,6 +121,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
                POE2_PRICER_COE_URL=f"{url}/coe/", POE2_PRICER_GITHUB_URL=url,
                POE2_PRICER_SHARE_URL=f"{url}/share/",
                POE2_PRICER_LOGIN_URL=url,
+               POE2_PRICER_CLAUDE_URL=f"{url}/claude",
+               POE2_PRICER_REPORT_URL=f"{url}/report",
                POE2_PRICER_CLIENT_LOG=str(client_log),
                POE2_PRICER_NEVERSINK_URL=f"{url}/neversink/",
                POE2_PRICER_FILTER_DIR=str(filters),

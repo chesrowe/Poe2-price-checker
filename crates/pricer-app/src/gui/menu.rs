@@ -67,6 +67,7 @@ const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Market,
+    Ask,
     LootFilter,
     Campaign,
     Checkup,
@@ -87,8 +88,9 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 17] = [
+    pub const ALL: [Entry; 18] = [
         Entry::Market,
+        Entry::Ask,
         Entry::LootFilter,
         Entry::Campaign,
         Entry::Checkup,
@@ -110,6 +112,7 @@ impl Entry {
     pub fn label(self) -> &'static str {
         match self {
             Entry::Market => "Market at a glance",
+            Entry::Ask => super::ask::WINDOW_TITLE,
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Checkup => "Check-up: what to fix",
@@ -132,6 +135,9 @@ impl Entry {
     fn tip(self) -> &'static str {
         match self {
             Entry::Market => "poe.ninja's prices by category, your favourites and recent checks",
+            Entry::Ask => {
+                "Chat with Claude, an AI that can look at your character, try changes and check prices"
+            }
             Entry::LootFilter => {
                 "NeverSink's loot filter with poe.ninja's prices on top: valuable drops \
                  stand out, cheap ones are hidden or dimmed, kept up to date"
