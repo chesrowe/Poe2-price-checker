@@ -627,6 +627,9 @@ of the game's screen when it finds one, in town or your hideout only, with
   beside it: point at a price to see that item's mods, and at the find to see
   its own, before you travel.
 - "Sell for" is a little under the next cheapest one.
+- For its first hour or two it is mostly learning how good a ring, a belt or
+  a bow has to be before anyone pays for it, so finds are fewer at first (and
+  again after you change the limits).
 - Plain bases and consumables are left out: bots buy those within seconds.
 - Your own price checks always come first: a look is only made when the trade
   site's limits have room to spare for it.
@@ -634,7 +637,8 @@ of the game's screen when it finds one, in town or your hideout only, with
 
 **Currency exchange.** What costs less in one currency than another pays for
 it (such as an omen bought with exalted and sold for divines), and what
-trades well off its average for the week. The rates are poe.ninja's, up to an
+trades well off its average for the week. A gap that is only there because the
+divine has just risen or fallen isn't listed. The rates are poe.ninja's, up to an
 hour old: check them on the exchange in the game, which also takes a fee in
 gold.
 
