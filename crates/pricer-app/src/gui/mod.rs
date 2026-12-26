@@ -4298,104 +4298,21 @@ fn restart_waits_for(
     .find_map(|(busy, what)| busy.then_some(what))
 }
 
-/// Starts `poe2-pricer optimize --long` on `build` with the window's
-/// set-up `ask` (written beside the long search's state for the program
-/// to read), headless and detached from the overlay: closing the overlay,
-/// or an update restarting it, doesn't end it. Its output goes to a log
-/// file beside its state.
+/// Starts a long search of `build` with the window's set-up `ask`
+/// ([`crate::long_start`]), noted for [`stop_long_searches_started`].
 fn start_long_search(
     paths: &crate::paths::Paths,
     build: &std::path::Path,
     ask: &pricer_core::optimize::OptimizeRequest,
 ) -> anyhow::Result<()> {
-    use anyhow::Context;
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-    let state = crate::long_search::state_path(&paths.cache_dir, build, ask);
-    let dir = state.parent().context("no folder for the long search")?;
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let ask_file = state.with_extension("ask.json");
-    std::fs::write(&ask_file, serde_json::to_string_pretty(ask)?)
-        .with_context(|| format!("writing {}", ask_file.display()))?;
-    let log = std::fs::File::create(state.with_extension("log"))
-        .context("creating the long search's log")?;
-    // Windows hands a new process every handle of ours marked inheritable,
-    // whatever its own stdio: the overlay's stdout and stderr (a pipe, when
-    // something such as harness_mock.py reads them) went to the long search
-    // too, and whoever waited for that pipe to close waited on a search
-    // that runs for days (found on Ches's PC). The overlay needs no child
-    // to inherit them: its helpers get pipes of their own.
-    keep_our_stdio_to_ourselves();
-    let exe = long_search_exe(&paths.cache_dir)?;
-    std::process::Command::new(exe)
-        .arg("--config")
-        .arg(&paths.config_file)
-        .arg("--cache-dir")
-        .arg(&paths.cache_dir)
-        .arg("optimize")
-        .arg("--file")
-        .arg(build)
-        .arg("--long")
-        .arg("--ask-file")
-        .arg(&ask_file)
-        .stdin(std::process::Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | BELOW_NORMAL_PRIORITY_CLASS)
-        .spawn()
-        .context("starting poe2-pricer optimize --long")?;
+    let options = crate::long_start::Options::default();
+    let started =
+        crate::long_start::start(&paths.config_file, &paths.cache_dir, build, ask, &options)?;
     LONG_STARTED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(state);
+        .push(started.state);
     Ok(())
-}
-
-/// The program a long search runs from: a copy of this one, kept in the
-/// long searches' folder (`bin/poe2-pricer-<version>.exe`), not the
-/// overlay's own file. Ches (2026-12-19): an update stopped his
-/// optimizer, and a long search must run on through the overlay's
-/// self-updates and restarts. The overlay's own exe is renamed and
-/// replaced by an update (and its old file deleted at the next one), and
-/// the search starts helpers from its own program again every 12 hours
-/// and when the build changes; its own copy is never touched by an
-/// update. Copies of other versions are deleted when nothing runs them
-/// (Windows refuses to delete a running program, which keeps those).
-fn long_search_exe(cache_dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
-    use anyhow::Context;
-    let ours = std::env::current_exe().context("finding poe2-pricer")?;
-    let bin = crate::long_search::dir(cache_dir).join("bin");
-    std::fs::create_dir_all(&bin).with_context(|| format!("creating {}", bin.display()))?;
-    let name = format!("poe2-pricer-{}.exe", env!("CARGO_PKG_VERSION"));
-    let copy = bin.join(&name);
-    if let Ok(list) = std::fs::read_dir(&bin) {
-        for entry in list.flatten() {
-            if entry.file_name().to_string_lossy() != name {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
-    // The same size as ours: copied whole (a copy cut short by a crash
-    // would be the wrong size and is made again).
-    let same = |a: &std::path::Path, b: &std::path::Path| matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.len() == y.len());
-    if !same(&ours, &copy) {
-        // Written beside, then renamed in: never a half-written program
-        // under the name a search starts.
-        let part = bin.join(format!("{name}.part"));
-        std::fs::copy(&ours, &part)
-            .with_context(|| format!("copying poe2-pricer to {}", part.display()))?;
-        if let Err(e) = std::fs::rename(&part, &copy) {
-            // A copy of this version running already (same name, can't be
-            // replaced): it's the same program, use it.
-            let _ = std::fs::remove_file(&part);
-            if !copy.exists() {
-                return Err(e).with_context(|| format!("putting {} in place", copy.display()));
-            }
-        }
-    }
-    Ok(copy)
 }
 
 /// The long searches this run of the app started (their state files),
@@ -4414,28 +4331,6 @@ fn stop_long_searches_started() {
         if let Err(e) = crate::long_search::ask_stop(&state) {
             tracing::warn!(error = format!("{e:#}"), "asking a long search to stop");
         }
-    }
-}
-
-/// Marks this process's standard handles not to be inherited (see
-/// start_long_search).
-fn keep_our_stdio_to_ourselves() {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::{
-        HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
-    };
-    for raw in [
-        std::io::stdin().as_raw_handle(),
-        std::io::stdout().as_raw_handle(),
-        std::io::stderr().as_raw_handle(),
-    ] {
-        if raw.is_null() {
-            continue;
-        }
-        // SAFETY: a handle of this process's own (or a stale value, which
-        // the call refuses); only its inherit flag is changed.
-        let _ =
-            unsafe { SetHandleInformation(HANDLE(raw), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
     }
 }
 

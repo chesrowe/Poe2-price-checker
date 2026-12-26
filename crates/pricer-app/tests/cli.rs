@@ -382,3 +382,23 @@ fn a_rotation_is_copied_as_a_code() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("missing or changed"), "{stderr}");
 }
+
+/// How a long search that Windows itself started has a log (long_start.rs):
+/// what the program prints goes to the file it's given.
+#[cfg(windows)]
+#[test]
+fn a_long_search_prints_to_its_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("the log.txt");
+    let out = Command::new(env!("CARGO_BIN_EXE_poe2-pricer"))
+        .arg("--cache-dir")
+        .arg(dir.path())
+        .args(["optimize", "--long", "--status", "--log"])
+        .arg(&log)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert!(said.contains("no long search yet"), "{said}");
+}

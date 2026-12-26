@@ -1896,6 +1896,10 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] With a long search started from the window running, let the overlay
       update itself (or quit and start it again): the search keeps
       running (the strip says running, `optimize --long --status` agrees).
+- [ ] With that search running: Pause in its strip, and it says "paused"
+      and uses no CPU; Resume, and it goes on. From a terminal,
+      `poe2-pricer long-search restart`, then close the terminal: the strip
+      still says running.
 - [ ] On your own character: start a long search for Poison DPS over your
       skill rotation, play: the game stays smooth (it pauses while the
       game is in front), and the strip says "paused" then "running" when you

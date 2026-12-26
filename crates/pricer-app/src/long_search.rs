@@ -167,6 +167,31 @@ pub fn focus_path(state: &Path) -> PathBuf {
     state.with_extension("focus")
 }
 
+/// The file that holds a running long search until it's gone (Ches,
+/// 2026-12-26: to pause and resume a search from anywhere). A file as the
+/// stop is, and not a word in the state: the search writes the state over
+/// every few seconds. A pause keeps the workers, and so their memory (about
+/// 1 GB each); a stop gives that back.
+pub fn pause_path(state: &Path) -> PathBuf {
+    state.with_extension("pause")
+}
+
+/// Asks a running long search to hold until [`resume`]d. Each worker takes
+/// it up at its next tick.
+pub fn ask_pause(state: &Path) -> Result<()> {
+    crate::pob_calc::files::write_replacing(&pause_path(state), "pause")
+}
+
+/// Lets a search asked to pause go on (within [`PAUSE_LOOK`]).
+pub fn resume(state: &Path) -> Result<()> {
+    match std::fs::remove_file(pause_path(state)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("deleting {}", pause_path(state).display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Asks a running long search to keep to one kind of change (none: every
 /// kind).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -278,6 +303,14 @@ pub fn find_to_send(
     })
 }
 
+/// Whether a search is running: heard from lately, and its program is
+/// there. [`LongState::alive`] alone goes on saying so for five minutes
+/// after a program that was ended without a word, and whoever wants to
+/// start a dead search again shouldn't have to wait them out.
+pub fn runs(state: &LongState, now: u64) -> bool {
+    state.alive(now) && state.pid.is_none_or(crate::long_start::process_there)
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -306,6 +339,8 @@ pub fn states(cache_dir: &Path) -> Vec<(PathBuf, LongState)> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        // A search's set-up, kept beside it, isn't a search.
+        .filter(|p| !p.to_string_lossy().ends_with(".ask.json"))
         .filter_map(|p| read(&p).map(|s| (p, s)))
         .collect();
     list.sort_by_key(|b| std::cmp::Reverse(b.1.heartbeat));
@@ -432,7 +467,7 @@ fn remove_files(state: &Path) -> Result<()> {
         }
         _ => {}
     }
-    for beside in ["ask.json", "log", "focus"] {
+    for beside in ["ask.json", "log", "old.log", "focus", "pause"] {
         let _ = std::fs::remove_file(state.with_extension(beside));
     }
     Ok(())
@@ -870,6 +905,8 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let stop = stop_path(&file);
     let _ = std::fs::remove_file(&stop);
     let _ = std::fs::remove_file(focus_path(&file));
+    // Starting it says go, whatever was asked of its last run.
+    resume(&file)?;
     let started_at = now();
     let workers = long.workers.unwrap_or_else(default_workers).max(1);
     let fresh = || {
@@ -882,7 +919,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     };
     let mut state = match read(&file) {
         Some(s) if !long.fresh && s.version == VERSION && same_ask(&s.ask, &ask) => {
-            if s.alive(started_at) {
+            if runs(&s, started_at) {
                 bail!(
                     "this long search is running already{}; stop it first (poe2-pricer optimize --long --stop)",
                     s.pid.map(|p| format!(" (process {p})")).unwrap_or_default()
@@ -910,7 +947,11 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
             }
             // The stages are shared out by worker: another number of
             // workers starts the stages again (what was found stays).
-            if !s.workers.is_empty() && s.workers.len() != workers as usize {
+            // (Counted by `workers` for a search kept from before the number
+            // was: one stopped in its first hour then lost that hour, as
+            // only its first worker had said anything.)
+            let had = s.worker_count.map_or(s.workers.len(), |n| n as usize);
+            if !s.workers.is_empty() && had != workers as usize {
                 let tried = s.tried();
                 s.workers.clear();
                 s.workers.insert(
@@ -949,6 +990,10 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         state.refocus(None, false);
     }
     state.takes_focus = true;
+    state.takes_pause = true;
+    state.on_hold = false;
+    state.worker_count = Some(workers);
+    state.never_pauses = !long.pause;
     state.status = Status::Running;
     state.error = None;
     state.trouble = None;
@@ -1087,8 +1132,12 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                         let ran = (|| -> Result<()> {
                             let mut calc = Calc::start_with(&pob, &calc_dir, true)?;
                             calc.load(&path)?;
+                            let held = pause_path(&file);
                             let must_pause = || {
-                                pause && game_in_front(&title) && !plays_on(config_file.as_deref())
+                                held.exists()
+                                    || pause
+                                        && game_in_front(&title)
+                                        && !plays_on(config_file.as_deref())
                             };
                             let mut hook = |event: LongEvent| -> bool {
                                 let mut sh = shared
@@ -1202,6 +1251,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                         }
                                         if must_pause() {
                                             sh.paused += 1;
+                                            sh.state.on_hold = held.exists();
                                             sh.set_status();
                                             sh.save(true);
                                             drop(sh);
@@ -1219,7 +1269,13 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                                         std::sync::PoisonError::into_inner,
                                                     );
                                                     sh.state.heartbeat = now();
-                                                    sh.save(false);
+                                                    // Asked while the game had
+                                                    // paused it, or resumed with
+                                                    // the game in front.
+                                                    let on_hold = held.exists();
+                                                    let changed = sh.state.on_hold != on_hold;
+                                                    sh.state.on_hold = on_hold;
+                                                    sh.save(changed);
                                                 }
                                                 // The game left, or the tick to
                                                 // search while playing was set.
@@ -1232,6 +1288,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                                             sh.count_time();
                                             sh.paused = sh.paused.saturating_sub(1);
+                                            sh.state.on_hold = sh.paused > 0 && held.exists();
                                             sh.set_status();
                                             sh.save(true);
                                             if stopping {
@@ -1551,6 +1608,8 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     sh.count_time();
     sh.state.pid = None;
     sh.state.trouble = None;
+    sh.state.on_hold = false;
+    let _ = std::fs::remove_file(pause_path(&file));
     sh.state.heartbeat = now();
     // Any error it ended with, unless someone ended it: when the first
     // worker failed before the others were started, it said "Stopped" and
@@ -1674,9 +1733,10 @@ pub fn trees_text(worker: &pricer_core::long_search::WorkerState) -> String {
     }
 }
 
-fn print_state(state: &LongState, at: u64) {
-    let status = if state.alive(at) {
+pub fn print_state(state: &LongState, at: u64) {
+    let status = if runs(state, at) {
         match state.status {
+            Status::Paused if state.on_hold => "paused (as asked)".to_owned(),
             Status::Paused => "paused (the game is in front)".to_owned(),
             _ => "running".to_owned(),
         }

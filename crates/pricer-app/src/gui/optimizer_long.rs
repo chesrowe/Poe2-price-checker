@@ -92,6 +92,8 @@ pub struct LongPage {
     pub problem: Option<String>,
     /// Stop asked: the file says running until the workers' next tick.
     stopping: Vec<PathBuf>,
+    /// Pause (true) or Resume asked, until the search has taken it up.
+    pausing: Vec<(PathBuf, bool)>,
     /// The kind of change a running search was asked to keep to (the inner
     /// none: every kind), until it has taken it up.
     focusing: Vec<(PathBuf, Option<steps::Group>)>,
@@ -280,6 +282,9 @@ impl LongPage {
             .collect();
         self.still_starting(&alive);
         self.stopping.retain(|p| alive.contains(p));
+        let on_hold = |p: &Path| self.states.iter().any(|(f, s)| f == p && s.on_hold);
+        self.pausing
+            .retain(|(p, to)| alive.contains(p) && on_hold(p) != *to);
         // (The search deletes the file as it takes up what it says, after
         // it has written so in its own.)
         self.focusing
@@ -328,6 +333,7 @@ impl LongPage {
                 "goal": s.goal_label,
                 "alive": s.alive(now),
                 "status": s.status,
+                "on_hold": s.on_hold,
                 "seconds": s.seconds,
                 "tried": s.tried(),
                 "best": s.best(),
@@ -428,6 +434,7 @@ fn strip(ui: &mut Ui, o: &mut Optimizer, file: &Path, state: &LongState, now: u6
             if !on_show && ui.button("Show its finds").clicked() {
                 o.show(View::Long(file.to_owned()));
             }
+            pause_button(ui, o, file, state, stopping);
             if ui
                 .add_enabled(!stopping, egui::Button::new("Stop"))
                 .on_hover_text("It keeps what it found, and goes on from here when started again")
@@ -453,6 +460,44 @@ fn strip(ui: &mut Ui, o: &mut Optimizer, file: &Path, state: &LongState, now: u6
             step_lines(ui, o, file, state, now);
         }
     });
+}
+
+/// Pause, or Resume for one paused by it (Ches asked, 2026-12-26). Not for
+/// a search an older version started, which wouldn't take it up; nor
+/// Resume for one the game paused: that one goes on by itself.
+fn pause_button(ui: &mut Ui, o: &mut Optimizer, file: &Path, state: &LongState, stopping: bool) {
+    if !state.takes_pause {
+        return;
+    }
+    let asked = o.long.pausing.iter().any(|(p, _)| p == file);
+    let (label, hover) = if state.on_hold {
+        ("Resume", "Go on searching")
+    } else {
+        (
+            "Pause",
+            "Hold it here until you press Resume. It keeps its memory: Stop gives that back too",
+        )
+    };
+    let button = ui
+        .add_enabled(!stopping && !asked, egui::Button::new(label))
+        .on_hover_text(hover)
+        .on_disabled_hover_text("It does so at its next step");
+    if button.clicked() {
+        let done = if state.on_hold {
+            crate::long_search::resume(file)
+        } else {
+            crate::long_search::ask_pause(file)
+        };
+        match done {
+            Ok(()) => o.long.pausing.push((file.to_owned(), !state.on_hold)),
+            Err(e) => {
+                o.long.problem = Some(format!(
+                    "couldn't ask it to {}: {e:#}",
+                    label.to_lowercase()
+                ))
+            }
+        }
+    }
 }
 
 /// The step a running search is on, the buttons to keep it to one kind of
@@ -766,6 +811,7 @@ fn status_line(
             return ("stopping...".into(), PRICE);
         }
         return match state.status {
+            Status::Paused if state.on_hold => ("paused".into(), PRICE),
             Status::Paused => ("paused while the game is in front".into(), PRICE),
             // The line under it says what for.
             _ if state.trouble.is_some() => ("held up".into(), PRICE),

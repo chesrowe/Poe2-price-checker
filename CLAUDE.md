@@ -318,6 +318,10 @@ crates/
                                        unless `long_search_while_playing`, waiting while
                                        the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
+    long_control.rs                    `long-search`: a kept search seen, paused, resumed, stopped,
+                                       continued or restarted by an agent (`--json`), dead ones too
+    long_start.rs                      a long search started as its own program, out of the job
+                                       of whatever started it (the window's Start too)
     shop.rs                            `shop`: an account's items for sale from the command line
     flips.rs                           `flips`: the flip finder's looks from the command line
     checkup.rs                         `checkup`: the Check-up from the command line; what's hidden

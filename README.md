@@ -1910,6 +1910,15 @@ From the command line: `poe2-pricer optimize --long` (the same options as
 found, `--no-pause`), `poe2-pricer optimize --long --status` and
 `poe2-pricer optimize --long --stop`. It's kept in
 `<cache>/pob-calc/long/`.
+"Pause" beside Stop holds a running search until "Resume" (it keeps its
+memory, about 1 GB a worker; Stop gives that back).
+`poe2-pricer long-search` steers searches from the command line, whoever
+started them: `status`, `stop`, `pause`, `resume`, `continue` (also one
+that died: the PC restarted, it was killed) and `restart` (`--fresh`: from
+nothing, the old finds kept in a file beside it). Each waits until it has
+happened; `--search ID` says which when there are several, `--json` is for
+programs. A search started this way is a program of its own: it goes on
+when the terminal, or the app that ran the command, closes.
 
 **Next passives (where to put your passive points):** beside the passive
 tree (untick "Next passives" to hide it), the passives your Path of Building build's tree can reach within a
