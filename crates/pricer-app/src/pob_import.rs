@@ -213,6 +213,13 @@ fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String, account::
 /// A usable token: the saved one, refreshed (and saved again) when it has
 /// ended.
 async fn token(client: &AccountClient, file: &Path) -> Result<Token> {
+    // One at a time: a refresh token works once, so when an import, the
+    // campaign tracker and a Trader search came due together on an ended
+    // sign-in, each sent it, and all but the first were refused (GGG may
+    // take a second use as a stolen token and end the sign-in). The ones
+    // after the first read the token it saved.
+    static RENEWING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _renewing = RENEWING.lock().await;
     let saved = load_token(file).context(
         "not signed in to GGG: sign in under Settings > Character import (or `poe2-pricer pob-import --sign-in`)",
     )?;

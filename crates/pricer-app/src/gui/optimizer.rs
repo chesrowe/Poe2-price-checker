@@ -4876,6 +4876,35 @@ mod tests {
         assert!(!o.plan_moved);
     }
 
+    /// Audit (2026-12-26): the points were taken from PoB once per build, so
+    /// a search after a result's passives went in the plan (or a level up)
+    /// spent points the character no longer had.
+    #[test]
+    fn the_points_follow_the_build_until_set_by_hand() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("a.xml"));
+        let facts = |o: &mut Optimizer, spare, used| {
+            o.asking = Some(7);
+            let info = OptimizeInfo {
+                spare_points: Some(spare),
+                used_points: Some(used),
+                ..OptimizeInfo::default()
+            };
+            o.answered(7, Ok(TraderAnswer::Optimized(Box::new(info))));
+            (o.ask.points, o.ask.respec)
+        };
+        assert_eq!(facts(&mut o, 3, 80), (3, 80));
+        assert_eq!(facts(&mut o, 0, 83), (0, 83), "spent in the plan");
+        assert_eq!(facts(&mut o, 1, 83), (1, 83), "a level gained");
+        // Set by hand: kept, whatever the build has.
+        o.ask.points = 10;
+        assert_eq!(facts(&mut o, 2, 83), (10, 83));
+        assert_eq!(facts(&mut o, 0, 85), (10, 85));
+        // Another build's are its own.
+        o.build_now = Some(PathBuf::from("b.xml"));
+        assert_eq!(facts(&mut o, 4, 20), (4, 20));
+    }
+
     /// Ches (2026-12-23): only Anoints ticked, a budget on the amulet. The
     /// prices the window already had weren't sent (only the uniques' kinds
     /// got them), so the helper skipped every anoint as unpriced.

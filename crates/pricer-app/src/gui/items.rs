@@ -1632,6 +1632,28 @@ mod tests {
         assert_eq!(w.take_asks().len(), 1, "asked again for the new build");
     }
 
+    /// Audit (2026-12-26): each mod is added by PoB to the text it was sent,
+    /// so a second one pressed before the first came back was added to the
+    /// text without it, and the first was lost.
+    #[test]
+    fn a_mod_added_before_another_came_back_is_not_lost() {
+        let mut w = Items::new();
+        w.editor = Some(editing(3, "Rarity: RARE\nHelmet\nHood"));
+        w.add_mod("Prefix", "life");
+        w.add_mod("Prefix", "mana");
+        // PoB answers what it was asked, in turn.
+        while let Some((id, TraderAsk::AddItemMod { item, id: m, .. })) = w
+            .queue
+            .take()
+            .into_iter()
+            .find(|(_, a)| matches!(a, TraderAsk::AddItemMod { .. }))
+        {
+            w.answered(id, Ok(TraderAnswer::ItemText(format!("{item}\n{m}"))));
+        }
+        let text = w.editor.unwrap().text;
+        assert!(text.contains("life"), "{text}");
+    }
+
     /// An item open in the editor, its text as `text`.
     fn editing(id: u32, text: &str) -> Editor {
         Editor {

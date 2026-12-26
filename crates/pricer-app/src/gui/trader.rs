@@ -2965,6 +2965,78 @@ mod tests {
         assert_eq!(options.rotation.as_deref(), Some("Bossing"));
     }
 
+    /// Audit (2026-12-26): the least value of a "Must have" mod was shown
+    /// from the number read so far, so "1." became "1" as it was typed and
+    /// "1.5" ended as 15 (and "-5" as 5).
+    #[test]
+    fn a_least_value_can_be_typed_with_decimals() {
+        for (typed, wanted) in [("1.5", 1.5), ("-5", -5.0), ("0.25", 0.25)] {
+            let mut t = rares_only();
+            t.required = vec![Required {
+                id: "explicit.stat_1".into(),
+                text: "#% of Physical Damage Leeched as Life".into(),
+                min: None,
+            }];
+            let ctx = egui::Context::default();
+            // Tab goes to the first box there is: the least value's.
+            let tab = egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let keys = typed.chars().map(|c| Some(egui::Event::Text(c.into())));
+            for event in [None, Some(tab), None].into_iter().chain(keys) {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 500.0),
+                    )),
+                    events: event.into_iter().collect(),
+                    ..Default::default()
+                };
+                let _ = ctx.run_ui(input, |ui| required(ui, &mut t));
+            }
+            assert_eq!(t.required[0].min, Some(wanted), "typed {typed}");
+        }
+    }
+
+    /// Audit (2026-12-26): "Put in build" scores every row again (what's
+    /// worn changed), and that threw away the listings picked by hand in
+    /// the other rows: the next "Put in build" then put in another item
+    /// than the one picked. Other weights still pick the best afresh.
+    #[test]
+    fn putting_an_item_in_keeps_the_other_picks() {
+        let mut t = scored(&["Helmet", "Ring 1"]);
+        let answer = |t: &mut Trader| {
+            for (id, ask) in t.take_asks() {
+                let answer = match ask {
+                    TraderAsk::Score { .. } => TraderAnswer::Scores(score_of(9.0)),
+                    TraderAsk::Info { .. } => info(&["Helmet", "Ring 1"]),
+                    TraderAsk::Equip { .. } => TraderAnswer::Equipped {
+                        backup: "b.xml".into(),
+                    },
+                    other => panic!("{other:?}"),
+                };
+                t.answered(id, Ok(answer));
+            }
+        };
+        // The second listing, not the best.
+        t.rows[0].picked = Some(0);
+        t.rows[1].picked = Some(1);
+        t.equip("Helmet");
+        answer(&mut t); // put in: scored again
+        answer(&mut t);
+        assert_eq!(t.rows[1].step, Step::Done);
+        assert_eq!(t.rows[0].picked, Some(0), "the one just put in");
+        assert_eq!(t.rows[1].picked, Some(1), "picked by hand");
+        t.rows[0].picked = Some(1);
+        t.options_changed(true, false, false);
+        answer(&mut t);
+        assert_eq!(t.rows[0].picked, Some(0), "other weights: the best again");
+    }
+
     // Audit: a double-click on "Put in build" put the item in twice.
     #[test]
     fn put_in_build_goes_once_at_a_time() {
