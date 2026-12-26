@@ -2812,6 +2812,23 @@ local function unique_db()
 	return db.list
 end
 
+-- A unique from that database, at the quality a new item gets.
+-- NormaliseQuality only sets the number: the item's own figures (a
+-- weapon's damage, an armour's defences, how much a flask recovers) are
+-- worked out from it by BuildModList, which PoB runs when the item goes in
+-- the build's list. Without it here, a unique was tried at 0% quality and
+-- worn at 20%, if its text names no quality (35 of 0.28.1's: Lioneye's
+-- Glare at 223 damage a second instead of 268, Olroth's Resolve at 920
+-- life instead of 1,104). The optimizer and the Trader undersold those,
+-- and what was said of one wasn't what the plan then made (audit,
+-- 2026-12-26).
+local function unique_item(db)
+	local item = new("Item"):Item(db.raw)
+	item:NormaliseQuality()
+	if item.base then item:BuildModList() end
+	return item
+end
+
 -- A base from PoB's base lists, by its label (its name, with PoB's
 -- distinction where several share one).
 local function base_named(name)
@@ -2829,9 +2846,7 @@ local function new_item(b, c)
 	if c.source == "unique" then
 		local db = unique_db()[tostring(c.name)]
 		if not db then error("Path of Building has no unique " .. tostring(c.name), 0) end
-		local item = new("Item"):Item(db.raw)
-		item:NormaliseQuality()
-		return item
+		return unique_item(db)
 	elseif c.source == "base" then
 		local entry = base_named(tostring(c.name))
 		if not entry then error("Path of Building has no base " .. tostring(c.name), 0) end
@@ -5484,9 +5499,7 @@ local function optimizer_uniques()
 	local list = {}
 	for name, db in pairs(unique_db()) do
 		local ok, item = pcall(function()
-			local it = new("Item"):Item(db.raw)
-			it:NormaliseQuality()
-			return it
+			return unique_item(db)
 		end)
 		if ok and item and item.base then list[#list + 1] = { name = name, item = item } end
 	end
@@ -9803,6 +9816,41 @@ function full_rage.optimize(req)
 			wanted_list[#wanted_list + 1] = node
 		end
 	end
+	-- Whether a worn off-hand can only be held thanks to `node` (Giant's
+	-- Blood: two-handers in one hand; and the like). Such a passive is
+	-- never refunded. PoB's calculator leaves the off-hand where it is
+	-- when the passive is tried away, so the refund looked free, and only
+	-- the plan itself (PoB's ValidateWeaponSlots, or the game) took the
+	-- weapon out: a friend's two-sword build was promised 20.8 million
+	-- damage by a plan that makes 6.2 (audit, 2026-12-26). Both weapon
+	-- sets are looked at, though PoB checks only the one in use: the
+	-- game empties either. A field of W: ops.optimize is near Lua's
+	-- 200-locals limit.
+	W.HAND_RULES = {
+		GiantsBlood = "giantsBlood", InstrumentsOfPower = "instrumentsOfPower",
+		LordOfTheWilds = "lordOfTheWilds", ArcaneArchery = "arcaneArchery",
+	}
+	function W.holds_off_hand(node)
+		local mods = node.modList
+		if not mods then return false end
+		local with, without, gives = {}, {}, false
+		local now = b.calcsTab.mainEnv.modDB
+		for flag, field in pairs(W.HAND_RULES) do
+			local mine = mods:Flag(nil, flag) and true or false
+			with[field] = mine or now:Flag(nil, flag) or false
+			without[field] = with[field] and not mine
+			gives = gives or mine
+		end
+		if not gives then return false end
+		for _, slot in pairs(itemsTab.orderedSlots) do
+			local item = slot.slotName:match("^Weapon 2") and itemsTab.items[slot.selItemId or 0]
+			if item and itemsTab:IsItemValidForSlot(item, slot.slotName, nil, with)
+				and not itemsTab:IsItemValidForSlot(item, slot.slotName, nil, without) then
+				return true
+			end
+		end
+		return false
+	end
 	-- The allocated passive that gives least, of those with nothing
 	-- hanging from them (a refund takes only it).
 	local function cheapest_leaf()
@@ -9811,7 +9859,7 @@ function full_rage.optimize(req)
 			if time_up() then break end
 			if start_alloc[id] and not wanted[node] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart"
 				and node.type ~= "Socket" and not node.ascendancyName and node.isFreeAllocate == nil
-				and node.depends and #node.depends == 1 then
+				and node.depends and #node.depends == 1 and not W.holds_off_hand(node) then
 				local output = calc({ removeNodes = { [node] = true } })
 				if output and allowed(output) then
 					local s = score(output)
@@ -10970,8 +11018,10 @@ function full_rage.optimize(req)
 					if node.isFreeAllocate ~= nil then free[id], fixed[id] = true, true end
 					-- Never refunded: what the greedy never refunds. A
 					-- socket holds a jewel (the greedy's own finds among
-					-- them), a wanted passive is Ches's to keep.
-					if node.alloc and (wanted[node] or node.type == "Socket" or not takes(node)) then
+					-- them), a wanted passive is Ches's to keep, and one a
+					-- worn off-hand needs would empty the hand.
+					if node.alloc and (wanted[node] or node.type == "Socket" or not takes(node)
+						or W.holds_off_hand(node)) then
 						fixed[id] = true
 					end
 				end

@@ -582,6 +582,29 @@ impl Settings {
         }
     }
 
+    /// [`Self::normalize`] while the player may be typing: brings the
+    /// values into range and returns the copy to save and to write the
+    /// filter with, but leaves the names in the text boxes (the file's,
+    /// the groups') as typed.
+    ///
+    /// The window calls this on every change, so on every key. Cleaning the
+    /// boxes themselves took the space off the end of "Big " before the
+    /// next letter came ("Bigdrops"), and an emptied file name was filled
+    /// with the default at once, so it couldn't be typed anew (audit,
+    /// 2026-12-26).
+    pub fn normalize_while_typing(&mut self) -> Settings {
+        let file = self.filter_name.clone();
+        let groups: Vec<String> = self.groups.iter().map(|g| g.name.clone()).collect();
+        self.normalize();
+        let clean = self.clone();
+        self.filter_name = file;
+        // `normalize` only ever cuts groups off the end, so they still pair.
+        for (g, typed) in self.groups.iter_mut().zip(groups) {
+            g.name = typed;
+        }
+        clean
+    }
+
     /// The threshold in exalted orbs, by `ex_per` (what one of a unit is
     /// worth in exalted).
     pub fn threshold_ex(&self, ex_per: impl Fn(Unit) -> Option<f64>) -> f64 {
@@ -652,6 +675,30 @@ mod tests {
         assert_eq!(s.min_value, 25.0);
         assert_eq!(s.waystone_tier, Slider::From(14));
         assert_eq!(s.strictness, 3);
+    }
+
+    /// Typed a letter at a time, tidied after each, as the window does.
+    #[test]
+    fn names_with_spaces_can_be_typed() {
+        let mut s = Settings {
+            groups: vec![Group::default()],
+            ..Settings::default()
+        };
+        s.filter_name.clear();
+        s.groups[0].name.clear();
+        let mut clean = s.normalize_while_typing();
+        assert_eq!(s.filter_name, "", "an emptied box stays empty");
+        assert_eq!(clean.filter_name, "poe2-pricer");
+        for c in "My big drops ".chars() {
+            s.filter_name.push(c);
+            s.groups[0].name.push(c);
+            clean = s.normalize_while_typing();
+        }
+        assert_eq!(s.filter_name, "My big drops ");
+        assert_eq!(s.groups[0].name, "My big drops ");
+        // What is saved and written is tidy all the same.
+        assert_eq!(clean.filter_name, "My big drops");
+        assert_eq!(clean.groups[0].name, "My big drops");
     }
 
     #[test]

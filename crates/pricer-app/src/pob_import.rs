@@ -70,11 +70,8 @@ pub fn load_token(path: &Path) -> Option<Token> {
 fn save_token(path: &Path, token: &Token) -> Result<()> {
     let plain = serde_json::to_vec(token)?;
     let sealed = crate::gui::session::protect(&plain)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, sealed).with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
+    // Renamed into place: a half-written one would read as signed out.
+    crate::config_file::write_atomically(path, &sealed)
 }
 
 /// Forgets the sign-in.
@@ -784,6 +781,51 @@ fn clock_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit (2026-12-26): two asks on an ended sign-in renewed it once
+    /// each with the same refresh token, which GGG takes only once.
+    #[test]
+    fn two_asks_at_once_renew_the_sign_in_once() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        runtime().unwrap().block_on(async {
+            // A server of its own, not a pooled one: a block on an address
+            // is kept for the whole process.
+            let server = MockServer::builder().start().await;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        // Long enough for the second to ask meanwhile.
+                        .set_delay(std::time::Duration::from_millis(300))
+                        .set_body_json(serde_json::json!({
+                            "access_token": "new",
+                            "refresh_token": "next",
+                            "expires_in": 3600,
+                            "token_type": "bearer",
+                            "scope": "account:characters",
+                        })),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("account.dat");
+            let ended = Token {
+                access_token: "old".into(),
+                refresh_token: Some("once".into()),
+                expires_at: 1,
+                account: None,
+                scope: None,
+            };
+            save_token(&file, &ended).unwrap();
+            let client =
+                AccountClient::new("test@example.com", &server.uri(), &server.uri()).unwrap();
+            let (a, b) = tokio::join!(token(&client, &file), token(&client, &file));
+            assert_eq!(a.unwrap().access_token, "new");
+            assert_eq!(b.unwrap().access_token, "new");
+            server.verify().await;
+        });
+    }
 
     /// Audit (2026-12-18): the stand-in URLs were sent the real sign-in
     /// (account.dat). A stand-in's sign-in is a file of its own.

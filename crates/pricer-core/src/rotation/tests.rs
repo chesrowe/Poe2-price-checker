@@ -162,6 +162,43 @@ fn attack_hits_build_glory_by_the_enemys_power_at_most_twice_a_second() {
     assert!(uses < 0.9, "{uses}");
 }
 
+/// The half second is each enemy's own: one that takes a dead one's place
+/// at the front of the pack still gives its Glory (audit 2026-12-26: the
+/// rule went by the place). Each hit kills here, five a second: every one
+/// of them is a new enemy.
+#[test]
+fn a_fresh_enemy_gives_glory_whatever_the_dead_one_gave() {
+    let steps = [
+        Step {
+            times: 3,
+            ..step("Attack")
+        },
+        step("Meginord skill"),
+    ];
+    let answers = [
+        one(glory(0.2, 100.0, 0.0, 0.0, 0.0, 0.0)),
+        one(glory(0.2, 100.0, 30.0, 0.0, 0.5, 0.0)),
+    ];
+    let r = simulate_all(
+        &steps,
+        &answers,
+        2,
+        None,
+        None,
+        Layout::from_pack(1),
+        &[],
+        Some(50.0),
+    )
+    .unwrap();
+    let uses = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Meginord skill"))
+        .map_or(0.0, |s| s.uses_per_cycle);
+    // Three kills of 10 Glory make the 30 it needs, every cycle.
+    assert!(uses > 0.95, "{uses}");
+}
+
 /// Hammer of the Gods builds Glory from heavy stuns, which the
 /// rotation can't count: it's played as PoB has it (always ready),
 /// not left out, and the rotation says so.
@@ -4524,6 +4561,19 @@ fn a_fights_steps_add_up_and_its_opener_counts() {
     let l = simulate_rotation(&long, &played, &known).unwrap();
     assert!(l.dps < r.dps / 1.5, "{} {}", l.dps, r.dps);
     assert_eq!(l.fight, None);
+}
+
+/// A fight that ends while a cooldown is waited out says it waited: a 1 s
+/// skill on a 20 s cooldown, in fights of about 10 s, stands about 9 of
+/// them idle (audit, 2026-12-26: it said none).
+#[test]
+fn a_fight_ending_in_a_wait_counts_the_wait() {
+    let mut n = numbers(1.0, 100.0, vec![]);
+    n.cooldown = Some(20.0);
+    let r = fought(n, Some(10.0));
+    let idle = r.waiting / r.cycle_seconds;
+    assert!((idle - 0.9).abs() < 0.01, "{idle}");
+    assert!(r.notes.iter().any(|n| n.contains("waits")), "{:?}", r.notes);
 }
 
 /// A cooldown coming up around the fight's end counts for the share of

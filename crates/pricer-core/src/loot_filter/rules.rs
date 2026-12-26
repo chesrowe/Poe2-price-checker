@@ -408,6 +408,29 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
     st.valuable_currency =
         valuable_cur.len() + tiers.iter().map(|t| t.currency.len()).sum::<usize>();
 
+    // A show group's entry that names nothing writes no rule, so say so, as
+    // for the hide groups and the lists (audit, 2026-12-26: a typo here
+    // left the item to the hides below without a word). Stack entries go
+    // through `stack_groups`, which reads bases alone.
+    for g in s.groups.iter().filter(|g| g.mode == GroupMode::Show) {
+        for raw in &g.items {
+            let e = ListEntry::parse(raw);
+            let names_something = if e.min_stack > 0 {
+                known.canon(e.name).is_some()
+            } else {
+                resolve(std::slice::from_ref(raw), &unique_to_base, known)
+                    .unknown
+                    .is_empty()
+            };
+            if !names_something {
+                st.warnings.push(format!(
+                    "\"{raw}\" in \"{}\" names no item the filter knows.",
+                    g.name
+                ));
+            }
+        }
+    }
+
     // ---- header ----------------------------------------------------------
     let bar = "#".to_owned() + &"=".repeat(78);
     b.add(&bar);

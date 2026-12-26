@@ -140,12 +140,15 @@ pub(crate) fn helper_exe() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("finding poe2-pricer")?;
     if cfg!(test) {
         let name = format!("poe2-pricer{}", std::env::consts::EXE_SUFFIX);
-        let built = exe
-            .parent()
-            .and_then(Path::parent)
-            .map(|d| d.join(name))
-            .context("no target folder")?;
-        return Ok(built);
+        // Above the test's own folder: two up (`debug/deps/`), or further
+        // since Cargo 1.100, which gives each its own
+        // (`debug/build/pricer-app/<hash>/out/`).
+        return exe
+            .ancestors()
+            .skip(2)
+            .map(|d| d.join(&name))
+            .find(|f| f.is_file())
+            .with_context(|| format!("no {name} built (cargo build first)"));
     }
     Ok(exe)
 }

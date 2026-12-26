@@ -223,9 +223,10 @@ impl LootFilter {
     /// filter written on its schedule.
     pub fn tick(&mut self, ctx: &egui::Context, config: &Config, cache_dir: &std::path::Path) {
         if self.settings != self.saved {
-            self.settings.normalize();
+            // The names stay as typed in their boxes; the tidy copy is saved.
+            let clean = self.settings.normalize_while_typing();
             if self.may_save
-                && let Err(e) = lf::save_settings(&self.settings_file, &self.settings)
+                && let Err(e) = lf::save_settings(&self.settings_file, &clean)
             {
                 tracing::warn!(error = %e, "the loot filter's settings weren't saved");
             }
@@ -382,7 +383,8 @@ impl LootFilter {
         let (config, cache_dir, settings, ctx) = (
             config.clone(),
             cache_dir.to_path_buf(),
-            self.settings.clone(),
+            // Tidy, though a name may be half typed.
+            self.settings.clone().normalize_while_typing(),
             ctx.clone(),
         );
         let spawned = std::thread::Builder::new()
@@ -502,6 +504,11 @@ fn follow_log(state: &Mutex<ReloadState>, clip: &ClipWatch, ctx: &egui::Context)
                 continue;
             }
             std::thread::sleep(RELOAD_SETTLE);
+            // Switched off while waiting: nothing is typed into the game
+            // with the setting off (CLAUDE.md, rule 1).
+            if !state.lock().unwrap().reload.pending() {
+                break;
+            }
             let sent = super::capture::send_chat_line(&follow.window_title, reload::COMMAND, clip)
                 .map_err(|e| e.to_string());
             match &sent {

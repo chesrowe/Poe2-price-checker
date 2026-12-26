@@ -315,13 +315,13 @@ pub const TURNS_NECROTIC: &[&str] = &["Viper's Bite"];
 pub const SPREADS_NECROTIC: &[&str] = &["Pestilent Volley"];
 /// The most enemies a pack can have.
 pub const PACK_MAX: u32 = 50;
-/// Skills that put you in Stealth: the next attack after one Ambushes
-/// (Bloodstalker: the Assassin's First Blood)
-/// ([`default_effects`]).
 /// A weapon swap's time when PoB gives none: its base, 250 ms (the
 /// game's base_weapon_swap_duration_ms, as PoB's CalcSetup has it).
 pub const WEAPON_SWAP_SECONDS: f64 = 0.25;
 
+/// Skills that put you in Stealth: the next attack after one Ambushes
+/// (Bloodstalker: the Assassin's First Blood)
+/// ([`default_effects`]).
 pub const STEALTH_SKILLS: &[&str] = &["Shroud", "Bloodstalker"];
 
 /// How a skill that a gem or support grants is used by itself, by the
