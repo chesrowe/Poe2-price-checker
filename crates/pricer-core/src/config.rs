@@ -80,7 +80,7 @@ pub struct Config {
     /// Whose shop the Market's My shop tab shows (`Name#1234`); empty: the
     /// account signed in.
     pub shop_account: String,
-    /// Where the Road to 100 window opens, and its size.
+    /// Where the Endgame tracker opens, and its size.
     pub road_window_x: i32,
     pub road_window_y: i32,
     pub road_window_width: i32,
@@ -184,6 +184,12 @@ pub struct Config {
     /// Whether to remind of the Omen of Amelioration on screen (the Road
     /// to 100 window's box).
     pub omen_reminders: bool,
+    /// Whether a death brings up the note that asks for a picture of the
+    /// game's Death Summary (the Death journal's box).
+    pub death_pictures: bool,
+    /// The key that takes that picture, held only while the note asks for
+    /// it. F8 unless changed: the game's own key for a screenshot.
+    pub recap_hotkey: String,
     /// What the Trader's searches and scores are told by: PoB's power
     /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
     pub trader_weights: String,
@@ -313,6 +319,8 @@ impl Default for Config {
             passives_rotation: String::new(),
             campaign_hide_done: false,
             omen_reminders: true,
+            death_pictures: true,
+            recap_hotkey: "F8".into(),
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_uniques: true,
@@ -459,7 +467,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "road_window_x",
-        "where the Road to 100 window opens (pixels); move it to change",
+        "where the Endgame tracker opens (pixels); move it to change",
     ),
     ("road_window_y", ""),
     (
@@ -588,7 +596,10 @@ const KEYS: &[(&str, &str)] = &[
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("checkup_hotkey", "the Check-up window"),
-    ("road_hotkey", "the Road to 100 window"),
+    (
+        "road_hotkey",
+        "the Endgame tracker (Road to 100, Death journal)",
+    ),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -615,7 +626,15 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "omen_reminders",
-        "remind on screen when no Omen of Amelioration is active (true/false); the Road to 100 window's box sets it",
+        "remind on screen when no Omen of Amelioration is active (true/false); the Road to 100's box sets it",
+    ),
+    (
+        "death_pictures",
+        "after a death, ask for a picture of the game's Death Summary (true/false); the Death journal's box sets it",
+    ),
+    (
+        "recap_hotkey",
+        "the key that takes it, held only while asked for; empty = only the note's button",
     ),
     (
         "trader_weights",
@@ -830,6 +849,15 @@ impl Config {
         }
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
+        }
+        // One another key of the app holds isn't refused: F8 may be a
+        // window's in a config older than this key. That one keeps it, and
+        // the note has its button.
+        if is_copy_keys(&self.recap_hotkey) {
+            return invalid(
+                "recap_hotkey",
+                "can't be Ctrl+Alt+C, the keys the app sends to copy the item",
+            );
         }
         let mut taken = vec![("hotkey", self.hotkey.as_str())];
         for (key, keys) in self.window_hotkeys() {
@@ -1090,6 +1118,8 @@ mod tests {
             passives_rotation: "Bossing".into(),
             campaign_hide_done: true,
             omen_reminders: false,
+            death_pictures: false,
+            recap_hotkey: "Ctrl+F11".into(),
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,

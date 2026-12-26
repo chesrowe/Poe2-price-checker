@@ -744,6 +744,41 @@ fn a_passive_the_app_cant_count_isnt_refunded() {
     }
 }
 
+/// Being read isn't being counted: now that the app reads Necrosectomy's
+/// line (2026-12-26), a search by one of PoB's own numbers, which have no
+/// Impale, would refund it for giving nothing, where being unread had kept
+/// it. Only a goal the skill rotation scores can judge it.
+#[test]
+#[ignore]
+fn a_passive_only_the_rotation_can_count_isnt_refunded_for_pobs_numbers() {
+    let mut p = Player::new(|x| x);
+    let name = "Necrosectomy";
+    let node = p.takes(name);
+    let req = OptimizeRequest {
+        passives: true,
+        points: 0,
+        respec: 5,
+        ..ask(&[])
+    };
+    for deep_passives in [false, true] {
+        let req = OptimizeRequest {
+            deep_passives,
+            seconds: 25,
+            ..req.clone()
+        };
+        let advice = p.advice_or_none(&req, None);
+        assert!(
+            advice.tree_alloc.is_empty() || advice.tree_alloc.contains(&node),
+            "refunds {name}"
+        );
+        assert!(
+            advice.notes.iter().any(|n| n.contains(name)),
+            "{:?}",
+            advice.notes
+        );
+    }
+}
+
 /// With only set 1's skill searched for, set 2's own passives do nothing for
 /// it, but plenty for the skill used in set 2.
 #[test]

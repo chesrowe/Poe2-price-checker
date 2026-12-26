@@ -11,6 +11,7 @@ mod clip_watch;
 mod compare;
 mod config_file;
 mod craft_data;
+mod deaths;
 mod exceptional_scan;
 mod free_memory;
 mod game_data;
@@ -34,6 +35,8 @@ mod pob_calc;
 mod pob_copy;
 #[cfg(windows)]
 mod pob_import;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod recap;
 mod road;
 mod rotation;
 mod screen;
@@ -961,6 +964,21 @@ enum Command {
         /// in for the PoB import): the bonuses it has.
         #[arg(long)]
         ask: bool,
+    },
+    /// The death journal as JSON: a character's deaths, newest first, what
+    /// was read off each Death Summary's picture, and which damage did the
+    /// most lately. Reads the game's log and the journal; writes nothing.
+    Deaths {
+        /// The log file (default: the game's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one who died last).
+        #[arg(long)]
+        character: Option<String>,
+        /// Instead, read this picture (PNG) of a Death Summary as the
+        /// overlay does, and print what it says (Windows only).
+        #[arg(long, value_name = "PNG", conflicts_with_all = ["file", "character"])]
+        picture: Option<PathBuf>,
     },
     /// The Road to 100 window's numbers as JSON: the character's
     /// experience, its pace and maps to the next level, what a death costs
@@ -1890,6 +1908,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 )?;
             }
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Deaths {
+            file,
+            character,
+            picture,
+        }) => {
+            if let Some(picture) = picture {
+                deaths::read_picture(&picture)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            let config = load_config(&config_path)?.config;
+            deaths::run(
+                &config.game_dir,
+                &paths.cache_dir,
+                file,
+                character.as_deref(),
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Road { file, character }) => {

@@ -12,7 +12,7 @@
     {"expect": "Campaign tracker"},
     {"expect": "Trade for items (PoB)"},
     {"expect_state": {"path": "/menu/3/label", "equals": "Check-up: what to fix"}},
-    {"expect_state": {"path": "/menu/4/label", "equals": "Road to 100"}},
+    {"expect_state": {"path": "/menu/4/label", "equals": "Endgame tracker"}},
     {"expect_state": {"path": "/menu/5/label", "equals": "Character (PoB)"}},
     {"expect_state": {"path": "/menu/6/label", "equals": "Calcs (PoB)"}},
     {"expect_state": {"path": "/menu/7/label", "equals": "Skill rotation (PoB)"}},

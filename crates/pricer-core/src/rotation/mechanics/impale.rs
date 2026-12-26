@@ -4,11 +4,26 @@
 
 use super::*;
 
-/// Stateless: the Impales are on the enemies ([`Target`]).
-#[derive(Debug)]
-pub(super) struct Impale;
+/// The Impales themselves are on the enemies ([`Target`]); this keeps only
+/// what your hits did.
+#[derive(Debug, Default)]
+pub(super) struct Impale {
+    /// The hits of the last 8 seconds that may have Extracted an Impale:
+    /// when, and the chance each did. For [`IMPALE_EXTRACTED`] (Weak
+    /// Points). Any enemy's: the line asks what your hits did, not to whom.
+    extracted: Vec<(f64, f64)>,
+}
 
 impl Mechanic for Impale {
+    /// [`IMPALE_EXTRACTED`], when it is more likely than not. A hit is
+    /// worked out before it lands, so the one that Extracts the first
+    /// Impale isn't under it yet, as "have Extracted" says.
+    fn conditions(&self, now: f64, on: &mut Vec<&'static str>) {
+        if recently::likely(self.extracted.iter(), now, IMPALE_EXTRACTED_SECONDS) {
+            on.push(IMPALE_EXTRACTED);
+        }
+    }
+
     /// A use that Impales leaves its Impales on each enemy it reached.
     fn landed(&mut self, play: &mut Play<'_>, u: &Use<'_>, landing: &Landing) {
         if let Some(imp) = &u.numbers.impales {
@@ -40,8 +55,12 @@ impl Mechanic for Impale {
             return Vec::new();
         }
         let mut added = Vec::with_capacity(targets.len());
+        // The most any one enemy gave up: averages, so under one Impale is
+        // the chance that there was one.
+        let mut most: f64 = 0.0;
         for &k in targets {
             let mut to_hit = 0.0;
+            let mut taken = 0.0;
             // Asked before this use's own poison lands: the hit Extracts,
             // and only then Poisons.
             let poisoned = play.enemies[k].poisoned(now);
@@ -49,6 +68,7 @@ impl Mechanic for Impale {
             for got in play.enemies[k].extract(n.extracts.unwrap_or(1.0)) {
                 let own = got.magnitude * got.weight;
                 to_hit += own;
+                taken += got.weight;
                 let mut splash = 0.0;
                 if got.spectral {
                     splash += SPECTRAL_EXPLOSION * own;
@@ -81,7 +101,13 @@ impl Mechanic for Impale {
                 }
             }
             added.push(to_hit);
+            most = most.max(taken);
         }
+        if most > 1e-9 {
+            self.extracted.push((now, most.min(1.0)));
+        }
+        self.extracted
+            .retain(|(at, _)| now - at <= IMPALE_EXTRACTED_SECONDS);
         added
     }
 }

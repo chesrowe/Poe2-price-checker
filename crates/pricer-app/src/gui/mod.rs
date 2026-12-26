@@ -18,6 +18,7 @@ mod capture;
 mod checkup;
 mod clip;
 mod craft;
+mod deaths;
 mod dropdown;
 mod gem_icons;
 mod gem_scan;
@@ -73,6 +74,7 @@ pub use harness::Harness;
 use panel::{Action, Bulk, Content, Failure};
 use placed::*;
 pub use preview::Preview;
+pub(crate) use textures::png_rgba;
 use win::Window;
 pub use win::wait_for_exit;
 use worker::{Anchor, ToUi, Worker};
@@ -209,6 +211,10 @@ struct Shared {
     window_keys: Mutex<Vec<(u32, menu::Entry)>>,
     /// Windows whose hotkey was pressed, for the UI to open or close.
     window_pressed: Mutex<Vec<menu::Entry>>,
+    /// The Death Summary's picture key while it is held (0: none), and
+    /// whether it was pressed.
+    recap_key: AtomicU32,
+    recap_pressed: AtomicBool,
 }
 
 /// The item's picture, as far as the worker got.
@@ -354,6 +360,15 @@ struct App {
     road: road::RoadWindow,
     road_iconed: bool,
     road_window: Placed,
+    /// The Death journal, and the note after a death; the picture's key
+    /// while the note asks for one.
+    deaths: deaths::DeathJournal,
+    recap_key: Option<HotKey>,
+    /// What the key was last asked to be, so one that can't be had isn't
+    /// asked for every frame.
+    recap_key_for: Option<String>,
+    /// A press in the note as a harness run draws it, in the panel.
+    death_note_press: Option<deaths::Press>,
     /// The Loot filter window, and the filter kept written on its schedule.
     loot_filter: loot_filter::LootFilter,
     loot_filter_iconed: bool,
@@ -565,6 +580,8 @@ impl App {
         let shared = Arc::new(Shared {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
+            recap_key: AtomicU32::new(0),
+            recap_pressed: AtomicBool::new(false),
             game_in_front: AtomicBool::new(false),
             clip: Arc::clone(&clip),
             window_keys: Mutex::new(Vec::new()),
@@ -600,6 +617,7 @@ impl App {
         } else {
             tray(&ctx)
         };
+        let (cache_dir, read_only) = (paths.cache_dir.clone(), paths.user_data_read_only);
         let icons = textures::Icons::new(paths.cache_dir.clone());
         gem_icons::set_cache_dir(paths.cache_dir.clone());
         // A preview never holds the real session (`preview --live` makes
@@ -657,6 +675,10 @@ impl App {
             road: road::RoadWindow::new(config.omen_reminders),
             road_iconed: false,
             road_window: Placed::default(),
+            deaths: deaths::DeathJournal::new(&ctx, &cache_dir, !read_only, config.death_pictures),
+            recap_key: None,
+            recap_key_for: None,
+            death_note_press: None,
             loot_filter,
             loot_filter_iconed: false,
             loot_filter_window: Placed::default(),
@@ -784,6 +806,7 @@ impl App {
             config.game_dir.clone(),
             app.paths.cache_dir.clone(),
             !app.paths.user_data_read_only,
+            app.deaths.teller(),
         );
         if harness.is_some() {
             app.harness = harness;
@@ -976,6 +999,49 @@ impl App {
     }
 
     /// Uses this config from now on, in memory (a harness `config` step).
+    /// Holds the Death Summary's picture key while the note after a death
+    /// asks for a picture and the game is in front, and only then: the
+    /// game has its own use for it (F8 takes a screenshot), as for any key.
+    fn keep_recap_key(&mut self) {
+        let Some(manager) = &self.hotkeys else {
+            return;
+        };
+        let in_front = self.shared.game_in_front.load(Ordering::Relaxed);
+        let wanted = (in_front && self.deaths.wants_picture())
+            .then(|| self.config().recap_hotkey.trim().to_owned())
+            .filter(|keys| !keys.is_empty());
+        if wanted == self.recap_key_for {
+            return;
+        }
+        if let Some(old) = self.recap_key.take() {
+            let _ = manager.unregister(old);
+        }
+        self.shared.recap_key.store(0, Ordering::Relaxed);
+        self.deaths.key = None;
+        if let Some(keys) = &wanted {
+            let held = keys
+                .parse::<HotKey>()
+                .map_err(|e| e.to_string())
+                .and_then(|key| {
+                    manager
+                        .register(key)
+                        .map(|()| key)
+                        .map_err(|e| e.to_string())
+                });
+            match held {
+                Ok(key) => {
+                    self.shared.recap_key.store(key.id(), Ordering::Relaxed);
+                    self.recap_key = Some(key);
+                    self.deaths.key = Some(keys.clone());
+                }
+                // Another key of the app's, or another program's: the note
+                // has its button.
+                Err(e) => tracing::warn!(%keys, error = %e, "no key for the death picture"),
+            }
+        }
+        self.recap_key_for = wanted;
+    }
+
     fn set_config(&mut self, config: Config) {
         crate::pob_calc::set_patches_off(&config.pob_patches_off);
         *self.shared.config.lock().unwrap() = config.clone();
@@ -1393,15 +1459,17 @@ impl App {
 
     /// Nothing the user is looking at or waiting on: a restart loses nothing.
     fn idle(&self) -> bool {
-        restart_waits_for(
-            &self.menu_rows(),
-            self.open.is_some(),
-            self.market.live.iter().any(market::LiveAlert::running),
-            self.optimizer_run.is_some(),
-            self.importer.busy(),
-            self.pob_tree.finishing(),
-        )
-        .is_none()
+        // The note after a death waits for its picture.
+        !self.deaths.noting()
+            && restart_waits_for(
+                &self.menu_rows(),
+                self.open.is_some(),
+                self.market.live.iter().any(market::LiveAlert::running),
+                self.optimizer_run.is_some(),
+                self.importer.busy(),
+                self.pob_tree.finishing(),
+            )
+            .is_none()
     }
 
     /// Starts the installed release and quits; it waits for this process
@@ -2054,7 +2122,19 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            road::contents(ui, &mut self.road, &mut self.icons, CRAFT_PANEL_HEIGHT);
+                            road::contents(
+                                ui,
+                                &mut self.road,
+                                &mut self.deaths,
+                                &mut self.icons,
+                                CRAFT_PANEL_HEIGHT,
+                            );
+                            return None;
+                        }
+                        if matches!(open.content, Content::DeathNote) {
+                            look::set_dress(ui.ctx(), None);
+                            let press = deaths::note(ui, &mut self.deaths);
+                            self.death_note_press = press.or(self.death_note_press);
                             return None;
                         }
                         if matches!(open.content, Content::Craft) {
@@ -2604,6 +2684,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.keep_window_hotkeys();
+        self.keep_recap_key();
         // The PoB build in use is the character playing's, when there is one.
         self.pob.playing = self.campaign.playing();
         {
@@ -2878,7 +2959,8 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
-                    Content::Road => self.road.settled(),
+                    Content::Road => self.road.settled() && self.deaths.settled(),
+                    Content::DeathNote => self.deaths.settled(),
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
@@ -2916,6 +2998,7 @@ impl eframe::App for App {
         self.show_market(&ctx);
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
+        self.show_deaths(&ctx);
         self.show_road(&ctx);
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
@@ -3876,6 +3959,13 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Cont
                     }
                     continue;
                 }
+                if event.id() == shared.recap_key.load(Ordering::Relaxed) {
+                    if event.state() == HotKeyState::Pressed {
+                        shared.recap_pressed.store(true, Ordering::Relaxed);
+                        ctx.request_repaint();
+                    }
+                    continue;
+                }
                 if event.id() != shared.hotkey_id.load(Ordering::Relaxed) || event.state() != HotKeyState::Pressed {
                     continue;
                 }
@@ -3915,7 +4005,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
-    let road = MenuItem::new("Road to 100", true, None);
+    let road = MenuItem::new(road::WINDOW_TITLE, true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let checkup = MenuItem::new("Check-up: what to fix", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);

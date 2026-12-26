@@ -61,6 +61,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
 - **[Road to 100](#road-to-100).** Your XP an hour, the maps to your next
   level, what a death would cost you in minutes of play, and a reminder
   when no Omen of Amelioration is active.
+- **[Death journal](#death-journal).** Every death, with when and where,
+  and what killed you: after a death, one key takes a picture of the game's
+  Death Summary and the app reads the numbers off it.
 - **[Campaign tracker](#campaign-tracker-and-the-games-log).** Every
   missable permanent reward and quest item, act by act, ticked by itself
   from the game's log.
@@ -483,7 +486,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Road to 100, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -1113,7 +1116,9 @@ two melee attacks set off its Shockwave. Impale, as
 PoE2 has it (PoB has none): a skill that Impales (Ethereal Knives: every
 knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage
-(times its Impale magnitude), at most 20 on an enemy; each later attack
+(times its Impale magnitude, Necrosectomy's increase counted for the
+Necrotic Poisons on the enemy as the Impale lands), at most 20 on an enemy;
+each later attack
 hit that can't Impale Extracts the strongest for that damage (counted to
 the Impaling skill), which is part of that hit, so its Poison grows with
 it. Spectral Impales (Ethereal Knives from Stealth, its
@@ -1304,7 +1309,8 @@ extra traps land apart, so an enemy is hit by one). Found by a scan of every lin
 can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
 while dual wielding; Impale lines (magnitude, maximum Impales, extra
 Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
-with a "# of Impales on the enemy" option); Find Weakness and other lines
+with a "# of Impales on the enemy" option, Necrosectomy's magnitude per
+Necrotic Poison, and Weak Points' damage after Extracting one); Find Weakness and other lines
 that inflict Critical Weakness (PoB's "Is the enemy Critically Weak" now
 shows); cooldown uses for non-instant skills and traps (Expert Planning,
 Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);
@@ -1892,10 +1898,14 @@ the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` pick
 rotation; `--slot "Jewel 60735" --jewel Time-Lost` looks for a jewel, `--slot "Weapon 2" --kind Focus`
 for a focus).
 
-### Road to 100
+### Endgame tracker
 
-"Road to 100" in the menu button's list or the tray shows how the
-character you're playing is getting on:
+"Endgame tracker" in the menu button's list or the tray has two tabs, the
+Road to 100 and the Death journal. Optional hotkey: `road_hotkey`.
+
+#### Road to 100
+
+How the character you're playing is getting on:
 
 - **How far:** the percent of the level, and of all the experience to
   level 100 (level 92 is about halfway).
@@ -1918,7 +1928,38 @@ Your experience comes from GGG, so sign in under Settings > Character
 import. GGG saves it from time to time, so it can trail the game a little.
 Without a sign-in the pace goes by your level-ups alone. What a death costs
 and what low maps give are players' figures: GGG doesn't publish them.
-Optional hotkey: `road_hotkey`.
+
+#### Death journal
+
+This tab lists every death of
+your character, newest first: when, in which area and at what level, and
+what it cost. Deaths from before you had the app are there too, as far back
+as the game's log goes.
+
+**What killed you** isn't in the log. The game shows it in its Death
+Summary, which only you can open. So after a death a small note comes up at
+the top of the screen:
+
+1. Open the Death Summary (the small chart button by Resurrect).
+2. Press **F8**, or the note's "Take picture" button.
+
+The app takes a picture of the game's window, cuts it to the summary, and
+reads it with Windows' own text reading: the damage of each kind, how long
+it took and how many hits. The journal keeps the numbers and the picture
+(the newest 60 pictures), and says which damage was the worst of your last
+10 summaries. If the numbers read don't add up to the total, it says so.
+
+The note goes when the picture is taken, when you close it, or when you
+leave the area; the death is in the journal either way. Your omen reminder
+is in the same note. F8 is also the game's own screenshot key: the app takes
+it only while the note asks for a picture. Another key is `recap_hotkey`
+(Settings, "Death picture key"); the journal's box turns the note off.
+
+Nothing is read from the game's memory and nothing is sent to it. The game
+must be in Windowed or Windowed Fullscreen, and Windows needs a language with
+text reading (English has it). For agents:
+`poe2-pricer deaths` prints it as JSON, and `poe2-pricer deaths --picture
+summary.png` reads one picture (Windows).
 
 ### Campaign tracker and the game's log
 
@@ -2143,8 +2184,10 @@ key (`alert_move_pct: invalid type …`).
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `shop_account` | `""` | Whose shop the Market's My shop tab shows (`Name#1234`); empty = the account signed in to GGG |
 | `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
-| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Road to 100 window |
-| `omen_reminders` | `true` | Remind on screen when no Omen of Amelioration is ticked as active, and after a death that used one up or had none (the Road to 100 window's "Remind me on screen") |
+| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Endgame tracker |
+| `death_pictures` | `true` | After a death, ask for a picture of the game's Death Summary (the Death journal's box) |
+| `recap_hotkey` | `"F8"` | The key that takes that picture, held only while the note asks for it; empty = only the note's button |
+| `omen_reminders` | `true` | Remind on screen when no Omen of Amelioration is ticked as active, and after a death that used one up or had none (the Road to 100's "Remind me on screen") |
 | `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `calcs_window_x`, `calcs_window_y`, `calcs_window_width`, `calcs_window_height` | `620`, `100`, `0`, `0` | The same for the Calcs window |
 | `rotation_window_x`, `rotation_window_y`, `rotation_window_width`, `rotation_window_height` | `640`, `120`, `0`, `0` | The same for the Skill rotation window |

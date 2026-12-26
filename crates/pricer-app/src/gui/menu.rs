@@ -113,7 +113,7 @@ impl Entry {
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Checkup => "Check-up: what to fix",
-            Entry::Road => "Road to 100",
+            Entry::Road => "Endgame tracker",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
             Entry::Rotation => "Skill rotation (PoB)",
@@ -141,7 +141,7 @@ impl Entry {
                 "What's wrong with the character you're playing, worst first, and how to fix each"
             }
             Entry::Road => {
-                "Your XP an hour, the maps to your next level, and what a death would cost you"
+                "Your pace to level 100, what a death costs you, and what killed you before"
             }
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
