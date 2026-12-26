@@ -137,8 +137,14 @@ impl RoadWindow {
     /// until then it waits.
     pub fn take_reminder(&mut self, free: bool) -> Option<String> {
         let mut k = self.known.lock().unwrap();
-        let (_, since) = k.reminder?;
-        if !self.remind || since.elapsed() > REMIND_WITHIN {
+        let (what, since) = k.reminder?;
+        // Asked while the window covered the panel, and answered there by
+        // ticking the box: asking again on closing it would be wrong, and
+        // would hold up the next one (a death that used the omen up).
+        // The tick counts before the follower has taken it, too.
+        let answered = what == Reminder::Start
+            && (k.omen == Some(true) || k.view.as_ref().is_some_and(|v| v.omen == Omen::Ready));
+        if answered || !self.remind || since.elapsed() > REMIND_WITHIN {
             k.reminder = None;
             return None;
         }
@@ -622,5 +628,15 @@ mod tests {
         assert_eq!(r.take_reminder(true), None);
         r.remind = true;
         assert_eq!(r.take_reminder(true), None, "dropped, not kept for later");
+        // Ticked as active while it waited: nothing left to ask.
+        put(&r);
+        r.known.lock().unwrap().omen = Some(true);
+        assert_eq!(r.take_reminder(false), None);
+        r.known.lock().unwrap().omen = None;
+        assert_eq!(r.take_reminder(true), None, "dropped by the tick");
+        // A death is told whatever the box says.
+        r.known.lock().unwrap().omen = Some(true);
+        r.known.lock().unwrap().reminder = Some((Reminder::Used, Instant::now()));
+        assert!(r.take_reminder(true).is_some());
     }
 }
