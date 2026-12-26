@@ -6182,6 +6182,7 @@ heard = {
 		PoisonAppliedRecently = "multiplierPoisonAppliedRecently",
 		PoisonStacks = "multiplierPoisonOnEnemy",
 		ComboStacks = "multiplierCombo",
+		ImpaleExtractedPast8Sec = "conditionImpaleExtractedPast8Sec",
 	},
 	-- Those looked up since the variant being worked out began.
 	asked = {},
@@ -6244,6 +6245,12 @@ end
 -- and Bursting Plague's. The Impale support was third best for the test
 -- build's rotation (+26%), but as PoB has no Impale it showed only its cost
 -- there, came 75th by promise and was never worked out (2026-12-24).
+-- What the impale patch makes of its lines, all of it for the rotation
+-- alone: a passive with one gives PoB's own numbers nothing (W.unseen).
+heard.impale_mods = {
+	ImpaleEffect = true, ImpaleMaxStacks = true, ImpaleExtraExtractChance = true, SpectralImpale = true,
+	ImpaleOnCrit = true, ImpaleEffectPerNecrotic = true, ImpaleEffectNecroticMost = true,
+}
 heard.rotation_mods = { ImpaleTimesOnHit = true, ImpaleExtraExtractChance = true, SpectralImpale = true, BurstingPlagueStore = true }
 function heard.gem_asks(granted)
 	for _, set in ipairs(granted.statSets or {}) do
@@ -10573,6 +10580,11 @@ function full_rage.optimize(req)
 	-- refund something because it doesn't understand the effects that it
 	-- has"):
 	--   * one with a line PoB can't read, whole or in part;
+	--   * one with a line only the skill rotation can count (Impale's, which
+	--     PoB has no numbers for), when the goal is one of PoB's own numbers.
+	--     Until the app could read Necrosectomy and Weak Points at all,
+	--     being unread kept them; now that it can (2026-12-26), a search
+	--     for Poison DPS would have refunded both for giving nothing;
 	--   * one of a weapon set whose skills aren't searched for.
 	-- Nor refunded, whatever the rest of it is worth: the player took it
 	-- for a reason, and letting it go is theirs to decide. Said in a note.
@@ -10585,6 +10597,14 @@ function full_rage.optimize(req)
 		for i in ipairs(node.sd or {}) do
 			local mod = node.mods and node.mods[i]
 			if mod and (mod.extra or not mod.list) then return true end
+			if mod and not rot_steps then
+				for _, m in ipairs(mod.list) do
+					if heard.impale_mods[m.name] then return true end
+					for _, tag in ipairs(m) do
+						if type(tag) == "table" and tag.var == "ImpaleExtractedPast8Sec" then return true end
+					end
+				end
+			end
 		end
 		return false
 	end
@@ -13399,7 +13419,22 @@ rotation_numbers_of = function(env, out)
 			-- game's 20 (rotation.rs IMPALE_LIMIT). Sent only when raised,
 			-- so a build without such lines answers as before.
 			local more = mods:Sum("BASE", cfg, "ImpaleMaxStacks")
+			-- Necrosectomy's "increased Impale Magnitude per Necrotic
+			-- Poison on target": what one adds to an Impale's stored damage,
+			-- and the most they can. An "increased", so it adds to the
+			-- others before the skill's own "more" multiplies them all.
+			-- Which enemy has how many is the rotation's to say.
+			local necrotic
+			local each = mods:Sum("BASE", cfg, "ImpaleEffectPerNecrotic")
+			if each > 0 then
+				local one_percent = 0.3 * phys * mods:More(cfg, "ImpaleEffect") / 100
+				necrotic = {
+					each = one_percent * each,
+					most = one_percent * mods:Sum("BASE", cfg, "ImpaleEffectNecroticMost"),
+				}
+			end
 			facts.impales = {
+				necrotic = necrotic,
 				per_use = per_hit * shotgun * landed,
 				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
 				spectral = mods:Flag(cfg, "SpectralImpale") or false,

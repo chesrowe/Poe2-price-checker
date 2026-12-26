@@ -798,6 +798,105 @@ fn a_copy_of_pobs_source_reads_impale_lines_with_the_patch() {
     assert_eq!(info.custom_mods[0].unread().count(), 5);
 }
 
+/// Necrosectomy's and Weak Points' own lines (Ches, 2026-12-26): both
+/// were unread, so neither gave a rotation anything. Necrosectomy's
+/// reaches the Impales as what one Necrotic Poison adds, an "increased"
+/// beside the build's others, and its most; Weak Points' counts only
+/// while an Impale was Extracted lately, on top of its ailment line.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_reads_necrosectomy_and_weak_points() {
+    use pricer_core::pob::CustomModGroup;
+    use pricer_core::rotation::{
+        AILMENT_RECENTLY, IMPALE_EXTRACTED, Settings, StepAsk, StepNumbers,
+    };
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let run = |text: &str| -> (Vec<StepNumbers>, Vec<StepNumbers>) {
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        for slot in ["Weapon 1", "Weapon 2"] {
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n".into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Passives".into(),
+                    enabled: true,
+                    text: text.into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        for gem in ["Ethereal Knives", "Viper Strike"] {
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: gem.into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let info = calc.config(None).unwrap();
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        let ask = |name: &str| {
+            let at = info.build.skill_named(name).expect(name);
+            let under = |on: &[&str]| -> Settings {
+                [AILMENT_RECENTLY, IMPALE_EXTRACTED]
+                    .iter()
+                    .map(|s| ((*s).to_owned(), json!(on.contains(s))))
+                    .collect()
+            };
+            StepAsk {
+                group: at.group,
+                active: at.active,
+                part: None,
+                variants: vec![
+                    under(&[]),
+                    under(&[AILMENT_RECENTLY]),
+                    under(&[AILMENT_RECENTLY, IMPALE_EXTRACTED]),
+                ],
+            }
+        };
+        let a = calc
+            .rotation(&[ask("Ethereal Knives"), ask("Viper Strike")], None, None)
+            .unwrap();
+        (a.steps[0].variants.clone(), a.steps[1].variants.clone())
+    };
+    let (knives, _) = run("50% increased Impale Magnitude\n\
+         15% increased Impale Magnitude per Necrotic Poison on target, up to a maximum of 45%");
+    let i = knives[0].impales.clone().expect("Ethereal Knives Impale");
+    let n = i.necrotic.expect("Necrosectomy's line");
+    // 50% increased already: 15% more of the base is 15 of 150.
+    assert!((n.each / i.magnitude - 0.1).abs() < 1e-6, "{n:?}");
+    assert!((n.most / i.magnitude - 0.3).abs() < 1e-6, "{n:?}");
+    let (knives, strike) = run(
+        "50% increased Damage if your Hits have Extracted Impale in the past 8 seconds\n\
+         50% increased Damage if you've inflicted a Damaging Ailment in the past 8 seconds",
+    );
+    assert_eq!(knives[0].impales.clone().unwrap().necrotic, None);
+    let hit: Vec<f64> = strike.iter().map(|s| s.hit.unwrap()).collect();
+    println!("neither, the ailment, both: {hit:?}");
+    assert!(hit[1] > hit[0] * 1.1 && hit[2] > hit[1] * 1.1, "{hit:?}");
+    // Equal lines of "increased" add up: each gives the same.
+    let (one, two) = (hit[1] - hit[0], hit[2] - hit[1]);
+    assert!((two / one - 1.0).abs() < 0.1, "{hit:?}");
+}
+
 /// The cooldown_uses, critical_weakness and withered patches' new
 /// pieces (PoB gap scan, 2026-12-19): Expert Planning's and
 /// Engineering Enigma's cooldown uses, Find Weakness showing PoB's

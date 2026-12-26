@@ -29,7 +29,11 @@ pub(super) struct Recently {
 /// "More likely than not" over chances: the condition is on or off for a
 /// use (PoB is asked for one or the other), so it flips where it is more
 /// likely than not that at least one of them happened.
-fn likely<'a>(chances: impl Iterator<Item = &'a (f64, f64)>, now: f64, within: f64) -> bool {
+pub(super) fn likely<'a>(
+    chances: impl Iterator<Item = &'a (f64, f64)>,
+    now: f64,
+    within: f64,
+) -> bool {
     let missed: f64 = chances
         .filter(|(at, _)| now - at <= within)
         .map(|(_, chance)| 1.0 - chance)

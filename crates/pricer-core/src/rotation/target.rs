@@ -484,15 +484,36 @@ impl Target {
         }
     }
 
-    /// A use leaves its Impales; past the limit ([`IMPALE_LIMIT`], or the
+    /// How many Necrotic Poisons are on it, as an average: what
+    /// Necrosectomy's "per Necrotic Poison on target" counts.
+    pub(super) fn necrotic_poisons(&self) -> f64 {
+        self.on
+            .iter()
+            .filter(|i| i.kind == "Poison" && i.necrotic)
+            .map(|i| i.weight)
+            .sum()
+    }
+
+    /// A use leaves its Impales, each stronger for the Necrotic Poisons on
+    /// this enemy now ([`NecroticImpale`]); past the limit ([`IMPALE_LIMIT`], or the
     /// use's own when lines raise it) the weakest go.
+    ///
+    /// Counted as the Impale is inflicted, not as it is Extracted: an
+    /// Impale stores its damage then, and Magnitude is what sets how much
+    /// it stores. So Impales thrown before the first Necrotic Poison get
+    /// nothing from the line. That is a reading of the game's text, not
+    /// yet checked in the game (docs/manual-checks.md).
     pub(super) fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
         if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
             return;
         }
+        let stronger = n
+            .necrotic
+            .as_ref()
+            .map_or(0.0, |l| (l.each * self.necrotic_poisons()).min(l.most));
         self.impales.push(Impale {
             weight: n.per_use,
-            magnitude: n.magnitude,
+            magnitude: n.magnitude + stronger,
             spectral: n.spectral,
             source,
         });

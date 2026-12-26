@@ -1364,6 +1364,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
       poison eruption on the pack, and how long an Impale lasts (taken
       as until Extracted).
+- [ ] Necrosectomy (2026-12-26): not yet checked against the game: whether
+      its Impale Magnitude counts the Necrotic Poisons on the enemy when
+      the Impale is inflicted (as taken) or when it is Extracted.
 - [ ] PoB gap patches (2026-12-19), checked against a clone of PoB 0.26
       by ignored tests only. Check in game: Viper Strike's poison count with
       two daggers (2 stacks); Find Weakness's crit with "Is the enemy
