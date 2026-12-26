@@ -168,6 +168,42 @@ impl std::fmt::Display for Problem {
 #[cfg(windows)]
 const SMALL: u32 = 1800;
 
+/// Whether the "Map Completed" notice is in `picture`, a part of the screen
+/// (`pricer_core::boss_watch::notice_spot`).
+#[cfg(windows)]
+pub fn map_completed(picture: &Picture) -> bool {
+    let Some(reader) = reader() else {
+        return false;
+    };
+    // Its letters are about a tenth of this spot's height: at 1080p and
+    // 1440p too small to be read surely as they are.
+    let by = if picture.height < SMALL / 5 { 2.0 } else { 1.0 };
+    let lines = text(&reader, picture, by);
+    tracing::debug!(?lines, "where the notice comes up");
+    lines
+        .iter()
+        .any(|line| pricer_core::boss_watch::says_completed(&line.text))
+}
+
+/// What a picture of the whole screen says of a boss fight, as the overlay
+/// sees it: the life left, if a boss's bar is up, and whether the notice is.
+#[cfg(windows)]
+pub fn boss_fight(screen: &Picture) -> (Option<f64>, bool) {
+    use pricer_core::boss_watch::{Spot, bar_spot, life_left, notice_spot};
+    let (width, height) = (screen.width as i32, screen.height as i32);
+    let cut = |s: Spot| {
+        screen.cut(Area {
+            x: s.x as f32,
+            y: s.y as f32,
+            w: s.width as f32,
+            h: s.height as f32,
+        })
+    };
+    let life = cut(bar_spot(width, height)).and_then(|p| life_left(p.width as usize, &p.rgba));
+    let completed = cut(notice_spot(width, height)).is_some_and(|p| map_completed(&p));
+    (life, completed)
+}
+
 /// Reads the Death Summary in a picture of the screen; what it says, and
 /// the picture cut to it.
 #[cfg(windows)]
@@ -415,6 +451,35 @@ mod tests {
     fn a_black_screen_is_blank() {
         assert!(picture(3, 3, |_, _| 0).is_blank());
         assert!(!picture(3, 3, |x, _| x as u8).is_blank());
+    }
+
+    /// The boss's bar and the notice in a drawn screen, at the sizes a 4K, a
+    /// 1440p and a 1080p screen show them.
+    #[cfg(windows)]
+    #[test]
+    fn a_boss_fights_end_is_read_at_every_size() {
+        let png = include_bytes!("../../../fixtures/boss_watch/drawn-1440p.png");
+        let ([width, height], rgba) = crate::gui::png_rgba(png).unwrap();
+        let whole = Picture {
+            width,
+            height,
+            rgba,
+        };
+        for by in [1.5, 1.0, 0.75] {
+            let shown = whole.scaled(by);
+            let (life, completed) = boss_fight(&shown);
+            let life = life.unwrap_or_else(|| panic!("no bar at {by}"));
+            assert!((life - 0.4).abs() < 0.03, "{life} at {by}");
+            assert!(completed, "no notice at {by}");
+        }
+        // The Death Summary's words aren't the notice's.
+        let png = include_bytes!("../../../fixtures/recap/summary-4k.png");
+        let ([width, height], rgba) = crate::gui::png_rgba(png).unwrap();
+        assert!(!map_completed(&Picture {
+            width,
+            height,
+            rgba,
+        }));
     }
 
     /// Windows' own reading of a real summary, at the sizes a 4K, a 1440p

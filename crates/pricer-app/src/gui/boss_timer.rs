@@ -4,10 +4,11 @@
 //! window) lists them with the average, which a boss rotation can go by
 //! (`rotation.rs`, "Use my boss timer").
 //!
-//! The clock is started and stopped by hand only; why is in
-//! [`pricer_core::boss_times`]. The game's log, read once for this whole
-//! window, says where the fight is and when it's over without a kill
-//! ([`Teller`]).
+//! The game's log can't start or stop the clock; why is in
+//! [`pricer_core::boss_times`]. Read once for this whole window, it says
+//! where the fight is and when it's over without a kill ([`Teller`]).
+//! With "Start and stop by itself" on (off by default), [`watch`] looks for
+//! the boss's own health bar on the screen. A press always goes first.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,7 @@ use eframe::egui::{self, Color32, Rect, RichText, Ui, pos2, vec2};
 use pricer_core::boss_times::{
     AVERAGE_OVER, Average, Averages, BossTimes, Dropped, ENOUGH, Kill, Kind, Showing, Timer, shown,
 };
+use pricer_core::boss_watch::{self, Seen, Watch};
 
 use super::menu::{ButtonUse, Floating};
 use super::panel::{BAD, MUTED, PRICE};
@@ -60,6 +62,28 @@ struct Known {
     place: Option<(String, Option<String>)>,
     /// [`pricer_core::road::Road::moves`] at the last look.
     moves: u64,
+    /// The game's window title while the screen may be looked at; none:
+    /// "Start and stop by itself" is off, and no picture is taken.
+    watching: Option<String>,
+    watch: Watch,
+    /// The clock that runs was started by [`watch`], not by a press.
+    by_itself: bool,
+}
+
+impl Known {
+    /// A kill `seconds` long, here and now.
+    fn kill(&mut self, seconds: f64) {
+        let (id, name) = self.place.clone().unwrap_or_default();
+        let kill = Kill {
+            at: now_unix(),
+            seconds,
+            kind: Kind::of(&id),
+            area: name,
+            character: self.playing.clone(),
+        };
+        tracing::info!(seconds, kind = ?kill.kind, by_itself = self.by_itself, "a boss kill timed");
+        self.times.add(kill);
+    }
 }
 
 /// The log reader's end.
@@ -67,6 +91,9 @@ struct Known {
 pub struct Teller {
     known: Arc<Mutex<Known>>,
     ctx: egui::Context,
+    /// Where the times are kept; none on a run that must leave the user's
+    /// files alone.
+    cache_dir: Option<PathBuf>,
 }
 
 impl Teller {
@@ -85,21 +112,150 @@ impl Teller {
         k.playing = playing.map(str::to_owned);
         k.place = place.map(|(id, name)| (id.to_owned(), name.map(str::to_owned)));
         let moved = std::mem::replace(&mut k.moves, moves) != moves;
+        if moved || died {
+            // The bar seen there is of no fight here.
+            k.watch.reset();
+        }
         let why = match (died, moved) {
             (true, _) => Dropped::Died,
             (false, true) => Dropped::Left,
             (false, false) => return,
         };
         if k.timer.drop_it(why, Instant::now()) {
+            k.by_itself = false;
             self.ctx.request_repaint();
         }
+    }
+
+    fn write(&self, times: &BossTimes) {
+        let Some(cache_dir) = &self.cache_dir else {
+            return;
+        };
+        if let Err(e) = crate::boss_times::save(cache_dir, times) {
+            tracing::warn!(error = format!("{e:#}"), "the boss times couldn't be kept");
+        }
+    }
+
+    /// The game's window title, when the screen is worth looking at: asked
+    /// to, in a map or a pinnacle boss's arena (only they are ever
+    /// "completed"), and no clock of the player's own running.
+    fn may_look(&self) -> Option<String> {
+        let k = self.known.lock().unwrap();
+        let (id, _) = k.place.as_ref()?;
+        let fights = id.starts_with("Map") || Kind::of(id) == Kind::Pinnacle;
+        let by_hand = k.timer.running() && !k.by_itself;
+        k.watching.clone().filter(|_| fights && !by_hand)
+    }
+
+    /// The boss's bar as looked at `at` ([`boss_watch::life_left`]);
+    /// whether the notice is to be looked for now.
+    fn saw(&self, at: Instant, life: Option<f64>) -> bool {
+        let mut k = self.known.lock().unwrap();
+        // Pressed, or turned off, since the picture was taken.
+        if k.watching.is_none() || (k.timer.running() && !k.by_itself) {
+            return false;
+        }
+        match k.watch.look(at, life) {
+            Some(Seen::Start(start)) => {
+                k.timer.forget();
+                k.timer.press(start);
+                k.by_itself = true;
+                self.ctx.request_repaint();
+            }
+            Some(Seen::Over) if k.by_itself => {
+                k.timer.forget();
+                k.by_itself = false;
+                self.ctx.request_repaint();
+            }
+            Some(Seen::Over) | None => {}
+        }
+        k.by_itself && k.watch.wants_notice(at)
+    }
+
+    /// "Map Completed" showed at `at`: the fight that just ended was the
+    /// map's boss, and counts.
+    fn completed(&self, at: Instant) {
+        let mut k = self.known.lock().unwrap();
+        let died = k.watch.completed(at);
+        // The player may have pressed while the words were being read.
+        if !k.by_itself {
+            return;
+        }
+        let Some(seconds) = died.and_then(|died| k.timer.finish(died)) else {
+            return;
+        };
+        k.kill(seconds);
+        k.by_itself = false;
+        self.write(&k.times);
+        self.ctx.request_repaint();
+    }
+}
+
+/// How often the bar is looked at. Each end of a fight is then known to an
+/// eighth of a second, and a look is a copy of a strip 60 pixels high.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// How often it's asked whether to look at all, while not.
+const ASK_EVERY: Duration = Duration::from_secs(1);
+
+/// A press this soon after the clock started by itself means its start, not
+/// the kill.
+const JUST_STARTED: Duration = Duration::from_secs(2);
+
+/// Starts the thread that looks at the screen for the boss's bar and the
+/// notice, for as long as the program runs. It takes ordinary pictures of
+/// two small parts of the screen ([`crate::recap::screen`]), only with the
+/// game in front, and keeps none of them; nothing is read from the game or
+/// sent to it.
+pub fn watch(tell: Teller) {
+    let looks = move || {
+        // A slow picture would show in the game; said once, to be found.
+        let mut slow = false;
+        loop {
+            let Some(title) = tell.may_look() else {
+                std::thread::sleep(ASK_EVERY);
+                continue;
+            };
+            std::thread::sleep(LOOK_EVERY);
+            let game = super::win::foreground().filter(|(_, t)| *t == title);
+            let Some(inside) = game.and_then(|(window, _)| super::win::inside_of(window)) else {
+                continue;
+            };
+            let (width, height) = (inside.right - inside.left, inside.bottom - inside.top);
+            let picture = |s: boss_watch::Spot| {
+                crate::recap::screen(inside.left + s.x, inside.top + s.y, s.width, s.height)
+            };
+            let at = Instant::now();
+            let Some(bar) = picture(boss_watch::bar_spot(width, height)) else {
+                continue;
+            };
+            let took = at.elapsed();
+            if took > LOOK_EVERY / 4 && !slow {
+                slow = true;
+                tracing::warn!(?took, "a look at the boss's bar is slow");
+            }
+            let life = boss_watch::life_left(bar.width as usize, &bar.rgba);
+            tracing::trace!(?life, ?took, "the boss's bar");
+            if !tell.saw(at, life) {
+                continue;
+            }
+            let at = Instant::now();
+            let notice = picture(boss_watch::notice_spot(width, height));
+            if notice.is_some_and(|p| crate::recap::map_completed(&p)) {
+                tell.completed(at);
+            }
+        }
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("boss-watch".into())
+        .spawn(looks)
+    {
+        tracing::error!(error = %e, "the boss timer can't start by itself");
     }
 }
 
 pub struct BossTimer {
     tell: Teller,
-    cache_dir: PathBuf,
-    save: bool,
     older: bool,
     /// Its key, as the config has it (empty: none).
     pub key: String,
@@ -118,9 +274,8 @@ impl BossTimer {
                     ..Known::default()
                 })),
                 ctx: ctx.clone(),
+                cache_dir: save.then(|| cache_dir.to_owned()),
             },
-            cache_dir: cache_dir.to_owned(),
-            save,
             older: false,
             key: String::new(),
             key_problem: None,
@@ -135,34 +290,47 @@ impl BossTimer {
     /// stops it and keeps the kill.
     pub fn press(&mut self, at: Instant) {
         let mut k = self.tell.known.lock().unwrap();
-        let Some(seconds) = k.timer.press(at) else {
+        // The player pressed for the start, as always, and the screen was
+        // quicker: that press must not end the fight it meant to begin.
+        if k.by_itself
+            && matches!(k.timer.showing(at), Showing::Running(s) if s < JUST_STARTED.as_secs_f64())
+        {
+            return;
+        }
+        let ended = k.timer.press(at);
+        // The player's from here on, whoever started it: this boss isn't
+        // to be timed a second time by itself.
+        k.by_itself = false;
+        k.watch.skip(at);
+        let Some(seconds) = ended else {
             return;
         };
-        let (id, name) = k.place.clone().unwrap_or_default();
-        let kill = Kill {
-            at: now_unix(),
-            seconds,
-            kind: Kind::of(&id),
-            area: name,
-            character: k.playing.clone(),
-        };
-        tracing::info!(seconds, kind = ?kill.kind, "a boss kill timed");
-        k.times.add(kill);
-        self.write(&k.times);
+        k.kill(seconds);
+        self.tell.write(&k.times);
+    }
+
+    /// Whether to start and stop by itself, by the screen: the game's
+    /// window title if so.
+    pub fn watch_for(&mut self, game: Option<&str>) {
+        let mut k = self.tell.known.lock().unwrap();
+        if k.watching.as_deref() == game {
+            return;
+        }
+        k.watching = game.map(str::to_owned);
+        k.watch.reset();
+        if game.is_none() && k.by_itself {
+            k.timer.forget();
+            k.by_itself = false;
+        }
     }
 
     /// A right click: this fight doesn't count.
     pub fn cancel(&mut self) {
         let mut k = self.tell.known.lock().unwrap();
-        k.timer.drop_it(Dropped::Cancelled, Instant::now());
-    }
-
-    fn write(&self, times: &BossTimes) {
-        if !self.save {
-            return;
-        }
-        if let Err(e) = crate::boss_times::save(&self.cache_dir, times) {
-            tracing::warn!(error = format!("{e:#}"), "the boss times couldn't be kept");
+        let now = Instant::now();
+        if k.timer.drop_it(Dropped::Cancelled, now) {
+            k.by_itself = false;
+            k.watch.skip(now);
         }
     }
 
@@ -205,6 +373,7 @@ impl BossTimer {
             "playing": k.playing,
             "kills": k.times.kills,
             "averages": k.times.averages(k.playing.as_deref()),
+            "by_itself": k.watching.is_some(),
             "key_problem": self.key_problem,
         })
     }
@@ -418,7 +587,7 @@ pub fn contents(ui: &mut Ui, b: &mut BossTimer, height: f32) {
             kill.kind = kill.kind.other();
         }
     }
-    b.write(&k.times);
+    b.tell.write(&k.times);
 }
 
 /// The hourglass itself in the tab, and what it takes to use it: it works
@@ -594,6 +763,96 @@ mod tests {
         tell.tell(Some("Hero"), place, 2, true);
         assert_eq!(b.showing(), Showing::Dropped(Dropped::Died));
         assert!(crate::boss_times::load(dir.path()).kills.is_empty());
+    }
+
+    fn at(from: Instant, seconds: f64) -> Instant {
+        from + Duration::from_secs_f64(seconds)
+    }
+
+    /// A timer in a map, watching, and a bar seen full at the time given.
+    fn watching(dir: &Path) -> (BossTimer, Instant) {
+        let mut b = timer(dir);
+        b.watch_for(Some("Path of Exile 2"));
+        b.teller()
+            .tell(Some("Hero"), Some(("MapOasis", Some("Oasis"))), 1, false);
+        // In the past, so nothing here is timed in the future.
+        let t0 = Instant::now() - Duration::from_secs(60);
+        assert!(!b.teller().saw(t0, Some(1.0)));
+        (b, t0)
+    }
+
+    #[test]
+    fn a_fight_seen_on_the_screen_counts_once_the_map_is_completed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (b, t0) = watching(dir.path());
+        let tell = b.teller();
+        assert!(!tell.saw(at(t0, 0.5), Some(0.9)));
+        assert!(matches!(b.showing(), Showing::Running(_)));
+        assert!(!tell.saw(at(t0, 8.0), Some(0.1)));
+        assert!(tell.saw(at(t0, 8.5), None), "now look for the notice");
+        assert!(crate::boss_times::load(dir.path()).kills.is_empty());
+        tell.completed(at(t0, 9.0));
+        let kept = crate::boss_times::load(dir.path());
+        // From 0.25 s (between two looks) to 8.25 s.
+        assert_eq!((kept.kills.len(), kept.kills[0].seconds), (1, 8.0));
+        assert_eq!(kept.kills[0].area.as_deref(), Some("Oasis"));
+    }
+
+    #[test]
+    fn another_unique_is_dropped_without_a_word() {
+        let dir = tempfile::tempdir().unwrap();
+        let (b, t0) = watching(dir.path());
+        let tell = b.teller();
+        tell.saw(at(t0, 0.5), Some(0.9));
+        tell.saw(at(t0, 1.0), None);
+        tell.saw(at(t0, 40.0), None);
+        assert_eq!(b.showing(), Showing::Idle);
+        tell.completed(at(t0, 40.5));
+        assert!(crate::boss_times::load(dir.path()).kills.is_empty());
+    }
+
+    /// A press goes before what's seen, and the kill isn't counted twice.
+    #[test]
+    fn a_press_takes_the_clock_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut b, t0) = watching(dir.path());
+        let tell = b.teller();
+        tell.saw(at(t0, 0.5), Some(0.9));
+        // The habit of pressing at the start: it runs already.
+        b.press(at(t0, 1.5));
+        assert!(matches!(b.showing(), Showing::Running(_)));
+        b.press(at(t0, 7.25));
+        assert!(!tell.saw(at(t0, 7.5), Some(0.1)), "its bar is still up");
+        assert!(!tell.saw(at(t0, 8.0), None));
+        tell.completed(at(t0, 8.5));
+        let kills = crate::boss_times::load(dir.path()).kills;
+        assert_eq!((kills.len(), kills[0].seconds), (1, 7.0));
+        // Started by hand: not looked at until it's stopped.
+        b.press(at(t0, 20.0));
+        assert_eq!(tell.may_look(), None);
+        assert!(!tell.saw(at(t0, 21.0), None));
+        assert!(matches!(b.showing(), Showing::Running(_)));
+    }
+
+    #[test]
+    fn the_screen_is_looked_at_only_when_asked_and_in_a_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = timer(dir.path());
+        let tell = b.teller();
+        tell.tell(None, Some(("MapOasis", None)), 1, false);
+        assert_eq!(tell.may_look(), None, "off unless turned on");
+        b.watch_for(Some("Path of Exile 2"));
+        assert_eq!(tell.may_look().as_deref(), Some("Path of Exile 2"));
+        tell.tell(None, Some(("HideoutFelled", None)), 2, false);
+        assert_eq!(tell.may_look(), None);
+        tell.tell(None, Some(("Abyss_Pinnacle", None)), 3, false);
+        assert!(tell.may_look().is_some());
+        // Turned off in a fight: its clock goes too.
+        let t0 = Instant::now() - Duration::from_secs(10);
+        tell.saw(t0, Some(1.0));
+        tell.saw(at(t0, 0.5), Some(0.9));
+        b.watch_for(None);
+        assert_eq!(b.showing(), Showing::Idle);
     }
 
     #[test]

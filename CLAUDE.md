@@ -180,6 +180,9 @@ crates/
                                        lives.rs: enemies that die, averaged over a range of lives)
     boss_times.rs                      the boss timer: the clock, the kills timed by hand, the
                                        averages (map and pinnacle apart) a rotation can follow
+    boss_watch.rs                      the boss timer by itself: where the boss's bar and "Map
+                                       Completed" are on any screen, the life left read off a
+                                       picture, a fight followed from look to look
     build_compare.rs                   a build against itself with a search's changes: every
                                        stat now and after, rotations, what the score is
     pack_layout.rs                     where the enemies stand: preset layouts in metres,
@@ -244,9 +247,11 @@ crates/
                                        account_xp.json), the log followed into cache road.json; `road`
     deaths.rs                          the death journal's files (cache deaths/: journal.json, the
                                        pictures); `deaths`, `deaths --picture`
-    boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`
+    boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`,
+                                       `boss-times --picture`
     recap.rs                           a picture of the screen (GDI) and Windows' own text reading
-                                       (Windows.Media.Ocr) of the game's Death Summary in it
+                                       (Windows.Media.Ocr) of the game's Death Summary in it,
+                                       and of a boss's bar and "Map Completed"
     pob.rs                             the PoB build in use: found, read again when saved; `pob`,
                                        `pob-edit` (edits, undo, save: Calc::edit/undo/save)
     pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
@@ -360,6 +365,7 @@ fixtures/items/   item texts copied from the game (EE2's, plus a few hand-writte
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/http/lists/ the trade site's own mod and currency lists (recorded, whole), for the harness
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
+fixtures/boss_watch/ a boss's bar and the "Map Completed" notice (drawn)
 fixtures/recap/   the game's Death Summary, cut from Ches's screenshot (recorded)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
@@ -371,6 +377,8 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   harness_mock.py: a `harness` script against them;
                   harness_suite.py: every script in harness/, each
                   checked to pass, fail where it says, or be refused;
+                  harness_times.json: how long each takes on GitHub, to
+                  share them out evenly over its machines;
                   fake_client_log.py: lines in Client.txt's format;
                   draw_icon.py: draws the icon (Pillow), every size;
                   coverage.py: makes docs/coverage.md, and its page
@@ -499,8 +507,11 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **CI on pull requests** (back since 2026-12-24, at the user's OK, so builds
   no longer queue on their PC). `.github/workflows/ci.yml` checks every pull
   request (docs aside) on GitHub: fmt, clippy and tests on Linux and
-  Windows, the MSRV, and the harness suite on Windows (all but the scripts
-  that need the game's files). So: open the pull request early, let GitHub do
+  Windows, the MSRV, the harness suite on Windows (all but the scripts
+  that need the game's files), the real overlay over a stand-in game (its
+  hotkey and clipboard: `tests/standin_game.rs`), and the `--ignored` tests that run PoB itself
+  (all but those needing a player's own build, and two slow ones of the
+  long search that run weekly: run those by hand after changing it). So: open the pull request early, let GitHub do
   the Windows building and testing, and merge once it is green. Don't build
   on the user's PC for what CI covers. For what's left there (the `"game"`
   scripts, the user's own build, real monitors), download the pull request's
@@ -510,6 +521,13 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `python scripts/harness_suite.py --exe target/ci/poe2-pricer.exe ...`.
   A failed harness job keeps its pictures and dumps as `harness-output-N`.
   CI's PoB and Mesa are pinned in `ci.yml`: raise PoB's when a new one is out.
+  **Keep it fast** (Ches, 2026-12-26): a push cancels the checks going on and
+  starts them over, so push finished work, not each step of it. Merge `main`
+  into a branch when they conflict or `main` changed what the branch builds
+  on, not merely to be up to date: a push's checks already run on the branch
+  merged with `main` as it is then, and a release tests the mix it publishes.
+  The harness's parts are shared out by `scripts/harness_times.json`; when
+  they end minutes apart, take new times (`harness_suite.py --times-from`).
   Releases are `.github/workflows/release.yml`'s: every push to `main` (docs
   aside) raises the patch version, commits that bump to `main`, and
   publishes a release; pull from `main` before branching. Don't bump the

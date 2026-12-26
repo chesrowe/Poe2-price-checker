@@ -15,14 +15,14 @@ on the user's PC, in "Conquerors of Wraeclast". To run them again:
   POE2_PRICER_LEAGUE="Conquerors of Wraeclast" cargo test -p pricer-net
   --test live -- --ignored --nocapture`;
 - the stand-in game test (Windows, with Path of Exile 2 closed; it presses
-  keys and moves the foreground for about a minute): `cargo test -p
+  keys and moves the foreground for about 15 s): `cargo test -p
   pricer-app --test standin_game -- --ignored --nocapture`;
 - `python scripts/check_exe.py target/release/poe2-pricer.exe` and
   `python scripts/check_releases.py`.
 
 An unticked box says what of it is automated, if anything, and what still
-needs a person. "Stand-in game test, not yet run" means it is written but
-hasn't run (the game was open).
+needs a person. The stand-in game test runs on GitHub on every pull request
+since 2026-12-26 (CI's Windows `test` job), so it needn't be run by hand.
 
 ## Setup (once)
 
@@ -109,12 +109,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       image (or files) should come back. The save and restore of text and a
       binary format was checked on this PC (`cargo test -p pricer-app
       text_and_binary_formats_come_back -- --ignored`).
-      Automated (stand-in game test, not yet run): text and a format of its
+      Automated (stand-in game test): text and a format of its
       own come back. An image or files from Explorer still need a person.
 - [ ] Alt-Tab away right after pressing the hotkey: nothing is copied in the
       other window (since 2026-12-14 the window is checked again just before
       the keys go). Saving `Ctrl+Alt+C` as the hotkey is refused.
-      Automated: the Alt-Tab race (stand-in game test, not yet run);
+      Automated: the Alt-Tab race (stand-in game test);
       `Ctrl+Alt+C` refused as the hotkey (`settings_hotkey_refusals` script,
       2026-12-15).
 - [x] In the game's trade market, the copy button under a listing's picture
@@ -132,7 +132,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Press Ctrl+D and keep Ctrl held, then press D again: the second press
       prices again (since 2026-12-14 a held Ctrl isn't let go by the copy).
       Holding Shift through the press says so and sends nothing.
-      Automated (stand-in game test, not yet run): Ctrl held through two
+      Automated (stand-in game test): Ctrl held through two
       presses, Shift held sends nothing.
 - [ ] Press the hotkey and keep its main key (D) held for a second: the
       copy is sent after 300 ms anyway, with D still down, so the game sees
@@ -168,7 +168,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the same panel (before, the hotkey closed it).
       Automated: a new check prices in the same panel
       (`panel_place_and_close` script, 2026-12-15); by the hotkey over a
-      game window (stand-in game test, not yet run).
+      game window (stand-in game test).
 - [x] Unticking a stat and pressing Search searches again.
       (automated: `filters_untick_searches_again` script, 2026-12-15)
 - [ ] The tray menu's Settings, Reload data and Quit work.
@@ -414,7 +414,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
   - [ ] Finding 19: copy a picture (or rich text from a browser), press the
         hotkey over empty ground (nothing copied): the picture can still be
         pasted afterwards.
-        Automated (stand-in game test, not yet run).
+        Automated (stand-in game test).
   - [ ] Finding 21: `log --follow` on a Client.txt the game is writing
         shows each line once, none cut in two at the start.
         Partly automated: `fake_client_log.py` lines are read once each; a
@@ -589,7 +589,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] A fresh machine: unzip, run, Settings opens with the welcome line.
       Partly automated: the exe needs no VC++ runtime
       (`scripts/check_exe.py`, 2026-12-15); a first start opens the Settings
-      (stand-in game test, not yet run). A real fresh PC is left.
+      (stand-in game test). A real fresh PC is left.
 - [x] Live alerts, offline: `preview --live` against the stand-in opens
       the socket with a cookie, the site's Origin and the app's User-Agent,
       and the three announced listings are fetched and listed in the Live
@@ -709,12 +709,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       window in front (2026-12-12, overlay run twice).
 - [ ] Switching from the game to another program hides the button within
       a quarter second, and switching back shows it.
-      Automated (stand-in game test, not yet run).
+      Automated (stand-in game test).
 - [ ] In game: the Market button shows over the game, clicking it doesn't
       leave the game without the keyboard until the window opens, and the
       window's tabs, filter and charts work.
-      Partly automated: the button over the game (stand-in game test, not
-      yet run); the Market's tabs and filter (`unique_links_market` script,
+      Partly automated: the button over the game (stand-in game test); the Market's tabs and filter (`unique_links_market` script,
       2026-12-15). Charts and the keyboard in game need a person.
 - [x] Dragging the button moves it (the user, in game, 2026-12-14, with
       579076b). Not reported: that it comes back there after a restart
@@ -730,7 +729,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The Settings window draws (it, and the market window, are extra
       windows like the panel; their drawing has only been seen in `preview`
       pictures, not on a screen).
-      Automated (stand-in game test, not yet run).
+      Automated (stand-in game test).
 - [x] `harness` drives the panel offline (`harness_mock.py`, 2026-12-13):
       ticking mods, typing a minimum and pressing Search sent a search with
       them; hovering a listing showed its tooltip; poe2db was noted, not
@@ -1321,6 +1320,13 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       is easy to read over a fight, a drag moves it and it stays there, and
       it's gone with the game out of front. A pinnacle boss's kill says
       "Pinnacle". Dying or leaving while it runs says "not counted".
+- [ ] The boss timer by itself (2026-12-26): with "Boss timer runs
+      by itself (new)" on, a map boss's fight starts at the first hit (not
+      while it talks) and stops at the kill, and is listed once "Map
+      Completed" shows. Compare three with a recording: each within half a
+      second. Another unique killed in the map isn't listed. The game runs
+      as smoothly as with it off, and the log has no "a look at the boss's
+      bar is slow". With HDR on, too.
 - [ ] Opening Blows (2026-12-22): in the Skill rotation window with
       "Enemies die", a clicked step's "Worked out with" says "Opening
       Blow" or "Opening Blow on N% of enemies hit", and Next passives ranked by
@@ -2063,7 +2069,8 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       setting, a gem's level, `unequip` and `equip`, each printing PoB's
       lines; `undo` as many times lands on the starting numbers.
 - [ ] Save over a file saved meanwhile in PoB: refused, unless `--anyway`.
-- [ ] By hand on any system: `POE2_PRICER_POB_DIR=<clone> cargo test -p
+- [x] On every pull request since 2026-12-26 (ci.yml's `pob` job); by hand on
+      any system: `POE2_PRICER_POB_DIR=<clone> cargo test -p
       pricer-app --bin poe2-pricer a_copy_of_pobs_source_edits -- --ignored
       --nocapture` (after `cargo build -p pricer-app`).
 
@@ -2178,7 +2185,6 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - After a game patch or a PoB re-import; hours of running.
 - Live alerts on the real site: retest once live search works in the
   browser (on 2026-12-15 both the app and the browser were refused).
-- The stand-in game test, once run with Path of Exile 2 closed.
 - Being fixed: the `bulk_offers_tabs`, `waystone_marks` and
   `net_exact_search_fails_keeps_ninja` scripts.
 - Skills' icons and debuffs' symbols (2026-12-21): look over the Skill

@@ -2049,7 +2049,7 @@ summary.png` reads one picture (Windows).
 
 #### Boss times
 
-How long your bosses take to die, by your own presses.
+How long your bosses take to die.
 
 - **Timing a kill:** click the small hourglass over the game when the boss
   can first be hurt, and click it again when it dies. The time counts up
@@ -2068,9 +2068,21 @@ How long your bosses take to die, by your own presses.
   optimizer's rotation goal). The fight's length then keeps up with your
   average, in whole seconds, once it has moved by a second or more.
 
+- **By itself:** Settings > "Boss timer runs by itself (new)"
+  (`boss_timer_auto`, off to start with; new, and still being tested).
+  While you're in a map or a pinnacle boss's arena, the app looks at the
+  boss's health bar at the top of the screen four times a second. The time
+  starts when the bar first drops, so a boss's opening speech isn't counted,
+  and stops when the bar goes. It's kept only if "Map Completed" follows, so
+  other unique enemies don't count. Your own presses still work, and go
+  first. The game must be in English, and Windowed or Windowed Fullscreen.
+
 The game's log never says when a boss fight starts or ends, or that a map
-was completed, so the timer can't run by itself.
-`poe2-pricer boss-times` prints the kills and averages as JSON.
+was completed, which is why this reads the screen. The pictures are ordinary
+ones of two small parts of it; none is kept, and nothing is read from the
+game or sent to it. `poe2-pricer boss-times` prints the kills and averages
+as JSON; `poe2-pricer boss-times --picture screen.png` says what the timer
+sees in a picture of the whole screen (Windows).
 
 ### Campaign tracker and the game's log
 
@@ -2290,6 +2302,7 @@ key (`alert_move_pct: invalid type …`).
 | `wait_for_search` | `true` | Rare and magic items and most gems wait for Search (EE2's smart initial search) |
 | `boss_timer_button` | `true` | Show the boss timer's hourglass over the game |
 | `boss_timer_x`, `boss_timer_y` | `16`, `280` | Where it is; drag it to move it |
+| `boss_timer_auto` | `false` | Start and stop the boss timer by the boss's health bar on the screen |
 | `boss_timer_hotkey` | `""` | The key that starts and stops the boss timer, taken only while the game or one of the app's windows is in front; empty = none |
 | `menu_button` | `true` | Show the menu button, which opens the app's windows |
 | `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |

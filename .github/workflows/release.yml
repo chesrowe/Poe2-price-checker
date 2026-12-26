@@ -148,6 +148,9 @@ jobs:
     needs: version
     if: needs.version.outputs.version != '' && needs.version.outputs.tested != 'true'
     runs-on: windows-latest
+    env:
+      # As in ci.yml's test job: quicker to build, and part of the cache's key.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
         with:
