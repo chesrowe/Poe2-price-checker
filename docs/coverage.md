@@ -1,0 +1,1820 @@
+# What the app counts: passives and unique items
+
+Made by `scripts/coverage.py`; don't edit it by hand. What a person adds
+(what to model first, lines with nothing to work out) is in
+`docs/coverage-notes.toml`.
+
+Path of Building 0.28.1 with the app's patches.
+
+Counted means the app reads the line and its calculations use it. It isn't
+a check of every number against the game. Lines marked *when ticked* add
+nothing until their box in the Configuration window is ticked or the skill
+rotation sets it.
+
+| | Counted | Partly | Not counted | Nothing to count |
+|---|---:|---:|---:|---:|
+| Keystones | 24 | 8 | 6 | 0 |
+| Notables | 803 | 135 | 169 | 0 |
+| Ascendancy passives | 194 | 43 | 58 | 8 |
+| Unique items | 244 | 257 | 5 | 1 |
+
+| Lines | Counted | When ticked | Not counted | Nothing to count |
+|---|---:|---:|---:|---:|
+| Passives | 1892 | 177 | 529 | 27 |
+| Unique items | 4222 | 59 | 509 | 81 |
+
+## Model these first
+
+1. **Numbers the app already knows** (easy, damage and survival). Each is so much per resistance, Spirit, minion or Mana, which the app has worked out by then. On: Growing Peril, Bonemeld, Elevore, Queen of the Forest, Stone of Lazhwar, The Dark Defiler, The Sands of Time.
+2. **Withered enemies deal less damage** (easy, survival). 1% less for each Withered, and the app already counts those. On: Dark Entropy.
+3. **Extra damage after using up a Frenzy Charge** (easy, damage). Three passives with 15% extra damage each. They need one tick box, or the rotation to know when a charge is used. On: Lunaris' Despair, Solaris' Wrath, Viridi's Will.
+4. **Empowered attacks gain extra damage** (easy, damage). The rotation already knows which attacks a warcry empowers. On: Cremating Cries, Hail, Weapon Mastery: Malice.
+5. **More damage for each different skill used** (easy, damage). The rotation knows every skill used in the last seconds, so it can count them exactly. On: Casting Cascade, Effervescent, Emboldening Casts, Enhancing Attacks, Escalation.
+6. **Impales growing with the ones already pulled out** (medium, damage). The rotation follows every Impale put on and pulled out. This adds a count over the last 8 seconds. On: Blighted Barbs, Excruciation, Torturer's Thrill.
+7. **Withered from hits** (medium, damage). The app counts Withered on the enemy, but not from these passives, so they show no gain. On: Blighted Blade, Instilled Venom.
+8. **Enemy damage is Unlucky** (medium, survival). Lowers an average hit a good deal and leaves the biggest hit as it is, so effective life has to take both. On: Deceptive Coin, The Lesser Harm, The Spring Hare, Loreweave, The Barrow Dweller, The Black Cat, The Burrower, The Sunken Vessel.
+9. **Shades taking part of your hits** (medium, survival). The app can already share hits with totems and companions. A Shade works the same way. On: Perfect Crime.
+10. **Extra projectiles from bow attacks** (easy, damage). Chance over 100% gives more than one arrow. Death's Harp alone adds up to three. On: Quick Fingers, Death's Harp.
+11. **Bleeding that grows as you hit** (easy, damage). Up to 50% more bleeding from Strike Fast on any boss that lives a few seconds. On: Strike Fast, Strike True.
+12. **Spells that use up a Power Charge** (medium, damage). 40% more damage while the charges last, so it needs the rotation to follow them. On: Price of Power.
+13. **Damage to enemies low on Concentration** (medium, damage). Up to 40% more damage. The rules are written on the passives, so nothing has to be guessed. On: No Mercy, Witchbane.
+14. **Intimidate from passives and uniques** (easy, damage). Many lines cause it. The app has the effect but none of these lines switch it on. On: Bashing Beast, Crushing Fear, Fearful Paralysis, For Justice, Grandstanding, Paralysed in Fear, Weapon Mastery: Determination, Blackheart, Kaom's Heart, Loreweave, Wulfsbane.
+15. **Fire damage growing while an enemy burns** (easy, damage). 10% more fire damage after ten seconds of burning. On: Melting Flames.
+16. **Invoked spells' critical damage** (easy, damage). A plain bonus to one kind of skill the app already tells apart. On: Deadly Invocations.
+
+Being worked on: **Traps set off by breaking Stealth, in order**. On: Careful Planning, Devastating Devices, Prospero's Pact.
+
+## Keystones
+
+### Keystones: partly counted (8)
+
+- **Ancestral Bond**
+  - No Charge requirement for placing Totems
+- **Bulwark**
+  - Dodge Roll cannot Avoid Damage
+- **Embrace the Night**
+  - If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able
+  - Nightguard Reservation lasts for 5 seconds
+- **Primal Hunger**
+  - Regenerate 1 Rage per second per 4 Rage spent Recently
+- **Scarred Faith**
+  - 5% of Physical Damage prevented Recouped as Energy Shield per monster Power
+  - You cannot Recover Energy Shield from Regeneration
+- **Trarthan Ingenuity**
+  - Grenade Skills require consuming 10 Mana Flask charges
+- **Trusted Kinship**
+  - You can have two Companions of different types
+- **Unwavering Stance**
+  - Hits taken while Sprinting only cause 35% Heavy Stun buildup
+  - Movement Speed bonus from Sprinting is halved
+
+### Keystones: not counted (6)
+
+- **Conduit**
+  - If you would gain a Charge, Allies in your Presence gain that Charge instead
+- **Elemental Equilibrium**
+  - Create Lightning Infusion Remnants instead of Fire
+  - Create Cold Infusion Remnants instead of Lightning
+  - Create Fire Infusion Remnants instead of Cold
+- **Emergency Aid**
+  - Your Companions use your Life Flasks when reaching Low Life
+- **Heartstopper**
+  - Take 50% less Damage over Time if you've started taking Damage over Time in the past second
+  - Take 50% more Damage over Time if you haven't started taking Damage over Time in the past second
+- **Resonance**
+  - Gain Power Charges instead of Frenzy Charges
+  - Gain Frenzy Charges instead of Endurance Charges
+  - Gain Endurance Charges instead of Power Charges
+- **Ritual Cadence**
+  - Invocation Skills instead Trigger Spells every 2 seconds
+  - Invocation Skills cannot gain Energy while Triggering Spells
+  - Invoked Spells consume 50% less Energy
+
+### Keystones: counted (24)
+
+Arcane Archery; Avatar of Fire; Blackflame Covenant; Blood Magic; Chaos Inoculation; Crimson Assault; Eldritch Battery; Eternal Youth; Giant's Blood; Glancing Blows; Hollow Palm Technique; Indomitable Will; Iron Reflexes; Lord of the Wilds; Mind Over Matter; Necromantic Talisman; Oasis; Pain Attunement; Resolute Technique; Vaal Pact; Whispers of Doom; Wildsurge Incantation; Withering Disintegration; Zealot's Oath.
+
+## Notables
+
+### Notables: partly counted (135)
+
+- **A Debt to Darkness**
+  - 20% increased Shade duration
+- **Adaptable Assault**
+  - Projectiles have 25% chance to Fork if you've dealt a Melee Hit in the past eight seconds
+- **Ancestral Blockade**
+  - Totems Regenerate 2% of maximum Life per second
+- **Anger Management**
+  - 200% faster start of inherent Rage loss
+- **Arohongui's Crescent**
+  - Totems' Action Speed cannot be modified to below base value
+- **Aspect of the Sisters**
+  - Exposure you inflict does not expire on Enemies affected by an Elemental Ailment
+- **Assassinate (Shadow only)**
+  - 10% increased Critical Hit Chance against targets that are on Low Life
+  - Recover 10 Mana when you Kill an Enemy with a Critical Hit
+- **Autumn Forest**
+  - 20% increased Skill Effect Duration for Plant Skills
+- **Barrier of Venarius**
+  - 25% reduced Armour Break taken
+- **Battle Dance**
+  - 5% increased Movement Speed Penalty from using Skills while moving
+- **Bhatair's Storm**
+  - Archon recovery period expires 10% faster
+  - 10% increased effect of Archon Buffs on you
+- **Blackfire Brew**
+  - Remove Ignite on you when you use a Mana Flask
+- **Blade Catcher**
+  - Defend with 200% of Armour against Critical Hits
+- **Brush Off**
+  - Prevent +15% of Damage from Deflected Critical Hits
+- **Casting Cascade**
+  - 6% increased Cast Speed for each different Spell you've Cast in the last eight seconds
+- **Chakra of Rhythm**
+  - 20% Chance to build an additional Combo on Hit
+- **Chakra of Stability**
+  - Regenerate 3% of maximum Life over 1 second when Stunned
+- **Chronomancy**
+  - Debuffs you inflict have 10% increased Slow Magnitude
+- **Clawed Hammer**
+  - 15% Surpassing Chance to create an additional Fissure
+- **Clean Shot**
+  - +15% Surpassing chance to Pierce a target
+- **Commanding Rage**
+  - Every five Rage also grants you 2% increased Minion Attack Speed
+- **Commandments of Silence**
+  - 1% Increased Blind Effect per Darkness spent in the last 8 seconds up to 30%
+- **Consistent Intake**
+  - Cannot be Critically Hit while Parrying
+- **Constricting**
+  - Debuffs you inflict have 5% increased Slow Magnitude
+- **Cranial Impact**
+  - Gain an Endurance Charge when you Heavy Stun a Rare or Unique Enemy
+- **Crippling Toxins**
+  - 25% chance for Attacks to Maim on Hit against Poisoned Enemies
+- **Crushing Fear**
+  - 10% increased effect of Intimidate
+- **Crushing Judgement**
+  - 25% increased Armour Break Duration
+- **Danger Close**
+  - Skills consuming Heat Gain 15% of Damage as Extra Fire damage
+- **Deadly Swarm**
+  - Minions gain 20% increased Movement Speed if they have dealt a Critical Hit Recently
+- **Deceptive Coin**
+  - 25% chance for Damage of Enemies Hitting you to be Unlucky
+- **Deep Chalice**
+  - Remove Chill on you when you use a Mana Flask
+- **Defender's Resolve (Warrior only)**
+  - Your Heavy Stun buildup empties 50% faster
+- **Defender's Resolve**
+  - Your Heavy Stun buildup empties 50% faster
+- **Dekhara Swiftness**
+  - Sand Disks have 20% reduced Area of Effect
+  - 20% increased Sand Disk Travel Distance
+- **Deterioration**
+  - Damaging Ailments Cannot Be inflicted on you while you already have one
+- **Disciplined Training**
+  - Skills lose Combo 20% slower
+- **Dissimulation**
+  - Shades have 25% increased maximum Life
+- **Dominus' Providence**
+  - Immune to Exposure *(read, but no calculation uses it)*
+- **Draiocht Cleansing**
+  - Remove a Curse after Channelling for 2 seconds
+- **Electrotherapy**
+  - 20% increased Electrocution Duration
+- **Endless Dance**
+  - +1 maximum stacks of Puppet Master
+- **Escalation**
+  - 20% increased Damage for each different Warcry you've used Recently
+- **Event Horizon**
+  - Lose 3% of maximum Life and Energy Shield when you use a Chaos Skill
+- **Excruciation**
+  - Impales inflicted on targets Pinned by you have 50% increased Magnitude
+- **Explosive Empowerment**
+  - Enemies you kill with Empowered Attacks have a 10% chance to Explode, dealing a tenth of their maximum Life as Fire Damage *(read, but no calculation uses it)*
+- **Explosive Impact**
+  - Burning Enemies you kill have a 5% chance to Explode, dealing a tenth of their maximum Life as Fire Damage *(read, but no calculation uses it)*
+- **Finish the Job**
+  - 25% increased Critical Damage Bonus against High Alert Enemies
+- **Flow of Time**
+  - 20% increased speed of Recoup Effects
+- **Focused Thrust**
+  - 40% increased Projectile Damage with Spears while there are no Enemies within 3m
+- **Full Counter**
+  - 20% increased Parry Hit Area of Effect
+- **Gelid Fangs**
+  - Fragment Skills have 35% increased Freeze Buildup
+- **Grandstanding**
+  - 20% increased effect of Intimidate
+- **Gravedigger**
+  - Recover 2% of maximum Life when one of your Minions is Revived
+- **Groundbreaking**
+  - 25% increased Magnitude of Jagged Ground you create *(read, but no calculation uses it)*
+- **Grounded Chalice**
+  - Remove Shock on you when you use a Mana Flask
+- **Guided Hand**
+  - The next Attack you use within 4 seconds after Heavy Stunning a Rare or Unique Enemy is Ancestrally Boosted
+- **Guts**
+  - Recover 3% of maximum Life for each Endurance Charge consumed
+- **Heart of the Brave**
+  - 15% increased speed of Recoup Effects
+- **Hindered Capabilities**
+  - Debuffs you inflict have 10% increased Slow Magnitude
+- **Hindering Obstacles**
+  - Debuffs inflicted by Hazards have 30% increased Slow Magnitude
+- **Hinekora's Protection**
+  - Your Totems cannot die if they have been Summoned Recently
+- **Hunker Down**
+  - 80% less Knockback Distance for Blocked Hits
+- **Hunting Companion**
+  - Culling Strike against Beasts while your Companion is in your Presence
+- **Impair**
+  - Attacks have 10% chance to Maim on Hit
+- **Infused Edge**
+  - Recover 2% of maximum Mana on kill against enemies affected by Necrotic Poison
+- **Instilled Venom**
+  - 10% chance to Wither on Hit for 4 seconds per Necrotic Poison on targets
+- **Knight of Izaro**
+  - 25% reduced Armour Break taken
+- **Knight of Tarcus**
+  - 15% increased Glory generation
+- **Lasting Anguish**
+  - 20% reduced Life Regeneration Rate of targets per Impale you have Extracted from them in the past 8 seconds
+- **Lead by Example**
+  - Allies in your Presence have 30% increased Glory generation
+- **Leeching Toxins**
+  - Recover 3% of maximum Life on Killing a Poisoned Enemy
+- **Made to Last**
+  - 5% of Physical Damage prevented Recouped as Life
+- **Maiming Strike**
+  - Attacks have 25% chance to Maim on Hit
+- **Mending Deflection**
+  - 20% of Damage taken from Deflected Hits Recouped as Life
+- **Morgana, the Storm Seer**
+  - You cannot be Electrocuted
+- **Necromantic Ward**
+  - 30% increased damage against Undead enemies
+- **Ngamahu's Scorching**
+  - 50% reduced duration of Ignites inflicted on you while you have a Totem
+- **Non Lethal**
+  - 10% chance for Attacks to Maim on Hit against Bleeding Enemies
+- **Oath of the Brotherhood**
+  - Collect all Remnants in your Presence when Stealth breaks
+- **One with the River**
+  - 30% increased Magnitude of Daze
+- **Paralysed in Fear (Shadow only)**
+  - 20% increased Blind Duration
+  - Enemies are Intimidated for 4 seconds when you Immobilise them
+- **Pliable Flesh**
+  - 25% increased speed of Recoup Effects
+- **Primal Protection**
+  - 40% increased Charm Charges gained *(read, but no calculation uses it)*
+- **Projectile Bulwark**
+  - Defend with 120% of Armour against Projectile Attacks
+- **Quick Recovery**
+  - Regenerate 5% of maximum Life over 1 second when Stunned
+- **Quick Sand**
+  - 15% increased Sand Disk Travel Distance
+- **Ramako's Solstice**
+  - Your Totems grant Onslaught to allies in their Presence if they have been Summoned for 4 seconds
+- **Reflex Action (Huntress only)**
+  - 30% increased Evasion Rating while Parrying
+- **Reinforced Rallying**
+  - Remove all Damaging Ailments on you when you place a Banner
+- **Repulsion**
+  - Area Skills have 20% chance to Knock Enemies Back on Hit *(read, but no calculation uses it)*
+- **Resolute Reprisal**
+  - Your Heavy Stun buildup empties 50% faster if you've successfully Parried Recently
+- **Return to Nature**
+  - 20% increased Skill Effect Duration for Plant Skills
+- **Reverberating Parry**
+  - 20% increased Parry Hit Area of Effect
+- **Rhythm of Ice**
+  - 5% Surpassing chance per monster Power for Freeze you inflict to be Consumable +1 time before being removed
+- **Rongokurai's Grace**
+  - 50% more Armour from Equipped Boots while you have a Totem
+- **Run and Gun**
+  - Projectile Attacks have a 12% chance to fire two additional Projectiles while moving
+- **Sand in the Eyes**
+  - Blind you inflict with Hits against Enemies is also applied to You
+- **Seeing Stars**
+  - 20% increased Daze Duration
+  - 20% increased Magnitude of Daze
+- **Self Immolation**
+  - Ignites you cause are reflected back to you
+- **Self Sacrificing**
+  - -20% increased Spirit Reservation Efficiency
+- **Shrapnel**
+  - +30% Surpassing chance to Pierce a target
+- **Sitting Duck**
+  - Enemies are Maimed for 4 seconds after becoming Unpinned
+- **Slippery Ice**
+  - You are Unaffected by Chill while Dodge Rolling
+- **Splitting Ground**
+  - 20% Surpassing Chance to create an additional Fissure
+- **Spring Forest**
+  - Overgrow allied Plants in your Presence when you use a Flask
+- **Spring Well**
+  - 10% of Life Recovery from Flasks also applies to Mana
+- **Staggering Palm**
+  - 25% increased Magnitude of Daze
+- **Staggering Wounds**
+  - 50% chance to Knock Back Bleeding Enemies with Hits
+- **Staunch Deflection**
+  - Deflected Hits cannot inflict Maim on you
+  - Deflected Hits cannot inflict Bleeding on you
+- **Strike Fast**
+  - 5% increased Magnitude of Bleeding for each time you have Hit an Enemy Recently, up to 50%
+- **Strike True**
+  - 25% increased Magnitude of Bleeding you inflict if you have consumed Bleeding Recently
+- **Sundering**
+  - Critical Hits Break 25% increased Armour
+- **Tasalio's Torrent**
+  - 50% reduced duration of Chill inflicted on you while you have a Totem
+- **Teachings of the Brotherhood**
+  - -1 second to Energy Shield Recharge Delay when you enter Stealth
+- **Tempered Chalice**
+  - Remove Ignite on you when you use a Mana Flask
+- **The Fabled Stag**
+  - Skills have 10% chance to not remove Charges but still count as consuming them
+- **The Spring Hare**
+  - 20% chance for Damage of Enemies Hitting you to be Unlucky
+- **Time Manipulation**
+  - Debuffs you inflict have 10% increased Slow Magnitude
+- **Tolerant Equipment**
+  - Immune to Bleeding if Equipped Helmet has higher Armour than Evasion Rating *(read, but nothing ever switches it on)*
+  - Immune to Poison if Equipped Helmet has higher Evasion Rating than Armour *(read, but nothing ever switches it on)*
+- **Towering Shield**
+  - 25% increased Chance to Block if you've Blocked a Hit with a Blocking Skill Recently
+- **Tukohama's Fury**
+  - Gain 3 Rage when you summon a Totem
+- **Unbreakable**
+  - 50% reduced Armour Break taken
+- **Unsight**
+  - Enemies near Enemies you Mark are Blinded
+- **Urgent Call**
+  - Recover 2% of maximum Life and Mana when you use a Warcry
+- **Valako's Tempest**
+  - 50% reduced duration of Shock inflicted on you while you have a Totem
+- **Vampiric Transfusion**
+  - Remove Corrupted Blood equal to 2% of your maximum Life per second
+- **Vastiri Storm**
+  - Sand Disks have 20% increased Area of Effect
+  - 30% reduced Sand Disk Travel Distance
+- **Warding Potions**
+  - Remove a Curse on you when you use a Mana Flask
+- **Warlord Berserker**
+  - Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently
+- **Wasting Casts**
+  - 15% chance to Hinder Enemies on Hit with Spells
+- **Waters of Life**
+  - Recover 3% of maximum Life when you use a Mana Flask
+- **Well of Power**
+  - Recover 3% of maximum Mana when you consume a Power Charge
+- **Wellspring**
+  - 30% of Mana Recovery from Flasks also applies to Life
+- **Whirling Assault**
+  - Knocks Back Enemies if you get a Critical Hit with a Quarterstaff *(read, but no calculation uses it)*
+
+### Notables: not counted (169)
+
+- **Adaptive Skin**
+  - +2% to Maximum Resistances of each Elemental Damage Type you have been Hit with Recently
+- **Aftershocks**
+  - Slam Skills you use yourself have 30% increased Aftershock Area of Effect
+- **Aggravation**
+  - Attack Hits Aggravate any Bleeding on targets which is older than 4 seconds
+- **Anticipation**
+  - Sealed Skills have 25% increased Seal gain frequency
+- **Arcane Remnants**
+  - Regenerate 2% of maximum Mana per second if you have collected a Remnant Recently
+- **Archon of Undeath**
+  - 15% chance to gain Archon of Undeath when you use a Command skill
+- **Archon of the Blizzard**
+  - Gain Elemental Archon when your Energy Shield Recharge begins
+- **Archon of the Storm**
+  - Gain Elemental Archon after spending 100% of your Maximum Mana
+- **Avalanche**
+  - Fragment Skills have 30% reduced Detonation Time
+  - Fragment Skills fire 1 additional Projectiles
+- **Bannerman**
+  - Banner Buffs linger on you for 2 seconds after you leave the Area
+- **Bashing Beast**
+  - Enemies you Heavy Stun while Shapeshifted are Intimidated for 6 seconds
+- **Bastion of Light**
+  - Blind enemies 3 metres in front of you every 0.25 seconds while Blocking
+  - Raise Shield inflicts Parried on Hit
+- **Blademaster**
+  - +3 to Buried Blade Limit
+- **Blessing of the Moon**
+  - 8% increased Skill Effect Duration per Enemy you've Frozen in the past 8 seconds, up to 40%
+- **Blighted Barbs**
+  - 2% increased Magnitude of Curses you inflict on targets per Impale on them up to 20%
+- **Blighted Blade**
+  - 50% chance to Wither on Hit for 4 seconds with Ambushing Dagger Skills
+- **Blistering Sandstorm**
+  - 5% increased Physical Damage per Blinded Enemy in your Presence
+- **Blood of Rage**
+  - Gain 8 Rage when you use a Life Flask
+- **Bone Armour**
+  - Take -150 Physical Damage from Hits while you have Defiler
+  - Lose 1 Defiler when you take Physical Damage from a Hit
+- **Bone Spike**
+  - Bone Spells remove 1 Defiler if able to gain 30% increased Critical Hit Chance
+- **Boon of the Beast**
+  - When you Shapeshift to Human form, gain 10% increased Spell Damage per second you were Shapeshifted, up to a maximum of 80%, for 8 seconds
+- **Boundless Growth**
+  - Plants have a 20% chance to immediately Overgrow
+- **Bravado**
+  - 100% increased Stun Threshold during Empowered Attacks
+  - Empowered Attacks have 50% increased Stun Buildup
+- **Brother in Arms**
+  - Leeching Life from your Hits causes your Companion to also Leech the same amount of Life
+- **Call Upon the Deep**
+  - Damage Penetrates 20% Elemental Resistances for each time you've used a Skill that Requires Glory in the past 6 seconds
+- **Careful Planning**
+  - First Trap: 50% increased Damage
+  - Second Trap: 50% increased Immobilisation Buildup
+  - Third Trap: 50% increased Magnitude of Non-Damaging Ailments
+- **Cataclysm**
+  - Your Molten Fissures Aftershock every 4 seconds
+- **Catalytic Trigger**
+  - 10% chance per Ailment on Enemies you kill to gain a Cooldown use of your Traps
+- **Celestial Concoction**
+  - Increases and Reductions to Mana Regeneration Rate also apply to amount of Mana Recovered by Flasks
+- **Champion of Sarn**
+  - Gain Champion of Sarn for 8 seconds when you enter a Sand Stance
+- **Champion of Theopolis**
+  - Gain Champion of Theopolis for 8 seconds when you enter a Blood Stance
+- **Close Confines**
+  - 50% chance for Projectiles to Pierce Enemies within 3m distance of you
+- **Coagulation**
+  - Increases and reductions to Magnitude of Bleeding also apply to Blood Ground damage over time
+  - 20% more Area of Effect of Ground Surfaces you create
+- **Congelation**
+  - Fragment Skills deal 50% increased Damage
+  - Fragment Skills have 30% increased Detonation Time
+- **Conjurer's Cocktail**
+  - 30% chance to gain a random Elemental Infusion when you use a Mana Flask
+- **Corruption Endures**
+  - 7% chance to Avoid Death from Hits
+- **Counterstancing**
+  - Successfully Parrying a Melee Hit grants 40% increased damage to your next Projectile Attack
+  - Successfully Parrying a Projectile Hit grants 40% increased Damage to your next Melee Attack
+- **Coursing Energy**
+  - Lightning Damage from Hits against enemies on Shocked Ground Contributes to Electrocution Buildup
+- **Cremating Cries**
+  - Empowered Attacks Gain 15% of Physical Damage as Extra Fire damage
+- **Crypt Keeper**
+  - Every 3 seconds, Consume a Corpse in your Presence to gain 1 Defiler
+- **Dark Entropy**
+  - Withered also causes enemies to deal 1% reduced Damage
+- **Deadly Invocations**
+  - Invocation Spells have 50% increased Critical Damage Bonus
+- **Desert's Scorn**
+  - Enemies standing on Chilled Ground take 25% increased Fire Damage
+  - Enemies standing on Ignited Ground take 25% increased Cold Damage
+- **Despoliation**
+  - Fissures created by Empowered Attacks create Jagged Ground with a radius of 2 metres at the end of the Fissures
+- **Devastating Devices**
+  - First Trap: +10% Surpassing chance to Rearm
+  - Second Trap: +20% Surpassing chance to Rearm
+  - Third Trap: +40% Surpassing chance to Rearm
+- **Devastation**
+  - 30% Surpassing Chance to create an additional Fissure
+- **Dizzying Hits**
+  - 35% increased Daze Duration
+  - 35% increased Magnitude of Daze
+- **Dominion**
+  - 66% less effect of Archon Buffs on you
+  - Archon Buffs have no recovery period after you lose one
+- **Echoing Pulse**
+  - Echoed Spells have 25% increased Area of Effect
+- **Effervescent**
+  - 4% increased Cast Speed for each different Spell you've Cast in the last eight seconds
+- **Efficient Contraptions**
+  - Hazards have 15% Surpassing Chance to Rearm
+- **Embodiment of Death**
+  - Immune to Bleeding while affected by an Archon Buff
+- **Embodiment of Frost**
+  - Immune to Freeze and Chill while affected by an Archon Buff
+- **Embodiment of Lightning**
+  - Immune to Shock while affected by an Archon Buff
+- **Emboldening Casts**
+  - 12% increased Attack Damage for each different Non-Instant Spell you've used in the past 8 seconds
+- **Emergency Cork**
+  - Remove Corrupted Blood from you when you use a Life Flask
+  - 40% of Life Flask Recovery applied Instantly when on Low Life
+  - Remove Bleeding on you when you use a Life Flask
+- **Empowering Remnants**
+  - 15% chance for Remnants you create to grant their effects twice
+- **Endless Circuit**
+  - 25% chance on Consuming a Shock on an Enemy to reapply it
+- **Enduring Archon**
+  - 30% increased Archon Buff duration
+- **Energising Archon**
+  - 20% faster start of Energy Shield Recharge while affected by an Archon Buff
+  - 30% increased Archon Buff duration
+- **Engineered Blaze**
+  - 4% increased Area of Effect for Attacks per Enemy you've Ignited in the past 8 seconds, up to 40%
+- **Enhancing Attacks**
+  - 12% increased Spell Damage for each different Non-Instant Attack you've used in the past 8 seconds
+- **Eternal Agony**
+  - Enemies Pinned by you deal 25% reduced Damage
+  - Curses on Enemies Pinned by you do not expire
+- **Everlasting Glory**
+  - Skills have a 15% chance to not consume Glory
+- **Everlasting Infusions**
+  - Skills have 10% chance to not remove Elemental Infusions but still count as consuming them
+- **Exhaust All Power**
+  - Archon recovery period expires 30% slower
+  - 15% increased effect of Archon Buffs on you
+  - Archon Buffs also grant 30% increased Critical Damage Bonus
+- **Extinguishing Exhalation**
+  - Remove Ignite when you Warcry
+- **Eye for Trouble**
+  - 30% increased Damage against High Alert Enemies
+  - 30% increased Flask Charges gained on kill from High Alert Enemies
+- **Fearful Paralysis**
+  - Enemies are Intimidated for 4 seconds when you Immobilise them
+- **Flip the Script**
+  - Recover 50% of maximum Life when you Heavy Stun a Rare or Unique Enemy
+- **For Battle**
+  - Gain Onslaught for 8 seconds on Killing Blow with Boosted Skills
+- **For Honour**
+  - Skills gain 1 Glory when you use a Boosted Skill
+- **For Justice**
+  - Boosted Skills have a 50% chance to Intimidate on hit
+  - 30% increased effect of Intimidate inflicted by Boosted Skills
+- **Frozen Limit**
+  - +1 to maximum Cold Infusions
+- **Gift of the Plains**
+  - 10% chance that if you would gain Power Charges, you instead gain up to your maximum number of Power Charges
+- **Glaciated**
+  - Fragment Skills have 10% increased Area of Effect per second of Detonation Time
+- **Glorious Anticipation**
+  - Skills gain 1 Glory every 2 seconds for each Rare or Unique monster in your Presence
+- **Grit**
+  - 20% chance when you gain an Endurance Charge to gain an additional Endurance Charge
+- **Growing Peril**
+  - 1% increased Chaos Damage over Time per 1% Capped Chaos Resistance
+- **Hail**
+  - Empowered Attacks Gain 16% of Damage as Extra Cold Damage
+- **Hidden Hand**
+  - 35% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill
+- **Hinekora's Fury**
+  - Enemies killed by your Melee Totems have a 10% chance to Explode, dealing 25% of their maximum Life as Fire Damage
+- **Hoarfrost**
+  - Fragment Skills fire 3 additional Projectiles if no Fragments have been triggered Recently
+  - Fragment Skills have 25% increased Freeze Buildup
+- **Hunter**
+  - 50% increased damage against Demons
+  - 50% increased duration of Ailments on Beasts
+  - 50% increased damage against Undead enemies
+  - 50% increased Immobilisation buildup against Constructs
+- **Impenetrable Shell**
+  - Defend with 150% of Armour against Hits from Enemies that are further than 6m away
+- **Infernal Limit**
+  - +1 to maximum Fire Infusions
+- **Infinite Incantation**
+  - 6% increased Cast Speed per Spell Echoed Recently, up to 30%
+- **Infused Limits**
+  - +1 to maximum number of Elemental Infusions
+- **Infusing Power**
+  - 10% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type
+- **Infusion of Power**
+  - Gain a Power Charge when you consume an Elemental Infusion
+- **Invigorating Archon**
+  - Archon Buffs also grant +20% to all Elemental Resistances
+  - Archon Buffs also grant 10% increased Movement Speed
+- **Invigorating Hate**
+  - Consume all Rage when Shapeshifting to Human form to recover 1% of maximum life per Rage Consumed
+- **Irreparable**
+  - 100% increased Armour Break Duration
+- **Kaom's Blessing**
+  - The next Fire Spell you cast yourself after using a Warcry is Ancestrally Boosted
+- **Kaom's Roar**
+  - Your Warcries cause your Molten Fissures to Aftershock
+- **Kitava's Voracity**
+  - Enemies Cannot Leech Life From you while you have a Totem
+  - Your Totems apply Ravenous on Hit for 8 seconds
+- **Left Ventricle**
+  - 20% increased speed of Recoup Effects
+- **Lifelong Friend**
+  - Minions Revive 35% faster if all your Minions are Companions
+- **Lord of the Squall**
+  - Grant Elemental Archon to your Minions for 5 seconds when they Revive
+- **Lunaris' Despair**
+  - Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Cold Damage
+- **Lust for Power**
+  - 20% chance when you gain a Power Charge to gain an additional Power Charge
+- **Lust for Sacrifice**
+  - 50% increased Minion Damage while you have at least two different active Offerings
+- **Magnum Opus**
+  - Charms applied to you have 100% increased Effect per empty Charm slot
+- **Master of the Arena**
+  - When you have both Champion of Sarn and Champion of Theopolis become a Master of the Arena for 20 seconds instead
+- **Meat Recycling**
+  - 15% chance to not destroy Corpses when Consuming them
+- **Melting Flames**
+  - Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%
+- **Might of the Ossuary**
+  - Hits ignore Physical Damage Reduction of Pinned Enemy Monsters
+- **Mystic Avalanche**
+  - Final Echo of Cascadable Spells also Cascades to either side of the targeted Area along a random axis
+- **Necrolyte**
+  - Enemies you Kill inflict 20% of their Decay on another enemy within 3 metres
+- **Necrotic Touch**
+  - Enemies your Undead Minions Critically Hit have 75% reduced Life Regeneration Rate for 4 seconds
+- **Nurturing Guardian**
+  - Life Recovery from your Flasks also applies to your Companions
+- **Pefected Priming**
+  - Hazards gain 25% Critical Damage Bonus per second while armed, up to 100%
+- **Perforation**
+  - 20% chance for Bleeding to be Aggravated when Inflicted against Enemies on Jagged Ground
+  - 40% increased Jagged Ground Duration
+- **Piercing Shot**
+  - +50% Surpassing chance to Pierce a target
+- **Pin their Motivation**
+  - 20% increased Pin Duration
+  - Enemies Pinned by you cannot deal Critical Hits
+- **Principal Infusion**
+  - 30% increased Elemental Infusion duration
+- **Prize of the Hunt**
+  - 10% chance that if you would gain Frenzy Charges, you instead gain up to your maximum number of Frenzy Charges
+- **Prospero's Due**
+  - When you create a Shade consume all your Power Charges to create an additional Shade per Power Charge consumed
+  - 20% chance to gain a Power Charge when your Shades die
+- **Prospero's Pact**
+  - First Trap: 11% chance for Damage with Hits to be Lucky
+  - Second Trap: 33% chance for Damage with Hits to be Lucky
+  - Third Trap: 66% chance for Damage with Hits to be Lucky
+- **Punctured Lung**
+  - Enemies you Fully Armour Break cannot Regenerate Life
+  - Enemies you Fully Armour Break are Maimed
+- **Quick Fingers**
+  - Bow Attacks have +24% Surpassing chance to fire an additional Projectile
+- **Rallying Form**
+  - Companions in your Presence have Onslaught while you are Shapeshifted
+- **Rallying Icon**
+  - When a Banner expires, recover 15% of the Glory required for that Banner
+- **Remnant Attraction**
+  - 10% chance to create an additional Remnant
+- **Replenishing Horde**
+  - 25% Chance to revive a random Permanent Minion whenever you use a Command Skill
+  - 25% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill
+- **Resurging Archon**
+  - Archon recovery period expires 25% faster
+- **Rivers of Blood**
+  - Enemies you kill on Blood Ground have a 10% chance to explode, dealing a tenth of their maximum Life as Physical Damage
+- **Ruination**
+  - 30% Surpassing Chance for Fissures to Branch an additional time
+- **Sanguine Rite**
+  - Gain 1 Satiated each second while standing on Blood Ground
+- **Sanguinic Corruption**
+  - Your Blood Ground applies Blood Fever on enemies, causing them to gain 2% of their maximum Life as Corrupted Blood per second
+- **Savagery**
+  - 20% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge
+- **Sharpened Storm**
+  - Dagger Skills have 20% chance to double number of Projectiles fired
+- **Shattering Claws**
+  - Fragments have a 20% chance to Detonate a second time
+- **Shocking Limit**
+  - +1 to maximum Lightning Infusions
+- **Shredding Force**
+  - 10% increased Critical Damage Bonus for each Enemy you've Pinned in the past 8 seconds, up to 50%
+- **Solaris' Wrath**
+  - Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Fire Damage
+- **Specialty Sapper**
+  - Electrocute you inflict with Hazards can be Consumed an additional time
+  - Freeze you inflict with Hazards can be Consumed an additional time
+  - Hazards have 10% Surpassing Chance to Rearm
+- **Spike Pit**
+  - Enemies in Jagged Ground you create take 10% increased Damage
+- **Spirit of Daresso**
+  - Sword Skills used from Ready Stance have 20% chance to be Echoed
+- **Split Shot**
+  - Projectiles have 75% chance for an additional Projectile when Forking
+- **Spreading Shocks**
+  - Shocking Hits have a 50% chance to also Shock enemies in a 1.5 metre radius
+- **Steadfast Resolve**
+  - You cannot be Light Stunned if you've been Stunned Recently
+- **Stigmata**
+  - Offerings have 30% increased Maximum Life
+  - Recover 3% of maximum Life when you create an Offering
+- **Strength of the Deep**
+  - 10% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges
+- **Substitution**
+  - You Recoup 10% of damage taken by your Shades as Life
+  - Shades have 25% increased maximum Life
+- **Sudden Infuriation**
+  - 4% chance that if you would gain Rage on Hit, you instead gain up to your maximum Rage
+- **Surging Beast**
+  - Gain Arcane Surge when you Shapeshift to Human form after being Shapeshifted for at least 8 seconds
+- **Symbol of Defiance**
+  - Recover 8% of maximum Life when you place a Banner
+  - Recover 8% of maximum Mana when you place a Banner
+- **Tawhoa's Overgrowth**
+  - Your Melee Totems can be Overgrown nSkills used by Overgrown Totems have:
+  - Fissures Branch an additional time
+  - Strikes deal Splash Damage
+  - Slams have 25% chance to cause an additional Aftershock
+- **Thaumaturgic Generator**
+  - Grants Thaumaturgical Dynamism
+- **The Cup Runneth Over**
+  - Mana Flask Effects are not removed when Unreserved Mana is Filled if used while on Low Mana
+  - Mana Flasks gain 0.5 charges per Second while they have less than 10 charges
+- **Thicket Warding**
+  - 20% chance for Charms you use to not consume Charges
+  - Recover 5% of maximum Mana when a Charm is used
+- **Thirst for Endurance**
+  - 25% chance when you gain an Endurance Charge to gain an additional Endurance Charge
+- **Thirst for Power**
+  - 25% chance when you gain a Power Charge to gain an additional Power Charge
+- **Thrill of the Fight**
+  - Consuming Glory grants you 3% increased Attack damage per Glory consumed for 6 seconds, up to 60%
+- **Thrill of the Hunt**
+  - Recover 3% of maximum Life on Killing a Bleeding Enemy
+  - Gain 3 Rage when you kill a Bleeding Enemy
+- **Torturer's Thrill**
+  - 4% increased Impale Magnitude per Impale you have extracted in the past 8 seconds, up to 40%
+- **Tribal Fury**
+  - Strikes deal Splash Damage
+- **Utmost Offering**
+  - Offerings cannot be damaged if they have been created Recently
+- **Vale Shelter**
+  - Charms gain 0.2 charges per Second *(read, but no calculation uses it)*
+- **Vampiric Embrace**
+  - You have Onslaught while at maximum Satiated
+- **Veil Beyond Death**
+  - Your Shades are Spectral
+- **Vial of Tainted Blood**
+  - Your next Strike Skill is Vampirically Boosted after using a Life Flask
+- **Vigorous Remnants**
+  - Regenerate 2% of maximum Life per second if you have collected a Remnant Recently
+- **Viridi's Boon**
+  - Gain Onslaught when you use a Flask
+  - Remove Poison on you when you use a Life Flask
+- **Viridi's Will**
+  - Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Lightning Damage
+- **Whirling Onslaught**
+  - 50% chance to gain Onslaught on Killing Blow with Axes
+- **Whispers from the Dark**
+  - Enemies within 2 metres of your Shades are Haunted
+- **Wyvern's Breath**
+  - 40% increased Elemental Ailment Application if you have Shapeshifted to an Animal form Recently
+
+### Notables: counted (803)
+
+A Thirst for More; Abasement; Acceleration; Admonisher; Adrenaline Rush; Advanced Munitions; Adverse Growth; Affliction Enforcer; Afterimage; Against the Elements; Agile Sprinter; Agile Succession; Agonising Calamity; Alchemical Oil; All For One; All Natural; Altered Brain Chemistry; Alternating Current; Among the Hordes; Ancestral Alacrity; Ancestral Artifice; Ancestral Boon; Ancient Aegis; Apocalypse; Apostle of Decay; Arcane Alchemy; Arcane Blossom; Arcane Intensity; Arcane Mixtures; Arcane Nature; Armed Force; Armed to the Teeth (Duelist only); Arsonist; Artillery Strike; Asceticism; Aspiring Genius; At your Command; Attuned with Nature (Huntress only); Augmented Flesh; Authority; Avoiding Deflection; Back in Action; Backup Plan; Ball and Chain; Barbaric Strength; Barbed Head; Bastion of the Forest (Druid only); Battle Fever; Battle Trance; Battle-hardened; Bear's Roar; Beastial Skin; Beef; Behemoth; Bestial Rage; Biting Frost; Blade Capacitor; Blade Flurry; Blade Transistor; Bladekeeper; Blazing Arms; Bleeding Out; Blinding Strike; Blood Rush; Blood Transfusion; Blood of the Wolf; Bloodletting; Bloodthirsty; Blur; Blurred Motion; Bolstering Presence; Bolstering Yell; Bond of the Ape; Bond of the Cat; Bond of the Mamba; Bond of the Owl; Bond of the Viper; Bond of the Wolf; Bounty Hunter; Brain Freeze; Brain Storm; Branching Bolts; Breakage; Breaking Blows; Breaking Point; Breath of Fire; Breath of Ice; Breath of Lightning; Brinerot Ferocity; Bringer of Order; Briny Carapace; Brutal (Warrior only); Brutal; Brute Strength; Building Toxins; Burn Away; Burning Nature; Burning Strikes; Burnout; Cacophony; Calculated Hunter; Captivating Companionship; Careful Aim; Careful Consideration; Careful Planning (Shadow only); Catalysis; Catapult; Catlike Agility; Cautious Concoctions; Chakra of Breathing; Chakra of Elements; Chakra of Impact; Chakra of Life; Chakra of Sight; Chakra of Thought; Channelled Heritage; Chilled to the Bone; Chillproof; Cirel of Tarth's Light; Clever Construction; Climate Change; Cluster Bombs; Coated Arms; Cold Coat; Cold Nature; Colossal Shield; Colossal Weapon; Combat Alchemy; Combat Prowess; Combatant (Duelist only); Coming Calamity; Comradery; Conall the Hunted; Concussive Attack; Conductive Embrace; Conjurer's Catalyst; Conservative Casting; Convalescence; Cooked; Core of the Guardian; Cower Before the First Ones; Crashing Wave; Craving Slaughter; Cremation; Critical Overload; Cross Strike; Cruel Fate; Cruel Methods; Crushing Verdict; Crypt Acolyte; Crystal Elixir; Crystalline Flesh; Crystalline Resistance; Crystallised Immunities; Cull the Hordes; Curved Weapon; Cut to the Bone; Dampening Shield; Dangerous Blossom; Dark Entries; Dead can Dance; Deadly Flourish; Deadly Thorns; Deafening Cries; Death from Afar; Decisive Retreat; Decrepifying Curse; Deep Freeze; Deep Trance; Defensive Reflexes; Defensive Stance; Defiance; Delayed Danger; Demolitionist; Dependable Ward; Desensitisation; Desperate Times; Devastation; Devoted Protector; Dimensional Weakspot; Direct Approach; Disorientation; Dispatch Foes; Distant Dreamer; Distilled Power; Distracted Target; Dizzying Sweep; Doomsayer; Dread Engineer's Concoction; Dreamcatcher; Drenched; Dynamism; Eagle Eye; Eagle Eye (Huntress only); Easy Going; Easy Target; Echoes of Ferocity; Echoing Flames; Echoing Frost; Echoing Thunder; Efficient Alchemy; Efficient Casting; Efficient Inscriptions; Efficient Killing; Efficient Loading; Effortless Grace (Duelist only); Eldritch Will; Electric Amplification; Electric Blood; Electrified Claw; Electrifying Daze; Electrifying Nature; Electrocuting Exposure; Electrocution; Elemental Force; Emboldened Avatar; Emboldening Lead; Embracing Frost; Empowering Infusions; Empowering Remains; Encompassing Domain; Endless Blizzard; Endlessly Soaring; Endurance; Endured Suffering; Enduring Deflection; Energise; Energising Deflection; Engineering Enigma; Enhanced Barrier; Enhanced Reflexes; Enraged Reaver; Entropic Incarnation; Entropy (Witch only); Enveloping Presence; Equilibrium; Erraticism; Escalating Mayhem; Escalating Toxins; Escape Strategy; Escape Velocity; Essence Infusion; Essence of the Mountain; Essence of the Storm; Ether Flow; Everlasting Bloom; Evocational Practitioner; Expendable Army; Exploit; Exploit the Elements; Explosives Expert; Exposed Wounds; Exposed Wounds (Duelist only); Exposed to the Cosmos; Exposed to the Inferno; Exposed to the Storm; Falcon Technique; Fan the Flames; Far Sighted; Fast Acting Toxins; Fate Finding; Fated End; Favourable Odds; Feathered Fletching; Feel no Pain; Feel the Earth; Fervour; Festering Wounds; Final Barrage; Finality; Finesse; Finish Them; Firestarter; First Approach; First Principle of the Hollow; First Sting; First Teachings of the Keeper; Flamekeeper; Flamewalker; Flare; Flash Storm; Flashy Parrying; Flesh Withstands; Fleshcrafting; Flow Like Water; Flow State; Flow of Life; Flurry; Focused Channel; Forager; Forbidden Path; Forces of Nature; Forcewave; Forthcoming; Fortified Aegis; Fortified Flask; Fortified Location; Fortifying Blood; Frantic Fighter; Frantic Reach; Frantic Swings; Frazzled; Freedom of Movement; Frenetic; Friend to Many; From the Shadows (Shadow only); Frostwalker; Frozen Claw; Fuel the Fight; Full Recovery; Full Salvo; Fulmination; Gem Enthusiast; General Electric; General's Bindings; Giants Bellow; Giantslayer; Gigantic Following; Give Up Your Essence; Glaciation; Glancing Deflection; Glazed Flesh; Goring; Grace of the Ancestors; Greatest Defence; Greatsword; Grenadier; Grip of Evil; Grounded in the Earth; Growing Swarm; Guardian of the Wilds (Druid only); Guts and Glory (Duelist only); Guttural Roar; Hale Heart; Hale Traveller; Hallowed; Harbinger of Disaster (Druid only); Hard to Kill (Duelist only); Hard to Kill; Harmonic Generator; Harmony of Elements; Harness the Elements; Harsh Winter; Hastening Barrier; Headshot; Heart Tissue; Heartstopping Presence; Heatproof; Heavy Ammunition; Heavy Armour; Heavy Blade; Heavy Buffer; Heavy Contact; Heavy Drinker; Heavy Frost; Heavy Weaponry; Hefty Unit; Her Final Bite; Hidden Forms; Hide of the Bear; High Alert; Holy Protector; Honed Blade; Honed Instincts; Honourless; Hulking Smash; Hunter's Talisman; Ice Storm; Ice Walls; Icebreaker; Ichlotl's Inferno; Ignore Pain; Ikiaho's Teachings; Illuminated Crown; Imbibed Power; Immaterial; Immolation; Immortal Infamy; Immortal Thirst; Impact Area; Impact Force; Impending Doom; In Your Face; In the Thick of It; Incendiary; Inescapable Cold; Infused Flesh; Ingenuity; Inherited Strength; Initiative; Innate Rune; Inner Faith; Insightfulness; Inspiring Ally; Inspiring Leader; Insulated Treads; Insulating Hide; Intense Dose; Intense Flames; Investing Energies; Invocated Echoes; Invocated Efficiency; Invocated Limit; Iron Slippers; Jack of all Trades; Jagged Shards (Witch only); Javelin; Kept at Bay; Killer Instinct; Kite Runner; Knight of Chitus; Known by All; Last Stand; Lasting Boons; Lasting Incantations; Lasting Toxins; Lasting Trauma; Lavianga's Brew; Lay Siege; Leather Bound Gauntlets; Left Hand of Darkness; Licking Wounds; Life from Death; Light on your Feet; Lightning Quick; Lightning Rod; Lightning Storm; Limitless Pursuit; Lingering Horror; Lingering Whispers; Living Death (Witch only); Living Death; Lockdown; Locked On; Lone Warrior; Long Distance Relationship; Loose Flesh; Lord of Horrors; Low Tolerance; Lucidity; Lucky Rabbit Foot; Lunar Boon; Madness in the Bones; Mana Blessing; Marathon Runner; Marked Agility; Marked for Death; Marked for Sickness; Martial Artistry; Mass Hysteria; Mass Rejuvenation; Master Fletching; Master of Hexes; Material Solidification; Mauling Stuns; Mechanical Genius; Meditative Focus; Melding; Mental Alacrity; Mental Perseverance; Mental Toughness; Mentorship; Mighty Tower; Mighty Trunk; Mind Eraser; Mindful Awareness (Shadow only); Mindful Awareness; Molten Being; Molten Carapace; Molten Claw; Moment of Truth; Momentum; Morning Star; Multi Shot; Multitasking; Mutewind Agility; Mystic Stance; Mystical Rage; Natural Essence (Druid only); Natural Immunity; Nature's Bite; Near Sighted; Near at Hand; Necrosectomy; Necrotised Flesh; Night's Bite; Nimble Hands (Shadow only); Nimble Strength; Nourishing Ally; Nurturing Nature; Off-Balancing Retort; One For All; One With Flame; One with the Storm; Open Mind; Ossification; Overexposure; Overflowing Power; Overheating Blow; Overload; Overwhelm; Overwhelming Strike; Overzealous; Pack Encouragement; Paragon; Paranoia; Passthrough Rounds; Path of the Renegade; Patient Barrier; Perandus Heirloom; Perfect Opportunity; Perfectly Placed Knife; Perpetual Freeze; Perpetual Motion; Personal Touch; Pierce the Heart; Piercing Claw; Piercing Ice; Pile On; Pin and Run; Planned Departure; Pocket Sand; Polished Iron; Polymathy; Potent Incantation; Potent Port; Power Conduction; Power Shots; Power of the Dead (Witch only); Power of the Storm; Powerful Casting; Practiced Signs; Practised Hunter; Precise Point; Precision Salvo; Preemptive Strike; Presence Present; Preservation; Press the Advantage; Price of Freedom; Primal Growth; Primal Instinct (Huntress only); Primal Rage; Primal Spirit (Druid only); Primal Sundering; Primed to Explode; Prism Guard; Profane Commander; Proficiency; Proliferating Weeds; Prolonged Assault; Prolonged Fury; Protraction; Psychic Fragmentation; Pure Chaos; Pure Energy; Pure Power; Pyromancer; Radial Force; Rapid Recharge; Rapid Reload; Rapid Strike; Rapier; Rattled; Rattling Ball; Raw Destruction (Witch only); Raw Mana; Raw Power; Reaching Strike; Readied Recovery; Ready to Strike; Reaping (Shadow only); Reaving; Redblade Discipline; Refills; Refocus; Regenerative Flesh; Reinvigoration; Relentless (Warrior only); Relentless; Relentless Fallen; Relentless Vindicator; Relinquish Your Life; Remorseless; Repeating Explosives; Reprisal; Resilient Soul; Resolute Reach; Resolution; Restless Dead; Retaliation; Reusable Ammunition; Revenge; Reverberating Impact (Warrior only); Reverberating Impact; Reverberation; Rhythm of Fire; Ricochet; Right Hand of Darkness; Ripping Blade; Roaring Cries; Roil; Roll and Strike; Rough Carapace; Ruin; Ruinic Helm; Rustle of the Leaves; Sacrificial Blood; Sanguimantic Rituals; Saqawal's Guidance; Saqawal's Hide; Saqawal's Talon; Savoured Blood; Savouring; Scales of the Wyvern; Scent of Blood; Searing Heat; Secrets of the Orb; Self Mortification; Shadewalk (Shadow only); Shadow Dancing; Sharpened Claw; Shatter Palm; Shattered Crystal; Shattering; Shattering Blow; Shattering Daze; Shedding Skin; Shelter from the Rain; Shield Expertise; Shimmering; Shimmering Mirage; Shockproof; Shockwaves; Short Shot; Short Temper; Shuriken; Sic 'Em; Sigil of Fire; Sigil of Ice; Sigil of Lightning; Silent Guardian; Silent Steps; Singular Purpose; Siphon; Skullcrusher; Slicing Stance; Sling Shots; Slow Burn; Smash (Warrior only); Smash; Smoke Inhalation; Sniper; Soul Bloom; Spaghettification; Specialised Shots; Spectral Ward; Spell Haste; Spellblade; Spiked Armour; Spiked Shield; Spiked Whip; Spiral into Depression; Spiral into Insanity; Spiral into Mania; Spirit of the Bear; Spirit of the Wolf; Spirit of the Wyvern; Splinters; Split the Earth; Spray and Pray; Stacking Toxins; Stalk and Leap (Huntress only); Stand Ground; Stand and Deliver; Staunching; Step Like Mist; Stimulants; Stomped; Stopping Power; Storm Driven; Storm Surge; Storm Swell; Storm's Rebuke; Stormbreaker; Stormcharged; Stormkeeper; Stormwalker; Straight Shot; Strike True; Stripped Defences; Strong Brew; Strong Chin; Stupefy; Sturdy Ally; Sturdy Metal (Warrior only); Sturdy Metal; Sturdy Mind; Stylebender; Subterfuge Mask; Succour; Sudden Escalation; Surging Currents; Sweeping Flame; Swift Blocking; Swift Claw; Swift Flight; Swift Interruption; Tactical Retreat; Tainted Strike; Taste for Blood; Taut Flesh; Tawhoa's Cultivation; Tempered Defences; Tempered Mind; Temporal Mastery; Tenfold Attacks; The Frenzied Bear; The Great Boar; The Hollowkeeper; The Howling Primate; The Molten One's Gift; The Noble Wolf; The Power Within; The Quick Fox; The Raging Ox; The Soul Meridian; The Wild Cat; The Winter Owl; Thickened Arteries; Thin Ice; Thornhide; Thrill of Battle; Throatseeker; Throne of Blades; Thunderstruck; Tides of Change; Titan's Determination (Warrior only); Titan's Determination; Titanic; Total Incineration; Touch of the Grave; Touch the Arcane; Toxic Sludge; Toxic Tolerance; Trained Deflection; Trained Turrets; Trick Shot; Trusted Partner; Tukohama's Brew; Turn the Clock Back; Turn the Clock Forward; Unbending; Unbothering Cold; Unbound Forces; Unerring Impact; Unexpected Finesse; Unfettered; Unforgiving; Unhindered; Unimpeded; Unleash Fire; Unmoving Craiceann; Unnatural Resilience; Unquenchable Iron; Unspoken Bond; Unstoppable Barrier; Untouchable (Duelist only); Unyielding; Utility Ordnance; Vale Dweller; Vengeance; Vengeful Fury; Versatile Arms; Vial of Blood; Viciousness; Vigilance; Vile Mending; Vile Wounds; Vivisection; Vocal Empowerment; Void; Volatile Catalyst; Volatile Grenades; Volcanic Skin; Voll's Protection; Voracious; Vulgar Methods; Waning Hindrances; Warding Fetish; Warlord Leader; Warm the Heart; Wary Dodging; Wasting; Weak Points (Shadow only); Weary Traveller; Wide Barrier; Wild Storm; Wither Away; Wolf's Claw; Woodland Aspect; Wrapped Quiver; Zone of Control.
+
+## Ascendancy passives
+
+### Ascendancy passives: partly counted (43)
+
+- **Abundance (Master at Arms)**
+  - Life Leech can Overflow maximum Life
+- **Answered Call (Warbringer)**
+  - Trigger Ancestral Spirits when you Summon a Totem
+- **Avatar of Evolution (Shaman)**
+  - Adaptations have a duration of 5 seconds
+  - Double Adaptation Effect
+- **Cannons, Ready! (Tactician)**
+  - Totems only use Skills when you fire an Attack Projectile
+- **Corrupted Lifeforce (Ritualist)**
+  - 15% more Damage against Enemies affected by Blood Boils
+- **Crushing Impacts (Titan)**
+  - Your Hits are Crushing Blows
+- **Crystalline Phylactery (Lich, Abyssal Lich only)**
+  - 100% increased Effect of bonuses gained from Socketed Jewel
+- **Crystalline Phylactery (Lich)**
+  - 100% increased Effect of bonuses gained from Socketed Jewel
+- **Dark Fortune (Assassin)**
+  - Darkness Remnants you create also grant 5 Shadowcloak
+- **Eldritch Empowerment (Lich, Abyssal Lich only)**
+  - Sacrificing Energy Shield does not interrupt Recharge
+  - Sacrifice 5% of maximum Energy Shield when you Cast a Spell
+- **Eldritch Empowerment (Lich)**
+  - Sacrificing Energy Shield does not interrupt Recharge
+  - Sacrifice 5% of maximum Energy Shield when you Cast a Spell
+- **Elemental Surge (Amazon)**
+  - When you Consume a Charge, Trigger Elemental Surge to gain 1 Fire Surge
+  - When you Consume a Charge, Trigger Elemental Surge to gain 1 Cold Surge
+  - When you Consume a Charge, Trigger Elemental Surge to gain 1 Lightning Surge
+- **Enduring Elixirs (Pathfinder)**
+  - Life Flask Effects do not Queue
+- **Force of Will (Stormweaver)**
+  - 20% increased Effect of Arcane Surge on you per ten percent missing Mana
+- **Harmony Within (Oracle)**
+  - Hit damage is taken from Mana before Life if your current Mana is higher than your current Life
+- **Honourbound (Knight)**
+  - Gain 4 Valour every 2 seconds while a Rare or Unique monster is in your Presence
+  - Gain 4 Valour per 10 Glory consumed
+- **Incessant Cacophony (Lich, Abyssal Lich only)**
+  - Curses you inflict have infinite Duration
+- **Incessant Cacophony (Lich)**
+  - Curses you inflict have infinite Duration
+- **Intricate Sigils (Ritualist)**
+  - 20% more Charm Charges gained *(read, but no calculation uses it)*
+- **Jade Heritage (Warbringer)**
+  - Gain a stack of Jade every second
+- **Perfect Crime (Infiltrator)**
+  - 20% of Damage from Hits is taken from your nearest Shade's Life before you
+- **Phased Form (Chronomancer)**
+  - 4 seconds after being Damaged by an Enemy Hit, take Damage equal to 30% of that Hit's Damage
+- **Predatory Instinct (Amazon)**
+  - Reveal Weaknesses against Rare and Unique enemies
+- **Primal Bounty (Spirit Walker)**
+  - Gain a Primal Owl Feather every 4 seconds, up to a maximum of 3
+  - Expend an Owl Feather when you Dodge to trigger Primal Bounty
+- **Reactive Growth (Shaman)**
+  - Adapt to the highest Elemental Damage Type of each Hit you take
+  - 10% less Damage taken of each Elemental Damage Type per matching Adaptation
+- **Reaper's Touch (Assassin)**
+  - Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies
+- **Right Where We Want Them (Tactician)**
+  - Pinned enemies cannot perform actions
+- **Shared Teachings (Acolyte of Chayula)**
+  - You and your Keeper of the Flame Melee Hits grant the other Flame Training
+- **Smith's Masterwork (Smith of Kitava)**
+  - Can only use a Normal Body Armour
+- **Stolen Sight (Infiltrator)**
+  - You have Stolen Sight while a Blinded enemy is in your Presence
+- **Target: Maligaro's Workshop (Infiltrator)**
+  - Chaos area damage dealt when Extracting Impales inflicts Neurotoxin
+- **Target: The Lord's Labyrinth (Infiltrator)**
+  - Trigger Dart Traps when one of your Hazards detonate
+- **The Lesser Harm (Oracle)**
+  - Damage of Enemies Hitting you is Unlucky
+- **Traveller's Wisdom (Pathfinder)**
+  - Attribute Passive Skills can instead grant 5% increased Armour, Evasion and Energy Shield
+- **Unnamed Heartwood (Oracle)**
+  - Totems die 6 seconds after their Life is reduced to 0
+- **Unwilling Offering (Lich, Abyssal Lich only)**
+  - Your Offerings can target Enemies in Culling range
+- **Vivid Stampede (Spirit Walker)**
+  - Gain a Vivid Wisp for every 10 metres you move, up to a maximum of 3
+  - Expend all Vivid Wisps to trigger Vivid Stampede when you Attack
+- **Weapon Mastery: Bombardment (Master at Arms)**
+  - Repeatable Attacks have 20% chance to Repeat an additional time
+  - Projectiles have 50% additional chance to Chain
+- **Weapon Mastery: Consideration (Master at Arms)**
+  - Fissures Branch an additional time
+- **Weapon Mastery: Conviction (Master at Arms)**
+  - 20% of Blood Loss on enemies Leeched as Life on Killing Blow
+  - Final Strikes can be performed twice in succession
+- **Weapon Mastery: Malice (Master at Arms)**
+  - Hits with Empowered Attacks Impale
+  - Ambushing Hits inflict Corrupted Blood equal to 30% of Damage
+- **Weapon Mastery: Ruin (Master at Arms)**
+  - Strikes deal Splash Damage
+  - Generate 1 Glory when you kill an enemy
+- **Wildwood Persistence (Ritualist)**
+  - 10% increased Life Recovery rate per 5% missing Unreserved Life
+
+### Ascendancy passives: not counted (58)
+
+- **Avalanche (Master at Arms)**
+  - Tempests destroyed by Projectiles Trigger Icy Slam under enemies within their radius
+- **Avidity (Deadeye)**
+  - 50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge
+- **Azmeri Brew (Amazon)**
+  - Life Flasks also recover Mana
+  - Mana Flasks also recover Life
+- **Bait and Switch (Master at Arms)**
+  - Deflect Hits you take if you haven't Deflected Recently
+  - Deflecting grants a Frenzy Charge if you haven't Deflected Recently
+- **Deadly Current (Master at Arms)**
+  - Brinerot Arc Chains an additional time
+  - Conduit of the Stormy Seas creates two Conduits
+- **Forged in Pain (Master at Arms)**
+  - Molten Eruptions grant Redblade-Forged on Hit
+- **From the Ashes (Master at Arms)**
+  - Ignites you inflict spread to other Enemies that stay within 1.5 metres for 0.5 seconds
+- **Heat Mirage (Master at Arms)**
+  - Consuming Redblade-Forged causes a Forged Mirage to Echo the Strike
+- **Judge, Jury, and Executioner (Witchhunter)**
+  - Decimating Strike
+- **Kelari's Deception (Disciple of Varashta)**
+  - Grants Skill: Kelari's Deception
+- **Kelari's Judgement (Disciple of Varashta)**
+  - Grants Skill: Kelari's Judgement
+- **Kitavan Imprint (Smith of Kitava)**
+  - Body Armour grants 60% increased Glory generation
+- **Lead the Crusade (Knight)**
+  - Skills which require Glory generate 3 Glory every 2 seconds
+- **Leave No Trace (Infiltrator)**
+  - Non-Persistent Area Fire Skills are Detonators
+  - Skills detonated by Detonators deal 20% more Damage
+- **Lightning Strikes (Master at Arms)**
+  - Conduit of the Stormy Seas also Triggers Brinerot Arc when you use a Strike within its radius
+- **Loyal Pack (Infernalist)**
+  - Summon 2 additional Infernal Hounds
+- **Martial Adept (Martial Artist)**
+  - When you gain Combo, gain an additional Combo
+  - -0.2 seconds to current Energy Shield Recharge delay per Combo expended when using Skills
+- **Martial Master (Martial Artist)**
+  - Skills can build and retain Combo regardless of Weapon Set
+  - Gain Combo from all Attack Hits
+- **Mind Phylacteries (Ritualist)**
+  - Can instead consume 20% of maximum Mana to trigger Charms with insufficient charges
+- **Molten Offering (Master at Arms)**
+  - Gain added Fire Attack damage equal to 30% of thrown weapon's Fire damage
+- **Mountain Splitter (Titan)**
+  - Every Third Slam skill that doesn't create Fissures which you use yourself causes 3 additional Aftershocks ahead and to each side of the initial area
+- **Mountain's Favour (Master at Arms)**
+  - Gain added Cold Attack damage equal to 30% of thrown weapon's Cold damage
+- **Myriad Flurry (Master at Arms)**
+  - Create 3 Tempests with 40% less Durability
+  - Tempests no longer copy Projectiles
+- **Navira's Fracturing (Disciple of Varashta)**
+  - Grants Skill: Navira's Fracturing
+- **Navira's Oasis (Disciple of Varashta)**
+  - Grants Skill: Navira's Oasis
+- **Navira's Well (Disciple of Varashta)**
+  - Grants Skill: Navira's Well
+- **No Mercy (Witchhunter)**
+  - Deal up to 40% more Damage to Enemies based on their missing Concentration
+- **Now and Again (Chronomancer)**
+  - Cascadable Spells have 20% chance to Echo
+  - Repeatable Spells have 20% chance to Repeat an additional time
+- **Oathsworn (Knight)**
+  - When you become Honourbound, gain a random non-damaging Shrine buff for 20 seconds
+- **One with Winter (Master at Arms)**
+  - Freeze you inflict can be Consumed +1 times before being removed
+- **Price of Power (Lich)**
+  - Spells which do not already consume Power Charges consume a Power Charge if able to deal 40% more Damage
+- **Quicksand Hourglass (Chronomancer)**
+  - Grants Sands of Time
+- **Refracted Infusion (Stormweaver)**
+  - When collecting an Elemental Infusion, gain another different Elemental Infusion
+- **Restraint (Master at Arms)**
+  - Prevent 0.5% of Life Loss from Hits per Rage, up to a maximum of 50%, then lose that much Life over 4 seconds
+  - 30% less effects of Rage
+- **Righteous Bastion (Knight)**
+  - Gain Guard for 4 seconds equal to 25% of Damage Blocked
+- **Rupture the Flesh (Lich, Abyssal Lich only)**
+  - Cursed Enemies Killed by you, or by Allies in your Presence, have a 33% chance to Explode, dealing a quarter of their maximum Life as Physical Damage *(read, but no calculation uses it)*
+- **Rupture the Soul (Lich)**
+  - Cursed Enemies killed by you, or by Allies in your Presence, have a 33% chance to explode, dealing a quarter of their maximum Life as Chaos damage *(read, but no calculation uses it)*
+- **Ruzhan's Fury (Disciple of Varashta)**
+  - Grants Skill: Ruzhan's Fury
+- **Ruzhan's Gambit (Disciple of Varashta)**
+  - Grants Skill: Ruzhan's Gambit
+- **Ruzhan's Reckoning (Disciple of Varashta)**
+  - Grants Skill: Ruzhan's Reckoning
+- **Sacred Unity (Spirit Walker)**
+  - Bear Spirit gains Embrace of the Wild
+  - Vivid Stags leap towards enemies
+  - Central Projectile of Owl Feather-Empowered Skills leaves a trail of Soaring Ground
+- **Steward of Kulemak (Lich, Abyssal Lich only)**
+  - Damaging Spells consume a Power Charge if able to trigger Abyssal Apparition
+- **Storm's Recollection (Stormweaver)**
+  - Remnants you create reappear once, 3 seconds after being collected
+- **Surging Avatar (Amazon)**
+  - When you Consume a Charge, Trigger Elemental Surge to gain 1 Fire Surge
+  - When you Consume a Charge, Trigger Elemental Surge to gain 1 Cold Surge
+  - When you Consume a Charge, Trigger Elemental Surge to gain 1 Lightning Surge
+- **Target: Cadigan's Forge (Infiltrator)**
+  - +1 to maximum Runic Ward per 5 Armour and Evasion on Equipped Body Armour
+  - +2 to maximum Runic Ward per 5 Energy Shield on Equipped Body Armour
+  - Chosen Skill has 100% increased Runic Ward Cost Efficiency and no base Reservation
+- **The Catha's Guidance (Spirit Walker)**
+  - Gain a Vivid Wisp when Vivid Stampede ends
+  - Stags deal 20% more damage per leap
+  - Stags have 20% more Shock Magnitude per leap
+- **The Mhacha's Gift (Spirit Walker)**
+  - Dodging can expend up to 2 Owl Feathers, granting Primal Bounty 100% more
+  - Empowerment effect per additional Feather expended
+  - Gain Owl Feathers 50% faster
+- **The Natural Order (Spirit Walker)**
+  - Can have up to one Unique Tamed Beast summoned
+  - Unique Tamed Beasts have 30% increased movement speed
+  - Unique Tamed Beasts are Possessed by random Azmeri Spirits, changing every 20 seconds
+- **The Storm Lord (Master at Arms)**
+  - Lightning damage from Hits does not Contribute to Shock Chance
+  - Lightning damage from Hits Contributes to Electrocution Buildup *(read, but no calculation uses it)*
+  - Targets you Electrocute are Shocked
+- **Tsoatha's Blessing (Master at Arms)**
+  - Gain added Lightning Attack damage equal to 30% of thrown weapon's Lightning damage
+- **Veil of Night (Assassin)**
+  - Deflected Hits do not break Stealth
+- **Warcaller's Bellow (Warbringer)**
+  - Warcries Explode Corpses dealing 25% of their Life as Physical Damage *(read, but no calculation uses it)*
+  - Warcries do not expend their Cooldown when used
+- **Way of the Mountain (Martial Artist)**
+  - 100% Surpassing chance per enemy Power to gain Mountain's Teachings on Immobilising an enemy, up to a maximum of 30
+  - Lose a Mountain's Teaching when you are Hit, or when you use or Sustain an Attack that benefits from Mountain's Teachings
+- **Way of the Stonefist (Martial Artist)**
+  - Gloves you equip have their Base Type transformed to Fists of Stone while equipped, and their Explicit Modifiers are transformed into more powerful related Modifiers
+  - Ignore Attribute Requirements to equip Gloves
+- **Weapon Mastery: Determination (Master at Arms)**
+  - Intimidate enemies in your Presence on kill
+  - Parried Debuff lasts for an additional +1 second
+  - Your Strikes are Vampirically Boosted once every 6 seconds
+- **Whoever Pays Best (Tactician)**
+  - Banners gain 5 Glory per second
+  - Skills can store up to double their maximum Glory
+- **Witchbane (Witchhunter)**
+  - Enemies have Maximum Concentration equal to 30% of their Maximum Life
+  - Break enemy Concentration on Hit equal to 100% of Damage Dealt
+  - Enemies regain 10% of Concentration every second if they haven't lost Concentration in the past 5 seconds
+- **Zealous Inquisition (Witchhunter)**
+  - 10% chance for Enemies you Kill to Explode, dealing 100% of their maximum Life as Physical Damage *(read, but no calculation uses it)*
+  - Chance is doubled against Undead and Demons
+
+### Ascendancy passives: counted (194)
+
+...and I Shall Rage (Invoker); ...and Protect me from Harm (Invoker); ...and Scatter Them to the Winds (Invoker); A Solid Plan (Tactician); Acidic Concoction (Pathfinder); Adaptive Capability (Gemling Legionnaire); Advanced Thaumaturgy (Gemling Legionnaire); Against the Anvil (Smith of Kitava); Altered Flesh (Infernalist); Ancestral Empowerment (Titan); Anvil's Weight (Warbringer); Apex of the Moment (Chronomancer); Archon of Chayula (Acolyte of Chayula); As the Whispers Demand (Ritualist); Bannerlord of the Ezomyte (Knight); Bannerlord of the Kalguur (Knight); Bannerlord of the Karui (Knight); Bannerlord of the Maraketh (Knight); Bannerlord of the Vaal (Knight); Barya of Kelari (Disciple of Varashta); Barya of Navira (Disciple of Varashta); Barya of Ruzhan (Disciple of Varashta); Baryanic Leylines (Disciple of Varashta); Beidat's Gaze (Infernalist); Beidat's Hand (Infernalist); Beidat's Will (Infernalist); Blackened Heart (Lich); Blackguard Training (Master at Arms); Bleeding Concoction (Pathfinder); Blood Barbs (Blood Mage); Bolstering Implants (Gemling Legionnaire); Brinerot (Master at Arms); Bringer of the Apocalypse (Shaman); Bullseye (Deadeye); Cadigan's Masterwork (Infiltrator); Called Shots (Deadeye); Ceremonial Ablution (Witchhunter); Chayula's Gift (Acolyte of Chayula); Choice of Life (Acolyte of Chayula); Choice of Mana (Acolyte of Chayula); Choice of Power (Acolyte of Chayula); Coal Stoker (Smith of Kitava); Constant Gale (Stormweaver); Converging Paths (Oracle); Crimson Power (Blood Mage); Critical Strike (Amazon); Crusade of Faith (Knight); Crusade of Justice (Knight); Dedication to Kitava (Smith of Kitava); Demonic Possession (Infernalist); Devotion to the King (Ritualist); Dominion of Blood (Blood Mage); Druidic Champion (Shaman); Earthbreaker (Titan); Elusive Shade (Assassin); Endless Munitions (Deadeye); Enhanced Effectiveness (Gemling Legionnaire); Entwined Realities (Oracle); Essence of Virtue (Gemling Legionnaire); Esteemed Mentor (Knight); Eternal Life (Lich, Abyssal Lich only); Eternal Life (Lich); Expert Planning (Infiltrator); Explosive Concoction (Pathfinder); Faith is a Choice (Invoker); Far Shot (Deadeye); Fateful Vision (Oracle); First Blood (Assassin); Flowing Metal (Smith of Kitava); Footprints in the Sand (Chronomancer); Forced Outcome (Oracle); Forged in Flame (Smith of Kitava); Fulminating Concoction (Pathfinder); Furious Wellspring (Shaman); Gathering Winds (Deadeye); Gem Studded (Gemling Legionnaire); Glorious Entrance (Knight); Grasp of the Void (Acolyte of Chayula); Grasping Wounds (Blood Mage); Heat of the Forge (Smith of Kitava); Heatproofing (Smith of Kitava); Heavy Snows (Stormweaver); Herald of the Dreamer (Acolyte of Chayula); Hollow Focus Technique (Martial Artist); Hollow Form Technique (Martial Artist); Hollow Resonance Technique (Martial Artist); Hulking Form (Titan); I am the Blizzard... (Invoker); I am the Thunder... (Invoker); Idolatry (Spirit Walker); Imploding Impacts (Warbringer); In for the Kill (Amazon); Inevitability (Chronomancer); Instruments of Power (Disciple of Varashta); Integrated Efficiency (Gemling Legionnaire); Internal Layer (Smith of Kitava); Into the Shadows (Assassin); Izaro's Prototype (Infiltrator); Kelari's Malediction (Disciple of Varashta); Kitavan Engraving (Smith of Kitava); Lead me through Grace... (Invoker); Leather Bindings (Smith of Kitava); Lethal Venom (Assassin); Living Weapon (Smith of Kitava); Loyal Hellhound (Infernalist); Lucid Dreaming (Acolyte of Chayula); Manifold Master (Master at Arms); Marked for Death (Assassin); Mastered Darkness (Infernalist); Mirage Deadeye (Deadeye); Molten Symbol (Smith of Kitava); Motoric Implants (Gemling Legionnaire); Multiplying Squalls (Stormweaver); Mutewind (Master at Arms); Mysterious Lineage (Titan); Mystic Attunement (Ritualist); Mystic Harvest (Amazon); Necromantic Conduit (Lich); Neurological Implants (Gemling Legionnaire); Obsessive Rituals (Witchhunter); Order of the Keepers (Acolyte of Chayula); Overwhelming Toxicity (Pathfinder); Penetrate (Amazon); Pit Fighter (Master at Arms); Pitiless Killer (Witchhunter); Point Blank (Deadeye); Polish That Gear (Tactician); Prospero's Blade (Assassin); Pyromantic Pact (Infernalist); Redblade (Master at Arms); Relentless Pursuit (Pathfinder); Renly's Training (Warbringer); Runic Meridians (Martial Artist); Running Assault (Pathfinder); Sacred Flow (Shaman); Sacred Rituals (Disciple of Varashta); Sanguimancy (Blood Mage); Sanguine Tides (Blood Mage); Sap of Nightmares (Acolyte of Chayula); Shaper of Storms (Stormweaver); Shattering Concoction (Pathfinder); Slumborn Cunning (Master at Arms); Soul Collector (Assassin); Soulless Form (Lich, Abyssal Lich only); Soulless Form (Lich); Spiked Plates (Smith of Kitava); Stalking Panther (Amazon); Stay Light, Use Cover (Tactician); Stone Skin (Titan); Strategic Embankments (Tactician); Strike Twice (Stormweaver); Sunder my Enemies... (Invoker); Sunder the Flesh (Blood Mage); Support Straps (Smith of Kitava); Suppressing Fire (Tactician); Surrender to Beidat (Infernalist); Surrender to Ghorr (Infernalist); Surrender to K'Tash (Infernalist); Sustainable Practices (Pathfinder); Tantalum Alloy (Smith of Kitava); Target: Cadigan's Forge (Infiltrator); Target: Cadigan's Forge (Infiltrator); Target: Cadigan's Forge (Infiltrator); Target: Cadigan's Forge (Infiltrator); Tempest Caller (Stormweaver); Thaumaturgical Infusion (Gemling Legionnaire); The Fourth Teaching (Disciple of Varashta); The Mórrigan's Balance (Spirit Walker); The Soul Springs Eternal (Invoker); The Unseen Path (Oracle); Thrilling Chase (Deadeye); Tribute to Utula (Smith of Kitava); Turning of the Seasons (Shaman); Turtle Charm (Warbringer); Ultimate Command (Chronomancer); Umbral Well (Lich, Abyssal Lich only); Unbound Encore (Chronomancer); Unfurled Finger (Ritualist); Unleash Hell! (Tactician); Unravelling (Acolyte of Chayula); Varashta's Intuition (Disciple of Varashta); Vassal of K'Tash (Infernalist); Vitality Siphon (Blood Mage); Waking Dream (Acolyte of Chayula); Watch How I Do It (Tactician); Weapon Master (Witchhunter); Weapon Mastery: Pinpoint (Master at Arms); Weaving Cold (Acolyte of Chayula); Weaving Fire (Acolyte of Chayula); Weaving Lightning (Acolyte of Chayula); Whispers of the Flesh (Blood Mage); Wild Protector (Spirit Walker); Wisdom of the Maji (Shaman); Wooden Wall (Warbringer).
+
+### Ascendancy passives: nothing to count (8)
+
+Colossal Capacity (Titan); Formative Years (Master at Arms); Lessons in War (Master at Arms); Traditions of Combat (Master at Arms); Warband: Fighting (Master at Arms); Warband: Introduction (Master at Arms); Warband: Mastery (Master at Arms); Warband: Training (Master at Arms).
+
+## Unique items
+
+### Unique items: partly counted (257)
+
+- **Ab Aeterno (Boots)**
+  - Dodge Roll avoids all Hits
+  - Gain Overencumbrance for 4 seconds when you Dodge Roll
+  - Your speed is unaffected by Slows while Sprinting
+  - 10% less Movement and Skill Speed per Dodge Roll in the past 20 seconds
+- **Aegis Aurora (Crest Shield)**
+  - Recover Energy Shield equal to 2% of Armour over 4 seconds when you Block
+- **Agnar (Two Hand Sword)**
+  - Fangs of Agnar inflicts Bleeding
+  - Your Sand Disks deal (25-35)% more Damage against Frozen enemies
+- **Ako's Answer (Quarterstaff)**
+  - Strike skills which create Bells are Ancestrally Boosted
+  - Skills which create Bells have +2 to Limit
+  - Bells you create are Immune to Elemental Ailments
+  - Hits with this weapon do not count towards the number of Hits Bells take to destroy
+- **Alkem Eira (Crest Shield)**
+  - Damage Blocked is Recouped as Mana
+- **Amor Mandragora (Talisman)**
+  - Gain 1 Druidic Prowess for every 20 total Rage spent
+- **Ancestral Arbalest (Crossbow)**
+  - Bolts Pierce 1 additional target
+  - Place up to your Totem Limit when placing a Ballista Totem
+- **Apep's Supremacy (Focus)**
+  - +25% chance to be Poisoned
+- **Ashcaller (Wand)**
+  - The next (2-3) Fire Spells you cast after gaining a Fire Infusion are Ancestrally Boosted
+  - Ancestral Boost has (15-25)% increased effect on your skills per summoned Spirit of Ngamahu
+  - +1 to maximum Fire Infusions
+- **Atziri's Acuity (Gloves)**
+  - 10% of Physical damage dealt by your Hits causes Blood Loss
+- **Atziri's Contempt (Spear)**
+  - Final Strikes can be performed twice in succession
+  - Spear Skills inflict a Bloodstone Lance on Hit, up to a maximum of 30 on each target
+- **Atziri's Step (Boots)**
+  - Cannot be Light Stunned by Deflected Hits
+- **Beetlebite (Boots)**
+  - Aggravate Bleeding on Enemies when they Enter your Presence
+  - 50% chance to Knock Back Bleeding Enemies with Hits
+- **Belly of the Beast (Body Armour)**
+  - Life Recovery from Flasks can Overflow Maximum Life
+- **Belmund's Bandolier (Belt)**
+  - Ammunition Skills load (100-150)% increased number of Bolts
+  - 25% chance when you Reload an empty clip for that Crossbow skill to not expend Ammunition for 4 seconds
+- **Belmund's Bane (Dagger)**
+  - Projectile Attacks Chain an additional time
+  - Hits with this Weapon Impale 5 times
+  - Extracting Impales causes you to recover 1% of Extracted damage as life over 4 seconds
+  - Targets you have Extracted Impale from cannot ever recover life
+- **Benevolence (One Hand Sword)**
+  - Rallies for (10-12)% of Weapon Damage
+- **Berek's Grip (Ring)**
+  - Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Shocked Ground
+- **Berek's Pass (Ring)**
+  - Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Chilled Ground
+- **Berek's Respite (Ring)**
+  - Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Ignited Ground
+- **Bijouborne (Belt)**
+  - (20-30)% increased Charm Charges gained *(read, but no calculation uses it)*
+- **Birth of Fury (Boots)**
+  - Drop Ignited Ground while moving, which lasts 8 seconds and Ignites as though dealing Fire Damage equal to 10% of your maximum Life
+  - Flammability cannot be inflicted on you
+- **Bitterbloom (Body Armour)**
+  - Energy Shield Recharge starts when you use a Mana Flask
+- **Blackflame (Ring)**
+  - Withered does not expire on Enemies Ignited by you
+- **Blackgleam (Quiver)**
+  - Projectiles Pierce all Ignited enemies
+- **Blackheart (Ring)**
+  - 25% chance to Intimidate Enemies for 4 seconds on Hit
+- **Blessed Bonds (Gloves)**
+  - Inflict Cold Exposure on Igniting an Enemy
+  - Inflict Fire Exposure on Shocking an Enemy
+  - Inflict Lightning Exposure on Critical Hit
+- **Blistering Bond (Ring)**
+  - You take Fire Damage instead of Physical Damage from Bleeding
+- **Blood of the Warrior (Flask)**
+  - Effect is not removed when Unreserved Life is Filled
+  - (15-30)% of Damage taken during effect Recouped as Life
+  - Gain (3-5) Rage when Hit by an Enemy during effect
+- **Bloodbarrier (Buckler)**
+  - Inflict Corrupted Blood equal to 200% of your maximum Life when you Block
+  - Deal Physical damage equal to 5% of target's Corrupted Blood when inflicting Parried
+- **Bluetongue (One Hand Sword)**
+  - Insufficient Mana doesn't prevent your Sword Skills
+- **Bonemeld (Amulet)**
+  - +1% Chance to Block per Undead Minion
+  - +50 to Armour per Undead Minion
+- **Brain Rattler (Two Hand Mace)**
+  - All damage with this Weapon causes Electrocution buildup *(read, but no calculation uses it)*
+- **Bramblejack (Body Armour)**
+  - 250% of Melee Physical Damage taken reflected to Attacker
+- **Breath of the Mountains (Charm)**
+  - Grants a Power Charge on use
+- **Briskwrap (Body Armour)**
+  - Consume a Corpse in your Presence every 3 seconds
+  - 25% chance to gain a Frenzy Charge when you Consume a Corpse
+  - Gain (1-3) Life Flask Charges when you Consume a Corpse
+  - Gain (1-3) Mana Flask Charges when you Consume a Corpse
+- **Bristleboar (Body Armour)**
+  - Gain 10 Rage when Critically Hit by an Enemy
+- **Brutus' Lead Sprinkler (One Hand Mace)**
+  - (15-20)% chance to Sunder Fully Broken Armour on hit
+  - Hits with this Weapon have 5% chance to Trigger Molten Shower per 25 Strength
+- **Cadiro's Gambit (Quiver)**
+  - Each Arrow fired is a Crescendo, Splinter, Reversing, Diamond, Covetous, or Blunt Arrow
+- **Caged Mammoth (Gloves)**
+  - Aftershocks of Slam skills have (10-20)% chance to create Jagged Ground
+  - (20-30)% increased Glory generation
+- **Cat O' Nine Tails (Belt)**
+  - Life Recovery other than Flasks cannot Recover Life to above Low Life
+- **Chainsting (Spear)**
+  - (15-25)% chance to Maim on Hit
+- **Coat of Red (Body Armour)**
+  - 25% chance to be inflicted with Bleeding when Hit
+- **Corona of the Red Sun (Helmet)**
+  - Leeching Life from your Hits causes Allies in your Presence to also Leech the same amount of Life
+- **Couture of Crimson (Body Armour)**
+  - Life Leech can Overflow maximum Life
+- **Cracklecreep (Ring)**
+  - Ignites you inflict spread to other Enemies that stay within 1.5 metres for 0.5 seconds
+- **Cradle of Blood (Flask)**
+  - Gains (2-5) Charges when you use a skill per 1% of maximum Life in that Skill's Upfront Cost
+  - Cannot be used more than once per second
+- **Crown of Thorns (Helmet)**
+  - Lose 5 Life when you use a Skill
+- **Crown of the Pale King (Helmet)**
+  - Thorns can Retaliate against all Hits
+- **Daresso's Defiance (Body Armour)**
+  - Generate 1 Glory when Hit by an Enemy
+  - Gain 1 Daresso's Dance whenever you Consume a Frenzy Charge
+  - Lose 1 Daresso's Dance when you take damage from a Hit
+- **Death's Hand (Sceptre)**
+  - Gain Unholy Might for 10 seconds when your Minions Revive
+  - Your Minions Gain Unholy Might for 10 seconds when they Revive
+  - All Damage dealt by Minions Contributes to Freeze Buildup
+- **Death's Harp (Bow)**
+  - Bow Attacks have +50% Surpassing chance to fire an additional Projectile
+  - Bow Attacks have +(250-330)% Surpassing chance to fire an additional Projectile
+  - Projectile Attacks with this weapon advance Death's Chords
+- **Deathblow (Gloves)**
+  - Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies
+- **Deathrattle (Focus)**
+  - 20% chance for Energy Shield Recharge to start when you Kill an Enemy
+- **Decree of Flight (Boots)**
+  - Gain Guard equal to (10-20)% of missing Energy Shield for 4 seconds when you Dodge Roll
+  - Divine Flight
+- **Decree of Loyalty (Body Armour)**
+  - Damage over Time cannot bypass your Energy Shield
+- **Deidbell (Helmet)**
+  - Warcries Explode Corpses dealing 10% of their Life as Physical Damage *(read, but no calculation uses it)*
+- **Demon Stitcher (Gloves)**
+  - Sacrifice (5-15)% of maximum Life to gain that much Energy Shield when you Cast a Spell
+- **Dionadair (Tower Shield)**
+  - Stun Threshold is Doubled while Blocking
+- **Doomgate (Tower Shield)**
+  - Enemies are Culled on Block
+- **Double Vision (Crossbow)**
+  - Rain Skills fire an additional Projectile
+  - When you Reload, triggers Gemini Surge to alternately gain (2-6) Cold Surges or (2-6) Fire Surges
+- **Dreadroar (Amulet)**
+  - Lose all Rage when you use a Warcry to empower 1 additional Attack per 15 Rage Lost
+  - Recover 1% of maximum Life per maximum Rage over 4 seconds when you Warcry while at maximum Rage
+- **Drillneck (Quiver)**
+  - +100% Surpassing chance to Pierce a target
+  - Attack Projectiles Return if they Pierced at least (2-4) times
+- **Duality (Quarterstaff)**
+  - Gain Finality for 0.5 seconds per Combo expended when using Skills
+  - Gain (500-1000) Guard for 0.5 seconds per Combo expended when using Skills
+- **Dustbloom (Body Armour)**
+  - Gain 1 Fragile Regrowth each second
+  - (10-50)% increased speed of Recoup Effects
+  - Maximum 10 Fragile Regrowth
+  - Lose all Fragile Regrowth when Hit
+- **Edge of Confluence (Two Hand Sword)**
+  - Hits from your Sand Disks inflict 1 Wind Blade
+  - Hits which inflict Wind Blades on Unique targets inflict +1 Wind Blade
+  - Gain Sand-Ingrained after inflicting a total of 50 Wind Blades
+- **Edyrn's Tusks (Body Armour)**
+  - Possessed by Spirit Of The Boar
+- **Elevore (Helmet)**
+  - +(30-50) to maximum Life per Charm
+  - Use a Random Charm when you Deflect a Hit
+  - Charms use no Charges *(read, but no calculation uses it)*
+  - Charms gain 0.5 charges per Second *(read, but no calculation uses it)*
+  - Charms gain 1 charge per Second *(read, but no calculation uses it)*
+- **Elysium (One Hand Sword)**
+  - Gain Sand-Ingrained after using a Skill from Ready Stance
+  - Breaks (100-150) Armour on Hit
+- **Empire's Grasp (Gloves)**
+  - Inflict Sundered Armour on Knocking back enemies with
+  - Fully Broken Armour
+- **Enezun's Charge (Wand)**
+  - 25% chance to not destroy Corpses when Consuming them
+- **Ervig's Cane (Staff)**
+  - Cannot be Light Stunned while Channeling
+  - Enemies you Heavy Stun are permanently Crushed
+  - Enemies you Hinder are Dazed
+- **Eventide Petals (Amulet)**
+  - Ice Crystals have (-3-3)% reduced maximum Life per 5% Cold Resistance you have
+- **Eyes of the Runefather (Targe)**
+  - Off-hand Hits inflict Runefather's Challenge
+  - Inflicts Runefather's Challenge on enemies 6 metres in front of you when Raised, no more than once every 2 seconds
+  - Gain 1 Runefather's Boast per Power of targets affected by Runefather's Challenge you kill
+- **Fairgraves' Curse (Bow)**
+  - 50% reduced Projectile Range
+  - Bow Rain Skills fire 50% increased number of Projectiles
+  - Attack Hits inflict Spectral Fire for 8 seconds
+- **Feathered Fortress (Targe)**
+  - No Movement Speed Penalty from Blocking Skills
+- **Fellflight (Amulet)**
+  - Gain a Power Charge every 3 seconds while Sprinting
+  - Gain 2 Rage per second while Sprinting
+- **Fidelio (Helmet)**
+  - Surprise enemies in your Presence when you break Stealth
+  - Trigger Curtain Call when your Marks Activate
+- **Fireflower (Amulet)**
+  - Take 100 Fire Damage when you Ignite an Enemy *(read, but no calculation uses it)*
+- **Font of Power (Sceptre)**
+  - When a Party Member in your Presence Casts a Spell, you
+  - Sacrifice 20% of Mana and they Leech that Mana
+- **Forgotten Warden (Body Armour)**
+  - +(70-100) to Deflection Rating per 50 missing Energy Shield
+- **Forsaken Bangle (Charm)**
+  - 50% of Chaos damage you prevent when Hit Recouped as Life and Mana during effect
+- **Fury of the King (Talisman)**
+  - Skills which require Glory generate (2-5) Glory every 2 seconds
+- **Ghostmarch (Boots)**
+  - Dodge Roll passes through Enemies
+- **Gloomform (Body Armour)**
+  - You have a Smoke Cloud around you while stationary
+- **Grasp of Undeath (Wand)**
+  - Spells you cast remove 100% of your maximum Life from a nearby
+  - Minion to deal (40-60)% more Damage
+  - Trigger Raise Husk if a Minion is killed this way
+- **Gravebind (Gloves)**
+  - Enemies in your Presence killed by anyone count as being killed by you instead
+- **Greentusk (One Hand Sword)**
+  - Parried lasts for an additional +(1-2) second
+  - Engage applies Parried on Hit while in Off-hand
+  - Hits do not remove the Parried Debuff while in your Main Hand
+  - All Hits count as Consuming the Parried Debuff while in your Main Hand
+- **Grip of Kulemak (Ring)**
+  - Abyssal Wasting you inflict has Infinite Duration
+  - (10-20)% chance to gain Onslaught for 3 seconds when you kill an enemy affected by Abyssal Wasting
+  - Gain 1 Rage when you kill an enemy affected by Abyssal Wasting
+  - Debuffs you inflict have (12-20)% increased Slow Magnitude
+  - Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage
+  - 10% chance to revive one of your Persistent Minions when you kill an
+  - Recover (3-5)% of your maximum Mana when an Enemy dies in your Presence
+  - Gain Arcane Surge when a Minion Dies
+  - Enemies you kill while they are affected by Abyssal Wasting grant 100% increased Flask Charges
+  - Projectiles have (40-50)% chance for an additional Projectile when Forking
+  - Recover (2-3)% of your maximum Life when an Enemy dies in your Presence
+  - Gain Onslaught for 4 seconds when a Minion Dies
+- **Guiding Palm (Sceptre)**
+  - 50% of your Base Life Regeneration is granted to Allies in your Presence
+- **Guiding Palm of the Eye (Sceptre)**
+  - 50% of your Base Life Regeneration is granted to Allies in your Presence
+  - Grants effect of Guided Freezing Shrine
+- **Guiding Palm of the Heart (Sceptre)**
+  - 50% of your Base Life Regeneration is granted to Allies in your Presence
+  - Grants effect of Guided Meteoric Shrine
+- **Guiding Palm of the Mind (Sceptre)**
+  - 50% of your Base Life Regeneration is granted to Allies in your Presence
+  - Grants effect of Guided Tempest Shrine
+- **Hand of Weeping Black (Sceptre)**
+  - Raise Zombie does not Consume a Corpse or Power Charge
+  - Take Physical Damage equal to 20% of your maximum Life plus maximum Energy Shield when you Raise a Zombie
+  - Raised Zombies are always empowered
+  - Raised Zombies have infinite Duration
+- **Hateforge (Gloves)**
+  - Gain a random Charge on reaching Maximum Rage, no more than once every (3-6) seconds
+  - Lose all Rage on reaching Maximum Rage
+- **Headhunter (Belt)**
+  - Runic Ward recovery can Overflow maximum Runic Ward
+  - When you kill a Rare monster, you gain its Modifiers for 60 seconds
+- **Heart of the Well (Jewel)**
+  - (5-10)% chance to Aggravate Bleeding on targets you Hit with Attacks
+  - +(30-50)% Surpassing chance to Pierce a target
+  - (10-15)% chance when a Charm is used to use another Charm without consuming Charges
+  - Recover (5-10)% of maximum Mana when a Charm is used
+  - (5-10)% of Physical Damage prevented Recouped as Life
+  - (8-14)% increased speed of Recoup Effects
+  - Recover (2-4)% of maximum Life on Killing a Poisoned Enemy
+- **Hiltless (Two Hand Sword)**
+  - You are Blood-Soaked
+  - Damage per 10 Blood Loss on you
+  - Take Physical Damage equal to 8% of your maximum Life when you use an Attack
+  - Attacks that consume Blood-Soaked deal 3 to 6 Added Physical
+  - Physical damage taken this way causes Blood Loss
+- **Hinekora's Will (Amulet)**
+  - Skills have 33% chance to not expend their Cooldowns when used
+  - 33% chance for Recouped Life or Mana to have 1000% increased Recoup Speed
+- **Hoghunt (Two Hand Mace)**
+  - Maim on Critical Hit
+- **Horror's Flight (Gloves)**
+  - Gain 1 Fear Incarnate when you Cull a target
+- **Icefang Orbit (Ring)**
+  - All Damage taken from Hits while Poisoned Contributes to Magnitude of Chill on you
+- **Idle Hands (Gloves)**
+  - You count as on Full Mana while at 90% of maximum Mana or above *(read, but no calculation uses it)*
+- **Igniferis (Amulet)**
+  - Every 4 seconds, Recover 4 Life for every 0.5 Life Recovery per second from Regeneration
+- **Immaculate Adherence (Amulet)**
+  - Convert 100% of maximum Energy Shield to maximum Divinity
+  - (0-100)% increased maximum Divinity
+  - 20% reduced maximum Divinity per Corrupted Item Equipped
+  - Skills Cost Divinity instead of Mana or Life
+- **Indigon (Helmet)**
+  - Mana Recovery other than Regeneration cannot Recover Mana
+- **Ironbound (Bow)**
+  - Projectile Attacks have (25-35)% chance to Chain
+  - Arrows Return if they have Pierced a target which had Fully Broken Armour
+- **Kaom's Heart (Body Armour)**
+  - Intimidate enemies when they Hit you
+- **Kaom's Roots (Boots)**
+  - Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15
+  - Consume 1 Crushing Pressure to Trigger Mountain's Wake every 0.2 seconds while moving
+- **Keelhaul (Belt)**
+  - Trigger Geyser Skill when you use a Flask
+- **Keeper of the Arc (Helmet)**
+  - 100% reduced Duration of Curses on you
+  - Every 5 seconds, gain a Verisium Infusion
+  - Alternating every 5 seconds:
+  - Take 30% less Damage from Hits
+- **Killjoy (Gloves)**
+  - Flasks do not recover Life
+- **Kitoko's Current (Gloves)**
+  - Lightning damage from Hits Contributes to Electrocution Buildup *(read, but no calculation uses it)*
+- **Lavianga's Spirits (Flask)**
+  - This Flask cannot be Used but applies its Effect constantly
+- **Levinstone (Ring)**
+  - Lightning Skills Chain +1 times
+- **Lifesprig (Wand)**
+  - Leeches 1% of maximum Life when you Cast a Spell
+  - After spending 200 mana your next Plant skill will be Overgrown
+- **Lioneye's Glare (Bow)**
+  - Mark Skills have +1 to Limit
+  - Repeatable Attacks with this Bow Repeat +1 time if no enemies are in your Presence
+  - Repeatable Attacks with this Bow Repeat +2 times if no enemies are in your Presence
+- **Lochtonial Caress (Gloves)**
+  - Share Charges with Allies in your Presence
+- **Loreweave (Body Armour)**
+  - 50% reduced Duration of Curses on you
+  - (-100-100)% reduced Duration of Curses on you
+  - Ignites you inflict spread to other Enemies that stay within 1.5 metres for 0.5 seconds
+  - You take Fire Damage instead of Physical Damage from Bleeding
+  - Curses you inflict spread to enemies within 3 metres when Cursed enemy dies
+  - All Damage taken from Hits while Bleeding Contributes to Magnitude of Chill on you
+  - All Damage taken from Hits while Poisoned Contributes to Magnitude of Chill on you
+  - 25% chance to Intimidate Enemies for 4 seconds on Hit
+  - (0-100)% chance to Intimidate Enemies for 4 seconds on Hit
+  - Enemies Chilled by your Hits can be Shattered as though Frozen
+  - Lightning Damage of Enemies Hitting you is Unlucky
+  - Withered does not expire on Enemies Ignited by you
+  - Gain Arcane Surge when a Minion Dies
+  - Gain Onslaught for 4 seconds when a Minion Dies
+  - Lightning Skills Chain +1 times
+  - Projectiles from Spells Chain +1 times
+  - Projectiles from Spells Fork
+  - Recover (3-5)% of your maximum Life when an Enemy dies in your Presence
+  - Recover (3-5)% of your maximum Mana when an Enemy dies in your Presence
+  - Bleeding Enemies you Kill with Hits Shatter
+  - (15-30)% chance for Spell Damage with Critical Hits to be Lucky
+  - (15-25)% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks
+  - Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Shocked Ground as being boosted by Chilled Ground as being boosted by Ignited Ground
+  - Wind Skills which can be boosted by Elemental Ground Surfaces have:
+  - 33% chance to count as being boosted by Ignited Ground,
+  - 33% chance to count as being boosted by Shocked Ground,
+  - 33% chance to count as being boosted by Chilled Ground
+- **Lycosidae (Tower Shield)**
+  - Blocking Damage Poisons the Enemy as though dealing 100 Base Chaos Damage
+- **Makoto (Two Hand Sword)**
+  - Take 100 Chaos Damage per second per Entropic Wasting while not on Low Life
+  - Gain 1 Entropic Wasting every 1 seconds if you haven't Perfectly Timed a Skill Recently
+  - Lose all Entropic Wasting when you Perfectly Time a Skill
+- **Maligaro's Virtuosity (Gloves)**
+  - Your Critical Hit Chance cannot be Rerolled
+- **Marohi Erqi (Two Hand Mace)**
+  - Heavy Stuns targets with Opening Blows
+- **Matsya (Quarterstaff)**
+  - Freeze you inflict can be Consumed +1 times before being removed
+- **Meginord's Girdle (Belt)**
+  - Gain (5-30) Rage when any Life Flask effect ends if you have at least 200 Strength
+  - Skills which require Glory generate 10 Glory every second if you have used a Life Flask Recently
+- **Melting Maelstrom (Flask)**
+  - Every 3 seconds during Effect, deal 50% of Mana spent in those seconds as Chaos Damage to Enemies within 3 metres
+  - Recover all Mana when Used
+  - Deals 25% of current Mana as Chaos Damage to you when Effect ends
+- **Merit of Service (Targe)**
+  - Allies in your Presence have Block Chance equal to yours
+- **Molten Tenet (Belt)**
+  - Enemies in your Presence Gain 10% of their Physical Damage as Extra Fire Damage
+  - 10% of Fire Damage prevented Recouped as Life
+- **Murkshaft (Quiver)**
+  - Blind Targets when you Poison them
+- **Myris Uxor (Helmet)**
+  - You have Executioner
+- **Nazir's Judgement (Quarterstaff)**
+  - Dazes on Hit *(read, but no calculation uses it)*
+- **Nebuloch (One Hand Mace)**
+  - Gain 1 Reckoning when Hit by an Enemy
+  - Damaging Attacks which do not already consume Endurance Charges consume an Endurance Charges if able to Critically Hit
+  - Damaging Attacks which do not already consume Endurance Charges consume an Endurance Charges if able to Gain 150% of damage as Chaos damage
+- **Nighthowl (Amulet)**
+  - Hits that Freeze targets always inflict Bleeding
+- **Nocturne (Buckler)**
+  - Parried enemies take more Spell Damage instead of more Attack Damage
+- **Olroth's Resolve (Flask)**
+  - Gain Guard equal to Current Runic Ward for 10 seconds when Effect ends
+  - Excess Life Recovery added as Guard for 10 seconds
+  - Lose 50% of current Runic Ward when Effect ends to gain
+  - 200% of that amount as Guard for 10 seconds
+- **Olrovasara (One Hand Mace)**
+  - On Hitting an enemy, gains maximum added Lightning damage equal to the enemy's Power for 20 seconds, up to a total of 500
+- **Opportunity (Flask)**
+  - Effect is not removed when Unreserved Life is Filled
+  - Skills have (80-120)% longer Perfect Timing window during effect
+- **Oro's Sacrifice (Two Hand Sword)**
+  - Gain 1 Frenzy Charge every 1 second while at maximum Sacrificial Flame
+- **Palm of the Dreamer (Sceptre)**
+  - Grants effect of Dreaming Gloom Shrine
+- **Penance (Crossbow)**
+  - Inactive Ammunition Skills Overload a bolt every second
+  - Enemies killed with this Weapon explode, dealing 1% of their maximum Life as Physical Damage per Impale on them to targets within 2 metres
+- **Pledge of Absolution (Gloves)**
+  - Gain Deflection Rating equal to 100% of Missing Armour
+  - (80-100)% increased Armour Break Duration
+  - Break your Armour equal to 1% of Physical Damage you deal with Hits
+  - Decimating Strike
+  - You have Divine Strikes while your Armour is Fully Broken
+  - Hits against you Break Armour equal to (40-60)% of Physical Damage
+- **Polcirkeln (Ring)**
+  - Enemies Chilled by your Hits can be Shattered as though Frozen
+- **Powertread (Boots)**
+  - 20% chance when you spawn a Remnant for it to be a Power Charge Remnant instead
+- **Pragmatism (Body Armour)**
+  - Charms use no Charges *(read, but no calculation uses it)*
+- **Prayers for Rain (Body Armour)**
+  - Energy Shield Recharge is not interrupted by Damage if Recharge began Recently
+- **Prism of Belief (Jewel)**
+  - +(1-3) to Level of all Soul Crystal:  Skills
+- **Prized Pain (Ring)**
+  - (15-25)% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks
+- **Quecholli (Two Hand Mace)**
+  - Causes Enemies to Explode on Critical kill, for 10% of their Life as Physical Damage *(read, but no calculation uses it)*
+- **Queen of the Forest (Body Armour)**
+  - Increases Movement Speed by 25%, plus 1% per 600 Evasion Rating, up to a maximum of 75%
+  - Other Modifiers to Movement Speed except for Sprinting do not apply
+- **Radiant Grief (Helmet)**
+  - Enemies in your Presence are Ignited as though dealt 100 Base Fire Damage
+- **Redbeak (One Hand Sword)**
+  - You count as on Low Life if you reached Low Life in the past 20 seconds
+- **Redblade Banner (Tower Shield)**
+  - Enemies in your Presence have double Power
+  - Gain Redblade Ferocity for 8 seconds when your Warcry counts at least 20 Power
+  - Enemies in your Presence count as having double Power
+- **Redemption (Crossbow)**
+  - Gain 1 Explosive Rhythm every (2-3) times you use a Grenade Skill
+  - Remove all Explosive Rhythm on reaching 10 to gain Explosive Fervour for 10 Seconds
+  - Gain 1 Explosive Rhythm every (1-2) time you use a Grenade Skill
+- **Redflare Conduit (Body Armour)**
+  - 20% chance to gain a Power Charge on Hit
+  - Lose all Power Charges on reaching maximum Power Charges
+  - Shocks you when you reach maximum Power Charges
+- **Reins of the Lord (Amulet)**
+  - Losing Life causes you to gain that much Corrupted Blood
+  - (25-100)% reduced additional Life Loss from Corrupted Blood
+  - When Corrupted Blood reaches half your maximum Life, remove it to gain Petrified Blood
+- **Reverie (Body Armour)**
+  - Cannot use Life Flasks
+  - Non-Unique Life Flasks apply their Effects constantly
+  - Recovery from Life Flasks cannot be Instant
+  - Recovery from your Life Flasks cannot be applied to anything other than you
+  - (40-60)% less Life Flask Recovery
+- **Riptide (Spear)**
+  - Strikes are Ancestrally Boosted, no more than once every 6 seconds
+  - (200-300)% increased Freeze Buildup inflicted on Parried targets
+- **Ryslatha's Coil (Belt)**
+  - (10-15)% reduced Charm Charges used *(read, but no calculation uses it)*
+- **Sacred Flame (Sceptre)**
+  - Allies in your Presence Regenerate (2-3)% of their Maximum Life per second
+- **Sadist's Mercy (One Hand Mace)**
+  - Hits with this Weapon inflict (2-5) Gruelling Madness
+  - Enemies in your Presence have additional Power equal to their Gruelling Madness
+- **Saitha's Spear (Spear)**
+  - Aggravating any Bleeding with this Weapon also Aggravates all Ignites on the target
+  - (25-40)% chance to Aggravate Bleeding on Hit
+- **Sanguis Heroum (Charm)**
+  - Creates Consecrated Ground on use
+- **Scold's Bridle (Helmet)**
+  - Take (25-100)% of Mana Costs you pay for Skills as Physical Damage
+- **Screamcatcher (Staff)**
+  - Debuffs you inflict have (20-30)% increased Slow Magnitude
+  - Enemies Pinned by you are Pacified
+  - Trigger Eternal Screams when you Pin a target
+- **Sculpted Suffering (One Hand Mace)**
+  - Breaks Armour equal to 40% of damage from Hits with this weapon
+  - Fully Armour Broken enemies you kill with Hits Shatter
+- **Seed of Cataclysm (Ring)**
+  - 5% reduced Critical Spell Damage Bonus per Critical Hit you've dealt with Spells Recently
+  - (15-30)% chance for Spell Damage with Critical Hits to be Lucky
+- **Seeing Stars (One Hand Mace)**
+  - Energy Generation is doubled
+- **Serle's Grit (One Hand Mace)**
+  - Skills which Empower an Attack have (10-20)% chance to not count that Attack
+  - (40-50) to (80-100) added Physical Thorns damage per Runic Plate
+- **Serpent's Egg (Amulet)**
+  - Gain an additional Charge when you gain a Charge
+- **Seske's Spoon (Dagger)**
+  - Hits Daze enemies that are on full life
+  - Recover (22-33) Mana when you Kill an Enemy with a Critical Hit
+- **Shackles of the Wretched (Gloves)**
+  - You cannot be Chilled for 6 seconds after being Chilled
+  - You cannot be Frozen for 6 seconds after being Frozen
+  - You cannot be Ignited for 6 seconds after being Ignited
+  - You cannot be Shocked for 6 seconds after being Shocked
+  - Curses you inflict are reflected back to you
+- **Shattered Moon (Wand)**
+  - Trigger Blood Moon Crystals on Hitting a Bleeding and Frozen target
+  - Aggravate Bleeding on targets you Freeze
+- **Siegebreaker (Belt)**
+  - (10-15)% reduced Charm Charges used *(read, but no calculation uses it)*
+  - -1.5 seconds to Minion Revival timer when you cast Bunkerbuster
+- **Sierran Inheritance (Body Armour)**
+  - All Damage taken from Hits Contributes to Magnitude of Chill inflicted on you
+- **Silks of Veneration (Body Armour)**
+  - +1 to maximum number of Elemental Infusions
+- **Sire of Shards (Staff)**
+  - Spells fire Projectiles in a circle
+- **Skysliver (Spear)**
+  - Rolls only the minimum or maximum Damage value for each Damage Type
+- **Sorrowshroud (Body Armour)**
+  - Shades cannot be damaged by enemies while you have no Equipped Helmet
+- **Soul Mantle (Body Armour)**
+  - Inflicts a random Curse on you when your Totems die, ignoring Curse limit
+- **Soul Tether (Belt)**
+  - Excess Life Recovery from Leech is applied to Energy Shield
+- **Spinehail (Quiver)**
+  - +100% Surpassing chance to Pierce a target
+  - Bow Attacks Sacrifice a random Reviving Minion to fire (2-3) additional Arrows
+  - Bow Attacks that Sacrifice a Minion are Pinning
+  - Bow Attacks that Sacrifice a Minion Gain (30-40)% of Damage as Extra Physical Damage
+- **Spire of Ire (Spear)**
+  - When you Consume a Charge Trigger Chaotic Surge to gain 2 Chaos Surges
+- **Stalwart Ode (Buckler)**
+  - Prevent +(5-10)% of Damage from Deflected Hits while you have a Magic Barrier
+  - Gain 1 Magic Barrier when you inflict Parried
+- **Stone of Lazhwar (Amulet)**
+  - +5% to Block chance per 10% of maximum Mana you have
+  - Lose 10% of your maximum Mana when you Block
+- **Surefooted Sigil (Amulet)**
+  - Skills which leap into the air grant Agility when you land
+- **Surge of the Tide (Talisman)**
+  - Every second Slam Skill you use while Shapeshifted is Ancestrally Boosted
+  - Every second Strike Skill you use while Shapeshifted is Ancestrally Boosted
+- **Sylvan's Effigy (Sceptre)**
+  - You can have any number of Companions of different types
+- **Tangletongue (Spear)**
+  - Final Strikes can be performed twice in succession
+- **The Auspex (Body Armour)**
+  - Enemies in your Presence gain 1 Gruelling Madness each second
+- **The Barrow Dweller (Body Armour)**
+  - Damage of Enemies Hitting you is Unlucky while you are on Low Life
+  - 50% chance to Avoid Death from Hits
+- **The Biting Gale (Body Armour)**
+  - Deflect all Hits you take while you have Endurance Charges
+  - Lose 1 Endurance Charge when you take Damage from a Deflected Hit
+  - Recover 5% of maximum Life for each Endurance Charge consumed
+- **The Black Cat (Charm)**
+  - Lightning Damage of Enemies Hitting you is Unlucky during effect
+- **The Black Doubt (Body Armour)**
+  - Damage over Time bypasses your Energy Shield
+- **The Black Insignia (Helmet)**
+  - Gain Tailwind on Critical Hit, no more than once per second
+  - Lose all Tailwind when Hit
+- **The Blood Thorn (Quarterstaff)**
+  - Inflicts Bleeding on Hit
+- **The Brass Dome (Body Armour)**
+  - Grants (10-15)% of this item's Armour to Allies in your Presence
+- **The Burrower (Ring)**
+  - Lightning Damage of Enemies Hitting you is Unlucky
+- **The Celestial Brace (Gloves)**
+  - Gain Fortified when you Block a Hit while your Shield is Raised
+  - Your Armour cannot be Broken
+- **The Dark Defiler (Sceptre)**
+  - Gain 5% of Damage as Chaos Damage per Undead Minion
+- **The Deepest Tower (Helmet)**
+  - 100% reduced Duration of Curses on you
+  - Every 5 seconds, gain a Verisium Infusion
+- **The Devouring Diadem (Helmet)**
+  - Every 3 seconds, Consume a nearby Corpse to Recover 20% of maximum Life
+- **The Empty Roar (Two Hand Mace)**
+  - Strikes deal Splash Damage
+- **The Fallen Formation (Body Armour)**
+  - Allies in your Presence gain (15-25)% of the total Armour on your equipped Armour Items
+  - Allies in your Presence gain (15-25)% of the total Evasion on your equipped Armour Items
+  - Allies in your Presence Regenerate Life equal to (2-4)% of your maximum Life per second
+  - Allies in your Presence Regenerate Mana equal to (2-4)% of your maximum Mana per second
+  - Banners always have maximum Valour
+- **The Flame of Hope (Bow)**
+  - Ignites inflicted with this Weapon Spread to other
+  - Enemies that stay within 2 metres for 0.5 seconds
+  - Modifiers which make Ignite deal damage faster also affect how quickly it Spreads
+- **The Flesh Poppet (Talisman)**
+  - Copy a random Modifier from each enemy in your Presence when you Shapeshift to an Animal form
+  - Modifiers gained this way are lost after 30 seconds or when you next Shapeshift
+- **The Gnashing Sash (Belt)**
+  - Life Recovery from Flasks can Overflow Maximum Life
+- **The Hallowed Monarch (Helmet)**
+  - On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds
+- **The Hammer of Faith (Two Hand Mace)**
+  - Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds
+- **The Hollow Mask (Helmet)**
+  - Remnants you create affect Allies in your Presence as well as you when collected
+  - (80-100)% increased Reservation Efficiency of Remnant Skills
+- **The Honoured Dead (Helmet)**
+  - Critical Hits Break (500-750) Armour
+- **The Infinite Pursuit (Boots)**
+  - (80-100)% increased Chance to be afflicted by Ailments when Hit
+- **The Knight-errant (Boots)**
+  - Gain 1 Valour for every metre travelled
+  - Alternating every 5 seconds:
+- **The Last Lament (Crossbow)**
+  - (10-20)% chance to load a bolt into all Crossbow skills on Kill
+  - Sacrifice 300 Life to not consume the last bolt when firing
+- **The Lethal Draw (Quiver)**
+  - +(15-25)% Surpassing chance to Pierce a target
+- **The Leviathan (Body Armour)**
+  - Gain 3 Leviathan Scales for each Endurance Charge you consume
+- **The Master's Reach (Gloves)**
+  - Grants Skill: Level (1-20) Untether
+  - Reveal Weaknesses against Rare and Unique enemies
+  - Eat a Soul when you Hit an enemy with an Open Weakness
+  - (80-100)% of damage taken from enemies with an Open Weakness Recouped as Life
+- **The Ordained (Spear)**
+  - Create a Fragment of Divinity in your Presence every 4 seconds
+- **The Prisoner's Manacles (Gloves)**
+  - Debuffs you inflict have (20-30)% increased Slow Magnitude
+- **The Raven's Flock (Staff)**
+  - Minions have (10-20)% chance to inflict Gruelling Madness on Hit
+- **The Road Warrior (Body Armour)**
+  - Moving while Bleeding doesn't cause you to take extra damage
+- **The Sands of Time (Sceptre)**
+  - (3-4)% increased Mana Regeneration Rate per 10 Reserved Spirit
+  - 10% increased Spell Damage per 10 Unreserved Spirit
+  - Trigger Suspend in Time on casting a Spell
+- **The Searing Touch (Staff)**
+  - Ignites you inflict spread to other Enemies that stay within 1.5 metres for 0.5 seconds
+- **The Smiling Knight (Helmet)**
+  - Aggravate Bleeding on targets you Critically Hit with Attacks
+- **The Sunken Vessel (Body Armour)**
+  - Physical Damage of Enemies Hitting you is Unlucky
+- **The Taming (Ring)**
+  - Wind Skills which can be boosted by Elemental Ground Surfaces have:
+  - (25-50)% chance to count as being boosted by Ignited Ground,
+  - (25-50)% chance to count as being boosted by Shocked Ground,
+  - (25-50)% chance to count as being boosted by Chilled Ground
+- **The Thaumic Draw (Quiver)**
+  - Benefits granted by Archmage also apply to Attacks
+  - Benefits granted by Mana Tempest also apply to Attacks
+- **The Unborn Lich (Staff)**
+  - Grants Skill: Level (1-20) His Grave Command
+  - Enemies you kill have a (5-10)% chance to explode, dealing a quarter of their maximum Life as Chaos damage *(read, but no calculation uses it)*
+  - Archon recovery period expires (25-35)% faster
+  - (25-35)% increased Archon Buff duration
+  - (13-31)% increased Magnitude of Unholy Might buffs you grant
+  - +(3-4) maximum stacks of Puppet Master
+  - +(1-2) to maximum number of Elemental Infusions
+- **The Unleashed (Body Armour)**
+  - (15-25)% of Damage taken from Hits bypasses Energy Shield if Energy Shield is below half
+  - Gain 1 Runic Binding on Hit with Spells, no more than once every 0.5 seconds
+  - Lose all Runic Bindings when you Shapeshift to gain that much Unbound Potential
+- **The Watcher in the Dark (Staff)**
+  - Minions explode on death, dealing (8-12)% of their maximum life as Physical Damage to enemies within 2 metres
+- **Thief's Torment (Ring)**
+  - 50% reduced Duration of Curses on you
+- **Thunderstep (Boots)**
+  - Skills which leap into the air Trigger Thunderous Impact when you land
+- **Tidebreaker (Two Hand Mace)**
+  - Strikes deal Splash Damage
+  - Trigger Anchor Drop Skill when you Heavy Stun Rare and Unique Enemies
+- **Torchoak Step (Boots)**
+  - Totems gain Fire Thorns damage equal to (80-100)% of their maximum Life
+  - Your Totems Ignite Enemies within a radius of 2 metres as though dealing Base Fire Damage equal to (160-200)% of their maximum Life
+- **Trampletoe (Boots)**
+  - Deal 30% of Overkill damage to enemies within 2 metres of the enemy killed
+- **Twisted Empyrean (Two Hand Mace)**
+  - Skills which create Fissures have a 50% chance to create an additional Fissure
+  - Convert 100% of Fire Damage with Mace Skills to Cold Damage
+- **Tyranny's Grip (Spear)**
+  - Strikes deal Splash Damage
+  - Knocks Back Enemies on Hit
+- **Uhtred's Chalice (Flask)**
+  - Mana Recovery from Flasks can Overflow maximum Mana during Effect
+- **Umbilicus Immortalis (Belt)**
+  - Your Life Flask also applies to your Minions
+  - Minions cannot Die while affected by a Life Flask
+  - Undead Minions cannot be killed
+  - Undead Minions deal 5% less damage per 5% of maximum Life they have missing
+- **Valako's Roar (Charm)**
+  - Grants a Frenzy Charge on use
+- **Veilpiercer (Ring)**
+  - Curses you inflict spread to enemies within 3 metres when Cursed enemy dies
+- **Venopuncture (Ring)**
+  - All Damage taken from Hits while Bleeding Contributes to Magnitude of Chill on you
+  - Bleeding Enemies you Kill with Hits Shatter
+- **Vestige of Darkness (Helmet)**
+  - The Bodach haunts your Presence
+- **Vile Communion (Amulet)**
+  - When you cast a Spell, set a Mana Flask with greater than 50% of maximum Charges remaining to 50%
+  - That Spell deals 2% more Chaos Damage over Time per Flask Charge removed this way
+  - Consume all Power Charges every 8 seconds to cause Mana Flasks to gain 20 Flask Charges per Power Charge Consumed
+- **Viper's Pledge (Dagger)**
+  - Regenerate 0.33 Life per second per 10 Corrupted Blood removed by your Hits Recently
+  - Projectiles from Dagger Skills can Chain from any number of Bleeding targets
+- **Voll's Protector (Body Armour)**
+  - 25% chance to gain a Power Charge on Critical Hit
+- **Waistgate (Belt)**
+  - Runic Ward recovery can Overflow maximum Runic Ward
+- **Wake of Destruction (Boots)**
+  - Drop Shocked Ground while moving, lasting 8 seconds
+- **Wandering Reliquary (Body Armour)**
+  - 50% of Physical Damage prevented Recouped as Life
+- **Widow's Reign (Body Armour)**
+  - until you take no Damage to Life for 3 seconds
+- **Window to Paradise (Tower Shield)**
+  - Inflict Elemental Exposure to enemies 3 metres in front of you for 4 seconds, every 0.25 seconds while Raised
+- **Windripper (Bow)**
+  - 50% reduced Projectile Range
+- **Winter's Bite (Dagger)**
+  - Hits with this Weapon Impale Frozen Enemies 5 times
+  - Treat Cold Damage as though it was Physical for determining Impale Magnitude
+  - Freezes targets with Opening Blows, no more than once per enemy
+- **Wulfsbane (Tower Shield)**
+  - Intimidate Enemies on Block for 8 seconds
+- **Wylund's Stake (One Hand Mace)**
+  - Breaks (30-50) Armour on Hit
+  - Inflicts Elemental Exposure when this Weapon Fully Breaks Armour
+- **Yriel's Fostering (Body Armour)**
+  - You can have two Companions of different types
+- **Zerphi's Genesis (Belt)**
+  - Runic Ward recovery can Overflow maximum Runic Ward
+  - (25-50)% increased Corrupted Charms effect duration
+  - 50% of Charges consumed by used Charms are granted to your Life Flasks
+  - 50% of Charges consumed by used Life Flasks are granted to your Charms
+  - (10-30)% increased Charm Charges used *(read, but no calculation uses it)*
+- **Zerphi's Serape (Body Armour)**
+  - Gain 1 Tailwind when you enter Stealth
+  - Life Regeneration can Overflow Maximum Life
+
+### Unique items: not counted (5)
+
+- **Arakaali's Gift (Charm)**
+  - Recover Life equal to (15-20)% of Mana Flask's Recovery Amount when used
+  - Recover Mana equal to (15-20)% of Life Flask's Recovery Amount when used
+- **Beira's Anguish (Charm)**
+  - (20-25)% Chance to gain a charge when you kill an enemy
+  - Creates Ignited Ground for 4 seconds when used, Igniting enemies as though dealing Fire damage equal to 500% of your maximum Life
+- **Nascent Hope (Charm)**
+  - (20-25)% Chance to gain a charge when you kill an enemy
+  - Energy Shield Recharge starts on use
+- **Rite of Passage (Charm)**
+  - Possessed by Spirit Of The Bear for (10-20) seconds on use
+  - Possessed by Spirit Of The Boar for (10-20) seconds on use
+  - Possessed by Spirit Of The Cat for (10-20) seconds on use
+  - Possessed by Spirit Of The Owl for (10-20) seconds on use
+  - Possessed by Spirit Of The Ox for (10-20) seconds on use
+  - Possessed by Spirit Of The Primate for (10-20) seconds on use
+  - Possessed by Spirit Of The Serpent for (10-20) seconds on use
+  - Possessed by Spirit Of The Stag for (10-20) seconds on use
+  - Possessed by Spirit Of The Wolf for (10-20) seconds on use
+- **The Fall of the Axe (Charm)**
+  - Grants Onslaught during effect
+
+### Unique items: counted (244)
+
+Abyssus (Helmet); Adonia's Ego (Wand); Against the Darkness (Jewel); Alpha's Howl (Helmet); Andvarius (Ring); Apron of Emiran (Body Armour); Arvil's Wheel (Targe); Ashrend (Body Armour); Asphyxia's Wrath (Quiver); Assailum (Helmet); Astramentis (Amulet); Atsak's Sight (Helmet); Atziri's Disdain (Helmet); Atziri's Rule (Staff); Atziri's Splendour (Body Armour); Aurseize (Gloves); Beacon of Azis (Amulet); Beyond Reach (Quiver); Birthright Buckle (Belt); Black Sun Crest (Helmet); Blackbraid (Body Armour); Blood Price (Helmet); Blueflame Bracers (Gloves); Bones of Ullr (Boots); Briarpatch (Boots); Bronzebeard (Helmet); Brynhand's Mark (One Hand Mace); Bursting Decay (Ring); Bushwhack (Boots); Byrnabas (Belt); Calgyra's Arc (Buckler); Call of the Brotherhood (Ring); Candlemaker (Gloves); Carnage Heart (Amulet); Carrion Call (Focus); Chernobog's Pillar (Tower Shield); Chober Chaber (Two Hand Mace); Choir of the Storm (Amulet); Cloak of Defiance (Body Armour); Cloak of Flame (Body Armour); Collapsing Horizon (Quarterstaff); Constricting Command (Helmet); Controlled Metamorphosis (Jewel); Cornathaum (Helmet); Corpsewade (Boots); Cospri's Will (Body Armour); Coward's Legacy (Belt); Crest of Ardura (Crest Shield); Crown of Eyes (Helmet); Crown of the Victor (Helmet); Cursecarver (Wand); Daevata's Wind (Spear); Darkness Enthroned (Belt); Darkray Vectors (Boots); Death Articulated (Gloves); Death Rush (Ring); Decree of Acuity (Helmet); Defiance of Destiny (Amulet); Doedre's Damning (Ring); Doedre's Tenure (Gloves); Doomfletch (Bow); Doryani's Prototype (Body Armour); Dreadfist (Gloves); Dream Fragments (Ring); Dreamer's Benediction (Gloves); Dunkelhalt (Buckler); Dusk Vigil (Staff); Duskblight (Boots); Earthbound (Staff); Effigy of Cruelty (Focus); Enfolding Dawn (Body Armour); Erian's Cobble (Helmet); Eshtera's Path (Ring); Essentia Sanguis (Gloves); Evergrasping Ring (Ring); Eye of Chayula (Amulet); Ezomyte Peak (Helmet); Facebreaker (Gloves); Fixation of Yix (Amulet); Flesh Crucible (Jewel); For Utopia (Charm); Forbidden Gaze (Helmet); Foxshade (Body Armour); From Nothing (Jewel); Frostbreath (One Hand Mace); Gamblesprint (Boots); Geofri's Sanctuary (Body Armour); Ghostwrithe (Body Armour); Gifts from Above (Ring); Glimpse of Chaos (Helmet); Gloamgown (Body Armour); Glowswarm (Ring); Goldrim (Helmet); Goregirdle (Belt); Grand Spectrum (Jewel); Grand Spectrum (Jewel); Grand Spectrum (Jewel); Greed's Embrace (Body Armour); Greymake (Helmet); Grip of Winter (Gloves); Hand of Wisdom and Action (Gloves); Heartbound Loop (Ring); Heatshiver (Helmet); Heroic Tragedy (Jewel); Hinekora's Sight (Amulet); Horns of Brynden (Helmet); Hrimnor's Hymn (Two Hand Mace); Hyrri's Ire (Body Armour); Hysseg's Claw (Talisman); Icetomb (Body Armour); Idol of Uldurn (Amulet); Ingenuity (Belt); Innsmouth (Helmet); Irongrasp (Body Armour); Ironride (Helmet); Jarngreipr (Gloves); Kalandra's Touch (Ring); Kaltenhalt (Buckler); Leer Cast (Helmet); Legionstride (Boots); Leopold's Applause (Gloves); Lightning Coil (Body Armour); Ligurium Talisman (Amulet); Liminal Coil (Wand); Luminous Pace (Boots); Mageblood (Belt); Mahuxotl's Machination (Crest Shield); Mask of the Sanguimancer (Helmet); Mask of the Stitched Demon (Helmet); Megalomaniac (Jewel); Midnight Braid (Belt); Mind of the Council (Helmet); Ming's Heart (Ring); Mist Whisper (Crossbow); Mjolner (One Hand Mace); Morior Invictus (Body Armour); Necromantle (Body Armour); Ngamahu's Chosen (Charm); Nightfall (Tower Shield); Nightscale (Gloves); Nightwalker (Boots); Northpaw (Gloves); Oaksworn (Crest Shield); Obern's Bastion (Boots); Original Sin (Ring); Painter's Servant (Gloves); Pale Sovereign's Demand (Jewel); Pariah's Embrace (Body Armour); Perandus Seal (Ring); Perfidy (Body Armour); Periphery (Bow); Pillar of the Caged God (Quarterstaff); Plaguefinger (Gloves); Prism Guardian (Crest Shield); Quatl's Molt (Body Armour); Quill Rain (Bow); Rampart Raptor (Crossbow); Rathpith Globe (Focus); Rearguard (Quiver); Revered Resin (Amulet); Rise of the Phoenix (Crest Shield); Rondel de Ezo (Buckler); Rondel of Fragility (Amulet); Runeseeker's Call (Wand); Sable Edge (Two Hand Sword); Sacrosanctum (Body Armour); Saffell's Frame (Crest Shield); Safrin's Resolve (Ring); Sands of Silk (Body Armour); Sandstorm Visage (Helmet); Sanguine Diviner (Wand); Serpent's Lesson (Focus); Seven-League Step (Boots); Shankgonne (Boots); Shavronne's Satchel (Belt); Shiversting (Two Hand Sword); Shyaba (Two Hand Mace); Silverthorne (Buckler); Sine Aequo (Gloves); Skin of the Loyal (Body Armour); Slivertongue (Bow); Snakebite (Gloves); Snakepit (Ring); Solerai's Radiance (Belt); Solus Ipse (Helmet); Spiteful Floret (Talisman); Splinter of Lorrata (Spear); Splinterheart (Bow); Split Personality (Jewel); Starkonja's Head (Helmet); Strugglescream (Amulet); Sunsplinter (Buckler); Svalinn (Tower Shield); Taryn's Shiver (Staff); Temporalis (Body Armour); Tetzlapokal's Desire (Body Armour); The Adorned (Jewel); The Anvil (Amulet); The Bringer of Rain (Helmet); The Burden of Shadows (Staff); The Coming Calamity (Body Armour); The Covenant (Body Armour); The Eternal Spark (Focus); The Everlasting Gaze (Amulet); The Mutable Star (Body Armour); The Pandemonius (Amulet); The Rat Cage (Body Armour); The Sentry (Quarterstaff); The Surrender (Tower Shield); The Three Dragons (Helmet); The Vertex (Helmet); The Vile Knight (Helmet); The Wailing Wall (Tower Shield); The Wanderer (Body Armour); The Whispering Ice (Staff); The Wicked Quill (Wand); Threaded Light (Focus); Thrillsteel (Helmet); Thunderfist (Gloves); Titanrot Cataphract (Body Armour); Treefingers (Gloves); Trenchtimbre (One Hand Mace); Trephina (Two Hand Mace); Undying Hate (Jewel); Ungil's Harmony (Amulet); Valako's Vice (Gloves); Veil of the Night (Helmet); Ventor's Gamble (Ring); Vigilant View (Ring); Vis Mortis (Body Armour); Visage of Ayah (Helmet); Voices (Jewel); Voltaxic Rift (Bow); Vow of Naoma (Body Armour); Wanderlust (Boots); Waveshaper (Body Armour); Whisper of the Brotherhood (Ring); Widowhail (Bow); Windscream (Boots); Wings of Caelyn (Helmet); Wondertrap (Boots); Xoph's Blood (Amulet); Yoke of Suffering (Amulet); Zaida's Longevity (Ring).
+
+### Unique items: nothing to count (1)
+
+Tabula Rasa (Body Armour).

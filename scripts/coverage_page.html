@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What the app counts</title>
+<meta name="claude:search" content="A running list of Path of Exile 2 passives and unique items, showing which effects the price checker's build calculator counts, counts partly, or misses. Search it, filter it by kind and by verdict, and see which gaps are worth modelling first. A coloured dot stands for each passive or unique. Also: coverage list, audit, backlog, checklist.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Alegreya:wght@700&display=swap">
+<!-- Filled in by scripts/coverage.py (--page): it puts the picks into DATA and
+     writes the list itself beside this page as things.json. -->
+<style>
+/* The dots use the game's own item colours: magic blue, rare yellow, unique orange. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#15121f);--ink:light-dark(#1d1830,#ece9f6);--soft:light-dark(#5d5674,#aaa3c2);--rule:light-dark(#ddd9e8,#373050);--field:light-dark(#f3f1f9,#1f1a2e);
+--yes:light-dark(#4b45b8,#a5a1f2);--part:light-dark(#7d5a00,#f0c75e);--no:light-dark(#b23c0e,#f5824f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Alegreya Sans",Calibri,sans-serif;overflow-x:clip}
+.band{padding:clamp(26px,4vw,52px) max(16px,calc((100vw - 1180px)/2),4vw)}
+h1,h2{font-family:Alegreya,Georgia,serif;line-height:1.08;margin:0 0 .4em;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(26px,3.4vw,34px)}
+p{margin:0 0 .8em;max-width:68ch}
+.top{background:#221a3a;color:#f2effb}
+.top p{color:#cbc4e2}
+#field{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 40px;margin-top:26px}
+/* The notables are by far the most: a row of their own above the other three. */
+#field>:first-child{grid-column:1/-1}
+#field h3{margin:0 0 8px;font-size:18px}
+.dots{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:8px}
+.dots i{width:9px;height:9px;border-radius:50%;background:#574d78}
+.dots .counted{background:#918cf0}.dots .partly{background:#f0c75e}.dots .not{background:#ee6c37}
+.tally{display:flex;flex-wrap:wrap;gap:0 6px;margin-left:-8px}
+.tally button{background:none;border:0;color:inherit;font:inherit;min-height:44px;padding:0 8px;cursor:pointer;border-radius:6px}
+.tally button:hover{background:#362b58}
+.tally b{font-size:22px}.tally .counted b{color:#aaa6f7}.tally .partly b{color:#f0c75e}.tally .not b{color:#ff8a58}
+ol{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px}
+ol li{border-top:1px solid var(--rule);padding:14px 0}
+ol h3{margin:0;font-size:19px;line-height:1.25}
+ol p{margin:4px 0;font-size:16px}
+.small{color:var(--soft);font-size:15px}
+.tools{display:grid;gap:12px;margin:18px 0}
+#find{font:inherit;width:100%;min-height:48px;padding:0 14px;border:1px solid var(--soft);border-radius:8px;background:var(--bg);color:inherit}
+.pick{display:flex;flex-wrap:wrap;gap:6px}
+.pick button,#more{font:inherit;font-size:16px;min-height:44px;padding:0 14px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:inherit;cursor:pointer}
+.pick button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--no);outline-offset:2px}
+.list{background:var(--field)}
+article{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:4px 28px;border-top:1px solid var(--rule);padding:12px 0}
+article h3{margin:0;font-size:18px;line-height:1.3}
+article ul{margin:0;padding:0;list-style:none}
+article li{padding:2px 0 2px 20px;position:relative;white-space:pre-line;overflow-wrap:anywhere}
+article li::before{content:"";position:absolute;left:2px;top:.62em;width:9px;height:9px;border-radius:50%;background:var(--soft)}
+li.counted::before{background:var(--yes)}li.ticked::before{background:none;border:2px solid var(--yes)}li.not::before{background:var(--no)}
+.v-counted{color:var(--yes)}.v-partly{color:var(--part)}.v-not{color:var(--no)}
+summary{cursor:pointer;color:var(--soft);min-height:32px;font-size:15px}
+#more{margin-top:16px}
+@media(max-width:700px){#field,ol,article{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="band top">
+<h1 id="title">What the app counts, and what it misses</h1>
+<p>Every dot is one passive or unique item. Tap a number to list them.</p>
+<div id="field"></div>
+</header>
+<main>
+<section class="band">
+<h2>Model these first</h2>
+<p>Common effects with a plain rule that change damage or survival. Best first.</p>
+<ol id="first"></ol>
+<p id="working"></p>
+</section>
+<section class="band list" id="all">
+<h2>The whole list</h2>
+<div class="tools">
+<label for="find" class="small">Search names and effects</label>
+<input id="find" type="search" placeholder="Try: Withered, Headhunter, Frenzy Charge" autocomplete="off">
+<div class="pick" id="groups" role="group" aria-label="Kind"></div>
+<div class="pick" id="verdicts" role="group" aria-label="Verdict"></div>
+</div>
+<p id="count" class="small" aria-live="polite">Loading the list…</p>
+<div id="rows"></div>
+<button id="more" hidden>Show 60 more</button>
+</section>
+<section class="band">
+<h2>How to read it</h2>
+<p>Counted means the app reads the effect and its calculations use it. It doesn't mean each number was checked against the game.</p>
+<p>A hollow dot means the effect counts only once its box in the Configuration window is ticked, or when the skill rotation sets it.</p>
+<p>Partly means at least one effect on it counts and at least one doesn't. An effect that is only half understood adds nothing, so it is listed as not counted.</p>
+<p class="small" id="source"></p>
+</section>
+</main>
+<script>
+{
+const D=/*DATA*/null;
+const $=id=>document.getElementById(id);
+const WORDS={counted:'Counted',partly:'Partly counted',not:'Not counted',nothing:'Nothing to count'};
+const GROUPS=['Keystones','Notables','Ascendancy passives','Unique items'];
+// Text only ever goes in as text: effects hold < and & now and then.
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+let things=[],shown=60,at={g:'',v:'gaps',q:''};
+
+D.first.forEach(f=>{const li=el('li');li.append(el('h3','',f.title),el('p','',f.why),el('p','small',`${f.effort[0].toUpperCase()+f.effort.slice(1)} to do. For ${f.kind}. On ${f.who.join(', ')}.`));$('first').append(li)});
+D.working.forEach(f=>{$('working').append(el('b','','Being worked on now: '),`${f.title}. On ${f.who.join(', ')}.`)});
+$('source').textContent=`Path of Building ${D.pob} data with the app's own additions. Made ${D.date}.`;
+
+const fits=t=>(!at.g||t.g===at.g)&&(at.v==='all'||(at.v==='gaps'?t.v==='partly'||t.v==='not':t.v===at.v))&&(!at.q||at.q.toLowerCase().split(/\s+/).every(w=>t.s.includes(w)));
+const lines=ls=>{const u=el('ul');ls.forEach(([x,v])=>u.append(el('li',v,v==='ticked'?x+' (when ticked)':x)));return u};
+function row(t){
+  const a=el('article'),h=el('div'),b=el('div');
+  h.append(el('h3','',t.n),el('span','small v-'+t.v,WORDS[t.v]),el('span','small',' · '+t.g));
+  const gaps=t.l.filter(l=>l[1]==='not'),rest=t.l.filter(l=>l[1]!=='not');
+  if(gaps.length)b.append(lines(gaps));
+  // What counts already is folded away beside gaps: the gaps are the point.
+  if(rest.length&&gaps.length&&!at.q){const d=el('details');d.append(el('summary','',`${rest.length} more ${rest.length>1?'effects':'effect'} on it`),lines(rest));b.append(d)}
+  else if(rest.length)b.append(lines(rest));
+  a.append(h,b);return a}
+function draw(){
+  const hits=things.filter(fits);
+  $('rows').replaceChildren(...hits.slice(0,shown).map(row));
+  $('count').textContent=hits.length?`${hits.length} found, showing ${Math.min(shown,hits.length)}.`:'Nothing matches. Try fewer words, or "All" below the search box.';
+  $('more').hidden=hits.length<=shown;
+  for(const b of document.querySelectorAll('.pick button'))b.setAttribute('aria-pressed',at[b.dataset.k]===b.dataset.x)}
+const set=(k,x)=>{at[k]=x;shown=60;draw();window.claude?.hot?.snapshot?.(()=>at)};
+const pick=(box,k,all)=>all.forEach(([x,w])=>{const b=el('button','',w);b.id=`${k}-${x.toLowerCase().replace(/ /g,'-')||'any'}`;b.dataset.k=k;b.dataset.x=x;b.onclick=()=>set(k,x);$(box).append(b)});
+pick('groups','g',[['','Everything'],...GROUPS.map(g=>[g,g])]);
+pick('verdicts','v',[['gaps','Anything missing'],['not','Not counted'],['partly','Partly counted'],['counted','Counted'],['all','All']]);
+$('find').oninput=e=>set('q',e.target.value.trim());
+$('more').onclick=()=>{shown+=60;draw()};
+
+function field(){
+  for(const g of ['Notables',...GROUPS.filter(g=>g!=='Notables')]){
+    const of=things.filter(t=>t.g===g),box=el('div'),dots=el('div','dots'),tally=el('div','tally');
+    dots.setAttribute('aria-hidden','true');
+    for(const v in WORDS)for(const t of of)if(t.v===v){const i=el('i',v);i.title=t.n;dots.append(i)}
+    for(const v of ['counted','partly','not']){
+      const b=el('button',v);b.append(el('b','',of.filter(t=>t.v===v).length),' '+{counted:'counted',partly:'partly',not:'missing'}[v]);
+      b.onclick=()=>{at.q=$('find').value='';at.g=g;set('v',v);$('all').scrollIntoView()};tally.append(b)}
+    box.append(el('h3','',`${g} (${of.length})`),dots,tally);$('field').append(box)}}
+function start(kept){
+  if(kept&&'v' in kept){at={...at,...kept};$('find').value=at.q}
+  fetch('things.json').then(r=>{if(!r.ok)throw r.status;return r.json()}).then(all=>{
+    things=all;for(const t of things)t.s=(t.n+' '+t.g+' '+t.l.map(l=>l[0]).join(' ')).toLowerCase();
+    const p=things.filter(t=>t.g!=='Unique items'),u=things.filter(t=>t.g==='Unique items'),n=x=>Math.round(100*x.filter(t=>t.v==='counted').length/x.length);
+    $('title').textContent=`The app fully counts ${n(p)}% of special passives and ${n(u)}% of unique items`;
+    field();draw()}).catch(()=>{$('count').textContent="The list didn't load. Reload the page to try again."})}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+}
+</script>
+</body>
+</html>
