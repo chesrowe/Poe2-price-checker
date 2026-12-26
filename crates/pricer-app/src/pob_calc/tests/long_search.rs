@@ -1181,3 +1181,66 @@ fn a_long_search_seed_is_put_in_not_searched_again() {
     );
     assert_eq!(put_in.moves.len(), searched.moves.len());
 }
+
+/// The whole passive trees keep what a worn off-hand needs, as the
+/// optimizer's own refunds do. A friend of Ches's was told by the long
+/// search's best tree to refund Giant's Blood (2026-12-26).
+#[test]
+#[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+fn the_long_searchs_trees_keep_the_passive_an_off_hand_needs() {
+    use super::optimizer::{TWO_HANDER, hold_two_handers};
+    use pricer_core::long_search::LongAsk;
+    use pricer_core::optimize::OptimizeRequest;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+    calc.load(&build).unwrap();
+    let giants_blood = hold_two_handers(&mut calc, TWO_HANDER);
+    // Few points, many refunds: the keystone, worth nothing by PoB's
+    // calculator, and the way to it are the first to go (they do, in the
+    // first tree, without the rule).
+    let ask = OptimizeRequest {
+        gems: false,
+        items: false,
+        rares: false,
+        anoints: false,
+        jewels: false,
+        socketables: false,
+        flasks: false,
+        points: 4,
+        respec: 12,
+        ..OptimizeRequest::default()
+    };
+    let long = LongAsk {
+        worker: 0,
+        workers: 1,
+        tick_seconds: Some(0.5),
+        ..LongAsk::default()
+    };
+    let mut finds = Vec::new();
+    let started = std::time::Instant::now();
+    calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+        LongEvent::Find(f) => {
+            finds.push(*f);
+            true
+        }
+        LongEvent::TriedAgain(_) => true,
+        LongEvent::Tick { .. } => {
+            finds.iter().filter(|f| f.stage == "trees").count() < 2
+                && started.elapsed() < Duration::from_secs(60)
+        }
+    })
+    .unwrap();
+    for f in &finds {
+        let text: Vec<&str> = f.moves.iter().map(|m| m.text.as_str()).collect();
+        println!("{} {} {text:?}", f.stage, f.score);
+    }
+    assert!(finds.iter().any(|f| f.stage == "trees"), "no tree found");
+    assert!(
+        finds.iter().all(|f| f.tree_alloc.contains(&giants_blood)),
+        "a tree gave up Giant's Blood"
+    );
+}

@@ -810,6 +810,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         mut main,
         mut spare_points,
         mut used_points,
+        held_passives,
     }) = crate::optimize::prepare(&req)?
     else {
         return Ok(());
@@ -926,6 +927,13 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         }
         _ => fresh(),
     };
+    // Finds of a version that would refund Giant's Blood under two
+    // two-handers. The rest of the search is kept: starting everyone's again
+    // (VERSION) would cost days of it for a fault few builds can have.
+    let dropped = state.drop_refunds_of(&held_passives, started_at);
+    if dropped > 0 {
+        eprintln!("{dropped} finds refunded a passive your off-hand needs: worked out again");
+    }
     state.ask = ask.clone();
     state.goal_label = goal_label.clone();
     state.points = spare_points.zip(used_points).map(|(a, b)| [a, b]);
@@ -2006,6 +2014,100 @@ mod tests {
         let s = read(&file).unwrap();
         assert_eq!(s.status, Status::Stopped);
         assert_eq!(s.build_hash, second);
+    }
+
+    /// Continue on a search whose best find, and the start it all stands
+    /// on, refunded a passive the off-hand needs (one kept from before
+    /// v0.1.240; a friend of Ches's had one, 2026-12-26): its score is of a
+    /// build that can't be, and nothing true would ever have beaten it.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn going_on_drops_finds_that_empty_the_off_hand() {
+        use crate::pob_calc::tests::optimizer::{TWO_HANDER, hold_two_handers};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::write(&build, include_str!("../../../fixtures/pob/build.xml")).unwrap();
+        let giants_blood = {
+            let pob = crate::pob_calc::find(&dir).unwrap();
+            let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+            calc.load(&build).unwrap();
+            let id = hold_two_handers(&mut calc, TWO_HANDER);
+            calc.save(false).unwrap();
+            id
+        };
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 3,
+            ..OptimizeRequest::default()
+        };
+        let go = |fresh: bool| {
+            let req = Request {
+                config: pricer_core::config::Config::default(),
+                cache_dir: cache.path().to_owned(),
+                file: Some(build.clone()),
+                ask: ask.clone(),
+                prices: None,
+                save_prices: None,
+                always: Vec::new(),
+                find_passive: None,
+                rotation: None,
+                pack: None,
+                layout: None,
+                fight: None,
+                ask_file: None,
+                json: false,
+            };
+            let long = LongRun {
+                workers: Some(1),
+                hours: Some(40.0 / 3600.0),
+                fresh,
+                pause: false,
+                tick_seconds: Some(0.5),
+                ..LongRun::default()
+            };
+            run(req, long).unwrap();
+            states(cache.path()).into_iter().next().unwrap()
+        };
+        let (file, mut s) = go(true);
+        let seed = s.seed.clone().expect("a seed");
+        assert!(seed.tree_alloc.contains(&giants_blood));
+        // As the older version left it.
+        const WRONG: f64 = 1e12;
+        let mut wrong = seed.clone();
+        wrong.tree_alloc.retain(|id| *id != giants_blood);
+        wrong.score = WRONG;
+        s.refunds_checked = false;
+        s.seed = Some(wrong.clone());
+        wrong.stage = "trees".into();
+        wrong.score = WRONG * 2.0;
+        s.top = vec![wrong];
+        if let Some(c) = s.workers.get_mut(&0).unwrap().cursor.as_object_mut() {
+            c.insert("best".into(), (WRONG * 2.0).into());
+        }
+        write(&file, &s).unwrap();
+        let (_, s) = go(false);
+        println!(
+            "{:?} {:?} {:?}",
+            s.seed.as_ref().map(|f| f.score),
+            s.best(),
+            s.tally
+        );
+        assert!(
+            s.best().is_none_or(|b| b < WRONG),
+            "the wrong find stays on top"
+        );
+        let again = s.seed.expect("the start worked out again");
+        assert!(again.score < WRONG);
+        assert!(again.tree_alloc.contains(&giants_blood));
     }
 
     /// Told to keep to one kind of change and then another while it runs
