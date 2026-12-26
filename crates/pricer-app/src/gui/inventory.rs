@@ -73,6 +73,47 @@ pub fn show(ui: &mut Ui, slots: &[Slot], moves: &[Move], priced: Option<&UniqueP
     }
 }
 
+/// The inventory as My character's Items tab shows it: what is worn, `tip` telling of the slot hovered (by
+/// PoB's name of it), and the one `picked` outlined. Returns the slot
+/// hovered and the slot clicked.
+pub fn worn(
+    ui: &mut Ui,
+    slots: &[Slot],
+    picked: Option<&str>,
+    tip: impl Fn(&mut Ui, &str),
+) -> (Option<&'static str>, Option<&'static str>) {
+    let back = backdrop(ui, slots);
+    let (mut hovered, mut clicked) = (None, None);
+    for (i, slot) in slots.iter().enumerate() {
+        let p = slot.place;
+        let rect = back.at(p.x, p.y, p.w, p.h);
+        let id = ui.scope_id().with(("inventory-worn", i));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let on = picked == Some(p.slot);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, p.slot));
+        paint_slot(ui, slot, &[], rect, response.hovered(), back.framed(p.slot));
+        if on {
+            ui.painter()
+                .rect_stroke(rect, 0.0, Stroke::new(2.0, PICKED_EDGE), StrokeKind::Inside);
+        }
+        if response.hovered() {
+            hovered = Some(p.slot);
+        }
+        if response.clicked() {
+            clicked = Some(p.slot);
+        }
+        response.on_hover_ui(|ui| {
+            ui.label(RichText::new(p.slot).color(MUTED).small());
+            if slot.worn.is_some() {
+                tip(ui, p.slot);
+            } else {
+                ui.label("Nothing worn.");
+            }
+        });
+    }
+    (hovered, clicked)
+}
+
 /// What the set-up's picker says of a slot: whether the search may change
 /// it, and its budget as shown (`≤ 50 ex`; none: any price).
 pub struct Mark {

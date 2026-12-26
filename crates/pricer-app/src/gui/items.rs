@@ -110,6 +110,10 @@ pub struct Items {
     pub failed: Option<String>,
     pub problem: Option<String>,
     skill: Option<String>,
+    /// The slot clicked on the inventory, whose row in the list is lit, and
+    /// whether the list is still to be scrolled to it.
+    slot_lit: Option<String>,
+    slot_to_show: bool,
     pub picked_skill: Option<String>,
     pub whose: Option<String>,
     pub mismatch: Option<String>,
@@ -150,6 +154,8 @@ impl Items {
             failed: None,
             problem: None,
             skill: None,
+            slot_lit: None,
+            slot_to_show: false,
             picked_skill: None,
             whose: None,
             mismatch: None,
@@ -585,6 +591,41 @@ pub(super) fn rarity_colour(rarity: Option<&str>) -> Color32 {
 
 pub const MIN_SIZE: [f32; 2] = [440.0, 320.0];
 
+/// The least room the inventory and, beside it, the list of slots need, in
+/// points. In less (the tab lifted into a small window) only the list is
+/// shown, which says the same in words.
+const INVENTORY_LEAST: f32 = 330.0;
+const LIST_LEAST: f32 = 470.0;
+
+/// The inventory as the game shows it, left of the list of slots: hover for
+/// PoB's tooltip, click to light the slot's row and bring it into view.
+/// Returns the item hovered, whose tooltip is wanted.
+fn inventory(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, width: f32) -> Option<TipKey> {
+    let key_of = |slot: &str| {
+        let s = info.slots.iter().find(|s| s.slot == slot)?;
+        Some((s.item.as_ref()?.id, s.slot.clone()))
+    };
+    let slots = pricer_core::inventory::slots(Some(info), &[]);
+    let (hovered, clicked) = ui
+        .allocate_ui_with_layout(
+            egui::vec2(width, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                super::inventory::worn(ui, &slots, it.slot_lit.as_deref(), |ui, slot| {
+                    if let Some(key) = key_of(slot) {
+                        tip(ui, it.tips.get(&key));
+                    }
+                })
+            },
+        )
+        .inner;
+    if let Some(slot) = clicked {
+        it.slot_lit = Some(slot.to_owned());
+        it.slot_to_show = true;
+    }
+    hovered.and_then(key_of)
+}
+
 /// PoB's tooltip for an item, or a word while it's worked out.
 fn tip(ui: &mut Ui, tip: Option<&Result<Vec<String>, String>>) {
     match tip {
@@ -690,6 +731,39 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
     }
     super::look::separator(ui);
     let mut hovered: Option<TipKey> = None;
+    let room = ui.available_width();
+    if room >= INVENTORY_LEAST + LIST_LEAST {
+        let width = room - LIST_LEAST;
+        ui.horizontal_top(|ui| {
+            let most = pricer_core::inventory::size().0 * super::inventory::SCALE;
+            hovered = inventory(ui, it, &info, width.min(most));
+            ui.vertical(|ui| list(ui, it, &info, height, &mut hovered, &mut edits));
+        });
+    } else {
+        list(ui, it, &info, height, &mut hovered, &mut edits);
+    }
+    if let Some(key) = hovered
+        && it.tips.get(&key).is_none()
+    {
+        it.tips.hovered(key);
+        ui.ctx().request_repaint();
+    }
+    if !edits.is_empty() {
+        it.failed = None;
+        it.edits.extend(edits);
+    }
+}
+
+/// The slots in words, each with what can be done there, and the item
+/// editor, pasting and PoB's uniques and bases under them.
+fn list(
+    ui: &mut Ui,
+    it: &mut Items,
+    info: &ItemsInfo,
+    height: f32,
+    hovered: &mut Option<TipKey>,
+    edits: &mut Vec<TraderAsk>,
+) {
     egui::ScrollArea::vertical()
         .max_height(height)
         .auto_shrink([false, true])
@@ -700,7 +774,18 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                 .striped(true)
                 .show(ui, |ui| {
                     for s in &info.slots {
-                        ui.label(RichText::new(&s.slot).color(MUTED));
+                        let lit = it.slot_lit.as_deref() == Some(s.slot.as_str());
+                        let name = RichText::new(&s.slot);
+                        let r = ui.label(if lit {
+                            name.strong().color(super::look::TITLE)
+                        } else {
+                            name.color(MUTED)
+                        });
+                        // Once, as it is picked: else the list couldn't be
+                        // scrolled away from it.
+                        if lit && std::mem::take(&mut it.slot_to_show) {
+                            r.scroll_to_me(Some(egui::Align::Center));
+                        }
                         match &s.item {
                             Some(item) => {
                                 let r = ui.label(
@@ -709,7 +794,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                 );
                                 let key = (item.id, s.slot.clone());
                                 if r.hovered() {
-                                    hovered = Some(key.clone());
+                                    *hovered = Some(key.clone());
                                 }
                                 r.on_hover_ui(|ui| tip(ui, it.tips.get(&key)));
                             }
@@ -728,14 +813,14 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                     for other in others {
                                         let key = (other.id, s.slot.clone());
                                         let Some(row) =
-                                            wear_row(ui, search, other, &s.slot, &info, |ui| {
+                                            wear_row(ui, search, other, &s.slot, info, |ui| {
                                                 tip(ui, it.tips.get(&key))
                                             })
                                         else {
                                             continue;
                                         };
                                         if row.hovered {
-                                            hovered = Some(key);
+                                            *hovered = Some(key);
                                         }
                                         if let Some(change) = row.change {
                                             edits.push(TraderAsk::Edit(change));
@@ -763,7 +848,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                         .on_hover_text("Change the item's text")
                                         .clicked()
                                     {
-                                        it.editor = editor_for(&info, item.id);
+                                        it.editor = editor_for(info, item.id);
                                     }
                                 });
                             }
@@ -775,7 +860,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                     }
                 });
             super::look::separator(ui);
-            editor(ui, it, &info, &mut edits);
+            editor(ui, it, info, edits);
             super::look::separator(ui);
             ui.label(RichText::new("Put on an item copied from the game").strong());
             ui.label(
@@ -847,19 +932,9 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                 RichText::new("Add a unique or a base from Path of Building").strong(),
             )
             .id_salt("pob-items-finder")
-            .show(ui, |ui| finder(ui, it, &info, &mut edits));
+            .show(ui, |ui| finder(ui, it, info, edits));
             it.db_shown = header.body_returned.is_some();
         });
-    if let Some(key) = hovered
-        && it.tips.get(&key).is_none()
-    {
-        it.tips.hovered(key);
-        ui.ctx().request_repaint();
-    }
-    if !edits.is_empty() {
-        it.failed = None;
-        it.edits.extend(edits);
-    }
 }
 
 struct WearRow {

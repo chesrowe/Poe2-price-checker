@@ -410,10 +410,6 @@ pub fn art_icon(ui: &mut Ui, name: &str, side: f32) -> Option<egui::Response> {
 /// square plate says it by its picture). `label` is its name for screen
 /// readers and the harness either way. `None` without the art: draw egui's
 /// own button instead.
-#[allow(
-    dead_code,
-    reason = "for the windows being joined, which take the game's art next"
-)]
 pub fn art_button(
     ui: &mut Ui,
     plate: &str,
@@ -457,6 +453,63 @@ pub fn art_button(
         );
     }
     Some(response)
+}
+
+/// A window's main button ("Find improvements"): the game's green one, as
+/// wide as `label` needs, or `plain` without its art. Greyed out unless
+/// `enabled`.
+pub fn main_button(
+    ui: &mut Ui,
+    enabled: bool,
+    label: &str,
+    plain: egui::Button<'_>,
+) -> egui::Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let words = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::WHITE)
+        .size();
+    // The plate's ornate ends are some 14 points each at this height.
+    let size = vec2(words.x + 44.0, 32.0);
+    ui.add_enabled_ui(enabled, |ui| {
+        art_button(ui, "button-green", None, size, label).unwrap_or_else(|| ui.add(plain))
+    })
+    .inner
+}
+
+/// The background of the windows, and of what is sunk into it (a text box,
+/// a list) or stands out of it: the game's near-black browns, not egui's
+/// greys, which looked cold beside its art.
+pub const GROUND: Color32 = Color32::from_rgb(24, 21, 18);
+/// Behind a window's tabs: darker, so that the open one stands out.
+pub const TAB_GROUND: Color32 = Color32::from_rgb(17, 15, 13);
+/// The game's own colour of a window's title.
+pub const TITLE: Color32 = Color32::from_rgb(231, 180, 120);
+
+/// The colours egui draws every window's plain widgets in.
+pub fn visuals() -> egui::Visuals {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = GROUND;
+    v.window_fill = GROUND;
+    v.window_stroke.color = Color32::from_rgb(74, 60, 40);
+    v.extreme_bg_color = Color32::from_rgb(12, 11, 9);
+    v.faint_bg_color = Color32::from_rgb(32, 28, 23);
+    v.selection.bg_fill = Color32::from_rgb(98, 82, 54);
+    v.selection.stroke.color = Color32::from_rgb(255, 236, 196);
+    let w = &mut v.widgets;
+    w.noninteractive.bg_fill = GROUND;
+    w.noninteractive.bg_stroke.color = Color32::from_rgb(62, 52, 38);
+    for (state, fill) in [
+        (&mut w.inactive, Color32::from_rgb(50, 42, 30)),
+        (&mut w.hovered, Color32::from_rgb(74, 61, 41)),
+        (&mut w.active, Color32::from_rgb(38, 31, 22)),
+        (&mut w.open, Color32::from_rgb(44, 37, 27)),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(98, 80, 52));
+    }
+    v
 }
 
 /// A scroll area inside another (a list in a scrolling window): drawn on

@@ -306,6 +306,32 @@ pub enum Beside {
     Tab { plan: bool },
 }
 
+/// The symbol the game's own character window draws for a defence, by the
+/// name PoB gives the stat (a name in `ui_art.txt`).
+fn stat_icon(label: &str) -> Option<&'static str> {
+    let label = label.to_lowercase();
+    let is = |start: &str| label.starts_with(start);
+    Some(if is("fire res") {
+        "defence-fire"
+    } else if is("cold res") {
+        "defence-cold"
+    } else if is("lightning res") {
+        "defence-lightning"
+    } else if is("chaos res") {
+        "defence-chaos"
+    } else if is("evasion") || is("evade") {
+        "defence-evasion"
+    } else if is("armour") || is("phys. damage reduction") {
+        "defence-armour"
+    } else if is("block") || is("spell block") {
+        "defence-block"
+    } else if is("deflect") {
+        "defence-dodge"
+    } else {
+        return None;
+    })
+}
+
 pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32, beside: Beside) {
     if let Some(problem) = &s.problem {
         super::no_build::show(ui, problem);
@@ -416,6 +442,13 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32, beside: Beside) {
                                                     egui::TextStyle::Body,
                                                 );
                                                 super::gem_icons::paint_debuff(ui, d, size);
+                                            } else if let Some(icon) =
+                                                stat_icon(&plain(&line.label))
+                                            {
+                                                let side = ui
+                                                    .text_style_height(&egui::TextStyle::Body)
+                                                    + 2.0;
+                                                super::look::art_icon(ui, icon, side);
                                             }
                                             label
                                         },
@@ -595,4 +628,26 @@ pub(super) fn plan_buttons(ui: &mut Ui, text: &str, edits: &mut Vec<TraderAsk>) 
             edits.push(TraderAsk::DropPlan);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_defence_has_its_symbol_and_other_stats_none() {
+        for (label, icon) in [
+            ("Fire Resistance", Some("defence-fire")),
+            ("Evasion rating", Some("defence-evasion")),
+            ("Block Chance", Some("defence-block")),
+            // Damage of a kind isn't a defence against it.
+            ("Fire DPS", None),
+            ("Total Life", None),
+        ] {
+            assert_eq!(stat_icon(label), icon, "{label}");
+            if let Some(icon) = icon {
+                assert!(crate::ui_art::piece(icon).is_some(), "{icon}");
+            }
+        }
+    }
 }

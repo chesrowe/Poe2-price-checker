@@ -3019,7 +3019,7 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, unsaved: bool, he
             } else {
                 not_ready(o)
             };
-            let r = ui.add_enabled(why.is_none(), gold_button("Find improvements"));
+            let r = gold_button(ui, why.is_none(), "Find improvements");
             let r = match why {
                 Some(w) => r.on_disabled_hover_text(w),
                 None => r.on_hover_text(
@@ -3046,16 +3046,18 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, unsaved: bool, he
     });
 }
 
-/// The window's main button.
-fn gold_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(
+/// The window's main button: the game's green one, or a gold one without
+/// its art.
+fn gold_button(ui: &mut Ui, enabled: bool, label: &str) -> egui::Response {
+    let plain = egui::Button::new(
         RichText::new(label)
             .size(15.0)
             .strong()
             .color(Color32::from_rgb(26, 20, 8)),
     )
     .fill(Color32::from_rgb(201, 161, 74))
-    .min_size(egui::vec2(0.0, 32.0))
+    .min_size(egui::vec2(0.0, 32.0));
+    super::look::main_button(ui, enabled, label, plain)
 }
 
 /// A set-up in words: the goal with the slider's place, whose skill (or
@@ -3480,8 +3482,7 @@ fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, keep: Opti
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(can, gold_button("Keep searching from here"))
+            if gold_button(ui, can, "Keep searching from here")
                 .on_hover_text(
                     "Start a long search with this set-up. It runs in the background, with the \
                      app closed too, until you stop it",

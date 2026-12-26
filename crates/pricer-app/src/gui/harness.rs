@@ -65,6 +65,10 @@
 //!   {"scroll": [0, -120]},            // the wheel, where the pointer is (negative: down)
 //!   {"type": "divine"}, {"key": "Enter"}, {"key": "ctrl+a"},
 //!   {"shot": "panel.png"},            // the window's rendered frame
+//!   {"window": "Items"},              // from now on the app's real windows, on the run's
+//!                                     // screen, with this tab up (not in the panel: to
+//!                                     // look at, the other steps don't reach it)
+//!   {"window_shot": {"tab": "Items", "to": "items.png"}},  // that window off the screen
 //!   {"tree": "widgets.json"},         // every labelled or clickable widget: role, label, value, bounds
 //!                                     // (`.txt`: one line a widget, easier to read)
 //!   {"state": "state.json"},          // the app's own state: item, content, plan, quotes, market
@@ -301,6 +305,15 @@ pub enum Step {
     Type(String),
     Key(String),
     Shot(PathBuf),
+    /// The app's real windows from now on, not their screens in the panel,
+    /// with this tab up. The widgets the other steps read and click are
+    /// still the panel's: this is to look at a window, frame and all.
+    Window(String),
+    /// A picture of the window that tab is in, as it is on the screen.
+    WindowShot {
+        tab: String,
+        to: PathBuf,
+    },
     Tree(PathBuf),
     State(PathBuf),
     Expect(Target),
@@ -351,6 +364,27 @@ pub enum Step {
     /// `pricer_core::pob::Change`), or `"undo"`, `"redo"`, `"save"`,
     /// `"drop"`. Needs PoB; the open panel compares again after it.
     PobPlan(serde_json::Value),
+}
+
+/// The window `tab` is in, off the screen.
+fn window_picture(app: &App, tab: &str) -> Result<egui::ColorImage, String> {
+    let area = app
+        .real_window(tab)
+        .and_then(super::win::area_of)
+        .ok_or_else(|| format!("no window with {tab:?} came up"))?;
+    let picture = crate::recap::screen(
+        area.left,
+        area.top,
+        area.right - area.left,
+        area.bottom - area.top,
+    )
+    .filter(|p| !p.is_blank())
+    .ok_or("the window shows nothing")?;
+    let size = [picture.width as usize, picture.height as usize];
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        &picture.rgba,
+    ))
 }
 
 /// What a `pob_plan` step asks the PoB helper.
@@ -1895,6 +1929,25 @@ impl Harness {
             Step::Shot(path) => {
                 let path = self.path(&path);
                 self.request_shot(ctx, path);
+            }
+            Step::Window(tab) => {
+                if app.show_real_window(&tab) {
+                    self.next(&tab);
+                } else {
+                    self.fail(app, ctx, format!("no window has a tab {tab:?}"));
+                }
+            }
+            Step::WindowShot { tab, to } => {
+                let path = self.path(&to);
+                match window_picture(app, &tab) {
+                    Ok(image) => match super::preview::save_png(&image, &path, false) {
+                        Ok(()) => self.next(&path.display().to_string()),
+                        Err(e) => self.fail(app, ctx, e),
+                    },
+                    // It may not be up, or not painted, yet.
+                    Err(_) if elapsed < FIND_TIMEOUT => {}
+                    Err(e) => self.fail(app, ctx, e),
+                }
             }
             Step::Tree(path) => {
                 let path = self.path(&path);

@@ -138,6 +138,34 @@ impl Entry {
         Entry::Setup,
     ];
 
+    /// The game's picture beside its name, in the menu's list and on its
+    /// tab: a name in `ui_art.txt`.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Entry::Market => "menu-market",
+            Entry::Character | Entry::Sheet => "menu-character",
+            Entry::Upgrades | Entry::Optimizer => "icon-level-up",
+            Entry::Craft => "menu-gem",
+            Entry::Progress | Entry::Road => "menu-trophy",
+            Entry::Setup | Entry::Settings => "menu-options",
+            Entry::Checkup => "icon-quest",
+            Entry::Items => "menu-inventory",
+            Entry::Skills => "menu-skills",
+            Entry::Tree => "menu-passives",
+            Entry::Rotation => "reload",
+            Entry::PobConfig => "icon-edit",
+            Entry::Calcs => "icon-statistics",
+            Entry::History => "icon-journal",
+            Entry::Build => "menu-book",
+            Entry::Trader => "icon-search",
+            Entry::Campaign => "menu-world",
+            Entry::Maps => "menu-map",
+            Entry::Deaths => "icon-lore",
+            Entry::BossTimes => "map-boss",
+            Entry::LootFilter => "icon-bag",
+        }
+    }
+
     /// The windows with tabs, and theirs in order.
     pub const TABBED: [(Entry, &'static [Entry]); 4] = [
         (
@@ -446,6 +474,12 @@ fn row_font(ctx: &egui::Context) -> egui::FontId {
     }
 }
 
+/// A row's picture, and the room between it and the name. Room is kept for
+/// it with or without the game's art: the list is measured before it is
+/// known whether a picture is there.
+const ICON: f32 = 20.0;
+const ICON_GAP: f32 = 6.0;
+
 /// The font of the right-hand notes ("open", a hotkey).
 fn note_font() -> egui::FontId {
     egui::FontId::proportional(11.0)
@@ -504,7 +538,7 @@ fn measure(ctx: &egui::Context, rows: &[Row], font: &egui::FontId) -> Measure {
                 .size()
                 .x;
             let note = open.max(keys).max(doing).max(BADGE_WIDTH);
-            width = width.max(ROW_PAD + label + NOTE_GAP + note + ROW_PAD);
+            width = width.max(ROW_PAD + ICON + ICON_GAP + label + NOTE_GAP + note + ROW_PAD);
         }
         let width = width.min(LIST_MAX_WIDTH).ceil();
         let wrap = width - 2.0 * ROW_PAD;
@@ -571,8 +605,15 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
         } else {
             PRICE
         };
+        let icon = egui::Rect::from_center_size(
+            rect.left_center() + vec2(ROW_PAD + ICON / 2.0, 0.0),
+            vec2(ICON, ICON),
+        );
+        let tint = Color32::from_gray(if row.enabled { 255 } else { 110 });
+        let drawn = super::look::paint_piece(ui, row.entry.icon(), "normal", icon, tint);
+        let left = ROW_PAD + if drawn { ICON + ICON_GAP } else { 0.0 };
         painter.text(
-            rect.left_center() + vec2(10.0, 0.0),
+            rect.left_center() + vec2(left, 0.0),
             egui::Align2::LEFT_CENTER,
             row.entry.label(),
             font.clone(),
@@ -709,6 +750,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_window_and_tab_has_a_picture_in_the_list() {
+        let tabs = Entry::TABBED.iter().flat_map(|(_, tabs)| tabs.iter());
+        for entry in Entry::ROWS.iter().chain(tabs) {
+            assert!(crate::ui_art::piece(entry.icon()).is_some(), "{entry:?}");
+        }
+    }
+
+    #[test]
     fn a_press_outside_the_button_and_the_list_closes_it() {
         let button = (100, 100, 46, 34);
         let list = (100, 136, 210, 160);
@@ -783,7 +832,7 @@ mod tests {
                     .size()
                     .x;
                 assert!(
-                    ROW_PAD + label + NOTE_GAP + keys + ROW_PAD <= m.width,
+                    ROW_PAD + ICON + ICON_GAP + label + NOTE_GAP + keys + ROW_PAD <= m.width,
                     "{} ({label} + {keys}) is cut off at {}",
                     row.entry.label(),
                     m.width

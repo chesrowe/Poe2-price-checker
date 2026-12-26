@@ -1494,7 +1494,9 @@ in the optimizer). Optional hotkey:
 `skills_hotkey`.
 
 **Items (PoB's Items tab):** My character's Items tab opens Path of Building's Items tab for the character you're
-playing: what each slot wears, in its rarity's colour. Hover an item for
+playing: what each slot wears, in its rarity's colour, with the game's
+inventory beside the list when the window is wide enough (a slot clicked in
+it is shown in the list). Hover an item for
 PoB's own tooltip, with what taking it off would change. "Wear..." puts
 another of the build's items in a slot (PoB's tooltip says what it would
 change), "Take off" empties one, and an item copied from the game
@@ -2264,6 +2266,9 @@ round close button (brighter under the pointer, darker when pressed), and
 so do the app's other windows, which
 have the app's own title bar instead of Windows' frame: drag it to move
 the window, double-click it to maximize, drag an edge or corner to resize.
+They wear the game's art too: its title bar, its stash's tabs with a picture
+on each, its frame with the ornate corners, its symbols beside your
+defences, and its green button for the main thing a window does.
 Every window folds up to its title bar with the arrow beside the close
 button, to be out of the way without closing it; the arrow again (or a
 double-click on the bar) opens it out to the size it had. What it is working

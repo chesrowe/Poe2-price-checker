@@ -180,7 +180,7 @@ impl App {
             }
         }
         // A preview or harness run shows the Trader in the panel.
-        if !self.trader.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.trader.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Trader, None, |app, ui| {
@@ -477,7 +477,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.checkup, &mut a.checkup_build));
         // A preview or harness run shows it in the panel.
-        if !self.checkup.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.checkup.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Checkup, None, |app, ui| {
@@ -519,7 +519,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.sheet, &mut a.sheet_build));
         // A preview or harness run shows it in the panel.
-        if !self.sheet.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.sheet.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Sheet, None, |app, ui| {
@@ -541,7 +541,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.calcs, &mut a.calcs_build));
         // A preview or harness run shows it in the panel.
-        if !self.calcs.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.calcs.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Calcs, None, |app, ui| {
@@ -561,7 +561,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.rotation, &mut a.rotation_build));
         // A preview or harness run shows it in the panel.
-        if !self.rotation.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.rotation.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Rotation, None, |app, ui| {
@@ -671,7 +671,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.pob_config, &mut a.pob_config_build));
         // A preview or harness run shows it in the panel.
-        if !self.pob_config.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.pob_config.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::PobConfig, None, |app, ui| {
@@ -701,7 +701,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.skills, &mut a.skills_build));
         // A preview or harness run shows it in the panel.
-        if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.skills.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Skills, None, |app, ui| {
@@ -738,7 +738,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.items, &mut a.items_build));
         // A preview or harness run shows it in the panel.
-        if !self.items.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.items.open || self.in_panel() {
             return;
         }
         self.draw_window(ctx, menu::Entry::Items, None, |app, ui| {
@@ -968,7 +968,7 @@ impl App {
             }
         }
         // A preview or harness run shows it in the panel.
-        if !self.optimizer.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.optimizer.open || self.in_panel() {
             return;
         }
         let folded = self.optimizer.bar_title();
@@ -1009,7 +1009,7 @@ impl App {
                 c.build_history_damage = of.clone();
             });
         }
-        let history = if self.harness.is_some() {
+        let history = if self.in_panel() {
             self.build_win.open && self.build_win.tab == build::Tab::History
         } else {
             self.on_screen(menu::Entry::History)
@@ -1032,7 +1032,7 @@ impl App {
         }
         self.send_asks(|a| (&mut a.build_win, &mut a.build_win_build));
         // A preview or harness run shows it in the panel.
-        if !self.build_win.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.build_win.open || self.in_panel() {
             return;
         }
         for entry in [menu::Entry::Build, menu::Entry::History] {
@@ -1091,7 +1091,7 @@ impl App {
         self.pob_tree.note_open();
         self.send_asks(|a| (&mut a.pob_tree, &mut a.pob_tree_build));
         // A preview or harness run shows it in the panel.
-        if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
+        if !self.pob_tree.open || self.in_panel() {
             return;
         }
         let folded = self.pob_tree.bar_title();
@@ -1120,7 +1120,7 @@ impl App {
         }
         self.loot_filter.tick(ctx, &config, &self.paths.cache_dir);
         // A preview or harness run shows it in the panel.
-        if self.preview.is_some() || self.harness.is_some() {
+        if self.in_panel() {
             return;
         }
         if self.loot_filter.open {
@@ -1138,7 +1138,7 @@ impl App {
             });
         }
         // A preview or harness run shows the tracker in the panel.
-        if self.preview.is_some() || self.harness.is_some() {
+        if self.in_panel() {
             return;
         }
         self.campaign.notice_open();
@@ -1275,7 +1275,7 @@ impl App {
             self.worker.omen_price();
         }
         // A preview or harness run shows them in the panel.
-        if self.preview.is_some() || self.harness.is_some() {
+        if self.in_panel() {
             return;
         }
         use menu::Entry::{BossTimes, Deaths, Maps, Road};
@@ -1334,7 +1334,7 @@ impl App {
             }
         }
         // A preview or harness run shows the simulator in the panel.
-        if self.preview.is_some() || self.harness.is_some() {
+        if self.in_panel() {
             return;
         }
         if !self.craft.open {
@@ -1397,7 +1397,7 @@ impl App {
         self.ask_shop(ctx, &config);
         self.save_baselines();
         // A preview or harness run shows the Market in the panel.
-        if self.preview.is_some() || self.harness.is_some() {
+        if self.in_panel() {
             return;
         }
         // Alerts look again at the favourites' prices every hour: wake up
