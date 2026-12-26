@@ -67,6 +67,7 @@ const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Market,
+    Shop,
     LootFilter,
     Campaign,
     Checkup,
@@ -86,8 +87,9 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 16] = [
+    pub const ALL: [Entry; 17] = [
         Entry::Market,
+        Entry::Shop,
         Entry::LootFilter,
         Entry::Campaign,
         Entry::Checkup,
@@ -108,6 +110,7 @@ impl Entry {
     pub fn label(self) -> &'static str {
         match self {
             Entry::Market => "Market at a glance",
+            Entry::Shop => "My shop",
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Checkup => "Check-up: what to fix",
@@ -132,6 +135,9 @@ impl Entry {
             Entry::LootFilter => {
                 "NeverSink's loot filter with poe.ninja's prices on top: valuable drops \
                  stand out, cheap ones are hidden or dimmed, kept up to date"
+            }
+            Entry::Shop => {
+                "Everything you have for sale, checked against today's prices, with what to ask instead"
             }
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
             Entry::Checkup => {

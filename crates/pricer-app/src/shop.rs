@@ -9,13 +9,24 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, bail};
 use pricer_core::Config;
 use pricer_core::price::{age_text, listing_age};
+use pricer_core::shop::Reading;
 use pricer_net::pricer::{Pricer, ShopQuote};
 
 /// The pause before each request after the first. The published limits
 /// would allow more, but collectors at 2 to 7 s drew 600 s penalties from a
 /// limit GGG doesn't publish (2026-12-19), and a price check pressed
 /// meanwhile needs room too.
-pub const PAUSE: Duration = Duration::from_secs(10);
+const PAUSE: Duration = Duration::from_secs(10);
+
+/// [`PAUSE`]; none against a stand-in, which has no limits to be gentle
+/// with.
+pub fn pause() -> Duration {
+    if crate::check::trade_is_a_stand_in() {
+        Duration::ZERO
+    } else {
+        PAUSE
+    }
+}
 
 /// Lists `account`'s items; the signed-in account's when none is given.
 pub fn run(
@@ -23,6 +34,7 @@ pub fn run(
     cache_dir: &Path,
     account: Option<String>,
     league: Option<String>,
+    price: bool,
     json: bool,
 ) -> Result<()> {
     let Some(account) = account.or_else(|| signed_in_account(cache_dir)) else {
@@ -35,17 +47,46 @@ pub fn run(
     if let Some(league) = league {
         pricer = pricer.with_league(league);
     }
-    // A stand-in has no limits to be gentle with.
-    let pause = if crate::check::trade_is_a_stand_in() {
-        Duration::ZERO
-    } else {
-        PAUSE
-    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let shop = runtime.block_on(pricer.shop(&account, pause))?;
-    if json {
+    let shop = runtime.block_on(pricer.shop(&account, pause()))?;
+    if price {
+        // As the window does it, one at a time and as slowly; an item that
+        // fails ends it, since the next would most likely be refused too.
+        let now = SystemTime::now();
+        let mut kept = pricer_core::shop::Shop::default();
+        kept.update(
+            Reading {
+                listings: shop.listings.clone(),
+                missing: shop.missing,
+                divine: shop.divine,
+            },
+            now,
+        );
+        for (i, (listing, _)) in shop.listings.iter().enumerate() {
+            if i > 0 && !pause().is_zero() {
+                std::thread::sleep(pricer_core::kalguuran::PAUSE);
+            }
+            let (worth, url) = runtime.block_on(pricer.shop_worth(listing))?;
+            kept.priced(&listing.id, worth, url, now);
+        }
+        let judged: Vec<_> = kept
+            .judged(now)
+            .into_iter()
+            .map(|(item, judged)| {
+                serde_json::json!({
+                    "title": item.title(),
+                    "ask": item.ask,
+                    "worth": item.worth.clone().flatten(),
+                    "verdict": judged.verdict,
+                    "suggest": judged.suggest,
+                    "url": item.url,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&judged)?);
+    } else if json {
         println!("{}", serde_json::to_string_pretty(&shop)?);
     } else {
         print!("{}", describe(&shop, &account, SystemTime::now()));
@@ -57,13 +98,13 @@ pub fn run(
 /// The account's name, as GGG gave it with the sign-in: so nobody has to
 /// type it, and it can't be mistyped into somebody else's shop.
 #[cfg(windows)]
-fn signed_in_account(cache_dir: &Path) -> Option<String> {
+pub fn signed_in_account(cache_dir: &Path) -> Option<String> {
     crate::pob_import::account_name(cache_dir)
 }
 
 /// The sign-in is kept with Windows' own encryption, so only there.
 #[cfg(not(windows))]
-fn signed_in_account(_cache_dir: &Path) -> Option<String> {
+pub fn signed_in_account(_cache_dir: &Path) -> Option<String> {
     None
 }
 
@@ -81,7 +122,7 @@ fn describe(shop: &ShopQuote, account: &str, now: SystemTime) -> String {
     if let Some(why) = &shop.stopped {
         let _ = writeln!(out, "  stopped early: {why}");
     }
-    for l in &shop.listings {
+    for (l, _) in &shop.listings {
         let price = l.listing.price.as_ref().map_or_else(
             || "no price".to_owned(),
             |p| format!("{} {}", p.amount, p.currency),

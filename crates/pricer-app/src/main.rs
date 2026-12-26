@@ -1,6 +1,10 @@
 //! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
 //! same pipeline from a saved item text on any OS.
 
+// The harness writes the whole app's state as one `json!`, which has more
+// entries than the default limit lets that macro take.
+#![recursion_limit = "256"]
+
 mod backtest;
 #[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
 mod build_asks;
@@ -1058,6 +1062,11 @@ enum Command {
         /// Trade league (default: the config's, else the current challenge league).
         #[arg(long)]
         league: Option<String>,
+        /// Price each one too, and judge what it asks (JSON). A trade search
+        /// an item, half a minute apart: they share your price checks'
+        /// limits.
+        #[arg(long)]
+        price: bool,
         /// Print the listings as JSON.
         #[arg(long)]
         json: bool,
@@ -1209,10 +1218,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Shop {
             account,
             league,
+            price,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
-            shop::run(&config, &paths.cache_dir, account, league, json)?;
+            shop::run(&config, &paths.cache_dir, account, league, price, json)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::TradeSearch {

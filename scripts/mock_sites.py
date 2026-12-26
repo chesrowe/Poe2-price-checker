@@ -257,6 +257,17 @@ VARIED = [
     ("Lu", 200, "exalted"),
 ]
 
+# The account whose shop the "My shop" window reads, and what it has for
+# sale to begin with: (which of the recorded items, hours up, price,
+# currency). The first asks far less than the made-up listings do, the
+# second far more. `control`'s `shop` says which of them are there.
+SHOP_ACCOUNT = "Me#1234"
+SHOP = [
+    (0, 2, 1, "exalted"),
+    (1, 5, 40, "divine"),
+    (0, 100, 24, "exalted"),
+]
+
 
 def listing(i, now, scenario, priced_in=None):
     """The made-up `listing` part of result `i`."""
@@ -455,6 +466,8 @@ class Mock:
         # Each seller's listings handed out so far, for "Travel to
         # Hideout"'s search for one listing (see the docstring).
         self.sellers = {}
+        # Which of SHOP are for sale (see `control`).
+        self.shop = list(range(len(SHOP)))
         # How the whisper endpoint answers: `done`, or `demand` (in demand
         # until the press says `continue`).
         self.travel = "done"
@@ -477,7 +490,8 @@ class Mock:
         session) or as ids (`{"new": [...]}`). `dearer_mod`: a text; the
         item's own mods holding it are left off the cheaper listings.
         `travel`: `done` or `demand`, how the whisper endpoint answers
-        "Travel to Hideout"."""
+        "Travel to Hideout". `shop`: which of SHOP (`[0, 2]`) are still for
+        sale."""
         with self.lock:
             if "scenario" in change:
                 if change["scenario"] not in SCENARIOS:
@@ -485,6 +499,10 @@ class Mock:
                 self.scenario = change["scenario"]
             if "results" in change:
                 self.results = int(change["results"])
+            if "shop" in change:
+                self.shop = [int(i) for i in change["shop"]]
+                if any(not 0 <= i < len(SHOP) for i in self.shop):
+                    raise ValueError(f"the shop has items 0 to {len(SHOP) - 1}")
             if "travel" in change:
                 if change["travel"] not in ("done", "demand"):
                     raise ValueError(f"unknown travel {change['travel']!r}")
@@ -610,6 +628,16 @@ class Mock:
         items = [r["item"] for r in recorded["result"]]
         out = []
         for id_ in ids:
+            if id_.startswith("S"):
+                which, hours, amount, currency = SHOP[int(id_[1:])]
+                sold = listing(0, now, "varied")
+                sold["indexed"] = (now - datetime.timedelta(hours=hours)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ")
+                sold["price"] = {"type": "~price", "amount": amount, "currency": currency}
+                sold["account"]["name"] = SHOP_ACCOUNT
+                out.append({"id": id_, "listing": sold,
+                            "item": dict(copy.deepcopy(items[which]), id=id_)})
+                continue
             if id_.startswith("U"):
                 number, _, tag = id_[1:].partition(".")
                 name, base = bytes.fromhex(tag).decode().split("|")
@@ -913,6 +941,9 @@ class Mock:
                     seller = trade.get("account", {}).get("input")
                 except (ValueError, KeyError, AttributeError):
                     mock.priced_in = None
+                if seller == SHOP_ACCOUNT:
+                    ids = [f"S{i}" for i in mock.shop]
+                    return self.send({"id": "mock-shop", "result": ids, "total": len(ids)})
                 if seller:
                     # "Travel to Hideout" finding one listing again: the
                     # seller's listings handed out so far.

@@ -370,6 +370,94 @@ impl App {
         }
     }
 
+    /// The My shop window, while open (in the panel for a harness run):
+    /// reads the user's own listings and prices them one by one.
+    pub(super) fn show_shop(&mut self, ctx: &egui::Context) {
+        if !self.shop.open {
+            self.shop_iconed = false;
+            self.shop_window = Placed::default();
+            self.shop_signed_in = None;
+            return;
+        }
+        let config = self.config();
+        let typed = config.shop_account.trim();
+        let account = if typed.is_empty() {
+            // Opening the sign-in's file is slow for every frame. Looked at
+            // again now and then: the user may be signing in just now.
+            if self
+                .shop_signed_in
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(5))
+            {
+                let name = crate::shop::signed_in_account(&self.paths.cache_dir);
+                self.shop_signed_in = Some((Instant::now(), name));
+            }
+            self.shop_signed_in.as_ref().and_then(|(_, n)| n.clone())
+        } else {
+            Some(typed.to_owned())
+        };
+        self.shop.configure(account, config.league.trim());
+        match self.shop.take_press() {
+            Some(shop::Press::Open(url)) => self.market_use(market::MarketUse::Open(url)),
+            Some(shop::Press::Settings) => self.open_settings(),
+            Some(shop::Press::Account(name)) => {
+                self.change_config("whose shop is shown", |c| c.shop_account.clone_from(&name));
+                ctx.request_repaint();
+            }
+            None => {}
+        }
+        match self.shop.next_ask(std::time::SystemTime::now()) {
+            Some(shop::Ask::Read(account)) => self
+                .worker
+                .read_shop(account, config.league.trim().to_owned()),
+            Some(shop::Ask::Price(listing)) => self.worker.price_shop_item(listing),
+            None => {}
+        }
+        if let Some(wake) = self.shop.wake() {
+            ctx.request_repaint_after(wake);
+        } else if !self.shop.knows_account() {
+            ctx.request_repaint_after(Duration::from_secs(5));
+        }
+        // A preview or harness run shows it in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = shop::window(
+            ctx,
+            &mut self.shop,
+            &mut self.icons,
+            &mut self.shop_window.fold,
+        );
+        self.shop_window.follow_fold(shop::WINDOW_TITLE);
+        let saved = [
+            config.shop_window_x,
+            config.shop_window_y,
+            config.shop_window_width,
+            config.shop_window_height,
+        ];
+        let min = points_to_pixels(ctx, shop::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.shop_window
+                .keep(self.shop.open, shop::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the My shop window is", |c| {
+                (c.shop_window_x, c.shop_window_y) = (x, y);
+                (c.shop_window_width, c.shop_window_height) = (w, h);
+            });
+        }
+        if self.shop_window.busy() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(shop::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard,
+            // but for typing the account's name.
+            win::set_styles(window, !self.shop.typing());
+            if !self.shop_iconed {
+                self.shop_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// The Character window, while open (in the panel for a harness run):
     /// asked again when the build is saved, switched or planned on.
     pub(super) fn show_sheet(&mut self, ctx: &egui::Context) {

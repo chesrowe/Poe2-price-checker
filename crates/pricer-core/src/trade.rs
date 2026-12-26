@@ -672,6 +672,9 @@ pub struct Listing {
     pub account: Account,
     #[serde(default)]
     pub price: Option<Price>,
+    /// The stash tab it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stash: Option<Stash>,
     /// The gold fee of an instant buyout: present only on listings that can
     /// be bought from the seller's hideout without them (EE2's rule).
     #[serde(default)]
@@ -683,6 +686,13 @@ pub struct Listing {
     /// saved optimizer results, logs).
     #[serde(default, skip_serializing)]
     pub hideout_token: Option<String>,
+}
+
+/// The stash tab a listing is in, by the seller's name for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Stash {
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -748,6 +758,12 @@ pub struct FetchedItem {
     /// `Rare`, `Magic`, `Unique`, `Normal`.
     #[serde(default)]
     pub rarity: Option<String>,
+    /// The name frame's kind: `Rare`, `Currency`, `Gem`. What a stackable
+    /// or a gem, which has no `rarity`, is told by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_type_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identified: Option<bool>,
     #[serde(default)]
     pub mirrored: bool,
     #[serde(default)]

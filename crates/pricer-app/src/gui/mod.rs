@@ -40,6 +40,7 @@ mod rotation;
 pub(crate) mod session;
 mod settings;
 mod sheet;
+mod shop;
 mod skills;
 mod textures;
 mod title_bar;
@@ -221,6 +222,7 @@ struct MenuIds {
     campaign: MenuId,
     trader: MenuId,
     checkup: MenuId,
+    shop: MenuId,
     sheet: MenuId,
     calcs: MenuId,
     rotation: MenuId,
@@ -323,6 +325,12 @@ struct App {
     checkup_window: Placed,
     /// When the campaign tracker was last asked what was missed.
     checkup_missed: Option<Instant>,
+    /// The My shop window: the user's own listings.
+    shop: shop::ShopWindow,
+    shop_iconed: bool,
+    shop_window: Placed,
+    /// When the sign-in was last asked for its account's name, and the name.
+    shop_signed_in: Option<(Instant, Option<String>)>,
     /// The Character window: PoB's sidebar for the character playing.
     sheet: sheet::Sheet,
     sheet_iconed: bool,
@@ -467,6 +475,7 @@ impl App {
         let clip = Arc::new(ClipWatch::new(capture::clipboard_sequence));
         // Read before `paths` moves into the app.
         let checkup = checkup::Checkup::new(paths.cache_dir.clone(), !paths.user_data_read_only);
+        let shop = shop::ShopWindow::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let loot_filter = loot_filter::LootFilter::new(
             &paths.config_file,
             !paths.config_read_only,
@@ -527,6 +536,7 @@ impl App {
                 campaign: none(),
                 trader: none(),
                 checkup: none(),
+                shop: none(),
                 sheet: none(),
                 calcs: none(),
                 rotation: none(),
@@ -611,6 +621,10 @@ impl App {
             checkup_build: crate::build_asks::Seen::new(),
             checkup_window: Placed::default(),
             checkup_missed: None,
+            shop,
+            shop_iconed: false,
+            shop_window: Placed::default(),
+            shop_signed_in: None,
             sheet: sheet::Sheet::new(),
             sheet_iconed: false,
             sheet_build: crate::build_asks::Seen::new(),
@@ -1182,6 +1196,19 @@ impl App {
                 setting,
                 result,
             } => self.gem_scan.answered(&name, &setting, result),
+            ToUi::ShopRead {
+                account,
+                setting,
+                result,
+            } => self.shop.read(
+                &account,
+                &setting,
+                result.map(|q| *q),
+                std::time::SystemTime::now(),
+            ),
+            ToUi::ShopPriced { id, result } => {
+                self.shop.priced(&id, result, std::time::SystemTime::now());
+            }
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::TraderStats(result) => self.trader.stats_answered(result),
             ToUi::TraderListingPage { slot, result } if slot == OPTIMIZER_LISTING => match result {
@@ -1370,6 +1397,8 @@ impl App {
             self.trader.open = !self.trader.open;
         } else if *id == self.menu.checkup {
             self.checkup.open = !self.checkup.open;
+        } else if *id == self.menu.shop {
+            self.shop.open = !self.shop.open;
         } else if *id == self.menu.sheet {
             self.sheet.open = !self.sheet.open;
         } else if *id == self.menu.calcs {
@@ -1900,6 +1929,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             checkup::contents(ui, &mut self.checkup, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Shop) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(shop::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            shop::contents(ui, &mut self.shop, &mut self.icons, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Sheet) {
@@ -2750,6 +2789,7 @@ impl eframe::App for App {
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
                     Content::Checkup => self.checkup.settled(),
+                    Content::Shop => self.shop.settled(),
                     Content::Sheet => self.sheet.settled(),
                     Content::Calcs => self.calcs.settled(),
                     Content::Rotation => self.rotation.settled(),
@@ -2786,6 +2826,7 @@ impl eframe::App for App {
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
         self.show_checkup(&ctx);
+        self.show_shop(&ctx);
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
         self.show_rotation(&ctx);
@@ -3054,6 +3095,7 @@ impl App {
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
                     menu::Entry::LootFilter => (self.loot_filter.open, true, 0),
                     menu::Entry::Checkup => (self.checkup.open, true, 0),
+                    menu::Entry::Shop => (self.shop.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
                     menu::Entry::Calcs => (self.calcs.open, true, 0),
                     menu::Entry::Rotation => (self.rotation.open, true, 0),
@@ -3114,6 +3156,10 @@ impl App {
                     self.checkup.open = true;
                     Content::Checkup
                 }
+                menu::Entry::Shop => {
+                    self.shop.open = true;
+                    Content::Shop
+                }
                 menu::Entry::Sheet => {
                     self.sheet.open = true;
                     Content::Sheet
@@ -3167,6 +3213,7 @@ impl App {
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
             menu::Entry::Checkup => self.checkup.open = !self.checkup.open,
+            menu::Entry::Shop => self.shop.open = !self.shop.open,
             menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
             menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
             menu::Entry::Rotation => self.rotation.open = !self.rotation.open,
@@ -3774,6 +3821,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let campaign = MenuItem::new("Campaign tracker", true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let checkup = MenuItem::new("Check-up: what to fix", true, None);
+    let shop = MenuItem::new("My shop", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
     let rotation = MenuItem::new("Skill rotation (PoB)", true, None);
@@ -3793,6 +3841,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     if let Err(e) = menu.append_items(&[
         &price_clipboard,
         &market,
+        &shop,
         &campaign,
         &checkup,
         &sheet,
@@ -3820,6 +3869,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         campaign: campaign.id().clone(),
         trader: trader.id().clone(),
         checkup: checkup.id().clone(),
+        shop: shop.id().clone(),
         sheet: sheet.id().clone(),
         calcs: calcs.id().clone(),
         rotation: rotation.id().clone(),

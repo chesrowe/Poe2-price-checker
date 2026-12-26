@@ -1659,3 +1659,51 @@ async fn a_shop_is_only_the_seller_s_and_a_failed_fetch_is_counted() {
     assert_eq!((shop.total, shop.others, shop.missing), (12, 1, 2));
     assert!(shop.stopped.is_some());
 }
+
+/// An item of the user's own is priced by the others' listings, never by
+/// its own asking price, and with none but its own it is searched for less
+/// strictly, as one nothing is like.
+#[tokio::test]
+async fn an_own_listing_isn_t_priced_by_itself() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    let listing = |id: &str, seller: &str, ask: f64| {
+        serde_json::json!({
+            "id": id,
+            "listing": {
+                "indexed": "2026-12-01T10:00:00Z",
+                "account": { "name": seller, "online": { "league": "Standard" } },
+                "price": { "amount": ask, "currency": "exalted" },
+                "fee": 9,
+            },
+            "item": {
+                "name": "Dread Loop", "typeLine": "Ruby Ring", "baseType": "Ruby Ring",
+                "rarity": "Rare", "ilvl": 80,
+                "explicitMods": ["+80 to maximum Life", "+30% to Fire Resistance"],
+            },
+        })
+    };
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"Q1","total":6,"result":["a","b","c"]}"#))
+        .mount(&sites.trade)
+        .await;
+    let answer = serde_json::json!({ "result": [
+        listing("a", "Me#1", 1.0),
+        listing("b", "B#2", 40.0),
+        listing("c", "C#3", 40.0),
+    ]});
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/a,b,c"))
+        .respond_with(json(answer.to_string()))
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer_with(|c| c.league = "Standard".into());
+    let own: pricer_core::trade::FetchResult =
+        serde_json::from_value(listing("a", "Me#1", 1.0)).unwrap();
+    let (worth, url) = pricer.shop_worth(&own).await.unwrap();
+    let worth = worth.unwrap();
+    assert!((worth.fair - 40.0).abs() < 1e-6, "{worth:?}");
+    assert!((worth.fast - 40.0).abs() < 1e-6, "{worth:?}");
+    assert!(url.unwrap().ends_with("Q1"));
+}

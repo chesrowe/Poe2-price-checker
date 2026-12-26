@@ -74,6 +74,8 @@ pub enum Content {
     Menu,
     /// The Check-up window, for a harness run.
     Checkup,
+    /// The My shop window, for a harness run.
+    Shop,
     /// The Character window, for a harness run.
     Sheet,
     /// The Calcs window, for a harness run.
@@ -440,6 +442,7 @@ pub fn draw(
         | Content::Trader
         | Content::Menu
         | Content::Checkup
+        | Content::Shop
         | Content::Sheet
         | Content::Calcs
         | Content::Rotation

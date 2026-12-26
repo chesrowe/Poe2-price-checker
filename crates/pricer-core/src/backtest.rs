@@ -123,10 +123,19 @@ impl Sample {
 /// lines of one mod are put back under one header.
 pub fn game_text(category: &str, item: &FetchedItem) -> Option<String> {
     let class = category::class_for(category)?;
-    let mut out = vec![
-        format!("Item Class: {class}"),
-        format!("Rarity: {}", item.rarity.as_deref().unwrap_or("Rare")),
-    ];
+    let rarity = item.rarity.as_deref().unwrap_or("Rare");
+    Some(copy_text(Some(class), rarity, item))
+}
+
+/// [`game_text`] for any listed item, its class and rarity as given: the
+/// shop helper's items ([`crate::shop`]) can be stackables or coins, which
+/// have no trade category and so no class to name.
+pub fn copy_text(class: Option<&str>, rarity: &str, item: &FetchedItem) -> String {
+    let mut out: Vec<String> = class
+        .map(|c| format!("Item Class: {c}"))
+        .into_iter()
+        .collect();
+    out.push(format!("Rarity: {rarity}"));
     if !item.name.trim().is_empty() {
         out.push(item.name.trim().to_owned());
     }
@@ -196,6 +205,10 @@ pub fn game_text(category: &str, item: &FetchedItem) -> Option<String> {
         }
     }
     push_section(&mut out, &mut section);
+    if item.identified == Some(false) {
+        out.push("Unidentified".into());
+        out.push(SEPARATOR.into());
+    }
     if item.corrupted {
         out.push("Corrupted".into());
         out.push(SEPARATOR.into());
@@ -203,7 +216,7 @@ pub fn game_text(category: &str, item: &FetchedItem) -> Option<String> {
     if out.last().map(String::as_str) == Some(SEPARATOR) {
         out.pop();
     }
-    Some(out.join("\n"))
+    out.join("\n")
 }
 
 const SEPARATOR: &str = "--------";
