@@ -537,7 +537,7 @@ pub fn note(ui: &mut Ui, d: &mut DeathJournal) -> Option<Press> {
         }
         Step::Done(recap, _) => {
             ui.label(sum_line(recap));
-            ui.horizontal_wrapped(|ui| kinds(ui, recap));
+            symbol_line(ui, |ui| kinds(ui, recap));
             unsure(ui, recap);
             if ui.button("Open the journal").clicked() {
                 press = Some(Press::Journal);
@@ -554,10 +554,51 @@ pub fn note(ui: &mut Ui, d: &mut DeathJournal) -> Option<Press> {
 /// `Fire 46%  Lightning 42%  Physical 12%`.
 fn kinds(ui: &mut Ui, recap: &Recap) {
     for (kind, amount) in recap.kinds() {
-        ui.label(
-            RichText::new(format!("{} {}", kind.name(), percent(share(recap, amount))))
-                .color(colour(kind)),
-        );
+        // Icon and words together: a line that wraps doesn't part them.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            symbol(ui, kind);
+            ui.label(
+                RichText::new(format!("{} {}", kind.name(), percent(share(recap, amount))))
+                    .color(colour(kind)),
+            );
+        });
+    }
+}
+
+/// The symbol the game's own Death Summary draws for a kind of damage.
+fn symbol(ui: &mut Ui, kind: Damage) {
+    let side = symbol_side(ui);
+    super::look::art_icon(ui, symbol_name(kind), side);
+}
+
+/// As tall as a line of text, and a little: the symbols are drawn in a round
+/// frame that takes some of it.
+fn symbol_side(ui: &Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 4.0
+}
+
+/// A wrapping line that symbols stand in. egui centres each thing in the line
+/// as tall as it is so far, so a line that only grows to a symbol's height
+/// when the first one comes leaves what came before it a little higher than
+/// the rest: it starts as tall as a symbol instead.
+fn symbol_line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    ui.scope(|ui| {
+        let side = symbol_side(ui);
+        let height = &mut ui.spacing_mut().interact_size.y;
+        *height = height.max(side);
+        ui.horizontal_wrapped(add).inner
+    })
+}
+
+/// Its name in `ui_art.txt`.
+fn symbol_name(kind: Damage) -> &'static str {
+    match kind {
+        Damage::Physical => "damage-physical",
+        Damage::Fire => "damage-fire",
+        Damage::Cold => "damage-cold",
+        Damage::Lightning => "damage-lightning",
+        Damage::Chaos => "damage-chaos",
     }
 }
 
@@ -688,7 +729,7 @@ fn pattern(ui: &mut Ui, journal: &Journal, name: &str, deaths: usize) {
         );
         return;
     };
-    ui.horizontal_wrapped(|ui| {
+    symbol_line(ui, |ui| {
         ui.label(match p.of {
             1 => "The worst of the one summary read:".to_owned(),
             n => format!("The worst of your last {n} summaries:"),
@@ -698,7 +739,11 @@ fn pattern(ui: &mut Ui, journal: &Journal, name: &str, deaths: usize) {
                 1 => kind.name().to_owned(),
                 _ => format!("{} {n}x", kind.name()),
             };
-            ui.label(RichText::new(text).strong().color(colour(*kind)));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                symbol(ui, *kind);
+                ui.label(RichText::new(text).strong().color(colour(*kind)));
+            });
         }
     })
     .response
@@ -773,7 +818,11 @@ fn summary(ui: &mut Ui, recap: &Recap) {
         .num_columns(3)
         .show(ui, |ui| {
             for (kind, amount) in recap.kinds() {
-                ui.label(RichText::new(kind.name()).color(colour(kind)));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    symbol(ui, kind);
+                    ui.label(RichText::new(kind.name()).color(colour(kind)));
+                });
                 ui.label(thousands(amount));
                 let part = share(recap, amount);
                 ui.add(
@@ -827,6 +876,19 @@ fn picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_damage_has_its_symbol_in_the_list() {
+        for kind in [
+            Damage::Physical,
+            Damage::Fire,
+            Damage::Cold,
+            Damage::Lightning,
+            Damage::Chaos,
+        ] {
+            assert!(crate::ui_art::piece(symbol_name(kind)).is_some());
+        }
+    }
 
     fn teller(ask: bool) -> (DeathJournal, Teller, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();

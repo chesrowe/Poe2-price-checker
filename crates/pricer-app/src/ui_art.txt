@@ -1,0 +1,285 @@
+# The game's art, by the names the app calls it. One piece a line:
+#
+#   name | file | shape | states | size | what it suits
+#
+# This list is what the app reads (ui_art.rs), so a piece added here is taken
+# from the player's game at the next start and `look::paint_piece` can draw
+# it. How to use it, and how to find more: docs/ui-art.md.
+#
+# file    under art/textures/interface/2d/2dart/uiimages/, without `.dds`.
+#         `{state}` and `{part}` stand for the game's word for each.
+# shape   picture        one file, drawn whole
+#         stretch 70x0   one file whose ends (70 pixels at the left and the
+#                        right, 0 at the top and the bottom) keep their
+#                        shape while the rest stretches
+#         bar            left, middle, right: the middle stretches
+#         bar-center     the same, the game calling the middle `center`
+#         frame          four corners and four sides
+#         frame-no-top   the same without a top side: a title bar is its top
+# states  ours, `ours=game's` where the game's word differs, `ours=` where
+#         the game's file has no word for it.
+# size    of one file, cut as the game cuts it, in pixels. It is art for a 4K
+#         screen: about half that many points sits well beside the app's text.
+
+[Buttons]
+# Clickable things. Each has its hover and pressed look, but for reload (no pressed one).
+button | common/4k/buttongeneric{state}{part} | bar | normal hover down=pressed | 43x78 | any button with words on it: the ends keep their shape, the middle stretches
+button-green | common/4k/buttongreen{state}{part} | bar | normal hover down=pressed | 43x78 | the one button that goes ahead: Search, Save, Travel to Hideout
+button-orange | common/4k/buttonorange{state}{part} | bar | normal hover down=pressed | 43x78 | a button to notice: an update is ready, a new find
+button-red | common/4k/buttonred{state}{part} | bar | normal hover down=pressed | 43x78 | a button that throws something away: Delete, Stop
+icon-button | common/4k/fouriconbutton{state} | picture | normal hover down=pressed | 84x84 | the square an icon sits on; the 84x84 icons below fit it exactly
+icon-button-green | common/4k/fouriconbuttongreen{state} | picture | normal hover down=pressed | 84x84 | the same square, for going ahead
+icon-button-orange | common/4k/fouriconbuttonorange{state} | picture | normal hover down=pressed | 84x84 | the same square, to be noticed
+icon-button-red | common/4k/fouriconbuttonred{state} | picture | normal hover down=pressed | 84x84 | the same square, for deleting
+confirm | ingame/stashtabwindow/4k/buttonconfirm{state} | picture | normal hover down | 55x55 | a round tick beside a name being typed
+tick-button | common/4k/buttontick{state} | picture | normal hover down=pressed | 81x81 | a large tick to accept
+plus | common/4k/buttonplus{state} | picture | normal hover down=pressed | 57x57 | add a row: a step in the rotation, a wanted mod
+send | common/4k/buttonroundsend{state} | picture | normal hover down=pressed | 77x76 | send or share: Copy the build code, Ask the app
+reload | common/4k/buttonreload{state} | picture | normal hover | 48x48 | look again: refresh prices, read the shop again
+clear-text | common/4k/buttoncleartext{state} | picture | normal= hover down=pressed | 36x36 | empties a search box, at its right end
+fold | common/4k/buttoncollapse{state} | picture | normal hover down=pressed | 65x78 | folds a section up
+unfold | common/4k/buttonexpand{state} | picture | normal hover down=pressed | 65x78 | opens a folded section
+expand | common/4k/fourexpandbutton{state} | picture | normal hover down=pressed | 54x68 | PoE2's plate for a fold arrow (`icon-expand` sits on it), for a row or a sidebar
+arrow-up | common/4k/buttontriangleup{state} | picture | normal hover down=pressed | 77x62 | moves a row up; a number one higher
+arrow-down | common/4k/buttontriangledown{state} | picture | normal hover down=pressed | 77x62 | moves a row down; a number one lower
+arrow-right | common/4k/buttontriangle{state} | picture | normal hover down=pressed | 62x77 | the next page (mirror it for the page before)
+combo-arrow | common/4k/buttoncombobox{state} | picture | normal hover down | 45x46 | the arrow at the end of a drop-down
+
+[Tabs]
+# For the six windows' tabs.
+tab | common/4k/tablabel{part} | bar | normal= | 42x57 | the stash's tab, white and any width: tint it 227,205,151 for the open tab, 98,82,54 for the others, as the game does. The one to use for the windows' tabs
+tab-plain | ingame/smarthover/gemhovertab{state}{part} | bar-center | on=active off=inactive | 10x30 | a small dark tab, any width: tabs inside a tab
+tab-inventory | ingame/inventorypanel/4k/tabinventory{state} | stretch 70x0 | on=active on-hover=activehover off=inactive off-hover=inactivehover | 286x57 | a wide stone tab, open and closed: a window with two to four tabs
+tab-cosmetics | ingame/inventorypanel/4k/tabcosmetics{state} | stretch 70x0 | on=active on-hover=activehover off=inactive off-hover=inactivehover | 286x57 | the same in the cosmetics tab's bronze
+tab-market | ingame/marketbrowser/4k/marketbrowsertab{state} | stretch 60x0 | on=active off=inactive | 297x81 | the trade window's darker tab
+tab-exchange | ingame/market/4k/marketpopuptab{state} | stretch 40x0 | on=active on-hover=activehover off=inactive off-hover=inactivehover | 405x81 | a category down the side of the currency exchange: a list of kinds at the left
+tab-favourite | ingame/market/4k/marketpopuptabfavourite{state} | stretch 40x0 | on=active on-hover=activehover off=inactive off-hover=inactivehover | 405x81 | the same in gold: favourites
+
+[Title bars and panels]
+# What a window is made of.
+title | common/4k/windowtitlebar{part} | bar | normal= | 169x86 | a window's title bar at any width
+title-ornament | common/4k/windowtitlebarcenterpiece | picture | normal= | 890x220 | the ornament over the middle of that title bar
+title-panel | common/4k/paneltitlebar | picture | normal= | 1310x167 | the inventory's and stash's title, in one piece at one width
+title-floating | common/4k/floatingtitlebar | picture | normal= | 1310x208 | a small floating window's title
+title-account | common/4k/accounttitlebar{part} | bar | normal= | 429x62 | a thin title: a section, a folded window
+title-normal | ingame/customborderframes/customtitlenormal{part} | bar | normal= | 157x96 | a pop-up's title, plain
+title-blue | ingame/customborderframes/customtitleblue{part} | bar | normal= | 157x96 | a pop-up's title, blue: a note
+title-green | ingame/customborderframes/customtitlegreen{part} | bar | normal= | 157x96 | green: a good find
+title-red | ingame/customborderframes/customtitlered{part} | bar | normal= | 157x96 | red: a warning, the death note
+title-purple | ingame/customborderframes/customtitlepurple{part} | bar | normal= | 157x96 | purple: corrupted things
+title-yellow | ingame/customborderframes/customtitleyellow{part} | bar | normal= | 157x96 | yellow: something to look at
+frame-normal | ingame/customborderframes/customframenormal{part} | frame-no-top | normal= | 16x50 | the frame under that plain title (it has no top edge: the title is the top)
+frame-blue | ingame/customborderframes/customframeblue{part} | frame-no-top | normal= | 16x50 | the frame under the blue title
+frame-green | ingame/customborderframes/customframegreen{part} | frame-no-top | normal= | 16x50 | the frame under the green title
+frame-red | ingame/customborderframes/customframered{part} | frame-no-top | normal= | 16x50 | the frame under the red title
+frame-purple | ingame/customborderframes/customframepurple{part} | frame-no-top | normal= | 16x50 | the frame under the purple title
+frame-yellow | ingame/customborderframes/customframeyellow{part} | frame-no-top | normal= | 16x50 | the frame under the yellow title
+frame-ornate | common/4k/ornate{part} | frame | normal= | 65x65 | a heavy frame with corner ornaments: a whole window
+frame-plain | common/4k/border3{part} | frame | normal= | 14x14 | a plain white edge: tint it any colour
+frame-thin | common/4k/border2{part} | frame | normal= | 11x11 | a thin edge: a list, a text box
+panel-options | ingame/optionsmenu/4k/optionspagesframe | stretch 80x160 | normal= | 1310x1582 | the options screen's page: the Settings window's background
+panel-character | ingame/characterpanel/4k/characterpanelframe | stretch 80x160 | normal= | 1310x1582 | the character sheet's page: My character's background
+panel-market | ingame/marketbrowser/4k/marketbrowsermainbg | stretch 80x160 | normal= | 1310x1582 | the trade window's page: the Market window's background
+divider | common/fourdividersection | picture | normal= | 810x18 | PoE2's line between sections, with a middle ornament
+divider-gold | common/fourdividerlongyellow | picture | normal= | 480x4 | a thin gold line under a heading
+
+[Boxes, sliders and bars]
+checkbox | common/4k/checkboxsquare{state} | picture | on=checked off=unchecked | 54x54 | a tick box, as the game's options draw it
+radio | common/4k/checkbox{state} | picture | on=checked off=unchecked | 54x54 | one choice of several
+toggle | common/4k/checkbox{state}2{part} | bar | on=checked off=unchecked | 43x78 | a wide button that stays pressed: the Market's filters
+slider-track | ingame/optionsmenu/4k/optionssliderbg{part} | bar | normal= | 20x28 | a slider's empty part
+slider-fill | ingame/optionsmenu/4k/optionssliderfill{part} | bar | normal= | 20x28 | a slider's full part, over the track
+slider-thumb | ingame/optionsmenu/4k/optionssliderthumb | picture | normal= | 42x42 | a slider's handle
+scroll-track | common/fourscrollbartrack | picture | normal= | 18x32 | PoE2's thin scroll bar
+scroll-thumb | common/fourscrollbarthumb | picture | normal= | 18x32 | its handle
+search-box | common/4k/searchline | stretch 12x12 | normal= | 937x72 | a search box's background
+filter-box | ingame/marketbrowser/4k/marketbrowserfiltershortbg | stretch 12x12 | normal= | 613x54 | a drop-down or a from-to number, half a row wide
+filter-box-wide | ingame/marketbrowser/4k/marketbrowserfilterlongbg | stretch 12x12 | normal= | 1234x54 | the same, a whole row
+xp-track | ingame/4k/experiencebarbackground | picture | normal= | 186x50 | the experience bar's track: the Road to 100
+xp-fill | ingame/4k/experiencebarfill | picture | normal= | 16x47 | the experience bar's fill
+xp-marker | ingame/4k/experiencebarmarker | picture | normal= | 14x47 | a mark along the bar
+damage-bar-hit | ingame/deathcap/bartakenhit | picture | normal= | 366x16 | the Death Summary's bar for damage from hits; white: tint it by the kind of damage
+damage-bar-dot | ingame/deathcap/bartakendot | picture | normal= | 366x16 | the same for damage over time
+damage-bar-stopped | ingame/deathcap/barmitigatedhit | picture | normal= | 366x16 | the part of a hit that was stopped
+
+[Menu icons]
+# The game's own menu, pale and flat, 63x61 with hover and pressed looks: made for the six windows and their tabs.
+menu-character | ingame/4k/hudcharacterpanel{state} | picture | normal hover down | 63x61 | My character
+menu-inventory | ingame/4k/hudinventorypanel{state} | picture | normal hover down | 63x61 | Items
+menu-skills | ingame/4k/hudskillgempanel{state} | picture | normal hover down | 63x61 | Skills
+menu-passives | ingame/4k/hudpassiveskillscreen{state} | picture | normal hover down | 63x61 | Passive tree
+menu-atlas | ingame/4k/hudatlasscreen{state} | picture | normal hover down | 63x61 | the atlas
+menu-map | ingame/4k/hudmap{state} | picture | normal hover down | 63x61 | Maps
+menu-world | ingame/4k/hudworldpanel{state} | picture | normal hover down | 63x61 | Campaign
+menu-trophy | ingame/4k/hudchallengespanel{state} | picture | normal hover down | 63x61 | Progress, the Road to 100
+menu-market | ingame/4k/hudmarketpanel{state} | picture | normal hover down | 63x61 | Market
+menu-events | ingame/4k/hudeventspanel{state} | picture | normal hover down | 63x61 | Boss times, goals
+menu-social | ingame/4k/hudsocialpanel{state} | picture | normal hover down | 63x61 | shared builds, a friend's build
+menu-gem | ingame/4k/hudcosmeticpanel{state} | picture | normal hover down | 63x61 | uniques, chase items
+menu-book | ingame/4k/hudrunictome{state} | picture | normal hover down | 63x61 | notes, Crafting, Runeshape
+menu-options | ingame/4k/hudoptionspanel{state} | picture | normal hover down | 63x61 | Settings
+
+[Icons]
+# 84x84, made to sit on the square icon button.
+icon-bag | common/4k/fouriconbag | picture | normal= | 84x84 | the loot filter, My shop
+icon-cancel | common/4k/fouriconcancel | picture | normal= | 84x84 | call something off
+icon-clear | common/4k/fouriconclear | picture | normal= | 84x84 | start over
+icon-copy | common/4k/fouriconcopy | picture | normal= | 84x84 | Copy: a rotation, a build code, the stash search's text
+icon-edit | common/4k/fouriconedit | picture | normal= | 84x84 | Edit, rename, Configuration
+icon-favourite-add | common/4k/fouriconaddfavourites | picture | normal= | 84x84 | add to favourites
+icon-favourite-remove | common/4k/fouriconremovefavourites | picture | normal= | 84x84 | take out of favourites
+icon-level-up | common/4k/fouriconskilllevelup | picture | normal= | 84x84 | a skill gem's level to raise, Upgrades
+icon-expand | common/4k/fouriconexpand | picture | normal= | 54x68 | the fold arrow, 54x68, for the `expand` plate
+icon-lore | common/4k/fouriconlore | picture | normal= | 84x84 | more about this, Notes
+icon-journal | common/4k/fouriconexpeditionbook | picture | normal= | 84x84 | the Death journal, history
+icon-passive-point | common/4k/fouriconpassivepoint | picture | normal= | 84x84 | a passive to take
+icon-passive-refund | common/4k/fouriconpassivepointrefundall | picture | normal= | 84x84 | a passive to give back
+icon-portal | common/4k/fouriconportal | picture | normal= | 84x84 | Travel to Hideout
+icon-quest | common/4k/fouriconquest | picture | normal= | 84x84 | the Check-up, something to do
+icon-search-mods | common/4k/fouriconsearchmods | picture | normal= | 84x84 | Stash search, search by mods
+icon-skill-point | common/4k/fouriconskillpoint | picture | normal= | 84x84 | a skill or support gem to add
+icon-statistics | common/4k/fouriconstatistics | picture | normal= | 84x84 | Calcs, numbers in full
+icon-uncancel | common/4k/fouriconuncancel | picture | normal= | 84x84 | take a cancelled thing back up
+icon-search | common/4k/iconsearch | picture | normal= | 84x84 | search
+icon-reroll | common/4k/icongamblerefresh | picture | normal= | 84x84 | try again, reroll
+icon-show | common/4k/iconviewenable{state} | picture | normal=regular hover down=pressed | 84x84 | shown: a filter's row that is on
+icon-hide | common/4k/iconviewdisable{state} | picture | normal=regular hover down=pressed | 84x84 | hidden: a filter's row that is off
+icon-settings | ingame/stashtabwindow/4k/stashiconoptions | picture | normal= | 84x84 | settings of this one tab
+icon-lock | ingame/stashtabwindow/4k/stashiconlock | picture | normal= | 84x84 | kept as it is: a slot the optimizer may not change
+icon-unlock | ingame/stashtabwindow/4k/stashiconunlock | picture | normal= | 84x84 | free to change
+icon-new-folder | ingame/stashtabwindow/4k/stashiconnewfolder | picture | normal= | 84x84 | a new group or build
+icon-delete-folder | ingame/stashtabwindow/4k/stashicondeletefolder | picture | normal= | 84x84 | delete a group or build
+icon-folder | ingame/optionsmenu/4k/optionsiconfolder | picture | normal= | 84x84 | open the folder
+icon-refresh | ingame/optionsmenu/4k/optionsiconrefresh | picture | normal= | 84x84 | Undo, or back to the defaults
+icon-web | ingame/optionsmenu/4k/optionsiconweb | picture | normal= | 84x84 | opens a web page: poe2db, the wiki, the trade site
+
+[Signs]
+# Small marks beside words.
+info | ingame/4k/info | picture | normal= | 86x86 | hover for more
+tick | ingame/4k/tick | picture | normal= | 86x86 | done, right
+cross | ingame/4k/cross | picture | normal= | 86x86 | not met, failed
+warning | common/4k/iconexclamationred | picture | normal= | 46x46 | something is wrong
+danger | ingame/monsterdanger | picture | normal= | 40x40 | dangerous: a waystone's mod to avoid
+bullet | ingame/4k/bulletpoint | picture | normal= | 39x19 | the game's bullet in front of a line
+objective-done | ingame/4k/mapobjectivecheck | picture | normal= | 41x41 | a step done
+objective-failed | ingame/4k/mapobjectivefailed | picture | normal= | 41x41 | a step missed
+pin | common/4k/fourbuttonpinflat | picture | normal= | 27x27 | pinned
+star | common/4k/fourbuttonstarflat | picture | normal= | 27x27 | a favourite
+sort-up | common/4k/priceiconasc | picture | normal= | 27x27 | cheapest first
+sort-down | common/4k/priceicondsc | picture | normal= | 27x27 | dearest first
+gold | ingame/market/4k/marketicongold | picture | normal= | 46x46 | the game's gold
+coin | ingame/coin | picture | normal= | 102x102 | money: what it costs
+clock | ingame/marketplace/4k/marketplacepanelclock | picture | normal= | 177x180 | Boss times, how long ago
+gravestone | ingame/playerdead | picture | normal= | 64x64 | a death
+loading | common/4k/loading | picture | normal= | 95x95 | busy: turn it slowly
+key-blank | common/4k/iconnavigationblank | picture | normal= | 54x27 | a key cap to write a hotkey on
+key-ctrl | common/4k/iconnavigationctrl | picture | normal= | 54x27 | Ctrl
+key-alt | common/4k/iconnavigationalt | picture | normal= | 54x27 | Alt
+key-shift | common/4k/iconnavigationshift | picture | normal= | 54x27 | Shift
+
+[Damage, defences and resources]
+# The rule is that a kind of damage or a defence is drawn wherever it is named.
+damage-physical | ingame/deathcap/4k/physicalicon | picture | normal= | 92x92 | physical damage
+damage-fire | ingame/deathcap/4k/fireicon | picture | normal= | 92x92 | fire damage
+damage-cold | ingame/deathcap/4k/coldicon | picture | normal= | 92x92 | cold damage
+damage-lightning | ingame/deathcap/4k/lightningicon | picture | normal= | 92x92 | lightning damage
+damage-chaos | ingame/deathcap/4k/chaosicon | picture | normal= | 92x92 | chaos damage
+defence-block | ingame/characterpanel/iconblock | picture | normal= | 130x130 | block chance
+defence-dodge | ingame/characterpanel/icondodge | picture | normal= | 130x130 | deflection and dodging
+defence-evasion | ingame/characterpanel/iconevasion | picture | normal= | 130x130 | evasion
+defence-armour | ingame/characterpanel/iconphysicalreduction | picture | normal= | 130x130 | armour, physical damage reduction
+defence-fire | ingame/characterpanel/iconfire | picture | normal= | 130x130 | fire resistance
+defence-cold | ingame/characterpanel/iconcold | picture | normal= | 130x130 | cold resistance
+defence-lightning | ingame/characterpanel/iconlightning | picture | normal= | 130x130 | lightning resistance
+defence-chaos | ingame/characterpanel/iconchaos | picture | normal= | 130x130 | chaos resistance
+stat-life | ingame/characterpanel/mainstathealth | picture | normal= | 224x138 | a plate for life: a heading above, the number beside the globe
+stat-mana | ingame/characterpanel/mainstatmana | picture | normal= | 224x138 | the same plate for mana
+stat-energy-shield | ingame/characterpanel/mainstatenergyshield | picture | normal= | 224x138 | the same plate for energy shield
+charge-endurance | ingame/4k/skilloverlaychargeendurance | picture | normal= | 86x86 | endurance charges
+charge-frenzy | ingame/4k/skilloverlaychargefrenzy | picture | normal= | 86x86 | frenzy charges
+charge-power | ingame/4k/skilloverlaychargepower | picture | normal= | 86x86 | power charges
+enemy-armour | ingame/enemyhealthbars/4k/iconenemyarmour{state} | picture | normal= strong weak | 54x54 | an enemy's armour
+enemy-evasion | ingame/enemyhealthbars/4k/iconenemyevasion{state} | picture | normal= strong weak | 54x54 | an enemy's evasion
+enemy-fire | ingame/enemyhealthbars/4k/iconenemyresistancefire{state} | picture | normal= strong weak | 54x54 | an enemy's fire resistance
+enemy-cold | ingame/enemyhealthbars/4k/iconenemyresistancecold{state} | picture | normal= strong weak | 54x54 | an enemy's cold resistance
+enemy-lightning | ingame/enemyhealthbars/4k/iconenemyresistancelightning{state} | picture | normal= strong weak | 54x54 | an enemy's lightning resistance
+enemy-chaos | ingame/enemyhealthbars/4k/iconenemyresistancechaos{state} | picture | normal= strong weak | 54x54 | an enemy's chaos resistance
+
+[Slots]
+slot-all | ingame/craftingbench/4k/craftingbenchiconall | picture | normal= | 66x66 | every kind of item
+slot-weapon | ingame/craftingbench/4k/craftingbenchiconaxe | picture | normal= | 66x66 | weapons
+slot-wand | ingame/craftingbench/4k/craftingbenchiconwand | picture | normal= | 66x66 | wands, sceptres and staves
+slot-shield | ingame/craftingbench/4k/craftingbenchiconshield | picture | normal= | 66x66 | shields and other off-hands
+slot-quiver | ingame/craftingbench/4k/craftingbenchiconquiver | picture | normal= | 66x66 | quivers
+slot-helmet | ingame/craftingbench/4k/craftingbenchiconhelmet | picture | normal= | 66x66 | helmets
+slot-body | ingame/craftingbench/4k/craftingbenchiconbodyarmour | picture | normal= | 66x66 | body armours
+slot-gloves | ingame/craftingbench/4k/craftingbenchicongloves | picture | normal= | 66x66 | gloves
+slot-boots | ingame/craftingbench/4k/craftingbenchiconboots | picture | normal= | 66x66 | boots
+slot-belt | ingame/craftingbench/4k/craftingbenchiconbelt | picture | normal= | 66x66 | belts
+slot-amulet | ingame/craftingbench/4k/craftingbenchiconamulet | picture | normal= | 66x66 | amulets
+slot-ring | ingame/craftingbench/4k/craftingbenchiconring | picture | normal= | 66x66 | rings
+slot-flask | ingame/craftingbench/4k/craftingbenchiconflask | picture | normal= | 66x66 | flasks and charms
+worn-weapon | ingame/cosmetics/4k/frameweapon{state} | picture | on=filled off=empty | 227x437 | the weapon slot, empty with its shadow or framed around an item
+worn-helmet | ingame/cosmetics/4k/framehelmet{state} | picture | on=filled off=empty | 227x227 | the helmet slot, empty with its shadow or framed around an item
+worn-body | ingame/cosmetics/4k/framebody{state} | picture | on=filled off=empty | 227x332 | the body armour slot, empty with its shadow or framed around an item
+worn-gloves | ingame/cosmetics/4k/framegloves{state} | picture | on=filled off=empty | 227x227 | the gloves slot, empty with its shadow or framed around an item
+worn-boots | ingame/cosmetics/4k/frameboots{state} | picture | on=filled off=empty | 227x227 | the boots slot, empty with its shadow or framed around an item
+worn-belt | ingame/cosmetics/4k/framebelt{state} | picture | on=filled off=empty | 227x122 | the belt slot, empty with its shadow or framed around an item
+worn-amulet | ingame/cosmetics/4k/frameamulet{state} | picture | on=filled off=empty | 122x122 | the amulet slot, empty with its shadow or framed around an item
+worn-ring | ingame/cosmetics/4k/framering{state} | picture | on=filled off=empty | 122x122 | the ring slot, empty with its shadow or framed around an item
+worn-flask | ingame/cosmetics/4k/frameflask{state} | picture | on=filled off=empty | 122x227 | the flask slot, empty with its shadow or framed around an item
+worn-charm | ingame/cosmetics/4k/framecharm{state} | picture | on=filled off=empty | 122x122 | the charm slot, empty with its shadow or framed around an item
+list-slot | ingame/cosmetics/4k/listslot{state} | picture | on=filled off=empty | 92x92 | a square slot for any small picture (the crafting simulator's)
+weapon-set-1 | ingame/inventorypanel/4k/inventorypanelweaponswap1{state} | picture | on=active off=inactive | 63x54 | weapon set 1
+weapon-set-2 | ingame/inventorypanel/4k/inventorypanelweaponswap2{state} | picture | on=active off=inactive | 63x54 | weapon set 2
+
+[Rows and cards]
+# Backgrounds for one line of a list.
+row | ingame/market/4k/marketitembg{state} | stretch 84x8 | normal= hover | 432x81 | a currency's row in the exchange (a picture at its left)
+row-favourite | ingame/market/4k/marketitembgfavourite{state} | stretch 84x8 | normal= hover | 432x81 | the same row, a favourite
+order | ingame/market/4k/marketorderbg{state} | picture | normal= hover | 716x216 | an order of the exchange, one currency for another: a flip between two currencies
+order-done | ingame/market/4k/marketorderbgcompleted{state} | picture | normal= hover | 716x216 | the same order once it is done
+heading-row | ingame/cosmetics/4k/listtitle{state} | stretch 120x0 | on=filled on-hover=filledhover off=empty off-hover=emptyhover | 1588x108 | a wide heading of a folding list, open and closed
+mod-slot | ingame/craftingbench/4k/modslot1line | stretch 40x12 | normal= | 947x86 | one mod of an item in the crafting simulator
+mod-slot-2 | ingame/craftingbench/4k/modslot2line | stretch 40x12 | normal= | 947x140 | a mod two lines long
+mod-slot-empty | ingame/craftingbench/4k/modslotempty | stretch 40x12 | normal= | 947x86 | an open prefix or suffix
+mod-slot-add | ingame/craftingbench/4k/modslotadd | picture | normal= | 947x86 | add a mod
+quest-row | ingame/questmap/4k/questmappanel | picture | normal= | 840x297 | a card with an arch at its right for a picture: a campaign step and its reward
+quest-row-on | ingame/questmap/4k/questmappanelselected | picture | normal= | 840x297 | the same card, chosen
+
+[Maps, bosses and the campaign]
+map-boss | ingame/mappinswindow/4k/mappinboss{state} | picture | normal= hover | 108x108 | a map with a boss
+map-breach | ingame/mappinswindow/4k/mappinbreach{state} | picture | normal= hover | 108x108 | Breach
+map-citadel | ingame/mappinswindow/4k/mappincitadel{state} | picture | normal= hover | 108x108 | a citadel
+map-corrupted | ingame/mappinswindow/4k/mappincorrupted{state} | picture | normal= hover | 108x108 | a corrupted map
+map-delirium | ingame/mappinswindow/4k/mappindelirium{state} | picture | normal= hover | 108x108 | Delirium
+map-expedition | ingame/mappinswindow/4k/mappinexpedition{state} | picture | normal= hover | 108x108 | Expedition
+map-ritual | ingame/mappinswindow/4k/mappinritual{state} | picture | normal= hover | 108x108 | Ritual
+map-tower | ingame/mappinswindow/4k/mappintower{state} | picture | normal= hover | 108x108 | a tower
+map-unique | ingame/mappinswindow/4k/mappinunique{state} | picture | normal= hover | 108x108 | a unique map
+map-pinnacle | ingame/maplegend/4k/pinnacleboss | picture | normal= | 68x68 | a pinnacle boss
+map-waypoint | ingame/maplegend/4k/waypoint | picture | normal= | 68x68 | a waypoint
+map-town | ingame/maplegend/4k/town | picture | normal= | 68x68 | a town
+campaign-a1candlemass | ingame/passivetree/bonusicons/a1candlemass{state} | picture | on= off=unallocated | 160x160 | act 1's Candlemass reward, taken and not yet
+campaign-a1skull | ingame/passivetree/bonusicons/a1skull{state} | picture | on= off=unallocated | 160x160 | act 1's skull reward
+campaign-a1wolfhead | ingame/passivetree/bonusicons/a1wolfhead{state} | picture | on= off=unallocated | 160x160 | act 1's wolf reward
+campaign-a2altar | ingame/passivetree/bonusicons/a2altar{state} | picture | on= off=unallocated | 160x160 | act 2's altar reward
+campaign-a2shrine | ingame/passivetree/bonusicons/a2shrine{state} | picture | on= off=unallocated | 160x160 | act 2's shrine reward
+campaign-a3flamecore | ingame/passivetree/bonusicons/a3flamecore{state} | picture | on= off=unallocated | 160x160 | act 3's flame core reward
+campaign-a3potion | ingame/passivetree/bonusicons/a3potion{state} | picture | on= off=unallocated | 160x160 | act 3's potion reward
+campaign-a3skull | ingame/passivetree/bonusicons/a3skull{state} | picture | on= off=unallocated | 160x160 | act 3's skull reward
+campaign-a4goddess | ingame/passivetree/bonusicons/a4goddess{state} | picture | on= off=unallocated | 160x160 | act 4's goddess reward
+campaign-a4hinekora | ingame/passivetree/bonusicons/a4hinekora{state} | picture | on= off=unallocated | 160x160 | act 4's Hinekora reward
+campaign-a4sharkfin | ingame/passivetree/bonusicons/a4sharkfin{state} | picture | on= off=unallocated | 160x160 | act 4's shark fin reward
+campaign-a5skull | ingame/passivetree/bonusicons/a5skull{state} | picture | on= off=unallocated | 160x160 | act 5's skull reward
+campaign-a5vial | ingame/passivetree/bonusicons/a5vial{state} | picture | on= off=unallocated | 160x160 | act 5's vial reward
+numeral-0 | ingame/4k/number0 | picture | normal= | 100x140 | a big 0 for a level or a count
+numeral-1 | ingame/4k/number1 | picture | normal= | 100x140 | a big 1 for a level or a count
+numeral-2 | ingame/4k/number2 | picture | normal= | 100x140 | a big 2 for a level or a count
+numeral-3 | ingame/4k/number3 | picture | normal= | 100x140 | a big 3 for a level or a count
+numeral-4 | ingame/4k/number4 | picture | normal= | 100x140 | a big 4 for a level or a count
+numeral-5 | ingame/4k/number5 | picture | normal= | 100x140 | a big 5 for a level or a count
+numeral-6 | ingame/4k/number6 | picture | normal= | 100x140 | a big 6 for a level or a count
+numeral-7 | ingame/4k/number7 | picture | normal= | 100x140 | a big 7 for a level or a count
+numeral-8 | ingame/4k/number8 | picture | normal= | 100x140 | a big 8 for a level or a count
+numeral-9 | ingame/4k/number9 | picture | normal= | 100x140 | a big 9 for a level or a count

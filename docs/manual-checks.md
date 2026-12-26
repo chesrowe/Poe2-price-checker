@@ -1066,6 +1066,8 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       the game shows should be in the journal as "Attackers" (what it looks
       like there wasn't known when this was written).
 - [ ] Die and leave without a picture: the note goes, the death is listed.
+- [ ] With the game's look on, each kind of damage in the note and in the
+      journal has the symbol the game's own Death Summary draws for it.
 - [ ] With HDR on, the picture is readable.
 
 ### The campaign tracker

@@ -7,16 +7,21 @@
 //! context ([`set_art`], [`set_dress`]), so the panel's and the Market's
 //! functions draw a separator in the item's colours (the Market's: currency)
 //! without being handed anything.
+//!
+//! Any other piece of the game's art (a button, a tab, a frame, an icon) is
+//! drawn by its name in `ui_art.txt`: [`paint_piece`], [`art_icon`] and
+//! [`art_button`]. Each draws nothing without the game's look, and says so,
+//! so the caller draws its plain self instead.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::{self, Color32, FontFamily, Rect, Ui, pos2, vec2};
 use pricer_core::item::{ParsedItem, Rarity};
 
 use super::textures::png_rgba;
-use crate::game_ui;
+use crate::{game_ui, ui_art};
 
 /// The family item names are written in: Fontin SmallCaps, or the usual
 /// font without it. Always defined ([`set_fonts`]).
@@ -96,6 +101,11 @@ pub struct Art {
     socket: Option<egui::TextureHandle>,
     /// The skill menu's pieces that were taken ([`game_ui::SKILL_PIECES`]).
     skill: HashMap<&'static str, egui::TextureHandle>,
+    /// Where the pieces of the list are, and those drawn so far, by their
+    /// file's name (`None`: not there). Each is loaded when it is first
+    /// drawn: the list has hundreds, and a window uses a few.
+    cache_dir: PathBuf,
+    pieces: Mutex<HashMap<String, Option<egui::TextureHandle>>>,
 }
 
 /// Loads the tooltip art from the cache, if `on` and every piece is there.
@@ -103,14 +113,7 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
     if !on {
         return None;
     }
-    let texture = |name: String, file: std::path::PathBuf| {
-        let bytes = std::fs::read(&file).ok()?;
-        let ([w, h], rgba) = png_rgba(&bytes)
-            .inspect_err(|e| tracing::warn!(file = %file.display(), error = %e, "bad game art"))
-            .ok()?;
-        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-        Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
-    };
+    let texture = |name: String, file: PathBuf| texture(ctx, name, &file);
     let mut bars = HashMap::new();
     for kind in game_ui::HEADERS {
         let [left, middle, right] = game_ui::PARTS.map(|part| {
@@ -184,7 +187,19 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
         potions,
         socket,
         skill,
+        cache_dir: cache_dir.to_owned(),
+        pieces: Mutex::default(),
     }))
+}
+
+/// A picture of the cache as a texture (`None`: not there, or not a picture).
+fn texture(ctx: &egui::Context, name: String, file: &Path) -> Option<egui::TextureHandle> {
+    let bytes = std::fs::read(file).ok()?;
+    let ([w, h], rgba) = png_rgba(&bytes)
+        .inspect_err(|e| tracing::warn!(file = %file.display(), error = %e, "bad game art"))
+        .ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
 }
 
 /// A button's three states, if all were loaded.
@@ -298,6 +313,150 @@ pub fn current(ctx: &egui::Context) -> Option<Dress> {
 /// game's look is on and it was taken.
 pub fn skill_piece(ctx: &egui::Context, piece: &str) -> Option<egui::TextureHandle> {
     frame(ctx)?.art.skill.get(piece).cloned()
+}
+
+/// One file of a piece of the list, loaded the first time it is drawn.
+fn piece_file(
+    ctx: &egui::Context,
+    art: &Art,
+    piece: &str,
+    state: &str,
+    part: &str,
+) -> Option<egui::TextureHandle> {
+    let name = ui_art::file_name(piece, state, part);
+    // Not held while the file is read: loading a texture takes a lock of
+    // egui's, and two locks taken in turn can wait for each other.
+    let known = {
+        let pieces = art.pieces.lock().unwrap_or_else(PoisonError::into_inner);
+        pieces.get(&name).cloned()
+    };
+    known.unwrap_or_else(|| {
+        let loaded = texture(
+            ctx,
+            format!("piece-{name}"),
+            &game_ui::piece_file(&art.cache_dir, &name),
+        );
+        let mut pieces = art.pieces.lock().unwrap_or_else(PoisonError::into_inner);
+        pieces.insert(name, loaded.clone());
+        loaded
+    })
+}
+
+/// A piece of the list as it is drawn over `size`: each file and where it
+/// goes. `None` unless all of them are there, so never half a piece.
+fn piece_slices(
+    ctx: &egui::Context,
+    art: &Art,
+    piece: &ui_art::Piece,
+    state: &str,
+    size: egui::Vec2,
+) -> Option<Vec<(egui::TextureHandle, ui_art::Slice)>> {
+    let state = piece.state(state);
+    let file = |part: &str| piece_file(ctx, art, piece.name, state, part);
+    let pixels = |part: &str| file(part).map(|t| t.resolution().map(|v| v as f32));
+    ui_art::slices(piece.shape, size.into(), pixels)?
+        .into_iter()
+        .map(|slice| Some((file(slice.part)?, slice)))
+        .collect()
+}
+
+/// Paints the piece `name` of the game's art (`ui_art.txt`) over `rect`, in
+/// its look `state` (`normal`, `hover`, `down`, `on`, `off`...; one it
+/// lacks: the nearest it has). A bar, a frame or a tab keeps its ends and
+/// corners and stretches between them; a plain picture is stretched to
+/// `rect`, so give it one of its own shape. `tint` colours it
+/// (`Color32::WHITE`: as it is). False, with nothing painted, without the
+/// game's look or the piece.
+pub fn paint_piece(ui: &Ui, name: &str, state: &str, rect: Rect, tint: Color32) -> bool {
+    let Some(f) = frame(ui.ctx()) else {
+        return false;
+    };
+    let Some(piece) = ui_art::piece(name) else {
+        // A name mistyped in the code: the harness's log check sees it.
+        tracing::error!(name, "no such piece in ui_art.txt");
+        return false;
+    };
+    let Some(slices) = piece_slices(ui.ctx(), &f.art, piece, state, rect.size()) else {
+        return false;
+    };
+    for (texture, slice) in slices {
+        let [x, y, w, h] = slice.to;
+        let [u0, v0, u1, v1] = slice.from;
+        ui.painter().image(
+            texture.id(),
+            Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h)),
+            Rect::from_min_max(pos2(u0, v0), pos2(u1, v1)),
+            tint,
+        );
+    }
+    true
+}
+
+/// The icon `name` of the game's art, `side` points square. Nothing, and no
+/// room taken, without it: what it stands for is always in words beside it.
+pub fn art_icon(ui: &mut Ui, name: &str, side: f32) -> Option<egui::Response> {
+    // Asked for before the room is taken, so a missing one leaves no hole.
+    let f = frame(ui.ctx())?;
+    let size = vec2(side, side);
+    piece_slices(ui.ctx(), &f.art, ui_art::piece(name)?, "normal", size)?;
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    paint_piece(ui, name, "normal", rect, Color32::WHITE);
+    Some(response)
+}
+
+/// A button of the game's art: the piece `plate` over `size`, brighter under
+/// the pointer and darker while pressed, with the icon `icon` on it, or else
+/// `label` written on it if there is room for words (`button`; a round or
+/// square plate says it by its picture). `label` is its name for screen
+/// readers and the harness either way. `None` without the art: draw egui's
+/// own button instead.
+#[allow(
+    dead_code,
+    reason = "for the windows being joined, which take the game's art next"
+)]
+pub fn art_button(
+    ui: &mut Ui,
+    plate: &str,
+    icon: Option<&str>,
+    size: egui::Vec2,
+    label: &str,
+) -> Option<egui::Response> {
+    let f = frame(ui.ctx())?;
+    let piece = ui_art::piece(plate)?;
+    piece_slices(ui.ctx(), &f.art, piece, "normal", size)?;
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let on = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, label));
+    let state = if response.is_pointer_button_down_on() {
+        "down"
+    } else if response.hovered() {
+        "hover"
+    } else {
+        "normal"
+    };
+    // Dimmed while it can't be pressed, as egui dims its own.
+    let tint = if on {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(110)
+    };
+    paint_piece(ui, plate, state, rect, tint);
+    if let Some(icon) = icon {
+        let side = rect.width().min(rect.height());
+        let at = Rect::from_center_size(rect.center(), vec2(side, side));
+        paint_piece(ui, icon, state, at, tint);
+    } else if piece.shape != ui_art::Shape::Picture {
+        // The game's own colour for a button's words.
+        let colour = Color32::from_rgb(186, 173, 134).gamma_multiply(if on { 1.0 } else { 0.5 });
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::TextStyle::Button.resolve(ui.style()),
+            colour,
+        );
+    }
+    Some(response)
 }
 
 /// A scroll area inside another (a list in a scrolling window): drawn on
