@@ -158,7 +158,8 @@ impl TallyEntry {
 pub enum Status {
     #[default]
     Running,
-    /// Held while the game is in front.
+    /// Held while the game is in front, or until it's resumed
+    /// (`LongState::on_hold`).
     Paused,
     Stopped,
     /// The helper ended with an error (said in `LongState::error`).
@@ -385,6 +386,22 @@ pub struct LongState {
     /// the window then shows no buttons that would do nothing.
     #[serde(default)]
     pub takes_focus: bool,
+    /// The program running it looks for a pause asked for (as
+    /// `takes_focus`: an older version's search would never take it up).
+    #[serde(default)]
+    pub takes_pause: bool,
+    /// [`Status::Paused`] because it was asked to pause (the window, or
+    /// `long-search pause`), not for the game: it stays so until resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_hold: bool,
+    /// How many workers its stages are shared out to, for whoever starts it
+    /// again: another number starts them again. Not the length of `workers`:
+    /// all but the first have no entry until its first answer is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_count: Option<u32>,
+    /// It was started to go on whatever is in front (`--no-pause`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_pauses: bool,
 }
 
 /// How long without a word before a running search counts as ended.
