@@ -127,6 +127,16 @@ pub fn trade_category(item: &ParsedItem) -> Option<&'static str> {
         .map(|(_, id)| *id)
 }
 
+/// The trade site's category id for a base type (`Ruby Ring` ->
+/// `accessory.ring`), if it has one.
+pub fn of_base(name: &str) -> Option<&'static str> {
+    let category = items::index().base(name)?.category.clone()?;
+    BY_CATEGORY
+        .iter()
+        .find(|(c, _)| *c == category)
+        .map(|(_, id)| *id)
+}
+
 /// The `Item Class:` line for a trade category (`armour.gloves` ->
 /// `Gloves`): the first class whose EE2 category maps to it. A backtest
 /// rebuilds a listing's copy text with it (`crate::backtest::game_text`),

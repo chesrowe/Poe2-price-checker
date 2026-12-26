@@ -72,6 +72,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     for name in ("ninja", "trade"):
         shutil.rmtree(cache / name, ignore_errors=True)
     (cache / "history.json").unlink(missing_ok=True)
+    # "My shop" starts with nothing read and no sales.
+    (cache / "shop.json").unlink(missing_ok=True)
     # The campaign tracker starts from nothing, on a log of the run's own.
     (cache / "campaign.json").unlink(missing_ok=True)
     # The Road to 100 too.

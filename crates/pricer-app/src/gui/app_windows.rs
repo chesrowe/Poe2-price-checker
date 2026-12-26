@@ -1548,6 +1548,7 @@ impl App {
         {
             self.worker.market(tab);
         }
+        self.ask_shop(ctx, &config);
         self.save_baselines();
         // A preview or harness run shows the Market in the panel.
         if self.preview.is_some() || self.harness.is_some() {
@@ -1590,5 +1591,40 @@ impl App {
             self.market_iconed = win::use_exe_icon(window);
         }
         self.save_baselines();
+    }
+
+    /// The Market's My shop tab: whose shop it is, and its next request.
+    /// Nothing is asked for while the tab isn't on screen.
+    fn ask_shop(&mut self, ctx: &egui::Context, config: &pricer_core::Config) {
+        if !self.market.shows_shop() {
+            self.shop_signed_in = None;
+            return;
+        }
+        let typed = config.shop_account.trim();
+        let account = if typed.is_empty() {
+            // Opening the sign-in's file is slow for every frame. Looked at
+            // again now and then: the user may be signing in just now.
+            if self
+                .shop_signed_in
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(5))
+            {
+                let name = crate::shop::signed_in_account(&self.paths.cache_dir);
+                self.shop_signed_in = Some((Instant::now(), name));
+            }
+            self.shop_signed_in.as_ref().and_then(|(_, n)| n.clone())
+        } else {
+            Some(typed.to_owned())
+        };
+        let league = config.league.trim().to_owned();
+        self.market.shop.configure(account, &league);
+        match self.market.shop.next_ask(std::time::SystemTime::now()) {
+            Some(shop::Ask::Read(account)) => self.worker.read_shop(account, league),
+            Some(shop::Ask::Price(listing)) => self.worker.price_shop_item(listing),
+            None => {}
+        }
+        if let Some(wake) = self.market.shop.wake() {
+            ctx.request_repaint_after(wake);
+        }
     }
 }

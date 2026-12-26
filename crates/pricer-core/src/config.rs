@@ -77,6 +77,9 @@ pub struct Config {
     pub checkup_window_y: i32,
     pub checkup_window_width: i32,
     pub checkup_window_height: i32,
+    /// Whose shop the Market's My shop tab shows (`Name#1234`); empty: the
+    /// account signed in.
+    pub shop_account: String,
     /// Where the Endgame tracker opens, and its size.
     pub road_window_x: i32,
     pub road_window_y: i32,
@@ -248,6 +251,7 @@ impl Default for Config {
             checkup_window_y: 140,
             checkup_window_width: 0,
             checkup_window_height: 0,
+            shop_account: String::new(),
             road_window_x: 500,
             road_window_y: 160,
             road_window_width: 0,
@@ -457,6 +461,10 @@ const KEYS: &[(&str, &str)] = &[
         "its size (pixels; 0 = its own); resize it to change",
     ),
     ("checkup_window_height", ""),
+    (
+        "shop_account",
+        "whose shop the Market's My shop tab shows, like Name#1234; empty = the account signed in to GGG",
+    ),
     (
         "road_window_x",
         "where the Endgame tracker opens (pixels); move it to change",
@@ -1042,6 +1050,7 @@ mod tests {
             checkup_window_y: 70,
             checkup_window_width: 440,
             checkup_window_height: 640,
+            shop_account: "Me#1234".into(),
             road_window_x: 45,
             road_window_y: 65,
             road_window_width: 390,

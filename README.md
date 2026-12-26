@@ -55,6 +55,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   Planned changes are kept as a plan until you save or drop them. The
   **Check-up** window goes through all of it for you and lists what's
   wrong with your character, worst first, with how to fix each.
+- **[My shop](#my-shop).** Everything you have for sale, checked against
+  today's prices: what asks too little, too much or has sat too long, and
+  what to ask instead.
 - **[Road to 100](#road-to-100).** Your XP an hour, the maps to your next
   level, what a death would cost you in minutes of play, and a reminder
   when no Omen of Amelioration is active.
@@ -568,6 +571,35 @@ newly starred row starts from its price then. Prices are measured in your
 display currency, so the divine's own moves don't flag every favourite, and
 a new league starts every mark again (so does the first run of this
 version: marks saved before it had no currency).
+
+### My shop
+
+The Market window's **My shop** tab lists everything you have for sale on
+the trade site, the ones worth changing first:
+
+- **Too cheap, too dear, or sitting too long** (up three days or more and
+  still above what buys fast), each with a price to ask instead. The price
+  is changed in the game, in your shop tab: the app only looks.
+- **Compare** opens the trade search the item was priced by, and **Price
+  again** prices it now.
+- An item the trade site won't search for says why, and the others go on.
+  "Worth roughly" means the prices found are few, far apart, or cut short
+  (the site stops counting at 10,000 matches); "Can't tell" means they are
+  too rough to call your price good or bad.
+- **Did these sell?** When an item leaves your shop, the tab asks. A
+  **Sold** is kept as a real sale; from five sales on, the prices suggested
+  here move towards what your items really go for. (The price panel's own
+  numbers don't change.)
+
+It finds your shop by the account you're signed in to GGG with (Settings,
+"Character import"), or asks for your account name, like `Name#1234`. The
+search is a public one, so it needs no password or session, and works while
+you're offline. An item just put up can take a few minutes to show.
+
+It is slow on purpose, as it shares the trade site's limits with your price
+checks: only while the tab is open, the shop is read at most every 15
+minutes by itself, and one item is priced each half minute, the dearest
+first, each good for 12 hours.
 
 ### Loot filter
 
@@ -2045,6 +2077,7 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
+poe2-pricer shop --account Name#1234     # what that account has for sale (for agents; --price judges each)
 poe2-pricer trade-search --name "Seske's Spoon" --corrupted --sockets 3  # a quick trade search by hand (for agents)
 poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere, --scan-bases)
 poe2-pricer backtest collect --out dir --categories weapon.dagger  # sample real rare listings (slow: a search and a fetch a minute)
@@ -2150,6 +2183,7 @@ key (`alert_move_pct: invalid type …`).
 | `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
+| `shop_account` | `""` | Whose shop the Market's My shop tab shows (`Name#1234`); empty = the account signed in to GGG |
 | `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
 | `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Endgame tracker |
 | `death_pictures` | `true` | After a death, ask for a picture of the game's Death Summary (the Death journal's box) |

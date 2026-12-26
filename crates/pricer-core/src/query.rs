@@ -87,6 +87,9 @@ pub struct QueryPlan {
     pub item_level: Option<MinFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gem_level: Option<MinFilter>,
+    /// The area a trial's Djinn Barya or Inscribed Ultimatum opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_level: Option<MinFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quality: Option<MinFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -387,6 +390,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         map_tier: None,
         item_level: None,
         gem_level: None,
+        area_level: None,
         quality: None,
         rune_sockets: None,
         listed: Listed::Any,
@@ -490,8 +494,12 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         // the top mods (`crate::quick`) with the full search kept beside.
         quick::apply(&mut plan, item, &totals, options.quick_mods);
     } else {
-        // Currency and the like: the base type is the item.
+        // Currency and the like: the base type is the item. One that opens
+        // an area (a trial's Djinn Barya or Inscribed Ultimatum) is worth
+        // what that area is: without its level, an endgame one was priced
+        // among the campaign's.
         plan.base_type = item.base_type.clone();
+        plan.area_level = item.properties.area_level.map(|l| MinFilter::new(l, true));
     }
     plan
 }
@@ -1092,6 +1100,7 @@ impl QueryPlan {
                 .map(|c| Choice::flag(c.value)),
             identified: self.identified.map(Choice::flag),
             gem_level: self.gem_level.and_then(MinFilter::range),
+            area_level: self.area_level.and_then(MinFilter::range),
             ..Default::default()
         };
         let trade = TradeFilters {

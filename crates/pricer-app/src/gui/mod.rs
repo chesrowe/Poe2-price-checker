@@ -42,6 +42,7 @@ mod rotation;
 pub(crate) mod session;
 mod settings;
 mod sheet;
+mod shop;
 mod skills;
 mod textures;
 mod title_bar;
@@ -341,6 +342,9 @@ struct App {
     market: market::Market,
     /// The Market's Kalguuran gems, looked up in the background.
     gem_scan: gem_scan::GemScan,
+    /// The account signed in to GGG, for the My shop tab, and when it was
+    /// looked up.
+    shop_signed_in: Option<(Instant, Option<String>)>,
     /// The crafting simulator: its window's state.
     craft: craft::Craft,
     /// The simulator's window has the exe's icon.
@@ -536,6 +540,7 @@ impl App {
             scripted,
             Arc::clone(&clip),
         );
+        let shop = shop::ShopTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let gem_scan = gem_scan::GemScan::new(&paths.cache_dir, scripted);
         let stage = job
             .as_ref()
@@ -658,8 +663,9 @@ impl App {
             preview: None,
             harness: None,
             stage,
-            market: market::Market::new(),
+            market: market::Market::new(shop),
             gem_scan,
+            shop_signed_in: None,
             craft: craft::Craft::new(),
             craft_iconed: false,
             craft_window: Placed::default(),
@@ -1309,6 +1315,21 @@ impl App {
                 setting,
                 result,
             } => self.gem_scan.answered(&name, &setting, result),
+            ToUi::ShopRead {
+                account,
+                setting,
+                result,
+            } => self.market.shop.read(
+                &account,
+                &setting,
+                result.map(|q| *q),
+                std::time::SystemTime::now(),
+            ),
+            ToUi::ShopPriced { id, result } => {
+                self.market
+                    .shop
+                    .priced(&id, result, std::time::SystemTime::now());
+            }
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::TraderStats(result) => self.trader.stats_answered(result),
             ToUi::TraderListingPage { slot, result } if slot == OPTIMIZER_LISTING => match result {
@@ -3039,6 +3060,9 @@ impl App {
             }
             market::MarketUse::Seen => self.market.seen(),
             market::MarketUse::Settings => self.open_settings(),
+            market::MarketUse::ShopAccount(name) => {
+                self.change_config("whose shop is shown", |c| c.shop_account.clone_from(&name));
+            }
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {

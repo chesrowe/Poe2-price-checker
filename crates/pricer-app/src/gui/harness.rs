@@ -2238,6 +2238,7 @@ fn market_tab(name: &str) -> Option<usize> {
         "recent" => Some(super::market::RECENT),
         "favourites" | "favorites" => Some(super::market::FAVOURITES),
         "live" => Some(super::market::LIVE),
+        "my shop" => Some(super::market::SHOP),
         _ => tabs
             .iter()
             .position(|t| Some(t) == pricer_core::market::tab(name)),
@@ -2488,6 +2489,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "board_errors": m.board_errors(),
         // The Kalguuran gems' background look-ups.
         "gem_scan": app.gem_scan.state(),
+        // The My shop tab: the user's own listings, judged.
+        "shop": m.shop.state(),
         "live_alerts": m.live.len(),
         "live": live,
         "session": app.session.is_some(),

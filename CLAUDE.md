@@ -106,6 +106,9 @@ crates/
     route.rs                           poe.ninja exchange / unique / trade search
     free_search.rs                     a trade search by hand (`trade-search`): flags and
                                        a raw query -> the site's JSON; stats by their words
+    shop.rs                            My shop: the seller search, what each listing is worth,
+                                       too cheap / too dear / sitting, what left and what sold
+                                       (cache shop.json), how sales move the suggestions
     checkup.rs                         the Check-up: a build's facts -> what's wrong, worst first,
                                        each with its fix (facts only, never taste)
     sheet.rs                           the Character and Calcs windows: PoB's sidebar lines,
@@ -270,6 +273,7 @@ crates/
                                        unless `long_search_while_playing`, waiting while
                                        the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
+    shop.rs                            `shop`: an account's items for sale from the command line
     checkup.rs                         `checkup`: the Check-up from the command line; what's hidden
                                        in it (cache pob-calc/checkup-hidden.json), rewards missed
     rotation.rs                        `rotation`: the skill rotation from the command line;
@@ -283,7 +287,9 @@ crates/
                                        the Market window; app_windows.rs: what each window
                                        asks for and does with an answer, called every frame;
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
-                                       (PoB's sidebar); calcs.rs: the Calcs window; checkup.rs:
+                                       (PoB's sidebar); shop.rs: the Market's My
+                                       shop tab (read, then priced an item each half
+                                       minute, only while shown); calcs.rs: the Calcs window; checkup.rs:
                                        the Check-up window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gem_icons.rs: gems'

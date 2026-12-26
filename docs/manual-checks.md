@@ -1181,6 +1181,19 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       PoB's sidebar, and picking another minion skill changes the
       window's minion DPS as PoB does.
 
+### My shop (a Market tab)
+
+- [ ] (Harness, `shop`) With nobody signed in it asks whose shop; then the
+      made-up shop's three items come up judged, an item that left is asked
+      about, and a reading that failed takes nothing for gone.
+- [ ] Signed in to GGG, nothing typed: your own shop comes up, with every
+      item you have for sale and nobody else's.
+- [ ] Each item's picture, price and tab are right; "Compare" opens a
+      search with things like it.
+- [ ] Sell or take out an item, wait a few minutes, "Read again": the
+      tab asks whether it sold.
+- [ ] Price checks made while it works through the shop still answer.
+
 ### Check-up window
 
 - [ ] (Harness, `checkup`) On the fixture build: Strength short comes

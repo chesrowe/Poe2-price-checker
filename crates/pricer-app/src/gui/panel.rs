@@ -2062,6 +2062,7 @@ fn item_filters(ui: &mut Ui, plan: &mut QueryPlan) {
         min_filter(ui, "ilvl", &mut plan.item_level);
         min_filter(ui, "quality", &mut plan.quality);
         min_filter(ui, "gem level", &mut plan.gem_level);
+        min_filter(ui, "area level", &mut plan.area_level);
         min_filter(ui, "rune sockets", &mut plan.rune_sockets);
         if let Some(c) = &mut plan.corrupted {
             let text = if c.value {
