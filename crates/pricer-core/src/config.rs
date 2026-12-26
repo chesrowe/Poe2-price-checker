@@ -72,6 +72,11 @@ pub struct Config {
     /// changes it.
     pub market_window_width: i32,
     pub market_window_height: i32,
+    /// Where the Check-up window opens, and its size.
+    pub checkup_window_x: i32,
+    pub checkup_window_y: i32,
+    pub checkup_window_width: i32,
+    pub checkup_window_height: i32,
     /// Where the Road to 100 window opens, and its size.
     pub road_window_x: i32,
     pub road_window_y: i32,
@@ -155,6 +160,7 @@ pub struct Config {
     /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
     pub market_hotkey: String,
     pub campaign_hotkey: String,
+    pub checkup_hotkey: String,
     pub road_hotkey: String,
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
@@ -232,6 +238,10 @@ impl Default for Config {
             market_window_y: 120,
             market_window_width: 0,
             market_window_height: 0,
+            checkup_window_x: 540,
+            checkup_window_y: 140,
+            checkup_window_width: 0,
+            checkup_window_height: 0,
             road_window_x: 500,
             road_window_y: 160,
             road_window_width: 0,
@@ -280,6 +290,7 @@ impl Default for Config {
             pob_patches_off: Vec::new(),
             market_hotkey: String::new(),
             campaign_hotkey: String::new(),
+            checkup_hotkey: String::new(),
             road_hotkey: String::new(),
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
@@ -429,6 +440,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("market_window_height", ""),
     (
+        "checkup_window_x",
+        "where the Check-up window opens (pixels); move it to change",
+    ),
+    ("checkup_window_y", ""),
+    (
+        "checkup_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("checkup_window_height", ""),
+    (
         "road_window_x",
         "where the Road to 100 window opens (pixels); move it to change",
     ),
@@ -558,6 +579,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
+    ("checkup_hotkey", "the Check-up window"),
     ("road_hotkey", "the Road to 100 window"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
@@ -826,11 +848,12 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 16] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 17] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
+            ("checkup_hotkey", &self.checkup_hotkey),
             ("road_hotkey", &self.road_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
@@ -987,6 +1010,10 @@ mod tests {
             market_window_y: 300,
             market_window_width: 700,
             market_window_height: 900,
+            checkup_window_x: 50,
+            checkup_window_y: 70,
+            checkup_window_width: 440,
+            checkup_window_height: 640,
             road_window_x: 45,
             road_window_y: 65,
             road_window_width: 390,
@@ -1035,6 +1062,7 @@ mod tests {
             pob_patches_off: vec!["shade".into()],
             market_hotkey: "Ctrl+M".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
+            checkup_hotkey: "Ctrl+F8".into(),
             road_hotkey: "Ctrl+F9".into(),
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),

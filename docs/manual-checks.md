@@ -1158,6 +1158,20 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       PoB's sidebar, and picking another minion skill changes the
       window's minion DPS as PoB does.
 
+### Check-up window
+
+- [ ] (Harness, `checkup`) On the fixture build: Strength short comes
+      first, Hide and Show again move a finding, a plan with enough
+      Strength takes it off, and its button opens the passive tree. Needs
+      PoB.
+- [ ] On your own character, just imported: nothing in the list is wrong
+      or made up (each can be seen in game), and "Fine" names nothing that
+      isn't.
+- [ ] Swap a ring for one without an attribute you need, import: the
+      attribute comes first, with the gems it switches off.
+- [ ] The campaign rewards it lists are the ones the Campaign tracker shows
+      as missed for that character.
+
 ### Calcs window (PoB's Calcs tab)
 
 - [ ] (Harness, `calcs`) On the fixture build: Skill Hit Damage in

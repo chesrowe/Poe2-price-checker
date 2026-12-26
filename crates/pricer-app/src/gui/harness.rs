@@ -31,6 +31,7 @@
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
+//!   "checkup",                        // the Check-up window, in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "rotation",                       // the Skill rotation window, in the panel
@@ -237,6 +238,8 @@ pub enum Step {
     /// The passive tree window closed, the menu's list in its place: what
     /// it goes on working out is seen from there.
     CloseTree,
+    /// The Check-up window, drawn in the panel.
+    Checkup,
     /// The Character window, drawn in the panel.
     Sheet,
     /// The Calcs window, drawn in the panel.
@@ -1332,6 +1335,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Checkup => {
+                app.checkup.open = true;
+                app.open = Some(Open::new(0, None, Content::Checkup, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Sheet => {
                 app.sheet.open = true;
                 app.open = Some(Open::new(0, None, Content::Sheet, self.anchor()));
@@ -2230,6 +2239,7 @@ fn ready(app: &App) -> bool {
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
+        Content::Checkup => app.checkup.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::Rotation => app.rotation.settled(),
@@ -2307,6 +2317,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
+            Content::Checkup => json!({ "kind": "checkup" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::Rotation => json!({ "kind": "rotation" }),
@@ -2418,6 +2429,37 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             })
         })
         .collect();
+    // Apart from the object below: `json!` recurses once per word, and with
+    // every window in one object it ran past the compiler's limit.
+    let market = json!({
+        "open": m.open,
+        "tab": m.tab,
+        "tab_name": pricer_core::market::TABS.get(m.tab).map(|t| t.label),
+        "filter": m.filter,
+        // The converter's two currencies (ids): what its drop-downs set.
+        "convert_from": m.convert_from,
+        "convert_to": m.convert_to,
+        "favourites": m.favourites,
+        "boards": m.boards.keys().collect::<Vec<_>>(),
+        // The tabs whose last answer was an error, with it.
+        "board_errors": m.board_errors(),
+        // The Kalguuran gems' background look-ups.
+        "gem_scan": app.gem_scan.state(),
+        "live_alerts": m.live.len(),
+        "live": live,
+        "session": app.session.is_some(),
+        "recent_checks": m.history.entries.len(),
+        // Title and what was found, newest first.
+        "recent": m.history.entries.iter().map(|e| json!({
+            "title": e.title,
+            "found": e.found,
+        })).collect::<Vec<_>>(),
+        // As kept on disk for the next start (`--cache-dir` runs only).
+        "recent_saved": (!app.paths.user_data_read_only)
+            .then(|| std::fs::read_to_string(super::history_file(&app.paths)).ok())
+            .flatten()
+            .map(|j| pricer_core::history::History::from_json(&j).entries.len()),
+    });
     json!({
         "panel": panel,
         "craft": app.craft.state(),
@@ -2437,6 +2479,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "news": r.news,
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
+        "checkup": app.checkup.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
         "rotation": app.rotation.state(),
@@ -2453,35 +2496,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).
         "ui_scale": app.zoom,
-        "market": {
-            "open": m.open,
-            "tab": m.tab,
-            "tab_name": pricer_core::market::TABS.get(m.tab).map(|t| t.label),
-            "filter": m.filter,
-            // The converter's two currencies (ids): what its drop-downs set.
-            "convert_from": m.convert_from,
-            "convert_to": m.convert_to,
-            "favourites": m.favourites,
-            "boards": m.boards.keys().collect::<Vec<_>>(),
-            // The tabs whose last answer was an error, with it.
-            "board_errors": m.board_errors(),
-            // The Kalguuran gems' background look-ups.
-            "gem_scan": app.gem_scan.state(),
-            "live_alerts": m.live.len(),
-            "live": live,
-            "session": app.session.is_some(),
-            "recent_checks": m.history.entries.len(),
-            // Title and what was found, newest first.
-            "recent": m.history.entries.iter().map(|e| json!({
-                "title": e.title,
-                "found": e.found,
-            })).collect::<Vec<_>>(),
-            // As kept on disk for the next start (`--cache-dir` runs only).
-            "recent_saved": (!app.paths.user_data_read_only)
-                .then(|| std::fs::read_to_string(super::history_file(&app.paths)).ok())
-                .flatten()
-                .map(|j| pricer_core::history::History::from_json(&j).entries.len()),
-        },
+        "market": market,
         "settings_open": app.settings.is_some(),
         // The Settings' own status lines, apart: "No session saved." is
         // always shown and holds "saved.", so text alone can't tell a save.

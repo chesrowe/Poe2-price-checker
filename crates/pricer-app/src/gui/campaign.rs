@@ -181,6 +181,16 @@ impl Campaign {
         self.shown(&k.tracker).map(|c| c.name.clone())
     }
 
+    /// The rewards the character of a build went past, for the Check-up
+    /// (`hash`: whose build it is).
+    pub fn missed(&self, hash: Option<&str>) -> Vec<pricer_core::checkup::Missed> {
+        let k = self.known.lock().unwrap();
+        match &k.data {
+            Some(data) => crate::checkup::missed_for(data, &k.tracker, hash),
+            None => Vec::new(),
+        }
+    }
+
     /// The character playing (the one played last, between sessions).
     fn shown<'a>(&self, tracker: &'a Tracker) -> Option<&'a Character> {
         tracker

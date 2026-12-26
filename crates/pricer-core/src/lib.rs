@@ -11,6 +11,7 @@ pub mod build_compare;
 pub mod bulk;
 pub mod campaign;
 pub mod category;
+pub mod checkup;
 pub mod client_log;
 pub mod config;
 pub mod craft;

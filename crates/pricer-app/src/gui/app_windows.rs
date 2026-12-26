@@ -76,6 +76,7 @@ macro_rules! build_pane {
     };
 }
 
+build_pane!(checkup::Checkup, |w, _| w.build_changed(), set_build);
 build_pane!(sheet::Sheet, |w, _| w.build_changed());
 build_pane!(calcs::Calcs, |w, _| w.build_changed());
 build_pane!(
@@ -282,6 +283,90 @@ impl App {
                 skill: skill.clone(),
                 trader: Some(ask),
             });
+        }
+    }
+
+    /// The Check-up window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on.
+    pub(super) fn show_checkup(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.checkup.configure(&config);
+        for ask in self.checkup.take_plan() {
+            if !self.ask_plan(checkup::CHECKUP, ask) {
+                tracing::warn!("no PoB build for the plan");
+            }
+        }
+        if let Some(place) = self.checkup.take_go() {
+            self.open_place(place);
+        }
+        if !self.checkup.open {
+            self.checkup_iconed = false;
+            self.checkup_window = Placed::default();
+            self.checkup_missed = None;
+        } else {
+            let mark = Mark::Saved(self.pob.saved());
+            self.follow_build(mark, |a| (&mut a.checkup, &mut a.checkup_build));
+            // The tracker changes when the game's log does or a reward is
+            // ticked; a look every second is plenty, and each hashes every
+            // character's name.
+            let due = |t: Instant| t.elapsed() >= Duration::from_secs(1);
+            if self.checkup_missed.is_none_or(due) {
+                self.checkup_missed = Some(Instant::now());
+                let build = self.pob.current(&crate::pob::place());
+                let hash = build.as_ref().and_then(|b| b.character_hash.as_deref());
+                self.checkup.set_missed(self.campaign.missed(hash));
+            }
+        }
+        self.send_asks(|a| (&mut a.checkup, &mut a.checkup_build));
+        // A preview or harness run shows it in the panel.
+        if !self.checkup.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = checkup::window(ctx, &mut self.checkup, &mut self.checkup_window.fold);
+        self.checkup_window.follow_fold(checkup::WINDOW_TITLE);
+        let saved = [
+            config.checkup_window_x,
+            config.checkup_window_y,
+            config.checkup_window_width,
+            config.checkup_window_height,
+        ];
+        let min = points_to_pixels(ctx, checkup::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.checkup_window
+                .keep(self.checkup.open, checkup::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Check-up window is", |c| {
+                (c.checkup_window_x, c.checkup_window_y) = (x, y);
+                (c.checkup_window_width, c.checkup_window_height) = (w, h);
+            });
+        }
+        if self.checkup_window.busy() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(checkup::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.checkup_iconed {
+                self.checkup_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
+    /// Opens the window a Check-up finding is fixed in. One open already is
+    /// left as it is (the menu's row, which this goes by, would close it).
+    fn open_place(&mut self, place: pricer_core::checkup::Place) {
+        use pricer_core::checkup::Place;
+        let (entry, open) = match place {
+            Place::Tree => (menu::Entry::Tree, self.pob_tree.open),
+            Place::Skills => (menu::Entry::Skills, self.skills.open),
+            Place::Items => (menu::Entry::Items, self.items.open),
+            Place::Optimizer => (menu::Entry::Optimizer, self.optimizer.open),
+            Place::Trader => (menu::Entry::Trader, self.trader.open),
+            Place::Campaign => (menu::Entry::Campaign, self.campaign.open),
+        };
+        // A harness run shows one window at a time, in the panel.
+        if !open || self.harness.is_some() {
+            self.menu_pick(entry);
         }
     }
 
@@ -506,6 +591,7 @@ impl App {
 
     /// Every PoB window asks again (the build or how PoB reads it changed).
     pub(super) fn pob_windows_changed(&mut self) {
+        self.checkup.build_changed();
         self.sheet.build_changed();
         self.calcs.build_changed();
         self.rotation.build_changed();

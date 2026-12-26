@@ -69,6 +69,7 @@ pub enum Entry {
     Market,
     LootFilter,
     Campaign,
+    Checkup,
     Road,
     Sheet,
     Calcs,
@@ -86,10 +87,11 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 16] = [
+    pub const ALL: [Entry; 17] = [
         Entry::Market,
         Entry::LootFilter,
         Entry::Campaign,
+        Entry::Checkup,
         Entry::Road,
         Entry::Sheet,
         Entry::Calcs,
@@ -110,6 +112,7 @@ impl Entry {
             Entry::Market => "Market at a glance",
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
+            Entry::Checkup => "Check-up: what to fix",
             Entry::Road => "Road to 100",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
@@ -134,6 +137,9 @@ impl Entry {
                  stand out, cheap ones are hidden or dimmed, kept up to date"
             }
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
+            Entry::Checkup => {
+                "What's wrong with the character you're playing, worst first, and how to fix each"
+            }
             Entry::Road => {
                 "Your XP an hour, the maps to your next level, and what a death would cost you"
             }
