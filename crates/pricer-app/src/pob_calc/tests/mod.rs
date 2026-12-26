@@ -3,6 +3,7 @@
 //! were one 10,000-line module at the end of `mod.rs` until 2026-12-24).
 
 mod audit;
+mod audit_optimizer;
 mod edit;
 mod import;
 mod long_search;

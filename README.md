@@ -1523,14 +1523,20 @@ better ones instead, all of them to start with; the weakest go first, swaps keep
 coming while they gain, and the tree view lists them under "Refund";
 each swapped passive also shows "+x% in the plan", what it's worth in
 the finished plan, since its own number counts from where the refunds
-before it left the build).
+before it left the build). Not refunded, and named under the result: a
+passive with a line the app can't count, and those of a weapon set none of
+the skills searched for use (they'd look worth nothing); refund those by
+hand if you don't want them. Nor is one your gear or skills need.
 Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met (the weapon in your other weapon set included), and a build that starts
 short of one is brought up to it first: an attribute passive gives the missing
 attribute, one close by is taken, or a support makes way for one you can use.
 If nothing it may change makes up for it, the result says how much is
-short. Resistances and movement speed may not drop (untick to allow
+short. The Spirit your skills reserve stays covered too. An item isn't
+swapped out if it grants a skill searched for or holds passives of your
+tree, and an off-hand a new two-hander leaves no hand for gets a "Take off"
+row. Resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
 skill (its cost against regeneration, leech and gains on hit; the summary
 says how long it lasts, before and after), nor may enemy hits stun you more
