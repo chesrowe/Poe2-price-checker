@@ -21,7 +21,7 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   from the official trade site, with editable search filters as Exiled
   Exchange 2 builds them. The panel gives
   [an estimate of what it would sell for](#how-a-price-is-worked-out), not
-  just the cheapest asking price: bait and price fixing are left out, a
+  just the cheapest asking price: likely mistakes are left out, a
   better item on sale caps it, and a confidence meter says how much to
   trust it. It also marks filler mods, rates rares and bases before any
   search, names the mods that move the price, works out socketed runes and
@@ -246,10 +246,11 @@ a seller online, orange for one away (AFK), red for one offline. Searches ask
 the trade site for one listing a seller (EE2's "collapse listings"), so each
 fetch reaches more sellers; untick "one a seller" (or set
 `collapse_listings = false`) to see repeats, where "×3" means the seller
-listed it three times at that price. When most listings ask a token
-price in some lesser currency, one worth less than a divine (price fixing),
-a red line says so, with a
-button that searches exalted and divine prices only.
+listed it three times at that price. When most listings are in person and
+ask a token price in some lesser currency, one worth less than a divine
+(price fixing), a red line says so, with a button that searches exalted and
+divine prices only. Instant buyouts are never called price fixing: anyone
+can buy them at the price they ask.
 
 **Travel to Hideout:** an instant-buyout listing has a "Travel" button at
 the end of its row (and so do the Trader's picked listing and the build
@@ -418,16 +419,16 @@ totals and weapon DPS. A cheap listing marked "worse" is cheap for a reason.
 The headline is an estimate of what the item would sell for, since the
 trade site shows asking prices, not sales:
 - **Listings that aren't real prices are left out** (dimmed, "not
-  counted", the reason in their tooltip): token prices in a lesser currency
-  when most listings look price-fixed; the cheapest few when the next one
-  up is at least three times dearer (bait or a mistake), as long as three
+  counted", the reason in their tooltip): in-person token prices in a lesser
+  currency when most listings look price-fixed (an instant buyout counts in
+  any currency); the cheapest few when the next one
+  up is at least three times dearer (likely a mistake), as long as three
   listings stay above and they were listed under an hour ago (a cheap
   listing that has stayed up longer is what the market asks, and counts);
   and a currency poe.ninja has no rate for.
 - **A better item on sale caps the price:** a listing on instant buyout
   whose rolls are at least yours on every stat searched, up for at least
-  an hour, is never left out
-  as bait (anyone can buy it now), and the estimate is never above its
+  an hour, is never left out (anyone can buy it now), and the estimate is never above its
   price: nobody pays more for yours. The line under the price then says
   "a better one on sale for ...".
 - **A worthless item isn't price fixing:** a low-level item (item level
@@ -436,7 +437,8 @@ trade site shows asking prices, not sales:
   listings are its price, counted, not left out. So is any item, at any
   level, that at least three sellers (and a third of the listings) offer
   for one Transmutation or Augmentation, or less: nobody wants it. Price
-  fixing is a token amount of a dearer currency (a regal, an annul).
+  fixing is an in-person listing's token amount of a dearer currency (a
+  regal, an annul).
 - **Worth an exalted or less is worthless too:** in the endgame an item
   whose estimate is 1 exalted or less never actually sells, so the panel
   says so ("Vendor it"). Not when the estimate is only "at least" (a stat
