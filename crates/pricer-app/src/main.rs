@@ -11,6 +11,7 @@ mod clip_watch;
 mod compare;
 mod config_file;
 mod craft_data;
+mod deaths;
 mod exceptional_scan;
 mod free_memory;
 mod game_data;
@@ -34,12 +35,17 @@ mod pob_calc;
 mod pob_copy;
 #[cfg(windows)]
 mod pob_import;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod recap;
+mod road;
 mod rotation;
 mod screen;
 mod self_update;
+mod shop;
 mod trade_search;
 mod trader;
 mod tree_art;
+mod waystone;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -804,6 +810,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// What a waystone's mods do to the build, by Path of Building: the
+    /// hits survived, recovery and killing time in a map without mods and
+    /// in this one, and what each mod does (the panel's waystone check).
+    Waystone {
+        /// The waystone's text, as the game copies it (Ctrl+Alt+C).
+        #[arg(long, value_name = "PATH")]
+        file: PathBuf,
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        build: Option<PathBuf>,
+        /// Print the answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// For agents: the build and named variants of it, worked out side by
     /// side by Path of Building, on a scratch copy (the build, its plan and
     /// the kept rotations are never written; nothing to clean up). Each
@@ -945,6 +965,33 @@ enum Command {
         #[arg(long)]
         ask: bool,
     },
+    /// The death journal as JSON: a character's deaths, newest first, what
+    /// was read off each Death Summary's picture, and which damage did the
+    /// most lately. Reads the game's log and the journal; writes nothing.
+    Deaths {
+        /// The log file (default: the game's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one who died last).
+        #[arg(long)]
+        character: Option<String>,
+        /// Instead, read this picture (PNG) of a Death Summary as the
+        /// overlay does, and print what it says (Windows only).
+        #[arg(long, value_name = "PNG", conflicts_with_all = ["file", "character"])]
+        picture: Option<PathBuf>,
+    },
+    /// The Road to 100 window's numbers as JSON: the character's
+    /// experience, its pace and maps to the next level, what a death costs
+    /// in play, the omen. Reads the game's log and what GGG last answered;
+    /// asks nothing (`campaign --ask` does) and writes nothing.
+    Road {
+        /// The log file (default: the game's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one the log last saw playing).
+        #[arg(long)]
+        character: Option<String>,
+    },
     /// Write the loot filter once: NeverSink's filter with price rules from
     /// poe.ninja on top, as the Loot filter window sets them
     /// (`loot_filter.json` beside the config), to the game's filter folder
@@ -1045,6 +1092,24 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
         /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Your own items for sale, as the trade site lists them (one search,
+    /// then ten listings a fetch, spaced out).
+    Shop {
+        /// The seller (default: the account signed in to GGG).
+        #[arg(long, value_name = "NAME#1234")]
+        account: Option<String>,
+        /// Trade league (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+        /// Price each one too, and judge what it asks (JSON). A trade search
+        /// an item, half a minute apart: they share your price checks'
+        /// limits.
+        #[arg(long)]
+        price: bool,
+        /// Print the listings as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -1190,6 +1255,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     backtest::run(&config, &sample, outcomes.as_deref())?;
                 }
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Shop {
+            account,
+            league,
+            price,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            shop::run(&config, &paths.cache_dir, account, league, price, json)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::TradeSearch {
@@ -1715,6 +1790,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             })?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Command::Waystone { file, build, json }) => {
+            let config = load_config(&config_path)?.config;
+            waystone::run(&config, &paths.cache_dir, &parse_file(&file)?, build, json)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Compare {
             file,
             skill,
@@ -1828,6 +1908,34 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 )?;
             }
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Deaths {
+            file,
+            character,
+            picture,
+        }) => {
+            if let Some(picture) = picture {
+                deaths::read_picture(&picture)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            let config = load_config(&config_path)?.config;
+            deaths::run(
+                &config.game_dir,
+                &paths.cache_dir,
+                file,
+                character.as_deref(),
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Road { file, character }) => {
+            let config = load_config(&config_path)?.config;
+            road::run(
+                &config.game_dir,
+                &paths.cache_dir,
+                file,
+                character.as_deref(),
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::LootFilter { out, scan_bases }) => {
@@ -2146,7 +2254,7 @@ fn ask_passives(
             .context("the log names no character yet: give --character")?,
     };
     let answer = pob_import::fetch_character(contact, cache_dir, &name)?;
-    campaign::save_passives(cache_dir, &answer)?;
+    campaign::save_character(cache_dir, &answer)?;
     let passives = campaign::passives_of(&answer).map_or(0, |(_, h)| h.len());
     eprintln!("{name}: {passives} passives from GGG");
     Ok(())

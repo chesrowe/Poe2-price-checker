@@ -519,11 +519,6 @@ pub struct OptimizeInfo {
     pub spare_points: Option<u32>,
     #[serde(default)]
     pub used_points: Option<u32>,
-    /// The build's passives that a worn off-hand can't be held without
-    /// (Giant's Blood under two two-handers; driver.lua's `hands.holds`):
-    /// no search refunds one. Only with the facts.
-    #[serde(default)]
-    pub held_passives: Vec<u32>,
     #[serde(default)]
     pub level: Option<u32>,
     #[serde(default)]
@@ -1603,23 +1598,41 @@ impl OptimizeInfo {
                 Change::Alloc { .. } | Change::Dealloc { .. } | Change::SetTree { .. }
             )
         };
+        // With the tree left out, a jewel for a socket only that tree
+        // reaches has nowhere to go: put in, it would count for nothing in a
+        // socket that isn't allocated.
+        let new_socket = |c: &Change| {
+            let slot = match c {
+                Change::AddItem { slot, .. } => slot.as_deref(),
+                Change::Equip { slot, .. } | Change::Wear { slot, .. } => Some(slot.as_str()),
+                _ => None,
+            };
+            slot.and_then(|s| s.strip_prefix("Jewel ")?.parse::<u32>().ok())
+                .is_some_and(|socket| {
+                    self.moves.iter().any(|m| {
+                        m.way.contains(&socket)
+                            || matches!(m.change, Change::Alloc { node, .. } if node == socket)
+                    })
+                })
+        };
         let kept: Vec<&Move> = self
             .moves
             .iter()
             .enumerate()
-            .filter(|(at, _)| !left_out.contains(at))
+            .filter(|(at, m)| !left_out.contains(at) && (tree || !new_socket(&m.change)))
             .map(|(_, m)| m)
             .collect();
         // Without the search's tree (a search still running), each move
         // is its own edit, in order, as `changes` has them.
         if self.tree_alloc.is_empty() {
-            return kept
-                .iter()
-                .filter(|m| tree || !passive(&m.change))
-                .map(|m| m.change.clone())
-                .collect();
+            return gems_first(
+                kept.iter()
+                    .filter(|m| tree || !passive(&m.change))
+                    .map(|m| m.change.clone())
+                    .collect(),
+            );
         }
-        // The other moves' edits, in order; then the tree, if kept, first
+        // The other moves' edits, in order; the tree, if kept, before them
         // (a jewel goes in a socket the tree allocates).
         let others: Vec<Change> = kept
             .iter()
@@ -1627,10 +1640,10 @@ impl OptimizeInfo {
             .map(|m| m.change.clone())
             .collect();
         if !tree {
-            return others;
+            return gems_first(others);
         }
         let tree_changes: Vec<Change> = self.changes().into_iter().filter(passive).collect();
-        tree_changes.into_iter().chain(others).collect()
+        gems_first(tree_changes.into_iter().chain(others).collect())
     }
 
     /// What the uniques picked cost (gear, flasks, charms and jewels),
@@ -1651,7 +1664,7 @@ impl OptimizeInfo {
     pub fn changes(&self) -> Vec<Change> {
         let passive = |c: &Change| matches!(c, Change::Alloc { .. } | Change::Dealloc { .. });
         if self.tree_alloc.is_empty() || !self.moves.iter().any(|m| passive(&m.change)) {
-            return self.moves.iter().map(|m| m.change.clone()).collect();
+            return gems_first(self.moves.iter().map(|m| m.change.clone()).collect());
         }
         // The tree first: a jewel goes in a socket it allocates.
         let mut out = vec![Change::SetTree {
@@ -1665,8 +1678,29 @@ impl OptimizeInfo {
                 .filter(|m| !passive(&m.change))
                 .map(|m| m.change.clone()),
         );
-        out
+        gems_first(out)
     }
+}
+
+/// A search's edits with the gems' before the rest, each kind in its order.
+///
+/// A gem's edit names its skill group by number, as the build had them when
+/// the search began. An item that grants a skill (or a passive that does)
+/// has a group of its own, gone with it: every group after it moves up one,
+/// and a support meant for one skill went to the next, or was refused
+/// (audit, 2026-12-26). Gems need nothing the other edits bring.
+fn gems_first(changes: Vec<Change>) -> Vec<Change> {
+    let (mut gems, rest): (Vec<_>, Vec<_>) = changes.into_iter().partition(|c| {
+        matches!(
+            c,
+            Change::Gem { .. }
+                | Change::AddGem { .. }
+                | Change::RemoveGem { .. }
+                | Change::Group { .. }
+        )
+    });
+    gems.extend(rest);
+    gems
 }
 
 #[cfg(test)]
@@ -2482,12 +2516,53 @@ mod tests {
         let kept = info.changes_kept(&left_out, false);
         assert_eq!(kept.len(), 1);
         assert!(matches!(kept[0], Change::AddGem { .. }));
-        // With the search's tree, it goes in first, as one edit.
+        // With the search's tree, it goes in as one edit, after the gems
+        // (their groups' numbers are the build's as it was).
         let mut info = info;
         info.tree_alloc = vec![42, 1, 2];
         let kept = info.changes_kept(&std::collections::BTreeSet::new(), true);
-        assert!(matches!(kept[0], Change::SetTree { .. }));
+        assert!(matches!(kept[0], Change::AddGem { .. }));
+        assert!(matches!(kept[1], Change::SetTree { .. }));
         assert_eq!(kept.len(), 3);
+        assert_eq!(kept, info.changes());
+    }
+
+    /// The tree unticked: a jewel for a socket it would have taken (as the
+    /// passive itself or on the way to one) stays out with it, one for a
+    /// socket the build has goes in.
+    #[test]
+    fn a_jewel_for_a_new_socket_goes_with_the_tree() {
+        let mut info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let passive = info
+            .moves
+            .iter()
+            .position(|m| matches!(m.change, Change::Alloc { .. }));
+        let passive = passive.expect("a passive taken");
+        let Change::Alloc { node, .. } = info.moves[passive].change else {
+            unreachable!()
+        };
+        info.moves[passive].way = vec![555];
+        let jewel = info
+            .moves
+            .iter()
+            .find(|m| matches!(m.change, Change::AddItem { .. }));
+        let mut jewel = jewel.expect("an item put on").clone();
+        for socket in [node, 555, 777] {
+            if let Change::AddItem { slot, .. } = &mut jewel.change {
+                *slot = Some(format!("Jewel {socket}"));
+            }
+            info.moves.push(jewel.clone());
+        }
+        let jewels = |tree: bool| {
+            let kept = info.changes_kept(&std::collections::BTreeSet::new(), tree);
+            let slots = kept.into_iter().filter_map(|c| match c {
+                Change::AddItem { slot, .. } => slot,
+                _ => None,
+            });
+            slots.filter(|s| s.starts_with("Jewel")).collect::<Vec<_>>()
+        };
+        assert_eq!(jewels(true).len(), 3);
+        assert_eq!(jewels(false), ["Jewel 777"]);
     }
 
     #[test]

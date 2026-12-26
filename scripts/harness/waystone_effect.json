@@ -1,0 +1,50 @@
+{
+  "about": "A waystone's mods on the character: the hits survived in a map without mods and in this one, and what each mod does under it.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    {
+      "price": "../../fixtures/items/waystone_dangerous.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "state": "state.json"
+    },
+    {
+      "expect_text": "You in this map"
+    },
+    {
+      "expect_text": "This map"
+    },
+    {
+      "expect_text": "Biggest physical hit you survive"
+    },
+    {
+      "expect_text": "Hurts you: every hit you can take"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/map/rows/0/hurts",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/map/lines/0/worse",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/map/kill",
+        "contains": "longer"
+      }
+    },
+    {
+      "shot": "waystone-effect.png"
+    }
+  ]
+}

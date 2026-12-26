@@ -467,6 +467,7 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
         ("item level", plan.item_level),
         ("quality", plan.quality),
         ("gem level", plan.gem_level),
+        ("area level", plan.area_level),
         ("rune sockets", plan.rune_sockets),
     ];
     for (name, f) in numbers {

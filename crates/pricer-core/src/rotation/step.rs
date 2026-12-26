@@ -76,6 +76,14 @@ pub const DISTANCE_RANGE: (f64, f64) = (0.1, 20.0);
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
+/// Your Hits have Extracted an Impale in the past 8 seconds (the app's
+/// `impale` patch: the Shadow's Weak Points, whose other half is
+/// [`AILMENT_RECENTLY`]). PoB has no Impale to Extract, so only the
+/// rotation can tell ([`super::mechanics`]'s `impale`).
+pub const IMPALE_EXTRACTED: &str = "conditionImpaleExtractedPast8Sec";
+/// How long [`IMPALE_EXTRACTED`] lasts.
+pub const IMPALE_EXTRACTED_SECONDS: f64 = 8.0;
+
 /// You've hit with a projectile attack lately (PoB's "Have you Hit with a
 /// Proj. Att. Recently?"; Pursuit's "in the last eight seconds"): set by
 /// the rotation for 8 seconds after a projectile attack step hits
@@ -223,6 +231,7 @@ pub const MODELLED: &[&str] = &[
     IN_STEALTH,
     STEALTH_BROKEN,
     AILMENT_RECENTLY,
+    IMPALE_EXTRACTED,
     HIT_PROJECTILE_RECENTLY,
     NECROTIC_ALL,
     CRIT_RECENTLY,
@@ -239,6 +248,9 @@ pub fn setting_label(setting: &str) -> String {
     }
     if setting == AILMENT_RECENTLY {
         return "ailment inflicted in the past 8 s".into();
+    }
+    if setting == IMPALE_EXTRACTED {
+        return "Impale Extracted in the past 8 s".into();
     }
     if setting == HIT_PROJECTILE_RECENTLY {
         return "hit with a projectile attack in the past 8 s".into();

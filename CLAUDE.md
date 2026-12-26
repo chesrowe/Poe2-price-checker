@@ -106,6 +106,9 @@ crates/
     route.rs                           poe.ninja exchange / unique / trade search
     free_search.rs                     a trade search by hand (`trade-search`): flags and
                                        a raw query -> the site's JSON; stats by their words
+    shop.rs                            My shop: the seller search, what each listing is worth,
+                                       too cheap / too dear / sitting, what left and what sold
+                                       (cache shop.json), how sales move the suggestions
     checkup.rs                         the Check-up: a build's facts -> what's wrong, worst first,
                                        each with its fix (facts only, never taste)
     sheet.rs                           the Character and Calcs windows: PoB's sidebar lines,
@@ -139,9 +142,15 @@ crates/
                                        beside the words); skills' icons are items::skill_art
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
+    map_effect.rs                      a waystone's mods on the character: each mod -> what PoB
+                                       changes (Knobs), its answers -> "You in this map"
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
+    road.rs                            the Road to 100: experience per level, the log's maps, deaths and
+                                       omens joined with GGG's experience: pace, a death's cost, reminders
+    death.rs                           the death journal: deaths, the Death Summary read out of a
+                                       picture's words (checked: the kinds add up), what they share
     game_data.rs                       what's read from the game's tables (areas, exchange,
                                        gems' pictures)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
@@ -218,6 +227,12 @@ crates/
     craft_data.rs                      the simulator's tables -> cache game/craft.json
     campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
                                        the log followed into cache campaign.json; `campaign`
+    road.rs                            the Road to 100's files: GGG's experience kept (cache
+                                       account_xp.json), the log followed into cache road.json; `road`
+    deaths.rs                          the death journal's files (cache deaths/: journal.json, the
+                                       pictures); `deaths`, `deaths --picture`
+    recap.rs                           a picture of the screen (GDI) and Windows' own text reading
+                                       (Windows.Media.Ocr) of the game's Death Summary in it
     pob.rs                             the PoB build in use: found, read again when saved; `pob`,
                                        `pob-edit` (edits, undo, save: Calc::edit/undo/save)
     pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
@@ -258,6 +273,7 @@ crates/
                                        unless `long_search_while_playing`, waiting while
                                        the PC is short of memory, kept
                                        in cache pob-calc/long/), `--status`, `--stop`
+    shop.rs                            `shop`: an account's items for sale from the command line
     checkup.rs                         `checkup`: the Check-up from the command line; what's hidden
                                        in it (cache pob-calc/checkup-hidden.json), rewards missed
     rotation.rs                        `rotation`: the skill rotation from the command line;
@@ -265,12 +281,15 @@ crates/
     trade_search.rs                    `trade-search`: a quick trade search by hand, for agents
     compare.rs                         `compare`: the build and named variants (pob-edit changes,
                                        own rotation) side by side, on a scratch copy; for agents
+    waystone.rs                        `waystone`: what a waystone's mods do to the build
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; app_windows.rs: what each window
                                        asks for and does with an answer, called every frame;
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
-                                       (PoB's sidebar); calcs.rs: the Calcs window; checkup.rs:
+                                       (PoB's sidebar); shop.rs: the Market's My
+                                       shop tab (read, then priced an item each half
+                                       minute, only while shown); calcs.rs: the Calcs window; checkup.rs:
                                        the Check-up window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gem_icons.rs: gems'
@@ -295,7 +314,10 @@ crates/
                                        Hideout buttons every window shares; login.rs: the
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:
-                                       the crafting simulator's window; campaign.rs:
+                                       the crafting simulator's window; road.rs: the Endgame
+                                       tracker (a tab each: the Road to 100, with the omen's
+                                       reminders, and deaths.rs: the Death journal, with the
+                                       note after a death); campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
                                        the game's look (game_look); clip.rs:
@@ -312,6 +334,7 @@ fixtures/items/   item texts copied from the game (EE2's, plus a few hand-writte
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/http/lists/ the trade site's own mod and currency lists (recorded, whole), for the harness
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
+fixtures/recap/   the game's Death Summary, cut from Ches's screenshot (recorded)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
 docs/             spec.md, manual-checks.md

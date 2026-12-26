@@ -495,6 +495,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       change is in the config file and stays after a restart.
       Automated: `waystone_marks` script, being fixed. Staying after a
       restart is not in it.
+- [ ] A waystone's panel says what the map does to you ("You in this map")
+      and which mods hurt you most, and the numbers for a map without mods
+      are the Character window's. Automated: `waystone_effect` script and
+      `a_waystones_mods_change_the_build_and_leave_it_alone`. Whether the
+      mods called out are the ones that feel worst is for a person.
 - [ ] The starter lists suit your build; say which mods to add or drop.
       Not automated: a judgement, for a person.
 - [x] Link forms: poe2db's `us/Name_With_Underscores` pages load for a
@@ -1030,6 +1035,38 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Partly automated: refusing the price hotkey's keys, saving, and the
       key on its menu row (`scripts/harness/window_hotkeys.json`).
 
+### Road to 100
+
+- [ ] (Harness, `road`) A level-up in the log names the character, GGG's
+      answers give the experience, two maps the pace; the omen ticked is
+      used up by a death, which reminds on screen.
+- [ ] In game, signed in: the percent is the game's own bar (hover it), and
+      after a map or two back in the hideout it has moved within two
+      minutes. How soon GGG's number follows the game isn't documented:
+      `POE2_PRICER_LOG=debug` logs each answer and whether it moved.
+- [ ] A death in a map with an omen active: the note says it was used up; one
+      without says so. The bar's fall is the 2.5% or 10% the window says.
+- [ ] A pinnacle boss's arena, where a death may cost nothing: the window
+      counts it as a map's (not told apart yet).
+
+### The death journal
+
+Its list is the Endgame tracker's second tab, beside the Road to 100.
+
+- [ ] (Harness, `deaths`; Windows' text reading of a real summary at 4K,
+      1440p and 1080p sizes, `recap.rs`'s tests) A death brings up one note
+      with the omen's word in it; the picture's numbers get in the journal.
+- [ ] In game: die in a map. The note comes up at the top of the game's
+      screen and leaves the game the keyboard. Open the Death Summary, press
+      F8: the note says the damage. F8 takes the game's own screenshot again
+      once the note is gone.
+- [ ] The same with the note's button instead of the key.
+- [ ] Hover the ring under Attackers, then take the picture: whatever name
+      the game shows should be in the journal as "Attackers" (what it looks
+      like there wasn't known when this was written).
+- [ ] Die and leave without a picture: the note goes, the death is listed.
+- [ ] With HDR on, the picture is readable.
+
 ### The campaign tracker
 
 - [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick
@@ -1144,6 +1181,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       PoB's sidebar, and picking another minion skill changes the
       window's minion DPS as PoB does.
 
+### My shop (a Market tab)
+
+- [ ] (Harness, `shop`) With nobody signed in it asks whose shop; then the
+      made-up shop's three items come up judged, an item that left is asked
+      about, and a reading that failed takes nothing for gone.
+- [ ] Signed in to GGG, nothing typed: your own shop comes up, with every
+      item you have for sale and nobody else's.
+- [ ] Each item's picture, price and tab are right; "Compare" opens a
+      search with things like it.
+- [ ] Sell or take out an item, wait a few minutes, "Read again": the
+      tab asks whether it sold.
+- [ ] Price checks made while it works through the shop still answer.
+
 ### Check-up window
 
 - [ ] (Harness, `checkup`) On the fixture build: Strength short comes
@@ -1153,6 +1203,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character, just imported: nothing in the list is wrong
       or made up (each can be seen in game), and "Fine" names nothing that
       isn't.
+- [ ] A gem it says could be higher takes that level in game with the
+      attributes you have now, and with no Spirit left no buff's empty
+      support socket is listed.
 - [ ] Swap a ring for one without an attribute you need, import: the
       attribute comes first, with the gems it switches off.
 - [ ] The campaign rewards it lists are the ones the Campaign tracker shows
@@ -1342,6 +1395,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
       poison eruption on the pack, and how long an Impale lasts (taken
       as until Extracted).
+- [ ] Necrosectomy (2026-12-26): not yet checked against the game: whether
+      its Impale Magnitude counts the Necrotic Poisons on the enemy when
+      the Impale is inflicted (as taken) or when it is Extracted.
 - [ ] PoB gap patches (2026-12-19), checked against a clone of PoB 0.26
       by ignored tests only. Check in game: Viper Strike's poison count with
       two daggers (2 stacks); Find Weakness's crit with "Is the enemy
@@ -1732,6 +1788,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       refunds allowed: a find from "whole passive trees", put in the plan,
       shows in the Character or Skill rotation window the number its row
       said, and the tree's points and refunds are within what you set.
+- [ ] On your own character, a search with refunds allowed: the note under
+      the result names the passives it leaves alone because the app can't
+      count them, and none of them is among the refunds. In the game, with
+      the plan followed, every skill that reserves Spirit is still on.
 - [ ] With a long search's finds showing: each find's inventory lights
       the slots it changes, hovering one compares with what's worn, and
       the inventory sits beside the find's other changes in a wide window,

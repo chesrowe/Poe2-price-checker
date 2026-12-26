@@ -78,7 +78,7 @@ pub(super) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
 }
 
 /// An 8-bit RGBA PNG's size and pixels, unmultiplied.
-pub(super) fn png_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
+pub(crate) fn png_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
     let mut reader = png::Decoder::new(Cursor::new(bytes))
         .read_info()
         .map_err(|e| e.to_string())?;

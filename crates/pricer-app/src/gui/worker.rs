@@ -62,6 +62,9 @@ pub enum ToUi {
         n: u64,
         result: Result<Check, NetError>,
     },
+    /// An Omen of Amelioration's price, for the Road to 100 (`None`:
+    /// poe.ninja has none, or can't be asked).
+    OmenPrice(Option<pricer_core::price::Money>),
     /// The app's PoB copy: what an update is doing, or did.
     PobCopy {
         /// For the Settings.
@@ -89,6 +92,18 @@ pub enum ToUi {
         name: String,
         setting: String,
         result: Result<(String, Option<pricer_core::kalguuran::GemPrice>), NetError>,
+    },
+    /// The user's own listings ("My shop"), with the account and the
+    /// `league` setting they were asked with.
+    ShopRead {
+        account: String,
+        setting: String,
+        result: Result<Box<pricer_net::pricer::ShopQuote>, NetError>,
+    },
+    /// One of them priced: what it is worth, and its search's page.
+    ShopPriced {
+        id: String,
+        result: Result<(Option<pricer_core::shop::Worth>, Option<String>), NetError>,
     },
     /// poe.ninja's price of one of each socketable found in the check
     /// `id`'s item, in `socketables::Socketed::filled`'s order.
@@ -409,6 +424,21 @@ impl Worker {
         });
     }
 
+    /// Prices an Omen of Amelioration, for the Road to 100: poe.ninja's
+    /// overview, as for a socketable (kept an hour).
+    pub fn omen_price(self: &Arc<Self>) {
+        // No contact yet, say: the window does without the price.
+        let Ok(pricer) = self.pricer() else {
+            return;
+        };
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let names = [pricer_core::road::OMEN.to_owned()];
+            let price = pricer.socketable_prices(&names).await.pop().flatten();
+            worker.send(ToUi::OmenPrice(price));
+        });
+    }
+
     /// Prices the crafting simulator's item, beside the panel's check
     /// (not in its place), stopping the simulator's check before it.
     pub fn craft_price(self: &Arc<Self>, n: u64, item: ParsedItem) {
@@ -556,6 +586,41 @@ impl Worker {
             worker.send(ToUi::GemPriced {
                 name,
                 setting,
+                result,
+            });
+        });
+    }
+
+    /// Reads the account's own listings, beside any check. Its few requests
+    /// are spaced out as the command line's are (`crate::shop::PAUSE`).
+    pub fn read_shop(self: &Arc<Self>, account: String, setting: String) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p.shop(&account, crate::shop::pause()).await.map(Box::new),
+                Err(message) => Err(NetError::NotReady(message)),
+            };
+            worker.send(ToUi::ShopRead {
+                account,
+                setting,
+                result,
+            });
+        });
+    }
+
+    /// Prices one of the user's own listings, beside any check
+    /// (`gui::shop` decides when).
+    pub fn price_shop_item(self: &Arc<Self>, listing: Box<pricer_core::trade::FetchResult>) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p.shop_worth(&listing).await,
+                Err(message) => Err(NetError::NotReady(message)),
+            };
+            worker.send(ToUi::ShopPriced {
+                id: listing.id,
                 result,
             });
         });

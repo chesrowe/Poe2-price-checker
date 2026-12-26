@@ -367,6 +367,26 @@ pub struct ImpaleNumbers {
     /// game's [`IMPALE_LIMIT`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<f64>,
+    /// How much stronger each is for the Necrotic Poisons on the enemy as
+    /// it is inflicted (Necrosectomy). None: the build has no such line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub necrotic: Option<NecroticImpale>,
+}
+
+/// "15% increased Impale Magnitude per Necrotic Poison on target, up to a
+/// maximum of 45%" (Necrosectomy), as stored damage added to
+/// [`ImpaleNumbers::magnitude`]. Worked out by the driver, since it is an
+/// "increased" that adds to the build's others before the skill's "more";
+/// left as two amounts rather than told to PoB as a count, because the
+/// count is each enemy's own and moves on nearly every use, and every count
+/// told to PoB is a calculation of its own ([`POISONS_ON_ENEMY`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NecroticImpale {
+    /// For one Necrotic Poison.
+    pub each: f64,
+    /// At most.
+    pub most: f64,
 }
 
 /// The most Impales an enemy can have at once (the game's default; PoB's

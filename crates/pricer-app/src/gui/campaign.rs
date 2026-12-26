@@ -105,6 +105,12 @@ impl Campaign {
         self.was_open = self.open;
     }
 
+    /// GGG is asked for the character again soon, as when the window opens
+    /// (for the Road to 100: the same answer has the experience).
+    pub fn ask_again(&self) {
+        self.known.lock().unwrap().ask = true;
+    }
+
     /// "Hide done" as changed in the window, to keep in the config.
     pub fn take_hide_done(&mut self) -> Option<bool> {
         std::mem::take(&mut self.keep_hide_done).then_some(self.hide_done)
@@ -323,10 +329,10 @@ fn follow(
             {
                 match crate::pob_import::fetch_character(contact, cache_dir, &name) {
                     Ok(character) => {
-                        if let Err(e) = crate::campaign::save_passives(cache_dir, &character) {
+                        if let Err(e) = crate::campaign::save_character(cache_dir, &character) {
                             tracing::warn!(
                                 error = format!("{e:#}"),
-                                "keeping the character's passives"
+                                "keeping the character's passives and experience"
                             );
                         }
                     }

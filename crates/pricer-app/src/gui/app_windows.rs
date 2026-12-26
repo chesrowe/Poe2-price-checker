@@ -1325,6 +1325,131 @@ impl App {
         }
     }
 
+    /// The note after a death, and the journal's box as ticked in its tab.
+    /// The journal itself is shown by [`Self::show_road`].
+    pub(super) fn show_deaths(&mut self, ctx: &egui::Context) {
+        if let Some(ask) = self.deaths.take_ask() {
+            self.change_config("the death pictures", |c| c.death_pictures = ask);
+        }
+        let config = self.config();
+        // The Settings have the box too.
+        self.deaths.set_ask(config.death_pictures);
+        self.show_death_note(ctx, &config);
+    }
+
+    /// The note that asks for a picture of the Death Summary, while there
+    /// is one and the game (or a window of ours) is in front.
+    fn show_death_note(&mut self, ctx: &egui::Context, config: &Config) {
+        let scripted = self.preview.is_some() || self.harness.is_some();
+        let mut press = self.death_note_press.take();
+        if self.shared.recap_pressed.swap(false, Ordering::Relaxed) {
+            press = Some(deaths::Press::Picture);
+        }
+        if !self.deaths.noting() {
+            self.deaths.no_note();
+            if matches!(&self.open, Some(o) if matches!(o.content, Content::DeathNote)) {
+                self.open = None;
+            }
+            return;
+        }
+        if scripted {
+            // In the panel, unless that is in use.
+            if self.open.is_none() {
+                self.open = Some(Open::new(
+                    0,
+                    None,
+                    Content::DeathNote,
+                    Anchor {
+                        area: win::work_area_at(0, 0),
+                    },
+                ));
+            }
+        } else if self.shared.game_in_front.load(Ordering::Relaxed) {
+            press = deaths::note_window(ctx, &mut self.deaths, &config.window_title).or(press);
+        }
+        match press {
+            Some(deaths::Press::Picture) => self.deaths.take_picture(&config.window_title),
+            Some(deaths::Press::Close) => self.deaths.close_note(),
+            Some(deaths::Press::Journal) => {
+                self.deaths.close_note();
+                self.road.open = true;
+                self.road.tab = road::Tab::Deaths;
+            }
+            None => {}
+        }
+    }
+
+    /// The Endgame tracker, while open, and the omen's reminders on screen,
+    /// open or not.
+    pub(super) fn show_road(&mut self, ctx: &egui::Context) {
+        if let Some(remind) = self.road.take_remind() {
+            self.change_config("the omen's reminders", |c| c.omen_reminders = remind);
+        }
+        // One note at a time: after a death the reminder goes in the death
+        // journal's, and otherwise it never takes a price panel away.
+        if self.deaths.wants_omen() {
+            if let Some(text) = self.road.take_reminder(true) {
+                self.deaths.say_omen(text);
+            }
+        } else {
+            let free = self.open.is_none() && !self.deaths.noting();
+            if let Some(text) = self.road.take_reminder(free) {
+                self.notice(text, None);
+            }
+        }
+        self.road.notice_open();
+        if self.road.take_ask() {
+            self.campaign.ask_again();
+        }
+        if self.road.wants_price() {
+            self.worker.omen_price();
+        }
+        if !self.road.open {
+            self.road_iconed = false;
+            self.road_window = Placed::default();
+            return;
+        }
+        // A preview or harness run shows it in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let config = self.config();
+        let hold = road::window(
+            ctx,
+            &mut self.road,
+            &mut self.deaths,
+            &mut self.icons,
+            &mut self.road_window.fold,
+        );
+        self.road_window.follow_fold(road::WINDOW_TITLE);
+        let saved = [
+            config.road_window_x,
+            config.road_window_y,
+            config.road_window_width,
+            config.road_window_height,
+        ];
+        let min = points_to_pixels(ctx, road::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.road_window
+                .keep(self.road.open, road::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Endgame tracker is", |c| {
+                (c.road_window_x, c.road_window_y) = (x, y);
+                (c.road_window_width, c.road_window_height) = (w, h);
+            });
+        }
+        if self.road_window.busy() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(road::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.road_iconed {
+                self.road_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// The crafting simulator's window, while open; asks for its data the
     /// first time.
     pub(super) fn show_craft(&mut self, ctx: &egui::Context) {
@@ -1423,6 +1548,7 @@ impl App {
         {
             self.worker.market(tab);
         }
+        self.ask_shop(ctx, &config);
         self.save_baselines();
         // A preview or harness run shows the Market in the panel.
         if self.preview.is_some() || self.harness.is_some() {
@@ -1465,5 +1591,40 @@ impl App {
             self.market_iconed = win::use_exe_icon(window);
         }
         self.save_baselines();
+    }
+
+    /// The Market's My shop tab: whose shop it is, and its next request.
+    /// Nothing is asked for while the tab isn't on screen.
+    fn ask_shop(&mut self, ctx: &egui::Context, config: &pricer_core::Config) {
+        if !self.market.shows_shop() {
+            self.shop_signed_in = None;
+            return;
+        }
+        let typed = config.shop_account.trim();
+        let account = if typed.is_empty() {
+            // Opening the sign-in's file is slow for every frame. Looked at
+            // again now and then: the user may be signing in just now.
+            if self
+                .shop_signed_in
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(5))
+            {
+                let name = crate::shop::signed_in_account(&self.paths.cache_dir);
+                self.shop_signed_in = Some((Instant::now(), name));
+            }
+            self.shop_signed_in.as_ref().and_then(|(_, n)| n.clone())
+        } else {
+            Some(typed.to_owned())
+        };
+        let league = config.league.trim().to_owned();
+        self.market.shop.configure(account, &league);
+        match self.market.shop.next_ask(std::time::SystemTime::now()) {
+            Some(shop::Ask::Read(account)) => self.worker.read_shop(account, league),
+            Some(shop::Ask::Price(listing)) => self.worker.price_shop_item(listing),
+            None => {}
+        }
+        if let Some(wake) = self.market.shop.wake() {
+            ctx.request_repaint_after(wake);
+        }
     }
 }
