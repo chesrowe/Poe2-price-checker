@@ -20,7 +20,9 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 /// When a line was written, as the game wrote it (local time).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 pub struct LogTime {
     pub year: u16,
     pub month: u8,

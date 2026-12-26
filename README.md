@@ -1977,8 +1977,8 @@ from the command line, for agents.
 
 ### Endgame tracker
 
-"Endgame tracker" in the menu button's list or the tray has three tabs, the
-Road to 100, the Death journal and Boss times. Optional hotkey: `road_hotkey`.
+"Endgame tracker" in the menu button's list or the tray has four tabs, the
+Road to 100, Maps, the Death journal and Boss times. Optional hotkey: `road_hotkey`.
 
 #### Road to 100
 
@@ -2005,6 +2005,33 @@ Your experience comes from GGG, so sign in under Settings > Character
 import. GGG saves it from time to time, so it can trail the game a little.
 Without a sign-in the pace goes by your level-ups alone. What a death costs
 and what low maps give are players' figures: GGG doesn't publish them.
+
+#### Maps
+
+Which maps and waystone mods suit your build: how many you ran, the average
+time in one, how often you died, and about how much XP an hour they give.
+Maps from before you had this are there too, as far back as the game's log
+goes.
+
+- **By map / By waystone mod:** a click on a heading puts the best first:
+  fastest, safest or most XP. Anything you ran fewer than 3 times is grey and
+  comes last, since it may be chance.
+- **Waystone mods** aren't in the game's log. Price check the waystone in
+  your hideout before you put it in, and its mods go with the next map you
+  enter. The tab says which waystone it holds; "Not this one" (or "Not this
+  waystone", once in the map) puts a wrong one right. One you check inside a
+  map is taken for a drop and goes with nothing.
+- **Latest:** every map one by one, with its waystone's mods. Untick "Count
+  this map" to keep one out of the averages.
+- **Not counted:** the map you're in, one you left within a minute, and
+  pinnacle bosses' arenas. Time in your hideout or away isn't the map's.
+- **XP** is about: GGG's number comes now and then, and is shared over the
+  maps you ran since by time. After more than a few maps without one, or
+  without a sign-in to GGG, those maps have none. What a death takes isn't
+  held against the map.
+
+The log never says that a map was completed, so every map you enter counts.
+For agents: `poe2-pricer maps` prints it all as JSON.
 
 #### Death journal
 

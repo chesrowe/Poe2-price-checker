@@ -13,17 +13,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::maps::Run;
 use pricer_core::price::Money;
 use pricer_core::road::{self, Omen, Reminder, View};
 
 use super::boss_timer::BossTimer;
 use super::deaths::DeathJournal;
+use super::maps::MapTracker;
 use super::panel::{BAD, MUTED, PRICE};
 use super::textures::Icons;
 
 /// The window holds what the endgame's log tells, a tab each, rather than a
-/// window each: Ches asked for as few windows as possible (2026-12-26). A map
-/// tracker is planned as the next tab, so the name isn't any one tab's.
+/// window each: Ches asked for as few windows as possible (2026-12-26).
 pub const WINDOW_TITLE: &str = "Endgame tracker";
 
 /// What the window shows.
@@ -33,6 +34,8 @@ pub enum Tab {
     /// This file's: the pace to level 100.
     #[default]
     Road,
+    /// The map tracker (`maps.rs`).
+    Maps,
     /// The death journal (`deaths.rs`).
     Deaths,
     /// The boss timer's list (`boss_timer.rs`).
@@ -69,6 +72,16 @@ struct Known {
     /// Whether the player is in a town or hideout; `None` while the log
     /// doesn't say.
     resting: Option<bool>,
+}
+
+/// The other tabs' ends of the log's reader: it is read once for them all.
+pub struct Tellers {
+    /// Told of the deaths.
+    pub deaths: super::deaths::Teller,
+    /// Told where the player is.
+    pub bosses: super::boss_timer::Teller,
+    /// Told of the maps run.
+    pub maps: super::maps::Teller,
 }
 
 pub struct RoadWindow {
@@ -113,16 +126,13 @@ impl RoadWindow {
 
     /// Starts following the log (once). `save`: whether to keep what was
     /// read (not on a run on the user's own cache that must not write it).
-    /// `deaths`: the death journal, told of the deaths in the same lines.
-    /// `bosses`: the boss timer, told where the player is.
     pub fn start(
         &mut self,
         ctx: &egui::Context,
         game_dir: String,
         cache_dir: PathBuf,
         save: bool,
-        deaths: super::deaths::Teller,
-        bosses: super::boss_timer::Teller,
+        tellers: Tellers,
     ) {
         if std::mem::replace(&mut self.started, true) {
             return;
@@ -131,7 +141,7 @@ impl RoadWindow {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("road".into())
-            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, &deaths, &bosses));
+            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, &tellers));
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "the Road to 100 didn't start");
         }
@@ -256,8 +266,11 @@ fn follow(
     game_dir: &str,
     cache_dir: &std::path::Path,
     save: bool,
-    deaths: &super::deaths::Teller,
-    bosses: &super::boss_timer::Teller,
+    Tellers {
+        deaths,
+        bosses,
+        maps,
+    }: &Tellers,
 ) {
     let mut kept = crate::road::load(cache_dir);
     let account_file = crate::campaign::account_file(cache_dir);
@@ -277,11 +290,13 @@ fn follow(
                 );
             }
             deaths.log_found(false);
+            maps.log_found(false);
             ctx.request_repaint();
             std::thread::sleep(POLL * 10);
             continue;
         };
         deaths.log_found(true);
+        maps.log_found(true);
         let mut changed = false;
         // Whose log it is, before its lines: a party member's level-up is
         // told apart from the player's by the account's own names. The
@@ -305,14 +320,22 @@ fn follow(
             !first && !died.is_empty(),
         );
         if first {
-            // The journal is younger than the reading of the log: the
-            // deaths before its first line are read for it, once.
-            if deaths.wants_history() {
-                let all = crate::deaths::from_log(&log, cache_dir).unwrap_or_else(|e| {
-                    tracing::warn!(error = format!("{e:#}"), "no older deaths read");
-                    Vec::new()
-                });
-                deaths.history(all);
+            // The journal or the map tracker is younger than the reading of
+            // the log: what came before its first line is read for it, once.
+            if deaths.wants_history() || maps.wants_history() {
+                match crate::road::from_log(&log, cache_dir) {
+                    Ok(mut whole) => {
+                        if deaths.wants_history() {
+                            deaths.history(whole.road.take_deaths());
+                        }
+                        if maps.wants_history() {
+                            maps.history(whole.road.take_runs());
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = format!("{e:#}"), "no older deaths and maps read");
+                    }
+                }
             }
             deaths.history(died);
         } else {
@@ -321,12 +344,21 @@ fn follow(
             deaths.tell(died, kept.road.moved_on());
         }
         changed |= matches!(read, Ok(true));
+        let resting = kept.road.resting();
         // After the lines: an answer is newer than what led up to it.
         let now = modified(&told_file);
         if now.is_some() && now != told_seen {
             told_seen = now;
             kept.told(&crate::road::load_told(cache_dir));
             changed = true;
+        }
+        // After GGG's answer: that gives the last maps their experience.
+        let (runs, current) = (kept.road.take_runs(), kept.road.run().map(Run::key));
+        if first {
+            maps.history(runs);
+            maps.tell(Vec::new(), current, resting);
+        } else {
+            maps.tell(runs, current, resting);
         }
         let reminder = kept.road.take_reminder();
         let omen = known.lock().unwrap().omen.take();
@@ -340,7 +372,6 @@ fn follow(
             if let Some(r) = reminder.filter(|_| !first) {
                 k.reminder = Some((r, Instant::now()));
             }
-            let resting = kept.road.resting();
             if k.resting != resting {
                 k.resting = resting;
                 // The upgrade watch's note may be waiting for a town.
@@ -359,6 +390,7 @@ fn follow(
         if save && unsaved && (first || omen.is_some() || saved_at.elapsed() >= KEEP_EVERY) {
             unsaved = false;
             saved_at = Instant::now();
+            maps.keep();
             if let Err(e) = crate::road::save(cache_dir, &kept) {
                 tracing::warn!(error = format!("{e:#}"), "the Road to 100 couldn't be kept");
             }
@@ -374,6 +406,7 @@ pub fn window(
     r: &mut RoadWindow,
     deaths: &mut DeathJournal,
     bosses: &mut BossTimer,
+    maps: &mut MapTracker,
     icons: &mut Icons,
     fold: &mut super::title_bar::Fold,
 ) -> Option<super::title_bar::Hold> {
@@ -399,7 +432,7 @@ pub fn window(
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
                     super::look::across(ui, |ui| {
-                        contents(ui, r, deaths, bosses, icons, f32::INFINITY)
+                        contents(ui, r, deaths, bosses, maps, icons, f32::INFINITY)
                     })
                 });
                 super::title_bar::resize_edges(ui);
@@ -416,12 +449,15 @@ pub fn contents(
     r: &mut RoadWindow,
     deaths: &mut DeathJournal,
     bosses: &mut BossTimer,
+    maps: &mut MapTracker,
     icons: &mut Icons,
     height: f32,
 ) {
     ui.horizontal(|ui| {
         ui.selectable_value(&mut r.tab, Tab::Road, "Road to 100")
             .on_hover_text("Your XP an hour, the maps to your next level, what a death costs");
+        ui.selectable_value(&mut r.tab, Tab::Maps, "Maps")
+            .on_hover_text("Which maps and waystone mods suit you: time, deaths and XP");
         ui.selectable_value(&mut r.tab, Tab::Deaths, "Death journal")
             .on_hover_text("Every death: when, where, and what killed you");
         ui.selectable_value(&mut r.tab, Tab::Bosses, "Boss times")
@@ -430,6 +466,7 @@ pub fn contents(
     super::look::separator(ui);
     match r.tab {
         Tab::Road => pace_to_100(ui, r, icons, height),
+        Tab::Maps => super::maps::contents(ui, maps, height),
         Tab::Deaths => super::deaths::contents(ui, deaths, height),
         Tab::Bosses => super::boss_timer::contents(ui, bosses, height),
     }

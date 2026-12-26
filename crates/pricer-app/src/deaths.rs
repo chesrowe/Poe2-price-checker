@@ -96,12 +96,7 @@ pub fn save_picture(
 /// Every death in the log, read from its start: for a journal begun after
 /// the Road to 100 had read the log already.
 pub fn from_log(log: &Path, cache_dir: &Path) -> Result<Vec<Death>> {
-    let mut kept = crate::road::Kept::default();
-    if let Some(list) = crate::campaign::load_account(cache_dir) {
-        kept.account(&list, false);
-    }
-    kept.catch_up(log)?;
-    Ok(kept.road.take_deaths())
+    Ok(crate::road::from_log(log, cache_dir)?.road.take_deaths())
 }
 
 /// `poe2-pricer deaths`: a character's deaths as JSON, newest first, and

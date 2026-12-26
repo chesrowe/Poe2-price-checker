@@ -646,7 +646,7 @@ const KEYS: &[(&str, &str)] = &[
     ("checkup_hotkey", "the Check-up window"),
     (
         "road_hotkey",
-        "the Endgame tracker (Road to 100, Death journal)",
+        "the Endgame tracker (Road to 100, Maps, Death journal, Boss times)",
     ),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),

@@ -26,6 +26,7 @@
 //!   "road",                           // the Endgame tracker at its Road to 100 tab, in the panel
 //!   "deaths",                         // the same window at its Death journal tab
 //!   "boss_times",                     // the same window at its Boss times tab
+//!   "maps",                           // the same window at its Maps tab
 //!   {"recap_picture": "summary.png"}, // the screen the Death Summary is read off (path from
 //!                                     // the script's folder), in place of the real one
 //!   {"account_xp": {"name": "Hero", "level": 92, "experience": 2268549086}}, // as GGG would answer
@@ -238,6 +239,8 @@ pub enum Step {
     Deaths,
     /// The Endgame tracker at its Boss times tab.
     BossTimes,
+    /// The Endgame tracker at its Maps tab.
+    Maps,
     /// A PNG to read the Death Summary off, in place of the screen.
     RecapPicture(PathBuf),
     /// The Trader, drawn in the panel.
@@ -1464,6 +1467,13 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Maps => {
+                app.road.open = true;
+                app.road.tab = super::road::Tab::Maps;
+                app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::RecapPicture(path) => {
                 app.deaths.picture_from = Some(self.input_path(&path));
                 self.next("");
@@ -2286,7 +2296,7 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
-        Content::Road => app.road.settled() && app.deaths.settled(),
+        Content::Road => app.road.settled() && app.deaths.settled() && app.maps.settled(),
         Content::DeathNote => app.deaths.settled(),
         Content::UpgradeNote => true,
         Content::LootFilter => app.loot_filter.settled(),
@@ -2532,6 +2542,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "road": app.road.state(),
         "deaths": app.deaths.state(),
         "boss_times": app.boss_timer.state(),
+        "maps": app.maps.state(),
         "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
         // The upgrade watch: its strip in the Trader, and its note.
