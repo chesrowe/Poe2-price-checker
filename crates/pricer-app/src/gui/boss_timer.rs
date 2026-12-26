@@ -1,6 +1,6 @@
 //! The boss timer: a small hourglass over the game (drag it anywhere) and a
 //! key. A press when the boss can first be hurt, another at the kill, and the time is
-//! kept. The "Boss times" tab of the Endgame tracker (`road.rs` draws the
+//! kept. The "Boss times" tab of the Progress window (`shell.rs` draws the
 //! window) lists them with the average, which a boss rotation can go by
 //! (`rotation.rs`, "Use my boss timer").
 //!

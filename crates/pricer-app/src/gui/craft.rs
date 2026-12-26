@@ -15,6 +15,7 @@ use pricer_core::ParsedItem;
 use pricer_core::craft::CurrencyDef;
 use pricer_core::craft::abyss::Bone;
 use pricer_core::craft::coe::CoeEssence;
+use pricer_core::craft::forge::{ForgeSlot, Mark, Material};
 use pricer_core::craft::kit::{Kit, Pool};
 use pricer_core::craft::omens::{OmenKind, Target};
 use pricer_core::craft::orbs::{self, Orb, OrbKind, Tier};
@@ -301,7 +302,10 @@ impl Craft {
     pub fn edit_answered(&mut self, answer: &Result<crate::pob_calc::TraderAnswer, String>) {
         self.editing = self.editing.saturating_sub(1);
         self.put = Some(match answer {
-            Ok(_) => Ok("Put in the build's plan: save or drop it in the Items window".to_owned()),
+            Ok(_) => Ok(
+                "Put in the build's plan: save or drop it in My character, on the Items tab"
+                    .to_owned(),
+            ),
             Err(e) => Err(e.clone()),
         });
     }
@@ -465,6 +469,9 @@ impl Craft {
                     .omens
                     .iter()
                     .chain(&l.kit.data.essences)
+                    // The bones, the Orbs of Sacrifice and the reforging
+                    // materials are drawn as currency too.
+                    .chain(&l.kit.data.currencies)
                     .filter_map(|o| item_art(&o.name).map(str::to_owned)),
             );
         }
@@ -588,6 +595,30 @@ impl Craft {
                     .collect(),
                 _ => serde_json::Map::new(),
             };
+            // The reforging materials for the base, the same way.
+            let (materials, forge_offers) = match &self.load {
+                Load::Ready(l) => {
+                    let entries = l.kit.entries(&o.pool);
+                    (
+                        materials(&l.kit, s)
+                            .into_iter()
+                            .map(|(d, m)| {
+                                let why = s.material_refuses(m, &l.kit.data, &l.kit.coe, &entries);
+                                (d.name.clone(), serde_json::json!(why))
+                            })
+                            .collect(),
+                        if s.ask() == Ask::Forge {
+                            s.forge_offers(&l.kit.data, &entries)
+                                .iter()
+                                .map(|e| e.m.id.clone())
+                                .collect::<Vec<_>>()
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                }
+                _ => (serde_json::Map::new(), Vec::new()),
+            };
             let (outcomes, offers) = match &self.load {
                 Load::Ready(l) => (
                     s.outcomes()
@@ -604,6 +635,9 @@ impl Craft {
             serde_json::json!({
                 "essences": essences,
                 "bones_and_sacrifices": corrupting,
+                "materials": materials,
+                "can_reforge": s.can_reforge(),
+                "forge_offers": forge_offers,
                 "outcomes": outcomes,
                 "reveal_offers": offers,
                 "reveal_rolled": s.reveal_rolled(),
@@ -640,6 +674,7 @@ impl Craft {
                     "crafted": m.crafted,
                     "desecrated": m.desecrated,
                     "unrevealed": m.veil.is_some(),
+                    "mark": m.forge.map(Mark::label),
                 })).collect::<Vec<_>>(),
                 "slots": slots_json(s),
                 "log": s.log,
@@ -1035,7 +1070,13 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                 None => {}
             }
         }
-        Ask::Add | Ask::Choose => {
+        Ask::Mark => {
+            ui.label(format!(
+                "{}: pick the modifier to mark above. The bench later puts a new one in its place.",
+                o.session.using().unwrap_or_default()
+            ));
+        }
+        Ask::Add | Ask::Choose | Ask::Forge => {
             changed |= add_list(
                 ui,
                 o,
@@ -1379,7 +1420,10 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         );
     }
     // What a Remove step can take (as the omens in use allow).
-    let removable = o.session.pick_candidates(&kit.data);
+    let removable = match (ask, o.session.material()) {
+        (Ask::Mark, Some(material)) => o.session.markable(material, entries),
+        _ => o.session.pick_candidates(&kit.data),
+    };
     let mut picked = None;
     let mut set: Option<(usize, Vec<i64>)> = None;
     // The mods come prefixes first; each group is followed by its open slots.
@@ -1418,12 +1462,21 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
                 format!(" (Tier: {})", orbs::tier(d, entries))
             } else if m.desecrated {
                 " (desecration's own)".to_owned()
+            } else if kit
+                .data
+                .blood
+                .pool(&o.session.base.id, None)
+                .contains(&d.id.as_str())
+            {
+                " (Bloodforged)".to_owned()
             } else {
                 " (an essence's)".to_owned()
             }
         });
         let title = if m.veil.is_some() {
             format!("{{ Unrevealed Desecrated {} Modifier }}", m.affix.label())
+        } else if m.forge.is_some() && def.is_none() {
+            format!("{{ Marked {} Modifier }}", m.affix.label())
         } else {
             format!(
                 "{{ {kind}{} Modifier \"{}\"{} }}",
@@ -1437,13 +1490,13 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
                 .small()
                 .color(if m.desecrated { DESECRATED } else { MUTED }),
         );
-        if def.is_none() && m.veil.is_none() {
+        if def.is_none() && m.veil.is_none() && m.forge.is_none() {
             ui.label(RichText::new("not in the base's pool").small().color(BAD))
                 .on_hover_text("Not one of the base's prefixes or suffixes (an essence or desecrated modifier, or one from an older patch): it takes a slot and can be removed, but can't be rolled again");
         }
         let colour = if m.veil.is_some() {
             MUTED
-        } else if m.fractured {
+        } else if m.fractured || (m.forge.is_some() && def.is_none()) {
             FRACTURED
         } else if m.crafted {
             CRAFTED
@@ -1453,11 +1506,15 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         for line in &m.lines {
             ui.label(RichText::new(line).color(colour));
         }
-        if matches!(ask, Ask::Remove | Ask::Fracture) && removable.contains(&i) {
-            let label = if ask == Ask::Remove {
-                "Remove"
-            } else {
-                "Fracture"
+        // An Upgrading Forgemark sits on the modifier it keeps.
+        if let Some(mark) = m.forge.filter(|_| def.is_some()) {
+            ui.label(RichText::new(mark.label()).small().color(FRACTURED));
+        }
+        if matches!(ask, Ask::Remove | Ask::Fracture | Ask::Mark) && removable.contains(&i) {
+            let label = match ask {
+                Ask::Remove => "Remove",
+                Ask::Mark => "Mark",
+                _ => "Fracture",
             };
             if ui.small_button(label).clicked() {
                 picked = Some(i);
@@ -1488,7 +1545,11 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
     }
     empty(ui, "suffix", room.saturating_sub(suffixes));
     if let Some(i) = picked {
-        changed |= o.session.pick_mod(i, &kit.data, entries).is_ok();
+        changed |= if ask == Ask::Mark {
+            o.session.mark(i, &kit.data, entries).is_ok()
+        } else {
+            o.session.pick_mod(i, &kit.data, entries).is_ok()
+        };
     }
     if let Some((i, values)) = set {
         o.session
@@ -1912,6 +1973,9 @@ fn orb_buttons(
     if let Some(done) = abyss_buttons(ui, s, kit, entries, icons, dice) {
         return Some(done);
     }
+    if let Some(done) = reforging_buttons(ui, s, kit, entries, icons) {
+        return Some(done);
+    }
     if let Some(def) = essence
         && let Some(e) = kit.coe.essence(&def.id)
     {
@@ -2138,15 +2202,20 @@ fn add_list(
     height: f32,
 ) -> bool {
     let rows = o.rows.get_or_insert_with(|| {
-        let addable = o.session.addable(&kit.data, entries);
+        let addable = if o.session.ask() == Ask::Forge {
+            o.session.forge_offers(&kit.data, entries)
+        } else {
+            o.session.addable(&kit.data, entries)
+        };
         let chances = pool::chances(&addable);
+        let blood = matches!(o.session.forging(), Some(Mark::Blood(_)));
         addable
             .iter()
             .zip(chances)
             .map(|(e, chance)| Row {
                 id: e.m.id.clone(),
                 affix: e.m.affix,
-                title: title(e.m, entries),
+                title: title(e.m, entries, blood),
                 lines: orbs::range_lines(e.m, &kit.descriptions),
                 chance,
             })
@@ -2155,7 +2224,16 @@ fn add_list(
     let mut changed = false;
     let using = o.session.using().unwrap_or_default();
     let essence = o.session.essence.is_some();
-    ui.label(if o.session.ask() == Ask::Choose {
+    let forging = o.session.ask() == Ask::Forge;
+    // A Bloodmark's results are taken as equally likely.
+    let blood = forging && matches!(o.session.forging(), Some(Mark::Blood(_)));
+    ui.label(if forging {
+        let mark = o.session.forging().map(Mark::label).unwrap_or_default();
+        format!(
+            "Reforging Bench, {mark}: pick the modifier it became ({} can be), or roll for one.",
+            rows.len()
+        )
+    } else if o.session.ask() == Ask::Choose {
         format!(
             "{using}: pick which modifier it adds (it removes one first, to make room), or roll: each is as likely."
         )
@@ -2173,26 +2251,37 @@ fn add_list(
             .button("Roll")
             .on_hover_text(if essence {
                 "Picks one of the essence's modifiers, each as likely"
+            } else if blood {
+                "Picks one of the vial's modifiers, each as likely: nobody knows the real chances"
             } else {
                 "Picks by Craft of Exile's estimated weights"
             })
             .clicked()
         {
-            o.session
-                .roll_add(&kit.data, entries, &kit.descriptions, dice);
+            if forging {
+                o.session
+                    .roll_forge(&kit.data, entries, &kit.descriptions, dice);
+            } else {
+                o.session
+                    .roll_add(&kit.data, entries, &kit.descriptions, dice);
+            }
             changed = true;
         }
         ui.label("Find:");
         ui.add(egui::TextEdit::singleline(filter).desired_width(160.0));
     });
     let wanted = filter.to_lowercase();
-    let add_label = if o.session.ask() == Ask::Choose {
+    let add_label = if forging || o.session.ask() == Ask::Choose {
         "Pick"
     } else {
         "Add"
     };
     let chance_about = if essence {
         "Each of the essence's modifiers that fits is as likely"
+    } else if blood {
+        "Even odds: the game doesn't say how likely each is, and nobody has worked it out"
+    } else if forging {
+        "Craft of Exile's estimate for an orb: the bench is taken to pick the same way"
     } else {
         "Craft of Exile's estimate, among the modifiers that can be added now"
     };
@@ -2242,16 +2331,21 @@ fn add_list(
     if let Some(id) = picked
         && let Some(m) = kit.find(&id)
     {
-        changed |= o
-            .session
-            .add(m, &kit.data, entries, &kit.descriptions, dice)
-            .is_ok();
+        let (data, d) = (&kit.data, &kit.descriptions);
+        changed |= if forging {
+            o.session.forge(m, data, entries, d, dice).is_ok()
+        } else {
+            o.session.add(m, data, entries, d, dice).is_ok()
+        };
     }
     changed
 }
 
 /// `Tier 3 "of the Wrestler", level 44`.
-fn title(m: &ModDef, entries: &[pool::Entry]) -> String {
+fn title(m: &ModDef, entries: &[pool::Entry], blood: bool) -> String {
+    if blood {
+        return format!("Bloodforged \"{}\", level {}", m.name, m.level);
+    }
     if !entries.iter().any(|e| e.m.id == m.id) {
         // An essence's own mod: no tier among the base's.
         return format!("\"{}\" (an essence's), level {}", m.name, m.level);
@@ -2579,6 +2673,76 @@ fn abyss_buttons(
             .clicked()
     {
         used = Some(s.start_reveal(&kit.data, &kit.coe));
+    }
+    used
+}
+
+/// The reforging materials for the session's base: Iron, Hide or Gold, and
+/// the Bloodvials that have modifiers for it (every vial while that list
+/// isn't in, so the button says so).
+fn materials<'k>(kit: &'k Kit, s: &Session) -> Vec<(&'k CurrencyDef, Material)> {
+    let slot = ForgeSlot::of(&s.base, &kit.coe);
+    let blood = &kit.data.blood;
+    let mut out: Vec<(&CurrencyDef, Material)> = kit
+        .data
+        .currencies
+        .iter()
+        .filter_map(|d| Some((d, Material::from_id(&d.id)?)))
+        .filter(|(_, m)| match m.mark {
+            Mark::Blood(v) => {
+                slot.is_some() && (blood.is_empty() || !blood.pool(&s.base.id, Some(v)).is_empty())
+            }
+            _ => slot.is_some() && m.slot == slot,
+        })
+        .collect();
+    // Weakest first, the Bloodvials last, whatever order the game keeps.
+    out.sort_by_key(|(_, m)| match m.mark {
+        Mark::Upgrade => 0,
+        Mark::Forge(Tier::Normal) => 1,
+        Mark::Forge(Tier::Greater) => 2,
+        Mark::Forge(Tier::Perfect) => 3,
+        Mark::Blood(_) => 4,
+    });
+    out
+}
+
+/// The reforging materials, and the Reforging Bench once the item has a
+/// mark. As [`abyss_buttons`].
+fn reforging_buttons(
+    ui: &mut Ui,
+    s: &mut Session,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    icons: &mut Icons,
+) -> Option<Result<(), String>> {
+    let offered = materials(kit, s);
+    if offered.is_empty() && !s.can_reforge() {
+        return None;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("Reforging").strong()).on_hover_text(
+        "Mark the modifiers you don't want, as many as you like, then reforge: every mark becomes a \
+         new Fractured modifier on its side. An item can be reforged once. A Bloodvial marks one \
+         suffix, which becomes a Bloodforged modifier.",
+    );
+    let mut used = None;
+    ui.horizontal_wrapped(|ui| {
+        for (def, material) in offered {
+            let refused = s.material_refuses(material, &kit.data, &kit.coe, entries);
+            if currency_button(ui, def, refused.as_deref(), icons) {
+                used = Some(s.use_material(def, material, &kit.data, &kit.coe, entries));
+            }
+        }
+    });
+    if s.can_reforge()
+        && ui
+            .button("Reforge at the bench")
+            .on_hover_text(
+                "Every mark becomes a Fractured modifier, which nothing can change again",
+            )
+            .clicked()
+    {
+        used = Some(s.start_reforge(&kit.data, entries));
     }
     used
 }

@@ -26,7 +26,7 @@ since 2026-12-26 (CI's Windows `test` job), so it needn't be run by hand.
 
 ## Setup (once)
 
-1. Install Rust (1.88 or newer) from <https://rustup.rs>, with the MSVC build tools it offers.
+1. Install Rust (1.94.1 or newer) from <https://rustup.rs>, with the MSVC build tools it offers.
 2. `git clone https://github.com/chesrowe/Poe2-price-checker` and `cd` into it.
 3. `cargo run --release -p pricer-app -- config` writes the default config and
    prints its path (`%APPDATA%\poe2-pricer\config.toml`). Set `contact_email`
@@ -882,6 +882,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       rules follow the game's text, and Craft of Exile's simulator where
       the text leaves room (Alchemy's fourth mod; Whittling with an Erasure
       takes the lowest of that side). Needs the game's files.
+- [ ] (Harness, `craft_forge`) Reforging: a Greater Forgemark takes the
+      picked suffix's place, a second one another; plain Gold is refused
+      over item level 64; the bench turns each into a Fractured modifier of
+      its side, after which nothing more can be marked; Undo goes back to
+      the marks. Needs the game's files.
+- [ ] In game: copy an item with a Forgemark or Bloodmark on it (Ctrl+Alt+C)
+      and open it with Craft: the marks show as marks. The words they are
+      known by are the trade site's (`Greater Forgemark (Weapons)`); no copy
+      of a marked item was at hand. Not automated: needs a person.
+- [ ] In game: an amulet marked with Rithva's vial becomes one of Rithva's
+      modifiers and never Sevira's own (guides disagree). Not automated.
 - [ ] (Harness, `craft_essences`) Essences: only the base's are shown;
       a Lesser essence makes the magic ring Rare and offers its mods the
       item can take, each as likely (of the Infinite: Dexterity or
@@ -961,7 +972,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The loot filter
 
-- [ ] Open the menu's Loot filter window: its title bar, header bars and
+- [ ] Open the Loot filter (a tab of Settings): its title bar, header bars and
       font are the game's; the looks (Divine Orb, Perfect Exalted Orb...)
       read like drops' labels on the ground.
 - [ ] Tick "Write the filter": within a few seconds it says "Written" with
@@ -1052,7 +1063,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The death journal
 
-Its list is the Endgame tracker's second tab, beside the Road to 100.
+Its list is a tab of Progress, beside the Road to 100.
 
 - [ ] (Harness, `deaths`; Windows' text reading of a real summary at 4K,
       1440p and 1080p sizes, `recap.rs`'s tests) A death brings up one note
@@ -1114,10 +1125,8 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 
 ### Folding windows
 
-- [ ] Each window in the menu (Market, Loot filter, Campaign, Character,
-      Calcs, Skill rotation, Configuration, Skills, Items, Passive tree,
-      Build, Build optimizer, Trade for items, Crafting simulator,
-      Settings): the arrow beside the close button folds it to its title
+- [ ] Each window in the menu (Market, My character, Upgrades, Crafting
+      simulator, Progress, Settings): the arrow beside the close button folds it to its title
       bar, with no strip under it on a monitor of another scale; the bar
       drags; the arrow or a double click opens it out to the size it had.
       Closed while folded (its x, the menu, its hotkey), it opens whole.
@@ -1129,6 +1138,32 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       the size it was left at, several times over (it shrank each time).
 - [ ] A window closed from the menu opens again where it was, not at a place
       of Windows' choosing.
+
+### Windows with tabs (My character, Upgrades, Progress, Settings)
+
+- [ ] (Harness, `window_tabs`) Upgrades opens from the menu on the
+      Optimizer tab; a click changes tab; it opens again on the tab it was
+      left on.
+- [ ] The arrow on the current tab opens it in a window of its own beside
+      Upgrades, which shows the other tab. Closing it, "Put back in
+      Upgrades", or a click on its muted tab puts it back.
+- [ ] Each tab's own hotkey (Settings) opens Upgrades on that tab, moves an
+      open window to the tab, opens a folded one out, and closes the window
+      when that tab is showing.
+- [ ] A quick search started, then the other tab: the Optimizer tab says
+      "working", then "ready", as does the menu's row with the window closed.
+- [ ] My character: the stats stay beside every tab; the arrow puts them
+      away and brings them back (still so after a restart), their edge drags,
+      and the other arrow opens them in a window of their own. Their hotkey
+      opens My character with them, and closes it when they are showing.
+- [ ] A Check-up finding's button moves My character to the tab it is fixed
+      on; "Show on the tree" in Upgrades opens My character on the tree.
+- [ ] Settings changed but not saved, then the Loot filter tab and back: the
+      changes are still there. The Settings' hotkey or menu row never closes
+      them; their x drops what wasn't saved.
+- [ ] The windows open again where they were left. A box typed in takes the
+      keyboard; a click elsewhere in the window, changing tab or closing the
+      window gives it back to the game.
 
 ### Next passives
 
@@ -1220,7 +1255,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       support socket is listed.
 - [ ] Swap a ring for one without an attribute you need, import: the
       attribute comes first, with the gems it switches off.
-- [ ] The campaign rewards it lists are the ones the Campaign tracker shows
+- [ ] The campaign rewards it lists are the ones Progress's Campaign tab shows
       as missed for that character.
 
 ### Calcs window (PoB's Calcs tab)
@@ -1317,7 +1352,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       dragged or typed (the keys must not reach the game) shows the same
       number in the Skill rotation window's "The fight", for that rotation
       only. A longer poison duration then gains less than with it off.
-- [ ] The map tracker (2026-12-26): the Endgame tracker's Maps lists the
+- [ ] The map tracker (2026-12-26): Progress's Maps lists the
       log's older maps at once, with believable times. In game, a waystone
       price checked in the hideout shows as "Next map", and as the map's own
       once inside; one checked in a map doesn't. After a few maps signed in
@@ -1752,7 +1787,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       (with the game running); a poe.ninja build there stays. Note what the
       game does if the removed build was the one picked.
 
-### Build history (the Build window's History tab)
+### Build history (My character's History tab)
 
 - [ ] (Harness, `build_history`) Three imports of the fixture build: each
       has its numbers and what changed; two dates clicked show the changes
@@ -2113,6 +2148,25 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] A find's note over the game in the hideout: the keyboard stays with
       the game, "Travel to hideout" works, and the item, once bought and
       imported, gains about what the note said.
+
+### Ask Claude
+
+The harness scripts `ask` and `ask_changes` run the window against a stand-in
+Claude. What needs a person, and a real key (it costs money):
+
+- [ ] The key page opens in the browser, and a new key pasted into the window
+      works. After a restart of the app it is still there.
+- [ ] "What should I fix first on my character?" is answered from the Check-up,
+      with skills' icons in the text, and the cost shown is close to what
+      Anthropic's usage page says.
+- [ ] Ask for a better ring for 5 divine: it searches the trade site and the
+      prices it names are on it.
+- [ ] Ask it to change a support gem: the box shows the change and its effect;
+      after Yes the Skills tab of My character shows it as planned.
+- [ ] Typing in the window over the game, Enter to send, and clicking back into
+      the game all work.
+- [ ] The bug report service, once set up (`relay/README.md`): a report arrives
+      as an issue labelled `from-app`.
 
 ### Flips (the Market's Flips tab)
 

@@ -59,6 +59,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
 - **[My shop](#my-shop).** Everything you have for sale, checked against
   today's prices: what asks too little, too much or has sat too long, and
   what to ask instead.
+- **[Ask Claude](#ask-claude).** A chat with an AI that looks at your
+  character, tries changes and checks prices with the app's own tools. Needs
+  an Anthropic key of your own.
 - **[Flips](#flips).** Told when something is for sale well under what others
   ask for much the same item, and which currency costs less in one market
   than another pays for it.
@@ -495,8 +498,8 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Endgame tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
-Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
+windows: Market at a glance, My character, Upgrades, Crafting simulator,
+Progress, Ask Claude and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
 its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
@@ -504,7 +507,21 @@ it opens and closes that window, and shows on its row. The app takes these
 keys only while the game or one of its windows is in front, so they don't
 reach the game then but work as usual in other programs; one that is the
 price hotkey's or another window's is refused. The tray's menu opens the
-same windows except the simulator.
+same windows.
+
+**Windows with tabs:** screens that belong together share one window.
+My character has everything about the character you're playing: Check-up,
+Items, Skills, Passive tree, Skill rotation, Configuration, Calcs,
+History, and Notes and share, with the character's stats beside whichever is shown.
+Upgrades has Optimizer and Trade for items. Progress has the campaign and
+what the game's log tells of your maps, deaths and bosses. Settings has the
+loot filter beside the app's settings. The menu opens a window on
+the tab it was left on; a tab's own hotkey opens it on that tab, moves an
+open window to it, and closes the window when that tab is showing. The
+small arrow on the current tab lifts it out into a window of its own, to
+see both at once; closing that window (or its "Put back" button) puts the
+tab back. A search goes on while you look at another tab or close the
+window: its tab and the menu's row say "working", then "ready".
 
 ### Market at a glance
 
@@ -670,7 +687,7 @@ waystones show no mods, so avoiding a mod doesn't leave them out.
 
 ### Loot filter
 
-The menu's **Loot filter** window sets up a loot filter for the game:
+The **Loot filter** tab of Settings sets up a loot filter for the game:
 [NeverSink's filter](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2)
 at the level you pick (Soft to Uber Plus Strict), with price rules of the
 app's written on top from poe.ninja's prices. The rules are ported from
@@ -868,6 +885,25 @@ Liege and Blackblooded (that lich's modifier offered), Abyssal Echoes
 modifier), Putrefaction (all modifiers Unrevealed, item corrupted), and
 Sinistral and Dextral Necromancy (the side).
 
+**Reforging.** The materials for the item's slot (Iron and Resin for
+weapons and quivers, Hide and Thread for armour and belts, Gold and Oil for
+amulets and rings) mark a modifier you pick on a Rare item, as many as you
+like. "Reforge at the bench" then turns every mark into a Fractured
+modifier on the same side, picked from a list with its chances or rolled:
+level 35 or more for Greater marks, 50 or more for Perfect ones, a tier up
+for an Upgrading one. A Bloodvial marks one suffix, which becomes one of
+that vial's Bloodforged modifiers. Item level limits and the
+once-only rule (nothing can be marked once a modifier is Fractured) are the
+game's. **The chances aren't known:** a Forgemark is taken to pick as orbs
+do (Craft of Exile's estimates) and a Bloodmark evenly. Which Bloodforged
+modifiers a base takes comes from the app's Path of Building copy. Jewels
+aren't simulated.
+
+Greater and Perfect currency follows the game's own rule: it adds
+modifiers of its level or higher, but a kind of modifier with nothing that
+high can still roll its best tier, and it can't be used on an item below
+its level.
+
 Omens sit under the orbs, as their pictures with the game's own text on
 hover: click one to make it active (the other side's omen of the same orb
 gives way), and it changes the next orb of its kind, then is used up. All
@@ -1047,8 +1083,8 @@ saved or dropped.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 
-**Character (PoB's sidebar):** "Character (PoB)" in the menu button's
-list or the tray opens a window with Path of Building's stats for the
+**Character (PoB's sidebar):** beside My character's tabs (the arrow
+puts it away; the other one opens it in a window of its own), Path of Building's stats for the
 character you're playing, as PoB's own sidebar lists them and in its
 colours: level, class and ascendancy, passive points used (hover for the
 level and act PoB estimates), DPS, attributes, EHP and max hits, life,
@@ -1070,7 +1106,7 @@ pick which minion (for skills with a choice) and which of its skills PoB
 works out, as PoB's sidebar does. That pick is a plan change, kept in the
 skill's gem when saved. Optional hotkey: `sheet_hotkey`.
 
-**Check-up (what's wrong, and how to fix it):** "Check-up: what to fix" in
+**Check-up (what's wrong, and how to fix it):** the first tab of "My character" in
 the menu button's list or the tray goes over the character you're playing
 and lists what's wrong, worst first:
 
@@ -1097,7 +1133,7 @@ sockets are known only for an imported character. It names only
 things that are off, empty or under a limit, never how your build should be
 played. Optional hotkey: `checkup_hotkey`.
 
-**Build history (how you grew):** the Build window's **History** tab.
+**Build history (how you grew):** My character's **History** tab.
 Every import that finds something new on your character (a level, an item, a
 gem, a passive) is kept, and the tab charts your damage per second and your
 toughness (PoB's effective hit pool) over the days, with your level beneath.
@@ -1117,8 +1153,7 @@ cache's `build-history` folder, about 10 KB an entry. For scripts,
 out, `--compare FROM TO` compares two entries, `--add build.xml` puts an
 older build in).
 
-**Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
-the tray opens Path of Building's Calcs tab for the character you're
+**Calcs (PoB's Calcs tab):** My character's Calcs tab opens Path of Building's Calcs tab for the character you're
 playing: every box PoB shows for your skill (Skill Hit Damage, attack
 rate, crits, accuracy, ailments, attributes, life, mana, spirit, energy
 shield, resistances, armour, evasion, block, flasks...), in its three
@@ -1126,8 +1161,7 @@ columns (Offence, Attributes and pools, Defences), with PoB's own numbers
 for the skill picked on the price panel and the build's plan. Hover a
 number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 
-**Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
-the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
+**Skill rotation:** My character's Skill rotation tab: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
 Viper's Bite) and get the damage per second of the whole rotation, with
 what each step adds. The window shows the result first (with a pack, the
 pack's DPS, then the main target's, how fast a pack dies and the same
@@ -1296,7 +1330,7 @@ boss is dead. Fights a quarter shorter to a quarter longer are averaged,
 and the long fight's DPS stands beside it. It's kept with the rotation
 and everything that ranks by the rotation follows it; it starts off
 (`--fight 10` from the command line). "Use my boss timer" under it takes
-your own average from the Endgame tracker's Boss times. With a fight's length set and a trap
+your own average from Progress's Boss times. With a fight's length set and a trap
 skill on the build, "Traps set before the boss wakes" adds the traps you
 throw during its intro: you say how many of each, and throwing them takes
 none of the fight's time. By the game's rules they wait while you're in
@@ -1350,8 +1384,7 @@ for standard input) with a list of `{"name", "changes", "steps", "filler",
 A variant that fails (a change PoB refuses) says why; the rest still run,
 and the command exits 1.
 
-**Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
-menu button's list or the tray opens Path of Building's Configuration
+**Configuration (PoB's Configuration tab):** My character's Configuration tab opens Path of Building's Configuration
 for the character you're playing: every option PoB shows for your build
 and skill, by PoB's sections (General, skill options, map mods, "When in
 combat", "For effective DPS": is the enemy poisoned, bleeding, blinded,
@@ -1456,8 +1489,7 @@ now. A patch never changes PoB's files, and it steps aside by itself: a
 line PoB reads is PoB's, and once PoB reads a patch's lines itself the
 whole patch stops.
 
-**Skills (PoB's Skills tab):** "Skills (PoB)" in the menu button's list
-or the tray opens Path of Building's Skills tab for the character you're
+**Skills (PoB's Skills tab):** My character's Skills tab opens Path of Building's Skills tab for the character you're
 playing, laid out like the game's own skill menu: each socket group is a
 row in the game's art, the skill gem in its socket and its supports in
 the sockets beside it (the main skill's row trimmed in gold). Click a row
@@ -1483,8 +1515,7 @@ bleeding and ignite DPS, so attack speed counts (in Next passives and
 in the optimizer). Optional hotkey:
 `skills_hotkey`.
 
-**Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
-the tray opens Path of Building's Items tab for the character you're
+**Items (PoB's Items tab):** My character's Items tab opens Path of Building's Items tab for the character you're
 playing: what each slot wears, in its rarity's colour. Hover an item for
 PoB's own tooltip, with what taking it off would change. "Wear..." puts
 another of the build's items in a slot (PoB's tooltip says what it would
@@ -1517,8 +1548,7 @@ files (the game must be installed). Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
-**Passive tree (PoB's tree):** "Passive tree and next passives (PoB)" in the menu button's
-list or the tray opens Path of Building's passive tree for the character
+**Passive tree (PoB's tree):** My character's Passive tree tab opens Path of Building's passive tree for the character
 you're playing, laid out and drawn by PoB's own art (each passive's icon,
 its frame lit when allocated or on the way, notables' and keystones'
 glow; plain circles when zoomed far out), with PoB's
@@ -1550,13 +1580,12 @@ slots); a socketed jewel shows on the tree in its rarity's colour, with its
 radius ring (the passives it reaches ringed in its colour), and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
 plan until saved or dropped. "Send to in-game planner" puts the build with
-that plan on the game's own Build Planner list, as the Build window's button
+that plan on the game's own Build Planner list, as the Notes and share tab's button
 does (below); while a search's result is shown there ("Show on tree"), it
 sends that result, as `<build> (optimizer)`. Optional hotkey:
 `pob_tree_hotkey`.
 
-**Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's
-list or the tray shows the build's notes (Path of Building's Notes tab;
+**Build (PoB's notes and sharing):** My character's Notes and share tab shows the build's notes (Path of Building's Notes tab;
 `^xRRGGBB` colours as in PoB), saved with the build at once, or with the
 open plan. "Build code" makes Path of Building's own code for the build as
 the app has it (a plan included), to paste into any Path of Building or build site. "Share" sends
@@ -1574,9 +1603,8 @@ every build the app sent off the game's list at any time (only files the app
 wrote: a poe.ninja export there stays). Nothing of the game's is read or
 changed. Optional hotkey: `build_hotkey`.
 
-**Build optimizer:** "Build optimizer (PoB)" in the menu
-button's list or the tray opens a window that
-lets Path of Building search your character's build for the
+**Build optimizer:** "Upgrades" in the menu button's list or the tray's
+menu, on its Optimizer tab, lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, or any
 stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
@@ -1942,9 +1970,8 @@ key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs your
 character's build.
 
-**Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
-in the menu button's list or the tray's menu opens a window
-like Path of Building's "Trade for these items": a row for each gear slot
+**Trade for items (Path of Building's Trader):** "Upgrades" in the menu button's list or the tray's menu, on its Trade for
+items tab, is a window like Path of Building's "Trade for these items": a row for each gear slot
 of your PoB build, with what you wear there. "Find best" has Path of
 Building weigh every mod the slot can roll by what it adds to your build
 (its own code, one calculation a mod), searches the trade site for the
@@ -2051,10 +2078,46 @@ priority, and not when the PC is short of memory (the line under the box says
 so). `poe2-pricer upgrades --budget "3 divine" --looks 3` does a few looks
 from the command line, for agents.
 
-### Endgame tracker
+### Ask Claude
 
-"Endgame tracker" in the menu button's list or the tray has four tabs, the
-Road to 100, Maps, the Death journal and Boss times. Optional hotkey: `road_hotkey`.
+A chat about your character, an item, a price or the app: "What should I fix
+first?", "Would this ring be better?", "What's the best upgrade for 5 divine?".
+Open it from the menu button, the tray, or with a hotkey (`ask_hotkey`).
+
+Claude is an AI made by Anthropic. Here it can use the app's own tools, so its
+numbers are the app's: Path of Building's for damage and survival, the trade
+site's and poe.ninja's for prices. The chat shows which one it is using. It can
+still be wrong about what they mean.
+
+- **You need a key from Anthropic**, and pay them for what you use. The window
+  has the link: make an account, add a little credit, create a key, paste it.
+  A question usually costs a few cents, up to about 25 cents for one that takes
+  a lot of looking up. The chat's cost so far is always shown (Anthropic's bill
+  is what counts). A long chat costs more per question: **New chat** starts over.
+- **Two models**: the best one, and a cheaper one for about half as much.
+- **It asks before it changes anything.** A change to your build is shown with
+  what it does to your damage and survival. Say yes and it goes into the build's
+  plan, which you can undo, save or drop in My character. A skill rotation is added
+  beside your own. It can't touch the game, buy anything or message anyone.
+- **Found a fault in the app?** Tell Claude to report it. You see the whole
+  report, can change it, and choose. Keys, email addresses, account and character
+  names and build codes are taken out first. (The service that receives reports
+  isn't set up yet; until then you copy the report and pass it on yourself.)
+
+**What goes where:** your key is stored encrypted on your PC (`claude.dat`
+beside the cache folder, readable only by your Windows user) and is sent only to
+Anthropic. Your questions, and what the tools say about your character while
+answering them, go to Anthropic too. Chats aren't kept when the app closes.
+**Key..., Forget my key** deletes the key.
+
+For agents: `poe2-pricer ask "question"`, with the key in `ANTHROPIC_API_KEY`;
+what it would change is printed, never done.
+
+### Progress
+
+"Progress" in the menu button's list or the tray has five tabs: Campaign
+(below), the Road to 100, Maps, the Death journal and Boss times. Optional
+hotkeys: `campaign_hotkey` and `road_hotkey`.
 
 #### Road to 100
 
@@ -2180,8 +2243,8 @@ sees in a picture of the whole screen (Windows).
 
 ### Campaign tracker and the game's log
 
-"Campaign tracker" in the menu button's list, or in
-the tray's menu, opens a window for the campaign. "Rewards" lists, act
+The Campaign tab of "Progress" in the menu button's list or
+the tray's menu is for the campaign. "Rewards" lists, act
 by act, every permanent bonus the campaign gives that you could walk past
 (spirit, resistances, life, charm slots, the reward choices) and the
 Books of Specialisation with their weapon set passive points, each with
@@ -2405,8 +2468,13 @@ key (`alert_move_pct: invalid type …`).
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `shop_account` | `""` | Whose shop the Market's My shop tab shows (`Name#1234`); empty = the account signed in to GGG |
+| `character_window_x`, `character_window_y`, `character_window_width`, `character_window_height` | `420`, `90`, `0`, `0` | Where the My character window opens and its size, in pixels (0: its own size); saved when you move or resize it |
+| `sheet_sidebar` | `true` | Show the character's stats beside My character's tabs |
+| `upgrades_window_x`, `upgrades_window_y`, `upgrades_window_width`, `upgrades_window_height` | `700`, `120`, `0`, `0` | The same for the Upgrades window |
+| `trader_window_x`, `trader_window_y`, `trader_window_width`, `trader_window_height` | `760`, `160`, `0`, `0` | The same for Trade for items in a window of its own |
 | `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
-| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Endgame tracker |
+| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Progress window |
+| `settings_window_x`, `settings_window_y`, `settings_window_width`, `settings_window_height` | `640`, `130`, `0`, `0` | The same for the Settings window |
 | `death_pictures` | `true` | After a death, ask for a picture of the game's Death Summary (the Death journal's box) |
 | `recap_hotkey` | `"F8"` | The key that takes that picture, held only while the note asks for it; empty = only the note's button |
 | `omen_reminders` | `true` | Remind on screen when no Omen of Amelioration is ticked as active, and after a death that used one up or had none (the Road to 100's "Remind me on screen") |
@@ -2425,8 +2493,9 @@ key (`alert_move_pct: invalid type …`).
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
-| `build_history_damage` | `""` | The skill rotation the build history's damage is of, by name, or `main skill` (picked in the Build window's History tab); empty = a boss rotation, if there is one |
+| `ask_cheaper` | `false` | Ask Claude uses the cheaper model; picked in its window |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `ask_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `build_history_damage` | `""` | The skill rotation the build history's damage is of, by name, or `main skill` (picked in My character's History tab); empty = a boss rotation, if there is one |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
@@ -2445,7 +2514,7 @@ key (`alert_move_pct: invalid type …`).
 
 ## Building and testing
 
-Rust 1.88 or newer.
+Rust 1.94.1 or newer.
 
 ```sh
 cargo build --release

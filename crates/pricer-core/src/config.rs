@@ -92,7 +92,7 @@ pub struct Config {
     /// Whose shop the Market's My shop tab shows (`Name#1234`); empty: the
     /// account signed in.
     pub shop_account: String,
-    /// Where the Endgame tracker opens, and its size.
+    /// Where the Progress window opens, and its size.
     pub road_window_x: i32,
     pub road_window_y: i32,
     pub road_window_width: i32,
@@ -142,6 +142,30 @@ pub struct Config {
     pub optimizer_window_y: i32,
     pub optimizer_window_width: i32,
     pub optimizer_window_height: i32,
+    /// Where the Settings window opens, and its size.
+    pub settings_window_x: i32,
+    pub settings_window_y: i32,
+    pub settings_window_width: i32,
+    pub settings_window_height: i32,
+    /// Where the My character window opens (the build's screens as tabs), and
+    /// its size. Each screen's own keys are for it lifted out into a window.
+    pub character_window_x: i32,
+    pub character_window_y: i32,
+    pub character_window_width: i32,
+    pub character_window_height: i32,
+    /// The character's sheet beside My character's tabs.
+    pub sheet_sidebar: bool,
+    /// Where the Upgrades window opens (the optimizer and Trade for items as
+    /// tabs), and its size. The optimizer's own above is for the optimizer
+    /// lifted out of it, the Trader's below for the Trader's.
+    pub upgrades_window_x: i32,
+    pub upgrades_window_y: i32,
+    pub upgrades_window_width: i32,
+    pub upgrades_window_height: i32,
+    pub trader_window_x: i32,
+    pub trader_window_y: i32,
+    pub trader_window_width: i32,
+    pub trader_window_height: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
     /// Flag a favourite whose price moved this many percent since last
@@ -178,6 +202,7 @@ pub struct Config {
     /// button's rows do) while the game or one of the app's windows is in
     /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
     pub market_hotkey: String,
+    pub ask_hotkey: String,
     pub campaign_hotkey: String,
     pub checkup_hotkey: String,
     pub road_hotkey: String,
@@ -214,6 +239,8 @@ pub struct Config {
     /// The Trader looks for uniques that help too, ranked with the rares
     /// (its window's "Uniques too").
     pub trader_uniques: bool,
+    /// "Ask Claude" asks the cheaper Claude rather than the best one.
+    pub ask_cheaper: bool,
     /// The Trader keeps looking for upgrades by itself, a few searches an
     /// hour, and says when one is for sale (its window's "Tell me when an
     /// upgrade is for sale"). Off by default: it searches the trade site
@@ -335,6 +362,23 @@ impl Default for Config {
             optimizer_window_y: 140,
             optimizer_window_width: 0,
             optimizer_window_height: 0,
+            settings_window_x: 640,
+            settings_window_y: 130,
+            settings_window_width: 0,
+            settings_window_height: 0,
+            character_window_x: 420,
+            character_window_y: 90,
+            character_window_width: 0,
+            character_window_height: 0,
+            sheet_sidebar: true,
+            upgrades_window_x: 700,
+            upgrades_window_y: 120,
+            upgrades_window_width: 0,
+            upgrades_window_height: 0,
+            trader_window_x: 760,
+            trader_window_y: 160,
+            trader_window_width: 0,
+            trader_window_height: 0,
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
@@ -342,6 +386,7 @@ impl Default for Config {
             pob_skill: String::new(),
             pob_patches_off: Vec::new(),
             market_hotkey: String::new(),
+            ask_hotkey: String::new(),
             campaign_hotkey: String::new(),
             checkup_hotkey: String::new(),
             road_hotkey: String::new(),
@@ -368,6 +413,7 @@ impl Default for Config {
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_uniques: true,
+            ask_cheaper: false,
             upgrade_watch: false,
             upgrade_budget: String::new(),
             upgrade_least: crate::upgrade_watch::DEFAULT_LEAST,
@@ -532,7 +578,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "road_window_x",
-        "where the Endgame tracker opens (pixels); move it to change",
+        "where the Progress window opens (pixels); move it to change",
     ),
     ("road_window_y", ""),
     (
@@ -631,6 +677,50 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("optimizer_window_height", ""),
     (
+        "settings_window_x",
+        "where the Settings window opens (pixels); move it to change",
+    ),
+    ("settings_window_y", ""),
+    (
+        "settings_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("settings_window_height", ""),
+    (
+        "character_window_x",
+        "where the My character window opens (pixels); move it to change",
+    ),
+    ("character_window_y", ""),
+    (
+        "character_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("character_window_height", ""),
+    (
+        "sheet_sidebar",
+        "show the character's sheet (its stats) beside My character's tabs",
+    ),
+    (
+        "upgrades_window_x",
+        "where the Upgrades window opens (pixels); move it to change",
+    ),
+    ("upgrades_window_y", ""),
+    (
+        "upgrades_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("upgrades_window_height", ""),
+    (
+        "trader_window_x",
+        "where Trade for items opens in a window of its own (pixels); move it to change",
+    ),
+    ("trader_window_y", ""),
+    (
+        "trader_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("trader_window_height", ""),
+    (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
     ),
@@ -658,13 +748,11 @@ const KEYS: &[(&str, &str)] = &[
         "market_hotkey",
         "opens/closes Market at a glance (e.g. Ctrl+M); empty = none",
     ),
+    ("ask_hotkey", "the Ask Claude window"),
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("checkup_hotkey", "the Check-up window"),
-    (
-        "road_hotkey",
-        "the Endgame tracker (Road to 100, Maps, Death journal, Boss times)",
-    ),
+    ("road_hotkey", "the Road to 100 (in Progress)"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -716,6 +804,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "trader_uniques",
         "the Trader looks for uniques that help too (tick it in its window)",
+    ),
+    (
+        "ask_cheaper",
+        "Ask Claude uses the cheaper Claude (pick it in its window)",
     ),
     (
         "upgrade_watch",
@@ -1000,7 +1092,7 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 17] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 18] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
@@ -1018,6 +1110,7 @@ impl Config {
             ("optimizer_hotkey", &self.optimizer_hotkey),
             ("trader_hotkey", &self.trader_hotkey),
             ("craft_hotkey", &self.craft_hotkey),
+            ("ask_hotkey", &self.ask_hotkey),
             ("settings_hotkey", &self.settings_hotkey),
         ]
     }
@@ -1212,6 +1305,23 @@ mod tests {
             optimizer_window_y: 150,
             optimizer_window_width: 520,
             optimizer_window_height: 700,
+            settings_window_x: 130,
+            settings_window_y: 140,
+            settings_window_width: 610,
+            settings_window_height: 770,
+            character_window_x: 140,
+            character_window_y: 150,
+            character_window_width: 1100,
+            character_window_height: 850,
+            sheet_sidebar: false,
+            upgrades_window_x: 160,
+            upgrades_window_y: 170,
+            upgrades_window_width: 800,
+            upgrades_window_height: 860,
+            trader_window_x: 180,
+            trader_window_y: 190,
+            trader_window_width: 730,
+            trader_window_height: 770,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
@@ -1219,6 +1329,7 @@ mod tests {
             pob_skill: "Fragmentation Rounds".into(),
             pob_patches_off: vec!["shade".into()],
             market_hotkey: "Ctrl+M".into(),
+            ask_hotkey: "Ctrl+Shift+K".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
             checkup_hotkey: "Ctrl+F8".into(),
             road_hotkey: "Ctrl+F9".into(),
@@ -1245,6 +1356,7 @@ mod tests {
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,
+            ask_cheaper: true,
             upgrade_watch: true,
             upgrade_budget: "3 divine".into(),
             upgrade_least: 8,

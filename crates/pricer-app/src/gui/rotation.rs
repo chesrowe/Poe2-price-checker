@@ -63,16 +63,6 @@ pub struct RotationWindow {
     kept_times: u64,
     /// The name box's text while it's being typed in.
     name_edit: String,
-    /// A text box (the name box) has the keyboard focus. The window is
-    /// made not to take the keyboard from the game, so the app reads this
-    /// each frame and hands the window the keyboard only while it's true,
-    /// as the optimizer and the other PoB windows with a box to type in do.
-    /// Without it, a click in the name box focused it in egui but Windows
-    /// still sent every key to the game: the box couldn't be typed in.
-    pub typing: bool,
-    /// Whether the window has the keyboard now (`keyboard_while_typing`'s
-    /// note of what it last did, so it activates a window only on a change).
-    pub keyboard: bool,
     /// The step whose card was clicked (by place in the rotation): its
     /// card is highlighted and the pack's grid shows that step, its area
     /// and the enemies it reaches (Ches, 2026-12-21). None: the first step
@@ -140,8 +130,6 @@ impl RotationWindow {
             kept_looked: None,
             kept_times: 0,
             name_edit: String::new(),
-            typing: false,
-            keyboard: false,
             picked_step: None,
             open_steps: BTreeSet::new(),
             renaming: false,
@@ -510,7 +498,6 @@ impl RotationWindow {
             "fight": self.rotation.fight,
             "fight_timed": self.rotation.fight_timed,
             "opener": self.rotation.opener,
-            "typing": self.typing,
             "note": self.note.as_ref().map(|n| &n.text),
             "note_bad": self.note.as_ref().is_some_and(|n| n.bad),
         });
@@ -557,45 +544,6 @@ impl RotationWindow {
 /// The build's skills, by name, as the steps' lists offer them.
 fn skill_names(w: &RotationWorked) -> Vec<String> {
     w.build.skills.iter().map(|s| s.name.clone()).collect()
-}
-
-pub fn window(
-    ctx: &egui::Context,
-    r: &mut RotationWindow,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard, but while the name box is typed in
-        // (`typing`, acted on by the app's `keyboard_while_typing`).
-        .with_active(false)
-        .with_inner_size([640.0, 620.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("rotation"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    r.open = false;
-                    return;
-                }
-                if bar.folded {
-                    // No box to type in: the game gets the keyboard back.
-                    r.typing = false;
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, r, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-                r.typing = ui.ctx().text_edit_focused();
-            },
-        )
-    });
-    hold
 }
 
 /// A change asked for from a step's row.
@@ -1369,7 +1317,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     BAD,
                     format!(
                         "This Path of Building has no setting {} (a patch turned off in the \
-                         Configuration window?): those steps are worked out without it.",
+                         Configuration tab?): those steps are worked out without it.",
                         worked.unknown_settings.join(", ")
                     ),
                 );

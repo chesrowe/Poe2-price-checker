@@ -226,6 +226,11 @@ impl Worker {
         Ok(worker)
     }
 
+    /// Where the chat with Claude runs its questions.
+    pub fn runtime(&self) -> tokio::runtime::Handle {
+        self.runtime.handle().clone()
+    }
+
     /// Starts again from `config` (after Settings are saved, or Reload data),
     /// and brings the currency icons up to date.
     pub fn reload(self: &Arc<Self>, config: &Config) {
@@ -1220,6 +1225,7 @@ async fn load_craft(
         let mut kit = pricer_core::craft::kit::Kit::new(data, fetched.data);
         if let Some(dir) = pob_dir {
             kit.uniques = crate::craft_data::pob_uniques(&dir);
+            kit.data.blood = crate::craft_data::pob_blood(&dir);
         }
         kit
     })

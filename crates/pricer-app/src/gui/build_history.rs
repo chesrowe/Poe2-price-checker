@@ -1,4 +1,4 @@
-//! The Build window's History tab: how strong the character was at each
+//! My character's History tab: how strong the character was at each
 //! import, by day and level, and what changed between any two of them
 //! (Ches's pick from the ideas list, 2026-12-26: "Keeps every import and
 //! charts boss damage and toughness by day and level. Click two dates to

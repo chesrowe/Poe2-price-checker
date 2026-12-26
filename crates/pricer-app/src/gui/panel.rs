@@ -71,7 +71,8 @@ pub enum Content {
     LootFilter,
     /// The Trader (PoB's "Trade for these items"), for a harness run.
     Trader,
-    /// The Endgame tracker, for a harness run.
+    /// Progress's screens from the game's log (`road::Tab`), for a harness
+    /// run.
     Road,
     /// The note after a death, for a harness run.
     DeathNote,
@@ -81,6 +82,8 @@ pub enum Content {
     FlipNote,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
+    /// The "Ask Claude" window, for a harness run.
+    Ask,
     /// The Check-up window, for a harness run.
     Checkup,
     /// The Character window, for a harness run.
@@ -481,6 +484,7 @@ pub fn draw(
         | Content::LootFilter
         | Content::Trader
         | Content::Menu
+        | Content::Ask
         | Content::Checkup
         | Content::Road
         | Content::DeathNote

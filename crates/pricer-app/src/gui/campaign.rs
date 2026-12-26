@@ -181,6 +181,16 @@ impl Campaign {
         self.shown(&k.tracker).map(|c| c.name.clone())
     }
 
+    /// The player's characters the log knows, by name.
+    pub fn characters(&self) -> Vec<String> {
+        let k = self.known.lock().unwrap();
+        k.tracker
+            .characters
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    }
+
     /// The rewards the character of a build went past, for the Check-up
     /// (`hash`: whose build it is).
     pub fn missed(&self, hash: Option<&str>) -> Vec<pricer_core::checkup::Missed> {
@@ -382,33 +392,6 @@ fn follow(
         }
         std::thread::sleep(POLL);
     }
-}
-
-/// The window, while open. Closing it sets `c.open` false.
-pub fn window(ctx: &egui::Context, c: &mut Campaign, fold: &mut super::title_bar::Fold) {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        .with_inner_size([520.0, 700.0])
-        .with_min_inner_size(fold.least([360.0, 300.0]));
-    ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("campaign"),
-        builder,
-        |ui, _class| {
-            let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-            if bar.closed {
-                c.open = false;
-                return;
-            }
-            if bar.folded {
-                return;
-            }
-            egui::CentralPanel::default().show(ui, |ui| {
-                super::look::across(ui, |ui| contents(ui, c, f32::INFINITY))
-            });
-            super::title_bar::resize_edges(ui);
-        },
-    );
 }
 
 /// The tracker: in its window, or in the panel for a harness run. The list

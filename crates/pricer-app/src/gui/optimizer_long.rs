@@ -1401,7 +1401,7 @@ fn find_body(
             .on_hover_text(
                 "Put your build with this find on the game's own Build Planner list as \
                  \"<build> (optimizer)\". Your build and its plan stay as they are. Sending \
-                 another replaces it; the Build window can clear it",
+                 another replaces it; Notes and share (in My character) can clear it",
             )
             .on_disabled_hover_text(
                 "Being sent, once Path of Building is done with what it's working on",

@@ -54,10 +54,6 @@ pub struct PobConfig {
     /// as the build last held them.
     custom: Vec<CustomModGroup>,
     custom_held: Vec<CustomModGroup>,
-    /// A text box in the window has the keyboard (the window takes it from
-    /// the game while one is typed in), and whether it was given it.
-    pub typing: bool,
-    pub keyboard: bool,
 }
 
 impl PobConfig {
@@ -79,8 +75,6 @@ impl PobConfig {
             find: String::new(),
             custom: Vec::new(),
             custom_held: Vec::new(),
-            typing: false,
-            keyboard: false,
         }
     }
 
@@ -207,44 +201,6 @@ impl PobConfig {
 }
 
 pub const MIN_SIZE: [f32; 2] = [380.0, 300.0];
-
-pub fn window(
-    ctx: &egui::Context,
-    c: &mut PobConfig,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard (but while a box is typed in).
-        .with_active(false)
-        .with_inner_size([460.0, 820.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("pob_config"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    c.open = false;
-                    return;
-                }
-                if bar.folded {
-                    // No box to type in: the game gets the keyboard back.
-                    c.typing = false;
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, c, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-                c.typing = ui.ctx().text_edit_focused();
-            },
-        )
-    });
-    hold
-}
 
 /// One option's row: its label (PoB's tooltip on hover), its control, and
 /// a reset when it's set away from its default. The new value, if set.

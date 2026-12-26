@@ -402,3 +402,16 @@ fn a_long_search_prints_to_its_log() {
     let said = std::fs::read_to_string(&log).unwrap();
     assert!(said.contains("no long search yet"), "{said}");
 }
+
+/// `ask` without a key says what is missing before anything is sent.
+#[test]
+fn asking_claude_takes_a_key() {
+    let out = Command::new(env!("CARGO_BIN_EXE_poe2-pricer"))
+        .args(["ask", "Why do I keep dying?"])
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("ANTHROPIC_API_KEY"), "{stderr}");
+}
