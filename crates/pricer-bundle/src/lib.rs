@@ -19,11 +19,11 @@ pub mod index;
 pub mod locate;
 pub mod tables;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use bundle::Bundle;
-use index::{Index, path_hash};
+use index::{FileLoc, Index, path_hash};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -93,6 +93,41 @@ impl GameFiles {
         let name = &self.index.bundles[loc.bundle as usize];
         let bundle = read_bundle(&self.bundles_dir.join(format!("{name}.bundle.bin")), name)?;
         bundle.read(loc.offset as usize, loc.size as usize)
+    }
+
+    /// Reads many files, handing each to `each` as it comes. They come
+    /// bundle by bundle, not in the order given: the game packs hundreds of
+    /// pictures into one bundle, and [`GameFiles::read`] opens the whole
+    /// bundle again for every one of them. One bundle is held at a time.
+    pub fn read_each(&self, paths: &[&str], mut each: impl FnMut(&str, Result<Vec<u8>, Error>)) {
+        // Which files each bundle holds. Ordered, so two runs hand the files
+        // over in the same order.
+        let mut by_bundle: BTreeMap<u32, Vec<(&str, FileLoc)>> = BTreeMap::new();
+        for path in paths {
+            match self.index.files.get(&path_hash(path)) {
+                Some(loc) => by_bundle.entry(loc.bundle).or_default().push((path, *loc)),
+                None => each(path, Err(Error::NotFound((*path).to_owned()))),
+            }
+        }
+        for (bundle, files) in by_bundle {
+            let name = &self.index.bundles[bundle as usize];
+            let file = self.bundles_dir.join(format!("{name}.bundle.bin"));
+            match read_bundle(&file, name) {
+                Ok(opened) => {
+                    for (path, loc) in files {
+                        each(path, opened.read(loc.offset as usize, loc.size as usize));
+                    }
+                }
+                // Every file in it fails, and the other bundles still come:
+                // one bundle not downloaded mustn't lose the rest.
+                Err(e) => {
+                    let why = e.to_string();
+                    for (path, _) in files {
+                        each(path, Err(Error::Format(why.clone())));
+                    }
+                }
+            }
+        }
     }
 }
 

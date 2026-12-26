@@ -49,6 +49,7 @@ mod shop;
 mod trade_search;
 mod trader;
 mod tree_art;
+mod ui_art;
 mod upgrade_watch;
 mod waystone;
 // Only the overlay has windows; its rules are tested everywhere.
