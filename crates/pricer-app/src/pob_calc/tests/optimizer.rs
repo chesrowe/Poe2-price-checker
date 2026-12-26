@@ -3879,21 +3879,11 @@ fn the_optimizer_tries_uniques_at_the_quality_they_are_worn_at() {
     );
 }
 
-/// A passive a worn off-hand needs (Giant's Blood under two two-handed
-/// swords) isn't refunded: PoB's calculator keeps the second sword when
-/// the passive is tried away, so the refund looked free, and the plan
-/// then lost the sword with two thirds of the damage.
-#[test]
-#[ignore]
-fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
+/// The fixture with Giant's Blood taken and a two-handed sword in one hand
+/// beside `off_hand` (an item's text): the edits made, not saved. The
+/// keystone's id.
+pub(crate) fn hold_two_handers(calc: &mut Calc, off_hand: &str) -> u32 {
     use pricer_core::pob::{Change, NewItem};
-    let dir = std::env::var("POE2_PRICER_POB_DIR")
-        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
-    let pob = find(&dir).unwrap();
-    let cache = tempfile::tempdir().unwrap();
-    let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
-    let build = usable_fixture(cache.path());
-    calc.load(&build).unwrap();
     let tree = calc.tree().unwrap();
     let giants_blood = tree
         .nodes
@@ -3901,7 +3891,6 @@ fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
         .find(|n| n.name == "Giant's Blood")
         .expect("the keystone")
         .id;
-    let had = calc.tree_alloc(None).unwrap().alloc;
     calc.edit(
         &Change::Alloc {
             node: giants_blood,
@@ -3911,14 +3900,10 @@ fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
         None,
     )
     .unwrap();
-    for slot in ["Weapon 1", "Weapon 2"] {
+    for (slot, item) in [("Weapon 1", TWO_HANDER), ("Weapon 2", off_hand)] {
         calc.edit(
             &Change::AddItem {
-                item: NewItem::Text {
-                    item: "Rarity: RARE\nTest Edge\nCorroded Longsword\nImplicits: 0\n\
-                           +100 to maximum Life\n"
-                        .into(),
-                },
+                item: NewItem::Text { item: item.into() },
                 wear: true,
                 slot: Some(slot.into()),
                 active: false,
@@ -3927,23 +3912,53 @@ fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
         )
         .unwrap();
     }
-    // Everything taken for the keystone may go again: only the sword
-    // keeps it (its own drawback, triple attribute needs, is in the way
-    // of nothing here).
-    let ask = pricer_core::optimize::OptimizeRequest {
-        goal: "defence".into(),
-        points: 0,
-        respec: 5,
-        keep: 0.0,
-        ..only_the_tree()
-    };
-    let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
-    println!("{:#?} {:?} (had {})", info.moves, info.notes, had.len());
-    assert!(
-        info.moves
-            .iter()
-            .all(|m| !matches!(m.change, Change::Dealloc { node, .. } if node == giants_blood)),
-        "refunded what the second sword needs: {:#?}",
-        info.moves
-    );
+    giants_blood
+}
+
+pub(crate) const TWO_HANDER: &str =
+    "Rarity: RARE\nTest Edge\nCorroded Longsword\nImplicits: 0\n+200 to all Attributes\n";
+/// Worse than nothing but for its life: what matters is that it's held.
+const SHIELD: &str =
+    "Rarity: RARE\nTest Ward\nSplintered Tower Shield\nImplicits: 0\n+100 to maximum Life\n";
+
+/// A passive a worn off-hand needs (Giant's Blood under two two-handed
+/// swords, or one and a shield) isn't refunded: PoB's calculator keeps the
+/// off-hand when the passive is tried away, so the refund looked free, and
+/// the plan then lost it, a second sword with two thirds of the damage.
+#[test]
+#[ignore]
+fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
+    use pricer_core::pob::Change;
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    for off_hand in [TWO_HANDER, SHIELD] {
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = usable_fixture(cache.path());
+        calc.load(&build).unwrap();
+        let giants_blood = hold_two_handers(&mut calc, off_hand);
+        // Everything taken for the keystone may go again: only the off-hand
+        // keeps it (its own drawback, triple attribute needs, is in the way
+        // of nothing here).
+        let ask = pricer_core::optimize::OptimizeRequest {
+            goal: "defence".into(),
+            points: 0,
+            respec: 5,
+            keep: 0.0,
+            ..only_the_tree()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        assert!(
+            info.moves
+                .iter()
+                .all(|m| !matches!(m.change, Change::Dealloc { node, .. } if node == giants_blood)),
+            "refunded what {off_hand:?} needs: {:#?}",
+            info.moves
+        );
+        // Told to the app, which drops kept finds that gave it up.
+        let facts = calc.optimize_facts(None).unwrap();
+        assert_eq!(facts.held_passives, [giants_blood]);
+    }
 }

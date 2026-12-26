@@ -342,6 +342,7 @@ pub(crate) fn prepare_with(
         main,
         spare_points: facts.spare_points,
         used_points: facts.used_points,
+        held_passives: facts.held_passives,
     }))
 }
 
@@ -588,6 +589,8 @@ pub(crate) struct Prepared {
     /// (a long search follows them as the character levels).
     pub spare_points: Option<u32>,
     pub used_points: Option<u32>,
+    /// The passives an off-hand can't be held without: never refunded.
+    pub held_passives: Vec<u32>,
 }
 
 pub fn run(req: Request) -> Result<()> {

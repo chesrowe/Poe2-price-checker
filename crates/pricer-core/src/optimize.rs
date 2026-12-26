@@ -519,6 +519,11 @@ pub struct OptimizeInfo {
     pub spare_points: Option<u32>,
     #[serde(default)]
     pub used_points: Option<u32>,
+    /// The build's passives that a worn off-hand can't be held without
+    /// (Giant's Blood under two two-handers; driver.lua's `hands.holds`):
+    /// no search refunds one. Only with the facts.
+    #[serde(default)]
+    pub held_passives: Vec<u32>,
     #[serde(default)]
     pub level: Option<u32>,
     #[serde(default)]

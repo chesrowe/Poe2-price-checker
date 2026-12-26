@@ -1621,6 +1621,41 @@ local hands = {
 	-- PoB 0.28's shields that are the site's "Shield".
 	shields = { ["Targe"] = true, ["Tower Shield"] = true, ["Crest Shield"] = true },
 }
+-- What lets an off-hand be held that otherwise can't be: the flag a passive
+-- gives, and what PoB's IsItemValidForSlot calls it.
+hands.RULES = {
+	GiantsBlood = "giantsBlood", InstrumentsOfPower = "instrumentsOfPower",
+	LordOfTheWilds = "lordOfTheWilds", ArcaneArchery = "arcaneArchery",
+}
+-- Whether a worn off-hand can only be held thanks to `node` (Giant's Blood:
+-- a two-hander beside a shield, a focus or another weapon; and the like).
+-- PoB's calculator leaves the off-hand where it is when the passive is
+-- tried away, so the refund looked free, and only the plan itself (PoB's
+-- ValidateWeaponSlots, or the game) took the weapon out: a friend's
+-- two-sword build was promised 20.8 million damage by a plan that makes 6.2
+-- (audit, 2026-12-26). Both weapon sets are looked at, though PoB checks
+-- only the one in use: the game empties either.
+function hands.holds(b, node)
+	local mods = node.modList
+	if not mods then return false end
+	local with, without, gives = {}, {}, false
+	local now = b.calcsTab.mainEnv.modDB
+	for flag, field in pairs(hands.RULES) do
+		local mine = mods:Flag(nil, flag) and true or false
+		with[field] = mine or now:Flag(nil, flag) or false
+		without[field] = with[field] and not mine
+		gives = gives or mine
+	end
+	if not gives then return false end
+	for _, slot in pairs(b.itemsTab.orderedSlots) do
+		local item = slot.slotName:match("^Weapon 2") and b.itemsTab.items[slot.selItemId or 0]
+		if item and b.itemsTab:IsItemValidForSlot(item, slot.slotName, nil, with)
+			and not b.itemsTab:IsItemValidForSlot(item, slot.slotName, nil, without) then
+			return true
+		end
+	end
+	return false
+end
 function hands.kind(base)
 	if not base then return nil end
 	if base.type == "Shield" and base.tags and base.tags.buckler then return "Buckler" end
@@ -6145,6 +6180,13 @@ function full_rage.optimize(req)
 				facts.life_back, facts.rage_assumed = life_back(out), tonumber(out.Rage) or nil
 			end)
 		end
+		-- Those no search refunds, for the long search to know which of its
+		-- kept finds did (made before the rule: LongState::drop_refunds_of).
+		facts.held_passives = setmetatable({}, { __jsontype = "array" })
+		for id, node in pairs(b.spec.allocNodes) do
+			if hands.holds(b, node) then facts.held_passives[#facts.held_passives + 1] = id end
+		end
+		table.sort(facts.held_passives)
 		-- The passives that can be asked for (always had).
 		local list = setmetatable({}, { __jsontype = "array" })
 		for id, node in pairs(b.spec.nodes) do
@@ -9816,41 +9858,10 @@ function full_rage.optimize(req)
 			wanted_list[#wanted_list + 1] = node
 		end
 	end
-	-- Whether a worn off-hand can only be held thanks to `node` (Giant's
-	-- Blood: two-handers in one hand; and the like). Such a passive is
-	-- never refunded. PoB's calculator leaves the off-hand where it is
-	-- when the passive is tried away, so the refund looked free, and only
-	-- the plan itself (PoB's ValidateWeaponSlots, or the game) took the
-	-- weapon out: a friend's two-sword build was promised 20.8 million
-	-- damage by a plan that makes 6.2 (audit, 2026-12-26). Both weapon
-	-- sets are looked at, though PoB checks only the one in use: the
-	-- game empties either. A field of W: ops.optimize is near Lua's
-	-- 200-locals limit.
-	W.HAND_RULES = {
-		GiantsBlood = "giantsBlood", InstrumentsOfPower = "instrumentsOfPower",
-		LordOfTheWilds = "lordOfTheWilds", ArcaneArchery = "arcaneArchery",
-	}
-	function W.holds_off_hand(node)
-		local mods = node.modList
-		if not mods then return false end
-		local with, without, gives = {}, {}, false
-		local now = b.calcsTab.mainEnv.modDB
-		for flag, field in pairs(W.HAND_RULES) do
-			local mine = mods:Flag(nil, flag) and true or false
-			with[field] = mine or now:Flag(nil, flag) or false
-			without[field] = with[field] and not mine
-			gives = gives or mine
-		end
-		if not gives then return false end
-		for _, slot in pairs(itemsTab.orderedSlots) do
-			local item = slot.slotName:match("^Weapon 2") and itemsTab.items[slot.selItemId or 0]
-			if item and itemsTab:IsItemValidForSlot(item, slot.slotName, nil, with)
-				and not itemsTab:IsItemValidForSlot(item, slot.slotName, nil, without) then
-				return true
-			end
-		end
-		return false
-	end
+	-- Whether a worn off-hand can only be held thanks to `node`: never
+	-- refunded (hands.holds says why). A field of W: ops.optimize is near
+	-- Lua's 200-locals limit.
+	function W.holds_off_hand(node) return hands.holds(b, node) end
 	-- The allocated passive that gives least, of those with nothing
 	-- hanging from them (a refund takes only it).
 	local function cheapest_leaf()
