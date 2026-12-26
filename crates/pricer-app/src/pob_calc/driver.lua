@@ -6183,10 +6183,7 @@ heard = {
 		PoisonStacks = "multiplierPoisonOnEnemy",
 		ComboStacks = "multiplierCombo",
 		ImpaleExtractedPast8Sec = "conditionImpaleExtractedPast8Sec",
-<<<<<<< HEAD
 		ImpalesOnTarget = "impalesOnEnemyPatched",
-=======
->>>>>>> origin/main
 		-- A trap's place as Stealth breaks (patches/trap_order.lua): one
 		-- setting, a condition for each place.
 		FirstTrap = "stealthTrapOrder",
@@ -6255,7 +6252,8 @@ end
 -- build's rotation (+26%), but as PoB has no Impale it showed only its cost
 -- there, came 75th by promise and was never worked out (2026-12-24).
 -- What the impale patch makes of its lines, and the withered patch of
--- Withered from hits, all of it for the rotation alone: a passive with one gives PoB's own numbers nothing (W.unseen).
+-- Withered from hits, all of it for the rotation alone: a passive with one
+-- gives PoB's own numbers nothing (W.unseen).
 heard.impale_mods = {
 	ImpaleEffect = true, ImpaleMaxStacks = true, ImpaleExtraExtractChance = true, SpectralImpale = true,
 	ImpaleOnCrit = true, ImpaleEffectPerNecrotic = true, ImpaleEffectNecroticMost = true,
