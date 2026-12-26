@@ -669,7 +669,7 @@ impl Road {
             name: name.to_owned(),
             level,
             percent: (reading.asked.is_some() && size > 0)
-                .then(|| into as f64 / size as f64 * 100.0),
+                .then_some(into as f64 / size as f64 * 100.0),
             asked: reading.asked,
             into,
             size,
