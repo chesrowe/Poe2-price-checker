@@ -1,10 +1,6 @@
 //! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
 //! same pipeline from a saved item text on any OS.
 
-// The harness writes the whole app's state as one `json!`, which has more
-// entries than the default limit lets that macro take.
-#![recursion_limit = "256"]
-
 mod backtest;
 #[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
 mod build_asks;
@@ -38,6 +34,7 @@ mod pob_calc;
 mod pob_copy;
 #[cfg(windows)]
 mod pob_import;
+mod road;
 mod rotation;
 mod screen;
 mod self_update;
@@ -965,6 +962,18 @@ enum Command {
         #[arg(long)]
         ask: bool,
     },
+    /// The Road to 100 window's numbers as JSON: the character's
+    /// experience, its pace and maps to the next level, what a death costs
+    /// in play, the omen. Reads the game's log and what GGG last answered;
+    /// asks nothing (`campaign --ask` does) and writes nothing.
+    Road {
+        /// The log file (default: the game's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one the log last saw playing).
+        #[arg(long)]
+        character: Option<String>,
+    },
     /// Write the loot filter once: NeverSink's filter with price rules from
     /// poe.ninja on top, as the Loot filter window sets them
     /// (`loot_filter.json` beside the config), to the game's filter folder
@@ -1883,6 +1892,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Command::Road { file, character }) => {
+            let config = load_config(&config_path)?.config;
+            road::run(
+                &config.game_dir,
+                &paths.cache_dir,
+                file,
+                character.as_deref(),
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::LootFilter { out, scan_bases }) => {
             let config = load_config(&config_path)?.config;
             if scan_bases {
@@ -2199,7 +2218,7 @@ fn ask_passives(
             .context("the log names no character yet: give --character")?,
     };
     let answer = pob_import::fetch_character(contact, cache_dir, &name)?;
-    campaign::save_passives(cache_dir, &answer)?;
+    campaign::save_character(cache_dir, &answer)?;
     let passives = campaign::passives_of(&answer).map_or(0, |(_, h)| h.len());
     eprintln!("{name}: {passives} passives from GGG");
     Ok(())

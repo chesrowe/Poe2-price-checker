@@ -62,6 +62,9 @@ pub enum ToUi {
         n: u64,
         result: Result<Check, NetError>,
     },
+    /// An Omen of Amelioration's price, for the Road to 100 (`None`:
+    /// poe.ninja has none, or can't be asked).
+    OmenPrice(Option<pricer_core::price::Money>),
     /// The app's PoB copy: what an update is doing, or did.
     PobCopy {
         /// For the Settings.
@@ -418,6 +421,21 @@ impl Worker {
         self.runtime.spawn(async move {
             let prices = pricer.socketable_prices(&names).await;
             worker.send(ToUi::SocketPrices { id, prices });
+        });
+    }
+
+    /// Prices an Omen of Amelioration, for the Road to 100: poe.ninja's
+    /// overview, as for a socketable (kept an hour).
+    pub fn omen_price(self: &Arc<Self>) {
+        // No contact yet, say: the window does without the price.
+        let Ok(pricer) = self.pricer() else {
+            return;
+        };
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let names = [pricer_core::road::OMEN.to_owned()];
+            let price = pricer.socketable_prices(&names).await.pop().flatten();
+            worker.send(ToUi::OmenPrice(price));
         });
     }
 

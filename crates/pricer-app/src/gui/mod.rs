@@ -36,6 +36,7 @@ mod panel;
 mod placed;
 mod pob_config;
 mod preview;
+mod road;
 mod rotation;
 pub(crate) mod session;
 mod settings;
@@ -260,6 +261,7 @@ struct MenuIds {
     price_clipboard: MenuId,
     market: MenuId,
     campaign: MenuId,
+    road: MenuId,
     trader: MenuId,
     checkup: MenuId,
     sheet: MenuId,
@@ -348,6 +350,10 @@ struct App {
     campaign_iconed: bool,
     /// Its fold alone: it opens at a place of its own each time.
     campaign_window: Placed,
+    /// The Road to 100: its window's state, and the log followed for it.
+    road: road::RoadWindow,
+    road_iconed: bool,
+    road_window: Placed,
     /// The Loot filter window, and the filter kept written on its schedule.
     loot_filter: loot_filter::LootFilter,
     loot_filter_iconed: bool,
@@ -572,6 +578,7 @@ impl App {
                 price_clipboard: none(),
                 market: none(),
                 campaign: none(),
+                road: none(),
                 trader: none(),
                 checkup: none(),
                 sheet: none(),
@@ -647,6 +654,9 @@ impl App {
             campaign: campaign::Campaign::new(config.campaign_hide_done),
             campaign_iconed: false,
             campaign_window: Placed::default(),
+            road: road::RoadWindow::new(config.omen_reminders),
+            road_iconed: false,
+            road_window: Placed::default(),
             loot_filter,
             loot_filter_iconed: false,
             loot_filter_window: Placed::default(),
@@ -766,6 +776,14 @@ impl App {
                 .contact()
                 .filter(|_| harness.is_none() && !app.paths.user_data_read_only)
                 .map(str::to_owned),
+        );
+        // The Road to 100 follows it too, for the pace and the omen's
+        // reminders; a scripted run's experience comes from its script.
+        app.road.start(
+            &ctx,
+            config.game_dir.clone(),
+            app.paths.cache_dir.clone(),
+            !app.paths.user_data_read_only,
         );
         if harness.is_some() {
             app.harness = harness;
@@ -1321,6 +1339,7 @@ impl App {
                     *until = (*until).max(Instant::now() + crate::self_update::NOTES_FOR);
                 }
             }
+            ToUi::OmenPrice(price) => self.road.priced(price),
             ToUi::PobCopy { note, first } => {
                 self.pob_copy_first |= first;
                 if let Some(settings) = &mut self.settings {
@@ -1430,6 +1449,8 @@ impl App {
             self.market.open = !self.market.open;
         } else if *id == self.menu.campaign {
             self.campaign.open = !self.campaign.open;
+        } else if *id == self.menu.road {
+            self.road.open = !self.road.open;
         } else if *id == self.menu.trader {
             self.trader.open = !self.trader.open;
         } else if *id == self.menu.checkup {
@@ -2024,6 +2045,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             campaign::contents(ui, &mut self.campaign, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Road) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(road::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            road::contents(ui, &mut self.road, &mut self.icons, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Craft) {
@@ -2847,6 +2878,7 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
+                    Content::Road => self.road.settled(),
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
@@ -2884,6 +2916,7 @@ impl eframe::App for App {
         self.show_market(&ctx);
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
+        self.show_road(&ctx);
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
         self.show_checkup(&ctx);
@@ -3156,6 +3189,7 @@ impl App {
                 let (open, enabled, news) = match entry {
                     menu::Entry::Market => (self.market.open, true, self.market_news()),
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
+                    menu::Entry::Road => (self.road.open, true, 0),
                     menu::Entry::LootFilter => (self.loot_filter.open, true, 0),
                     menu::Entry::Checkup => (self.checkup.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
@@ -3201,6 +3235,10 @@ impl App {
                 menu::Entry::Campaign => {
                     self.campaign.open = true;
                     Content::Campaign
+                }
+                menu::Entry::Road => {
+                    self.road.open = true;
+                    Content::Road
                 }
                 menu::Entry::LootFilter => {
                     self.loot_filter.open = true;
@@ -3267,6 +3305,7 @@ impl App {
         match entry {
             menu::Entry::Market => self.market.open = !self.market.open,
             menu::Entry::Campaign => self.campaign.open = !self.campaign.open,
+            menu::Entry::Road => self.road.open = !self.road.open,
             menu::Entry::LootFilter => self.loot_filter.open = !self.loot_filter.open,
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
@@ -3876,6 +3915,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
+    let road = MenuItem::new("Road to 100", true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let checkup = MenuItem::new("Check-up: what to fix", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
@@ -3899,6 +3939,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &market,
         &campaign,
         &checkup,
+        &road,
         &sheet,
         &calcs,
         &rotation,
@@ -3922,6 +3963,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         price_clipboard: price_clipboard.id().clone(),
         market: market.id().clone(),
         campaign: campaign.id().clone(),
+        road: road.id().clone(),
         trader: trader.id().clone(),
         checkup: checkup.id().clone(),
         sheet: sheet.id().clone(),

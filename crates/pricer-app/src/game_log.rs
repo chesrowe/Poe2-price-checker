@@ -162,7 +162,7 @@ pub fn describe(event: &Event, game: Option<&GameData>) -> String {
     match event {
         Event::GameStarted => "game started".into(),
         Event::LoggedIn => "logged in".into(),
-        Event::AreaGenerated { id, level } => match game.and_then(|g| g.area(id)) {
+        Event::AreaGenerated { id, level, .. } => match game.and_then(|g| g.area(id)) {
             Some(area) => format!("entered {} ({id}, level {level})", area.name),
             None => format!("entered {id} (level {level})"),
         },
