@@ -1,8 +1,9 @@
 //! The real overlay, hotkey and all, against a stand-in game: a window of
 //! this test's own, titled as the config's `window_title` says, that answers
 //! Ctrl+Alt+C as the game does (it puts an item's text on the clipboard).
-//! Windows only, run by hand (it presses keys and moves the foreground for
-//! about a minute):
+//! Windows only, and `#[ignore]`d because it presses keys and moves the
+//! foreground for about a quarter of a minute: GitHub runs it on every pull
+//! request (ci.yml's `test` job), on a machine nobody is using. By hand:
 //!
 //! ```text
 //! cargo test -p pricer-app --test standin_game -- --ignored --nocapture
@@ -21,7 +22,7 @@
 //! - Ctrl held through two presses prices twice;
 //! - Shift held through the copy sends nothing, and says so;
 //! - another window in front: nothing is sent to it ("hotkey ignored");
-//! - a switch to another window right after the press sends it nothing;
+//! - a switch to another window before the copy goes sends it nothing;
 //! - with nothing under the cursor the clipboard isn't written at all
 //!   (finding 19);
 //! - an item the game copies by itself (the market's copy button) is
@@ -458,7 +459,7 @@ fn overlay(dir: &Path, url: &str) -> Killed {
         .env("POE2_PRICER_GITHUB_URL", url)
         // With no PoB copy yet the overlay fetches one at its start: the
         // stand-in has none, so it goes without.
-        // TEMP .env("POE2_PRICER_POB_RAW_URL", url)
+        .env("POE2_PRICER_POB_RAW_URL", url)
         // The loot filter: made from the stand-ins, written to the
         // scratch folder, and reloaded by a scratch game log. Never
         // the player's own filter or log.
@@ -501,7 +502,7 @@ fn wait_for(within: Duration, mut done: impl FnMut() -> bool) -> bool {
 }
 
 #[test]
-#[ignore = "presses keys and moves the foreground (Windows, by hand)"]
+#[ignore = "presses keys and moves the foreground (Windows; CI runs it)"]
 fn the_overlay_against_a_stand_in_game() {
     // SAFETY: a plain query.
     let game_open = unsafe { FindWindowW(PCWSTR::null(), w!("Path of Exile 2")) }.is_ok();
@@ -576,15 +577,6 @@ fn the_overlay_against_a_stand_in_game() {
     let pressed = Instant::now();
     press_hotkey();
     let captured = wait_log(d, "captured", 1, Duration::from_secs(5));
-    if !captured {
-        let out = Command::new(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
-            .args(["-pv", "-p", &pid.to_string(), "-c", "~*k 60;qd"])
-            .output();
-        match out {
-            Ok(o) => println!("STACKS\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
-            Err(e) => println!("STACKS failed {e}"),
-        }
-    }
     let took = pressed.elapsed();
     check(
         captured,

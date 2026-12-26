@@ -6,7 +6,9 @@ name: CI
 #   linux, msrv      formatting, clippy, tests; the oldest Rust we promise
 #   pob              the tests that run Path of Building itself (marked
 #                    #[ignore], as they need a copy of it)
-#   clippy, test     the same on Windows, where the overlay's code is built
+#   clippy, test     the same on Windows, where the overlay's code is built,
+#                    and the overlay over a stand-in game (its hotkey, the
+#                    clipboard, its windows)
 #   exe              a test build of the overlay to download, so nobody has
 #                    to compile one on the PC to try a pull request
 #   harness          the harness suite (the overlay driven by scripts) on that
@@ -53,6 +55,11 @@ env:
   # one doesn't fail every open pull request on the day it comes out. Raise it
   # once both pass on the new one.
   POB: v0.28.0
+  # The machines have no graphics card, and Windows' own OpenGL (1.1) is too
+  # old for the overlay. Mesa's opengl32.dll beside the exe draws it on the
+  # processor instead. Pinned, and checked against its hash.
+  MESA: 26.3.2
+  MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
 
 jobs:
   linux:
@@ -162,6 +169,26 @@ jobs:
           shared-key: windows-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace
+      # The one test that is #[ignore]d for needing the screen and keyboard to
+      # itself: the real overlay, hotkey and all, over a window that stands in
+      # for the game. Nobody uses this machine, so here it runs on every pull
+      # request (Ches's PC would need the game closed and hands off the keys).
+      # Kept out of `cargo test` above, which runs tests side by side: another
+      # one could take the clipboard or the foreground from it.
+      - name: The overlay over a stand-in game
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          set -euo pipefail
+          file="mesa3d-$MESA-release-msvc.7z"
+          (cd "$RUNNER_TEMP"
+           gh release download "$MESA" --repo pal1000/mesa-dist-win --pattern "$file"
+           echo "$MESA_SHA256  $file" | sha256sum -c
+           7z x -omesa "$file" x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null)
+          cp "$RUNNER_TEMP"/mesa/x64/*.dll target/debug/
+          cargo test -p pricer-app --test standin_game -- --ignored --nocapture
       # Tells release.yml this very code passed (see scripts/tested_key.py).
       # A pull request is checked out here as merged into main, so that is
       # what main holds after the merge, unless something else got in first.
@@ -214,11 +241,7 @@ jobs:
         part: [1, 2, 3, 4, 5, 6]
     timeout-minutes: 30
     env:
-      # The machine has no graphics card, and Windows' own OpenGL (1.1) is too
-      # old for the overlay. Mesa's opengl32.dll beside the exe draws it on the
-      # processor instead. Pinned, and checked against its hash.
-      MESA: 26.3.2
-      MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
+      # Draws the overlay on a machine with no graphics card (see the top).
       GALLIUM_DRIVER: llvmpipe
     steps:
       - uses: actions/checkout@v4
