@@ -554,10 +554,34 @@ pub fn note(ui: &mut Ui, d: &mut DeathJournal) -> Option<Press> {
 /// `Fire 46%  Lightning 42%  Physical 12%`.
 fn kinds(ui: &mut Ui, recap: &Recap) {
     for (kind, amount) in recap.kinds() {
-        ui.label(
-            RichText::new(format!("{} {}", kind.name(), percent(share(recap, amount))))
-                .color(colour(kind)),
-        );
+        // Icon and words together: a line that wraps doesn't part them.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            symbol(ui, kind);
+            ui.label(
+                RichText::new(format!("{} {}", kind.name(), percent(share(recap, amount))))
+                    .color(colour(kind)),
+            );
+        });
+    }
+}
+
+/// The symbol the game's own Death Summary draws for a kind of damage.
+fn symbol(ui: &mut Ui, kind: Damage) {
+    // As tall as a line of text, and a little: they are drawn in a round
+    // frame that takes some of it.
+    let side = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+    super::look::art_icon(ui, symbol_name(kind), side);
+}
+
+/// Its name in `ui_art.txt`.
+fn symbol_name(kind: Damage) -> &'static str {
+    match kind {
+        Damage::Physical => "damage-physical",
+        Damage::Fire => "damage-fire",
+        Damage::Cold => "damage-cold",
+        Damage::Lightning => "damage-lightning",
+        Damage::Chaos => "damage-chaos",
     }
 }
 
@@ -773,7 +797,11 @@ fn summary(ui: &mut Ui, recap: &Recap) {
         .num_columns(3)
         .show(ui, |ui| {
             for (kind, amount) in recap.kinds() {
-                ui.label(RichText::new(kind.name()).color(colour(kind)));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    symbol(ui, kind);
+                    ui.label(RichText::new(kind.name()).color(colour(kind)));
+                });
                 ui.label(thousands(amount));
                 let part = share(recap, amount);
                 ui.add(
@@ -827,6 +855,19 @@ fn picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_damage_has_its_symbol_in_the_list() {
+        for kind in [
+            Damage::Physical,
+            Damage::Fire,
+            Damage::Cold,
+            Damage::Lightning,
+            Damage::Chaos,
+        ] {
+            assert!(crate::ui_art::piece(symbol_name(kind)).is_some());
+        }
+    }
 
     fn teller(ask: bool) -> (DeathJournal, Teller, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();

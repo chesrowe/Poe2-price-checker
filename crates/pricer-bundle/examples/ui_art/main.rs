@@ -19,12 +19,12 @@
 //! Most pictures come twice, `<folder>/4k/<name>` at twice the size of
 //! `<folder>/<name>`: only the 4K one is taken.
 //!
-//! `core.txt` and `rest.txt` beside this file are the patterns the list in
-//! `docs/ui-art.md` was made with: the art for windows, and everything else
+//! `core.txt` and `rest.txt` beside this file are the patterns the app's list
+//! (`ui_art.txt`, `docs/ui-art.md`) was made with: the art for windows, and everything else
 //! (old leagues, the shop's banners) worth no more than a small look.
 //!
 //! What comes out is GGG's art: keep it out of the repository, which is
-//! public. `docs/ui-art.md` names pieces by their path only.
+//! public. The app's list names pieces by their path only.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;

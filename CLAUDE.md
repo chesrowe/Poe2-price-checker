@@ -227,6 +227,7 @@ crates/
                                        and every path: `game-files <words>`)
     dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
     client_log.rs                      finding and tailing logs/Client.txt
+    examples/ui_art/                   takes many of the game's pictures out at once, to choose from
     dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
     craft_tables.rs                    the simulator's tables (mods, bases, orbs' levels,
                                        omens and essences, stat descriptions)
@@ -246,6 +247,9 @@ crates/
     clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
+    ui_art.rs, ui_art.txt              the list of the game's art for windows (buttons, tabs,
+                                       frames, icons), by name: look there first when a window
+                                       needs a picture, add a line for a new one (docs/ui-art.md)
     game_data.rs                       the game's tables -> cache game/data.json, applied
     craft_data.rs                      the simulator's tables -> cache game/craft.json
     campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
@@ -362,7 +366,8 @@ crates/
                                        with the hourglass over the game); campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
-                                       the game's look (game_look); clip.rs:
+                                       the game's look (game_look): `paint_piece`,
+                                       `art_icon`, `art_button` draw the list's; clip.rs:
                                        the clipboard, every format, kept
                                        and put back around a copy
     assets/, build.rs                  the icon: poe2-pricer.ico, put into the exe
@@ -382,7 +387,8 @@ fixtures/pob/     a Path of Building build and a GGG character answer (hand-writ
                   PoB 0.26.0's manifest.xml (recorded)
 docs/             spec.md, manual-checks.md; coverage.md: the running list of passives and
                   uniques the app counts, partly counts or misses (made by
-                  scripts/coverage.py), coverage-notes.toml: what a person adds to it
+                  scripts/coverage.py), coverage-notes.toml: what a person adds to it;
+                  ui-art.md: the game's art for windows: how to use it, its colours
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;
                   harness_mock.py: a `harness` script against them;
