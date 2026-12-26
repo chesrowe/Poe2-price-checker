@@ -44,6 +44,7 @@ mod settings;
 mod sheet;
 mod shop;
 mod skills;
+mod stash_search;
 mod textures;
 mod title_bar;
 mod trader;
@@ -541,6 +542,7 @@ impl App {
             Arc::clone(&clip),
         );
         let shop = shop::ShopTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
+        let stash = stash_search::StashTab::new(&paths.cache_dir, !paths.user_data_read_only);
         let gem_scan = gem_scan::GemScan::new(&paths.cache_dir, scripted);
         let stage = job
             .as_ref()
@@ -663,7 +665,7 @@ impl App {
             preview: None,
             harness: None,
             stage,
-            market: market::Market::new(shop),
+            market: market::Market::new(shop, stash),
             gem_scan,
             shop_signed_in: None,
             craft: craft::Craft::new(),
@@ -2373,6 +2375,15 @@ impl App {
                     );
                 });
             }
+            Some(Action::StashSearch) => {
+                self.market.open = true;
+                self.market.show_tab(market::STASH);
+                self.market.stash.show_waystones();
+                // A harness run shows the Market in the panel.
+                if harnessed {
+                    open.content = Content::Market;
+                }
+            }
             Some(Action::Open(url)) => self.open_link(url),
             Some(Action::Search(plan)) => {
                 if let Content::Trade {
@@ -3062,6 +3073,20 @@ impl App {
             market::MarketUse::Settings => self.open_settings(),
             market::MarketUse::ShopAccount(name) => {
                 self.change_config("whose shop is shown", |c| c.shop_account.clone_from(&name));
+            }
+            market::MarketUse::CopySearch(text) => {
+                let done = self.copy_out(text);
+                self.market.stash.copied(done);
+            }
+            market::MarketUse::MarkWaystone(template, mark) => {
+                self.change_config("waystone marks", |c| {
+                    pricer_core::waystone::remark(
+                        &mut c.waystone_avoid,
+                        &mut c.waystone_want,
+                        std::slice::from_ref(&template),
+                        mark,
+                    );
+                });
             }
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);

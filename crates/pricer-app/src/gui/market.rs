@@ -19,10 +19,12 @@ use pricer_core::kalguuran;
 use pricer_core::market::{self, KeyRates, Row, TABS, Tab};
 use pricer_core::price::{Money, age_text};
 use pricer_core::runeshape;
+use pricer_core::waystone::Mark;
 use pricer_net::pricer::MarketQuote;
 
 use super::panel::{BAD, MUTED, PRICE, RISING, chart, money};
 use super::shop::ShopTab;
+use super::stash_search::StashTab;
 use super::textures::Icons;
 
 /// The width of a recent check's name.
@@ -37,6 +39,8 @@ pub const FAVOURITES: usize = TABS.len() + 1;
 pub const LIVE: usize = TABS.len() + 2;
 /// The My shop tab's index: the user's own listings (`super::shop`).
 pub const SHOP: usize = TABS.len() + 3;
+/// The Stash search tab's index: text for the game's own search box.
+pub const STASH: usize = TABS.len() + 4;
 /// How many new listings an alert keeps.
 const HITS_KEPT: usize = 30;
 
@@ -175,6 +179,10 @@ pub enum MarketUse {
     Open(String),
     /// Show this account's shop (empty: the one signed in).
     ShopAccount(String),
+    /// Put this search on the clipboard, for the game's search box.
+    CopySearch(String),
+    /// Mark a waystone mod to avoid, to want, or neither.
+    MarkWaystone(String, Option<Mark>),
     /// Open the Settings (the gear in the Market window's title bar).
     Settings,
 }
@@ -231,6 +239,8 @@ pub struct Market {
     pub convert_to: String,
     /// The My shop tab.
     pub shop: ShopTab,
+    /// The Stash search tab.
+    pub stash: StashTab,
     /// The recent checks, for the Recent tab.
     pub history: History,
     /// The Runeshape Rewards tab: only this kind of reward
@@ -262,9 +272,10 @@ impl BoardsFor {
 }
 
 impl Market {
-    pub fn new(shop: ShopTab) -> Self {
+    pub fn new(shop: ShopTab, stash: StashTab) -> Self {
         Self {
             shop,
+            stash,
             open: false,
             tab: 0,
             favourites: Vec::new(),
@@ -578,6 +589,9 @@ impl Market {
         if self.tab == SHOP {
             return self.shop.settled();
         }
+        if self.tab == STASH {
+            return true;
+        }
         if self.tab == LIVE {
             return self
                 .live
@@ -645,6 +659,7 @@ fn tab_name(tab: usize) -> &'static str {
         FAVOURITES => "Favourites",
         LIVE => "Live",
         SHOP => "My shop",
+        STASH => "Stash search",
         i => TABS.get(i).map_or("Market at a glance", |t| t.label),
     }
 }
@@ -690,6 +705,15 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
         {
             m.show_tab(SHOP);
         }
+        if ui
+            .selectable_label(picked(STASH), "Stash search")
+            .on_hover_text(
+                "Text for the game's search box: light up the waystones or gear you want",
+            )
+            .clicked()
+        {
+            m.show_tab(STASH);
+        }
         for (i, tab) in TABS.iter().enumerate() {
             if ui.selectable_label(picked(i), tab.label).clicked() {
                 m.show_tab(i);
@@ -731,6 +755,9 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     }
     if m.tab == SHOP {
         return super::shop::contents(ui, &mut m.shop, icons, height).or(used);
+    }
+    if m.tab == STASH {
+        return super::stash_search::contents(ui, &mut m.stash, height).or(used);
     }
     if m.tab == FAVOURITES {
         return favourites(ui, m, &filter, icons, height).or(used);
@@ -1520,7 +1547,11 @@ mod tests {
 
     /// A market whose My shop tab keeps nothing and asks for nothing.
     fn market() -> Market {
-        Market::new(ShopTab::new(std::path::Path::new("no-such"), true, false))
+        let nowhere = std::path::Path::new("no-such");
+        Market::new(
+            ShopTab::new(nowhere, true, false),
+            StashTab::new(nowhere, false),
+        )
     }
 
     #[test]

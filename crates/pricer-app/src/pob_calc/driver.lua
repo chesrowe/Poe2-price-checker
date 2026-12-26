@@ -6183,7 +6183,10 @@ heard = {
 		PoisonStacks = "multiplierPoisonOnEnemy",
 		ComboStacks = "multiplierCombo",
 		ImpaleExtractedPast8Sec = "conditionImpaleExtractedPast8Sec",
+<<<<<<< HEAD
 		ImpalesOnTarget = "impalesOnEnemyPatched",
+=======
+>>>>>>> origin/main
 		-- A trap's place as Stealth breaks (patches/trap_order.lua): one
 		-- setting, a condition for each place.
 		FirstTrap = "stealthTrapOrder",

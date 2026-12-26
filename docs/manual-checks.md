@@ -1194,6 +1194,15 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       tab asks whether it sold.
 - [ ] Price checks made while it works through the shop still answer.
 
+### Stash search (a Market tab)
+
+- [ ] (Harness, `stash_search`) From the waystone check's button, the
+      search for 40% item rarity is copied, a mod added to the ones avoided
+      is in the search and the config, and the gear page's any and all.
+- [ ] In game, paste the waystone search over a tab of waystones: exactly
+      the ones with that much item rarity and no mod you avoid light up.
+- [ ] The same at a vendor with movement speed 10% or more.
+
 ### Check-up window
 
 - [ ] (Harness, `checkup`) On the fixture build: Strength short comes
