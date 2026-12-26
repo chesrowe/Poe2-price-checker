@@ -696,10 +696,11 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
         egui::Grid::new("window hotkeys")
             .num_columns(2)
             .show(ui, |ui| {
-                let boxes: [(&str, &mut String); 15] = [
+                let boxes: [(&str, &mut String); 16] = [
                     ("Market at a glance", &mut c.market_hotkey),
                     ("Loot filter", &mut c.loot_filter_hotkey),
                     ("Campaign tracker", &mut c.campaign_hotkey),
+                    ("Check-up", &mut c.checkup_hotkey),
                     ("Character (PoB)", &mut c.sheet_hotkey),
                     ("Calcs (PoB)", &mut c.calcs_hotkey),
                     ("Skill rotation (PoB)", &mut c.rotation_hotkey),
