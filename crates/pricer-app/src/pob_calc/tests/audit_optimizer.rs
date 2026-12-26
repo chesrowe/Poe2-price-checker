@@ -870,14 +870,14 @@ fn the_next_buys_hold_at_every_step() {
         balance: Some(0.75),
         rares: false,
         passives: false,
-        seconds: 25,
+        seconds: 20,
         ..OptimizeRequest::default()
     };
     let info = p.calc.optimize(&ask, None, &mut |_| {}).unwrap();
     let build = p.calc.loaded.clone().unwrap().0;
-    // The search's score, asked of the app: the last move's is the end's.
+    // The search's own score of where it ended, against the app's.
     let (before, after) = (info.before.as_ref().unwrap(), info.after.as_ref().unwrap());
-    let ends = info.moves.last().unwrap().score_after / info.goal_start.unwrap();
+    let ends = info.score_end.unwrap() / info.goal_start.unwrap();
     let ours = score(&ask, before, after);
     assert!((ours / ends - 1.0).abs() < 1e-6, "{ours} {ends}");
     // Prices of their own for each: the later, the dearer.

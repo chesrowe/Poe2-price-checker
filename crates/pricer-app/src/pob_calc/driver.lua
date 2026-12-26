@@ -13084,6 +13084,9 @@ function full_rage.optimize(req)
 	facts.goal = goal
 	facts.two_sides = W.two_sides
 	facts.goal_start = W.goal_start
+	-- Not always the last row's score_after: a rune put in an item found
+	-- earlier is told on that item's row, and the rows after it stay.
+	facts.score_end = score(final)
 	facts.before = before
 	facts.after = numbers(final)
 	facts.moves = moves

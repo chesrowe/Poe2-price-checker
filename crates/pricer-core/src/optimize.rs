@@ -545,6 +545,11 @@ pub struct OptimizeInfo {
     /// gains added (1 at the start), not set 1's own number.
     #[serde(default)]
     pub goal_start: Option<f64>,
+    /// The score the search ended at. The last move's `score_after` isn't
+    /// always it: a rune put in an item found earlier is told on that
+    /// item's row. None in an answer from before 2026-12-26.
+    #[serde(default)]
+    pub score_end: Option<f64>,
     #[serde(default)]
     pub before: Option<Numbers>,
     #[serde(default)]

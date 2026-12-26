@@ -3930,7 +3930,9 @@ fn results(
 /// The score a search's result ended at, on the same scale as a long
 /// search's finds of that set-up.
 fn end_score(best: &OptimizeInfo) -> f64 {
-    best.moves.last().map_or(0.0, |m| m.score_after)
+    best.score_end
+        .or(best.moves.last().map(|m| m.score_after))
+        .unwrap_or(0.0)
 }
 
 /// The rows, best first: the quick answer once (the window's own when it
