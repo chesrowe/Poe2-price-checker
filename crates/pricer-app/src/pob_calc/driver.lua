@@ -5982,16 +5982,33 @@ function ops.checkup(req)
 				local ge = first.grantedEffect or (first.gemData and first.gemData.grantedEffect)
 				local name = StripEscapes(tostring(first.gemData and first.gemData.name or first.nameSpec))
 				-- The highest level of the gem the character can use, up to
-				-- where a gem gets without corruption.
+				-- where a gem gets without corruption: by the character's
+				-- level and attributes, as a gem that needs Dexterity the
+				-- build doesn't have is no improvement (Ches, 2026-12-26).
+				local eased = tonumber(out.GlobalGemAttributeRequirements) or 1
+				local function meets(at)
+					for _, a in ipairs({ "Str", "Dex", "Int" }) do
+						local multi = first.gemData and tonumber(first.gemData["req" .. a]) or 0
+						local need = calcLib.getGemStatRequirement(at, multi, false)
+						if math.floor(need * eased) > (tonumber(out[a]) or 0) then return false end
+					end
+					return true
+				end
 				local best = 0
 				for n, l in pairs(ge and ge.levels or {}) do
+					local at = tonumber(l.levelRequirement) or 0
 					if n <= (first.gemData and tonumber(first.gemData.naturalMaxLevel) or 0)
-						and (tonumber(l.levelRequirement) or 0) <= level then
+						and at <= level and meets(at) then
 						best = math.max(best, n)
 					end
 				end
+				-- With what gear and passives add, the level the game shows.
+				local shown = read and first.displayEffect and tonumber(first.displayEffect.level)
+				local types = ge and ge.skillTypes or {}
 				local fact = {
 					name = name, level = tonumber(first.level) or 0, best_level = best,
+					shown_level = shown or nil,
+					reserves = types[SkillType.HasReservation] and not types[SkillType.ReservationBecomesCost] or nil,
 					main = tonumber(b.mainSocketGroup) == g or nil,
 					supports = supports, sockets = known[name], idle = idle, usable = true,
 				}
