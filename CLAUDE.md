@@ -253,6 +253,9 @@ crates/
                                        tree_search.lua: the long search's whole passive
                                        trees (pure: guesses and proposes trees; driver.lua's
                                        deep_* has PoB work them out);
+                                       coverage.lua: what the app reads of every notable,
+                                       keystone, ascendancy passive and unique (for
+                                       scripts/coverage.py);
                                        tests/: its tests, a file per subject (most need a clone
                                        of PoB and are `--ignored`);
                                        patches/*.lua: lines PoB doesn't read yet
@@ -331,7 +334,9 @@ fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside
 fixtures/recap/   the game's Death Summary, cut from Ches's screenshot (recorded)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
-docs/             spec.md, manual-checks.md
+docs/             spec.md, manual-checks.md; coverage.md: the running list of passives and
+                  uniques the app counts, partly counts or misses (made by
+                  scripts/coverage.py), coverage-notes.toml: what a person adds to it
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;
                   harness_mock.py: a `harness` script against them;
@@ -339,6 +344,8 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   checked to pass, fail where it says, or be refused;
                   fake_client_log.py: lines in Client.txt's format;
                   draw_icon.py: draws the icon (Pillow), every size;
+                  coverage.py: makes docs/coverage.md, and its page
+                  (coverage_page.html);
                   package.ps1: the release zip;
                   release_notes.py: a release's notes from its PRs;
                   tested_key.py: a key for the checked-out code, so a release
@@ -417,6 +424,13 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   PathOfBuilding-PoE2: `cargo build -p pricer-app &&
   POE2_PRICER_POB_DIR=<clone> cargo test -p pricer-app --bin poe2-pricer
   a_copy_of_pobs_source -- --ignored --nocapture`.
+- **What the app counts:** `docs/coverage.md` is the running list of passives
+  and uniques, with what to model first. After a change that makes a line
+  count, and when a new PoB is out: `cargo build -p pricer-app && python
+  scripts/coverage.py --pob <clone>` (`--page FOLDER` for the page the user
+  reads), commit the list with the change, and take finished picks out of
+  `docs/coverage-notes.toml`. Its verdicts come from PoB's code, not from
+  the game.
 - **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
   test -p pricer-net --test live -- --ignored --nocapture`.
 - **Snapshots** use insta. After an intended change, run
