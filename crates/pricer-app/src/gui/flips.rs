@@ -763,7 +763,7 @@ fn currency(ui: &mut Ui, c: &mut Currency, icons: &mut Icons, height: f32) {
                     ui.label(RichText::new(format!("+{:.0}%", g.percent)).color(RISING))
                         .on_hover_text(format!("{} on each one", g.gain));
                     ui.label(
-                        RichText::new(format!("about {:.0} a day traded so", g.daily))
+                        RichText::new(format!("about {:.0} traded a day", g.daily))
                             .small()
                             .color(MUTED),
                     );
