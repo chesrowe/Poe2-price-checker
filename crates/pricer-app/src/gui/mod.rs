@@ -571,6 +571,10 @@ impl App {
                 "a scripted run: the panel shows off the main monitor"
             );
         }
+        // Dark whatever Windows' own app mode: the windows paint a dark
+        // background themselves, and egui otherwise follows a light Windows
+        // into dark words on it (seen in the test runs' pictures).
+        ctx.set_theme(egui::Theme::Dark);
         ctx.set_visuals(egui::Visuals::dark());
         // The size is the Settings' UI scale alone: Ctrl+ and Ctrl- would
         // change it unsaved, and the next frame would put it back.
