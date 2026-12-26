@@ -1460,6 +1460,17 @@ async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
         .await;
     Mock::given(method("GET"))
         .and(path(EXCHANGE))
+        .and(query_param("type", "LineageSupportGems"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"core": {"primary": "divine", "rates": {}},
+                "items": [{"id": "uhtreds-omen", "name": "Uhtred's Omen"}],
+                "lines": [{"id": "uhtreds-omen", "primaryValue": 2}]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
         .and(query_param("type", "SoulCores"))
         .respond_with(ResponseTemplate::new(500))
         .mount(&sites.ninja)
@@ -1476,6 +1487,8 @@ async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
         "{prices:?}"
     );
     assert_eq!(prices.show(prices.prices["Mageblood"]), "300 div");
+    // Lineage support gems, for the order to buy a result in.
+    assert_eq!(prices.show(prices.prices["Uhtred's Omen"]), "2 div");
     // Jewels and flasks too: a slot's budget leaves out what has no price,
     // so with one no unique jewel, flask or charm was ever tried (until
     // 2026-12-24). The charms, which this poe.ninja refuses, are only

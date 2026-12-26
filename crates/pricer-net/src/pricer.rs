@@ -613,8 +613,9 @@ impl Pricer {
 
     /// poe.ninja's price of every unique that can be worn (weapons,
     /// armour, jewellery, flasks, charms, jewels), and of every rune, soul
-    /// core, idol and Distilled Emotion, in the display currency, for the
-    /// build optimizer: eleven overviews at most (each kept an hour).
+    /// core, idol, Distilled Emotion and Lineage support gem, in the display
+    /// currency, for the build optimizer: twelve overviews at most
+    /// (each kept an hour).
     pub async fn unique_prices(&self) -> Result<pricer_core::optimize::UniquePrices, NetError> {
         let league = self.league().await?;
         let Some(ninja_league) = self.ninja_league(&league).await? else {
@@ -648,7 +649,15 @@ impl Pricer {
         // kept an hour, as any exchange overview (rule 6).
         // Delirium: the Distilled Emotions an anoint takes, counted against
         // the amulet's budget the same way.
-        for kind in ["Runes", "SoulCores", "Idols", "Delirium"] {
+        // Lineage support gems: the ones that cost real money, which "Next
+        // five buys" puts in their place by price.
+        for kind in [
+            "Runes",
+            "SoulCores",
+            "Idols",
+            "Delirium",
+            "LineageSupportGems",
+        ] {
             match self.ninja.exchange(&ninja_league, kind).await {
                 Ok(o) => prices.add_exchange(&o.value),
                 Err(e) => tracing::warn!(error = %e, kind, "no socketable prices"),

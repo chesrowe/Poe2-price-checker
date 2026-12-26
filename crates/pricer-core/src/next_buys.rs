@@ -616,7 +616,6 @@ mod tests {
                 name: "Fire".into(),
                 have: 75.0,
                 short: (-fire).max(0.0),
-                ..Default::default()
             });
             facts.attributes.push(Attribute {
                 name: "Strength".into(),

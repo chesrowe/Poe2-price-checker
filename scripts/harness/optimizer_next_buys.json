@@ -1,0 +1,41 @@
+{
+  "about": "Next five buys (Ches, 2026-12-26: inside the optimizer window itself): uniques searched on the fixture build, then the result put in the order to buy it, opened in place by the button beside Compare with my build. Each step is settled one after another (still working until the last), costs something and is numbered; the button closes it, and opened again it is still known.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": "Passives"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "item"}},
+    {"expect_state": {"path": "/optimizer/next_buys/open", "equals": false}},
+    {"click": {"label": "Next five buys", "role": "Button", "exact": true}},
+    {"wait_ms": 300},
+    {"expect_state": {"path": "/optimizer/next_buys/open", "equals": true}},
+    {"expect_text": "Your next five buys"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/next_buys/error", "equals": null}},
+    {"expect_state": {"path": "/optimizer/next_buys/order/working", "equals": false}},
+    {"expect_state": {"path": "/optimizer/next_buys/order/steps/0/free", "equals": false}},
+    {"wait_ms": 500},
+    {"shot": "optimizer-next-buys.png"},
+    {"tree": "optimizer-next-buys-tree.txt"},
+    {"scroll": [0, -500]},
+    {"wait_ms": 300},
+    {"shot": "optimizer-next-buys-below.png"},
+    {"click": {"label": "Hide the next buys", "role": "Button", "exact": true}},
+    {"expect_gone": "Your next five buys"},
+    {"click": {"label": "Next five buys", "role": "Button", "exact": true}},
+    {"wait_ms": 300},
+    {"expect_state": {"path": "/optimizer/next_buys/working", "equals": false}},
+    {"expect_state": {"path": "/optimizer/next_buys/order/steps/0/free", "equals": false}}
+  ]
+}

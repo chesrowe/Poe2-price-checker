@@ -318,7 +318,11 @@ fn one(
     if at > 0 {
         ui.horizontal_wrapped(|ui| {
             let (spent, unpriced) = n.spent(at);
-            let more = if unpriced { ", and what has no price" } else { "" };
+            let more = if unpriced {
+                ", and what has no price"
+            } else {
+                ""
+            };
             ui.label(
                 RichText::new(format!("{} spent by then{more}:", money(spent, of.priced)))
                     .small()
@@ -412,11 +416,12 @@ mod tests {
     use super::*;
     use pricer_core::next_buys::Buy;
 
+    // Its edits are the core's own, so it can't be built in one go here.
+    #[allow(clippy::field_reassign_with_default)]
     fn ask(price: f64) -> NextBuysAsk {
-        let buys = vec![Buy {
-            price: Some(price),
-            ..Buy::default()
-        }];
+        let mut buy = Buy::default();
+        buy.price = Some(price);
+        let buys = vec![buy];
         NextBuysAsk::new(String::new(), buys, &OptimizeRequest::default(), None)
     }
 
