@@ -537,7 +537,7 @@ pub fn note(ui: &mut Ui, d: &mut DeathJournal) -> Option<Press> {
         }
         Step::Done(recap, _) => {
             ui.label(sum_line(recap));
-            ui.horizontal_wrapped(|ui| kinds(ui, recap));
+            symbol_line(ui, |ui| kinds(ui, recap));
             unsure(ui, recap);
             if ui.button("Open the journal").clicked() {
                 press = Some(Press::Journal);
@@ -568,10 +568,27 @@ fn kinds(ui: &mut Ui, recap: &Recap) {
 
 /// The symbol the game's own Death Summary draws for a kind of damage.
 fn symbol(ui: &mut Ui, kind: Damage) {
-    // As tall as a line of text, and a little: they are drawn in a round
-    // frame that takes some of it.
-    let side = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+    let side = symbol_side(ui);
     super::look::art_icon(ui, symbol_name(kind), side);
+}
+
+/// As tall as a line of text, and a little: the symbols are drawn in a round
+/// frame that takes some of it.
+fn symbol_side(ui: &Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 4.0
+}
+
+/// A wrapping line that symbols stand in. egui centres each thing in the line
+/// as tall as it is so far, so a line that only grows to a symbol's height
+/// when the first one comes leaves what came before it a little higher than
+/// the rest: it starts as tall as a symbol instead.
+fn symbol_line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    ui.scope(|ui| {
+        let side = symbol_side(ui);
+        let height = &mut ui.spacing_mut().interact_size.y;
+        *height = height.max(side);
+        ui.horizontal_wrapped(add).inner
+    })
 }
 
 /// Its name in `ui_art.txt`.
@@ -712,7 +729,7 @@ fn pattern(ui: &mut Ui, journal: &Journal, name: &str, deaths: usize) {
         );
         return;
     };
-    ui.horizontal_wrapped(|ui| {
+    symbol_line(ui, |ui| {
         ui.label(match p.of {
             1 => "The worst of the one summary read:".to_owned(),
             n => format!("The worst of your last {n} summaries:"),
@@ -722,7 +739,11 @@ fn pattern(ui: &mut Ui, journal: &Journal, name: &str, deaths: usize) {
                 1 => kind.name().to_owned(),
                 _ => format!("{} {n}x", kind.name()),
             };
-            ui.label(RichText::new(text).strong().color(colour(*kind)));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                symbol(ui, *kind);
+                ui.label(RichText::new(text).strong().color(colour(*kind)));
+            });
         }
     })
     .response

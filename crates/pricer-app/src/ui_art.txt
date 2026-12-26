@@ -22,7 +22,7 @@
 #         screen: about half that many points sits well beside the app's text.
 
 [Buttons]
-# Clickable things. Every one has its hover and pressed look.
+# Clickable things. Each has its hover and pressed look, but for reload (no pressed one).
 button | common/4k/buttongeneric{state}{part} | bar | normal hover down=pressed | 43x78 | any button with words on it: the ends keep their shape, the middle stretches
 button-green | common/4k/buttongreen{state}{part} | bar | normal hover down=pressed | 43x78 | the one button that goes ahead: Search, Save, Travel to Hideout
 button-orange | common/4k/buttonorange{state}{part} | bar | normal hover down=pressed | 43x78 | a button to notice: an update is ready, a new find
