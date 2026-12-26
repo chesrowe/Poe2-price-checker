@@ -119,6 +119,11 @@ def main():
         # optimizer's) sit next to each other in the alphabet.
         scripts = scripts[part - 1::parts]
 
+    # What's on the screen has signs (a gear, arrows) that a Windows console's
+    # own code page lacks: printing one ended the whole run at the first
+    # failure, with the scripts after it never run. Such a sign is escaped.
+    sys.stdout.reconfigure(errors="backslashreplace")
+
     # Said up front: PoB's numbers, and so some checks, go by its version.
     pob = a.pob_dir or app_pob()
     print(f"PoB: {pob or 'no copy of the app found: give one with --pob-dir'}", flush=True)

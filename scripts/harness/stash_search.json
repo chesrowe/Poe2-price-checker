@@ -9,7 +9,7 @@
     {"expect_state": {"path": "/panel/content/kind", "equals": "market"}},
     {"expect_state": {"path": "/market/stash/gear_shown", "equals": false}},
     {"expect_state": {"path": "/market/stash/text", "contains": "\"item rarity:.*([4-9]\\d|\\d\\d\\d)%\""}},
-    {"expect_state": {"path": "/market/stash/text", "contains": "temporal chains"}},
+    {"expect_state": {"path": "/market/stash/text", "contains": "with temporal"}},
     {"tree": "stash-search.txt"},
     {"shot": "stash-search-waystones.png"},
     {"click": {"label": "Copy", "role": "Button", "exact": true}},
