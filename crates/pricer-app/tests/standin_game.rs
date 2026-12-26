@@ -576,6 +576,15 @@ fn the_overlay_against_a_stand_in_game() {
     let pressed = Instant::now();
     press_hotkey();
     let captured = wait_log(d, "captured", 1, Duration::from_secs(5));
+    if !captured {
+        let out = Command::new(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
+            .args(["-pv", "-p", &pid.to_string(), "-c", "~*k 60;qd"])
+            .output();
+        match out {
+            Ok(o) => println!("STACKS\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+            Err(e) => println!("STACKS failed {e}"),
+        }
+    }
     let took = pressed.elapsed();
     check(
         captured,
