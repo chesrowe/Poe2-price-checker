@@ -443,27 +443,28 @@ fn mock_sites() -> (Killed, String) {
 }
 
 /// The overlay with this scratch folder's config and cache (its log in
-/// `<cache>/logs`).
-fn overlay(dir: &Path, mock: Option<&str>) -> Killed {
+/// `<cache>/logs`), every site it knows replaced by the stand-ins at `url`:
+/// no test reaches a live server (rule 9).
+fn overlay(dir: &Path, url: &str) -> Killed {
     let mut command = Command::new(env!("CARGO_BIN_EXE_poe2-pricer"));
     command
         .arg("--config")
         .arg(dir.join("config.toml"))
         .arg("--cache-dir")
         .arg(dir.join("cache"))
-        .env("POE2_PRICER_LOG", "info,poe2_pricer=debug");
-    if let Some(url) = mock {
-        command
-            .env("POE2_PRICER_TRADE_URL", url)
-            .env("POE2_PRICER_NINJA_URL", url)
-            // The loot filter: made from the stand-ins, written to the
-            // scratch folder, and reloaded by a scratch game log. Never
-            // the player's own filter or log.
-            .env("POE2_PRICER_GITHUB_URL", url)
-            .env("POE2_PRICER_NEVERSINK_URL", format!("{url}/neversink/"))
-            .env("POE2_PRICER_FILTER_DIR", dir.join("filter"))
-            .env("POE2_PRICER_CLIENT_LOG", client_log(dir));
-    }
+        .env("POE2_PRICER_LOG", "info,poe2_pricer=debug")
+        .env("POE2_PRICER_TRADE_URL", url)
+        .env("POE2_PRICER_NINJA_URL", url)
+        .env("POE2_PRICER_GITHUB_URL", url)
+        // With no PoB copy yet the overlay fetches one at its start: the
+        // stand-in has none, so it goes without.
+        .env("POE2_PRICER_POB_RAW_URL", url)
+        // The loot filter: made from the stand-ins, written to the
+        // scratch folder, and reloaded by a scratch game log. Never
+        // the player's own filter or log.
+        .env("POE2_PRICER_NEVERSINK_URL", format!("{url}/neversink/"))
+        .env("POE2_PRICER_FILTER_DIR", dir.join("filter"))
+        .env("POE2_PRICER_CLIENT_LOG", client_log(dir));
     Killed(command.spawn().expect("the overlay starts"))
 }
 
@@ -540,7 +541,7 @@ fn the_overlay_against_a_stand_in_game() {
     std::fs::write(d.join("loot_filter.json"), r#"{"enabled": true}"#).unwrap();
     std::fs::create_dir_all(d.join("filter")).unwrap();
     std::fs::write(client_log(d), "").unwrap();
-    let app = overlay(d, Some(&url));
+    let app = overlay(d, &url);
     let pid = app.0.id();
     assert!(
         wait_log(d, "poe2-pricer is running", 1, Duration::from_secs(30)),
@@ -686,15 +687,31 @@ fn the_overlay_against_a_stand_in_game() {
         "another window in front: hotkey ignored".into(),
     );
 
-    // 6. A switch to another window right after the press.
+    // 6. A switch to another window after the press, before the copy: the
+    //    hotkey's own key is still held, so the overlay is waiting for it,
+    //    and must look again at who is in front before it sends anything.
+    //    (Until 2026-12-26 the switch came with the key already let go. That
+    //    raced the overlay for the same millisecond: GitHub's machine lost it
+    //    3 times in 4, with the copy sent before the switch.)
+    let ignored = log(d).matches("hotkey ignored").count();
     check(bring(game), "the game in front again".into());
-    press_hotkey();
-    // SAFETY: a plain call.
+    send(&[key(VK_CONTROL, false), key(VK_F6, false)]);
+    // SAFETY: a plain call. Allowed: this process sent the last input. (Not
+    // `bring`, whose Alt tap would be one more key held in the copy's way.)
     unsafe {
         let _ = SetForegroundWindow(other);
     }
-    bring(other);
-    std::thread::sleep(Duration::from_millis(1500));
+    let switched = wait_for(Duration::from_millis(500), || {
+        // SAFETY: a plain query.
+        unsafe { GetForegroundWindow() == other }
+    });
+    send(&[key(VK_F6, true), key(VK_CONTROL, true)]);
+    check(switched, "switched while the hotkey was held".into());
+    check(
+        wait_log(d, "hotkey ignored", ignored + 1, Duration::from_secs(3)),
+        "switched away before the copy: hotkey ignored".into(),
+    );
+    std::thread::sleep(Duration::from_millis(500));
     check(
         COPIES[1].load(Ordering::SeqCst) == 0,
         format!(
@@ -709,9 +726,17 @@ fn the_overlay_against_a_stand_in_game() {
     // SAFETY: a plain query.
     let sequence = unsafe { GetClipboardSequenceNumber() };
     check(bring(game), "the game in front again".into());
+    // Counted from here: an earlier step's line must not end this wait early
+    // (the next step would then copy while this press is still waiting).
+    let nothing = log(d).matches("no item under the cursor").count();
     press_hotkey();
     check(
-        wait_log(d, "no item under the cursor", 1, Duration::from_secs(4)),
+        wait_log(
+            d,
+            "no item under the cursor",
+            nothing + 1,
+            Duration::from_secs(4),
+        ),
         "nothing copied: the log says so".into(),
     );
     std::thread::sleep(Duration::from_millis(300));
@@ -834,7 +859,7 @@ fn the_overlay_against_a_stand_in_game() {
 
     // 10. A first start: no config, so the Settings open (and draw).
     let fresh = tempfile::tempdir().unwrap();
-    let first = overlay(fresh.path(), None);
+    let first = overlay(fresh.path(), &url);
     let settings = wait_for(Duration::from_secs(20), || {
         windows_of(first.0.id())
             .iter()
