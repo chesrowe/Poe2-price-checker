@@ -23,7 +23,7 @@
 //!   {"price": "item.txt"},            // open the panel on an item (path from the script's folder)
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
-//!   "road",                           // the Endgame tracker at its Road to 100 tab, in the panel
+//!   "road",                           // Progress at its Road to 100 tab, in the panel
 //!   "deaths",                         // the same window at its Death journal tab
 //!   "boss_times",                     // the same window at its Boss times tab
 //!   "maps",                           // the same window at its Maps tab
@@ -230,16 +230,16 @@ pub enum Step {
     Settings,
     /// The campaign tracker, drawn in the panel.
     Campaign,
-    /// The Endgame tracker at its Road to 100 tab, drawn in the panel.
+    /// Progress at its Road to 100 tab, drawn in the panel.
     Road,
     /// A character answer with this name, level and total experience, as
     /// if GGG had just given it (a scripted run is never signed in).
     AccountXp(serde_json::Value),
-    /// The Endgame tracker at its Death journal tab.
+    /// Progress at its Death journal tab.
     Deaths,
-    /// The Endgame tracker at its Boss times tab.
+    /// Progress at its Boss times tab.
     BossTimes,
-    /// The Endgame tracker at its Maps tab.
+    /// Progress at its Maps tab.
     Maps,
     /// A PNG to read the Death Summary off, in place of the screen.
     RecapPicture(PathBuf),

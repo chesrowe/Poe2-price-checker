@@ -359,13 +359,13 @@ crates/
                                        Hideout buttons every window shares; login.rs: the
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:
-                                       the crafting simulator's window; road.rs: the Endgame
-                                       tracker (a tab each: the Road to 100, with the omen's
+                                       the crafting simulator's window; the Progress
+                                       window's tabs: road.rs: the Road to 100, with the omen's
                                        reminders, deaths.rs: the Death journal, with the
                                        note after a death, maps.rs: Maps, and boss_timer.rs: Boss times,
                                        with the hourglass over the game); campaign.rs:
-                                       the Campaign window; loot_filter.rs: the Loot
-                                       filter window; look.rs:
+                                       the Campaign tab; loot_filter.rs: the Loot
+                                       filter, a tab of the Settings; look.rs:
                                        the game's look (game_look); clip.rs:
                                        the clipboard, every format, kept
                                        and put back around a copy

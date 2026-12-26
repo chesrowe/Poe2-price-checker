@@ -1,5 +1,5 @@
 {
-  "about": "The death journal: a death in the game's log is written down and brings up one note, which has the omen's reminder in it too. A picture without the summary says so and can be taken again; one of a real summary (fixtures/recap) is read by Windows, and the numbers are in the journal. The journal is a tab of the Endgame tracker, beside the Road to 100. The next death's note goes when the area is left; turned off, there is none, and the death is still written down.",
+  "about": "The death journal: a death in the game's log is written down and brings up one note, which has the omen's reminder in it too. A picture without the summary says so and can be taken again; one of a real summary (fixtures/recap) is read by Windows, and the numbers are in the journal. The journal is a tab of Progress, beside the Road to 100. The next death's note goes when the area is left; turned off, there is none, and the death is still written down.",
   "steps": [
     "deaths",
     {"wait": "ready"},

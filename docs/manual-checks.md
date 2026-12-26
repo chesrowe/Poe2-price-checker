@@ -961,7 +961,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The loot filter
 
-- [ ] Open the menu's Loot filter window: its title bar, header bars and
+- [ ] Open the Loot filter (a tab of Settings): its title bar, header bars and
       font are the game's; the looks (Divine Orb, Perfect Exalted Orb...)
       read like drops' labels on the ground.
 - [ ] Tick "Write the filter": within a few seconds it says "Written" with
@@ -1052,7 +1052,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The death journal
 
-Its list is the Endgame tracker's second tab, beside the Road to 100.
+Its list is a tab of Progress, beside the Road to 100.
 
 - [ ] (Harness, `deaths`; Windows' text reading of a real summary at 4K,
       1440p and 1080p sizes, `recap.rs`'s tests) A death brings up one note
@@ -1113,7 +1113,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 ### Folding windows
 
 - [ ] Each window in the menu (Market, My character, Upgrades, Crafting
-      simulator, Campaign, Endgame tracker, Loot filter, Settings): the arrow beside the close button folds it to its title
+      simulator, Progress, Settings): the arrow beside the close button folds it to its title
       bar, with no strip under it on a monitor of another scale; the bar
       drags; the arrow or a double click opens it out to the size it had.
       Closed while folded (its x, the menu, its hotkey), it opens whole.
@@ -1126,7 +1126,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] A window closed from the menu opens again where it was, not at a place
       of Windows' choosing.
 
-### Windows with tabs (My character, Upgrades)
+### Windows with tabs (My character, Upgrades, Progress, Settings)
 
 - [ ] (Harness, `window_tabs`) Upgrades opens from the menu on the
       Optimizer tab; a click changes tab; it opens again on the tab it was
@@ -1145,7 +1145,10 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       opens My character with them, and closes it when they are showing.
 - [ ] A Check-up finding's button moves My character to the tab it is fixed
       on; "Show on the tree" in Upgrades opens My character on the tree.
-- [ ] Both windows open again where they were left. A box typed in takes the
+- [ ] Settings changed but not saved, then the Loot filter tab and back: the
+      changes are still there. The Settings' hotkey or menu row never closes
+      them; their x drops what wasn't saved.
+- [ ] The windows open again where they were left. A box typed in takes the
       keyboard; a click elsewhere in the window, changing tab or closing the
       window gives it back to the game.
 
@@ -1239,7 +1242,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       support socket is listed.
 - [ ] Swap a ring for one without an attribute you need, import: the
       attribute comes first, with the gems it switches off.
-- [ ] The campaign rewards it lists are the ones the Campaign tracker shows
+- [ ] The campaign rewards it lists are the ones Progress's Campaign tab shows
       as missed for that character.
 
 ### Calcs window (PoB's Calcs tab)
@@ -1336,7 +1339,7 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       dragged or typed (the keys must not reach the game) shows the same
       number in the Skill rotation window's "The fight", for that rotation
       only. A longer poison duration then gains less than with it off.
-- [ ] The map tracker (2026-12-26): the Endgame tracker's Maps lists the
+- [ ] The map tracker (2026-12-26): Progress's Maps lists the
       log's older maps at once, with believable times. In game, a waystone
       price checked in the hideout shows as "Next map", and as the map's own
       once inside; one checked in a map doesn't. After a few maps signed in

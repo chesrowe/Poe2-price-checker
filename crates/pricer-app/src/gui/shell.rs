@@ -61,7 +61,16 @@ struct Frame {
     /// In points: its size when it has never been given one, and its least.
     size: [f32; 2],
     min: [f32; 2],
-    place: fn(&mut Config) -> [&mut i32; 4],
+    place: Place,
+}
+
+/// Where a window's place is kept.
+enum Place {
+    /// In the config.
+    Config(fn(&mut Config) -> [&mut i32; 4]),
+    /// Until the app closes, opened here at first: for tabs seldom lifted
+    /// out, which aren't worth four settings each.
+    Run([i32; 2]),
 }
 
 /// The window `entry` is drawn in when it is its own (a window with tabs,
@@ -74,14 +83,14 @@ fn frame(entry: menu::Entry) -> Frame {
             // character's sheet beside it.
             size: [1160.0, 860.0],
             min: [560.0, 420.0],
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.character_window_x,
                     &mut c.character_window_y,
                     &mut c.character_window_width,
                     &mut c.character_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Upgrades => Frame {
             title: menu::Entry::Upgrades.label(),
@@ -89,131 +98,131 @@ fn frame(entry: menu::Entry) -> Frame {
             // optimizer's set-up (720 and 820 in windows of their own).
             size: [740.0, 840.0],
             min: [480.0, 380.0],
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.upgrades_window_x,
                     &mut c.upgrades_window_y,
                     &mut c.upgrades_window_width,
                     &mut c.upgrades_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Checkup => Frame {
             title: checkup::WINDOW_TITLE,
             size: [440.0, 640.0],
             min: checkup::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.checkup_window_x,
                     &mut c.checkup_window_y,
                     &mut c.checkup_window_width,
                     &mut c.checkup_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Sheet => Frame {
             title: sheet::WINDOW_TITLE,
             size: [360.0, 800.0],
             min: sheet::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.sheet_window_x,
                     &mut c.sheet_window_y,
                     &mut c.sheet_window_width,
                     &mut c.sheet_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Items => Frame {
             title: items::WINDOW_TITLE,
             size: [560.0, 720.0],
             min: items::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.items_window_x,
                     &mut c.items_window_y,
                     &mut c.items_window_width,
                     &mut c.items_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Skills => Frame {
             title: skills::WINDOW_TITLE,
             size: [640.0, 760.0],
             min: skills::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.skills_window_x,
                     &mut c.skills_window_y,
                     &mut c.skills_window_width,
                     &mut c.skills_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Tree => Frame {
             title: tree::WINDOW_TITLE,
             size: [900.0, 800.0],
             min: tree::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.pob_tree_window_x,
                     &mut c.pob_tree_window_y,
                     &mut c.pob_tree_window_width,
                     &mut c.pob_tree_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Rotation => Frame {
             title: rotation::WINDOW_TITLE,
             size: [640.0, 620.0],
             min: rotation::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.rotation_window_x,
                     &mut c.rotation_window_y,
                     &mut c.rotation_window_width,
                     &mut c.rotation_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::PobConfig => Frame {
             title: pob_config::WINDOW_TITLE,
             size: [460.0, 820.0],
             min: pob_config::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.pob_config_window_x,
                     &mut c.pob_config_window_y,
                     &mut c.pob_config_window_width,
                     &mut c.pob_config_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Calcs => Frame {
             title: calcs::WINDOW_TITLE,
             size: [560.0, 820.0],
             min: calcs::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.calcs_window_x,
                     &mut c.calcs_window_y,
                     &mut c.calcs_window_width,
                     &mut c.calcs_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Build => Frame {
             title: build::WINDOW_TITLE,
             size: [520.0, 560.0],
             min: build::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.build_window_x,
                     &mut c.build_window_y,
                     &mut c.build_window_width,
                     &mut c.build_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Optimizer => Frame {
             title: optimizer::WINDOW_TITLE,
@@ -221,27 +230,95 @@ fn frame(entry: menu::Entry) -> Frame {
             // results' columns (the mockup Ches approved is 600 wide).
             size: [600.0, 820.0],
             min: optimizer::MIN_SIZE,
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.optimizer_window_x,
                     &mut c.optimizer_window_y,
                     &mut c.optimizer_window_width,
                     &mut c.optimizer_window_height,
                 ]
-            },
+            }),
         },
         menu::Entry::Trader => Frame {
             title: trader::WINDOW_TITLE,
             size: [720.0, 760.0],
             min: [480.0, 320.0],
-            place: |c| {
+            place: Place::Config(|c| {
                 [
                     &mut c.trader_window_x,
                     &mut c.trader_window_y,
                     &mut c.trader_window_width,
                     &mut c.trader_window_height,
                 ]
-            },
+            }),
+        },
+        menu::Entry::Progress => Frame {
+            title: menu::Entry::Progress.label(),
+            size: [560.0, 700.0],
+            min: [400.0, 300.0],
+            place: Place::Config(|c| {
+                [
+                    &mut c.road_window_x,
+                    &mut c.road_window_y,
+                    &mut c.road_window_width,
+                    &mut c.road_window_height,
+                ]
+            }),
+        },
+        menu::Entry::Setup => Frame {
+            title: menu::Entry::Setup.label(),
+            size: [600.0, 760.0],
+            min: [420.0, 360.0],
+            place: Place::Config(|c| {
+                [
+                    &mut c.settings_window_x,
+                    &mut c.settings_window_y,
+                    &mut c.settings_window_width,
+                    &mut c.settings_window_height,
+                ]
+            }),
+        },
+        menu::Entry::Campaign => Frame {
+            title: campaign::WINDOW_TITLE,
+            size: [520.0, 700.0],
+            min: [360.0, 300.0],
+            place: Place::Run([560, 180]),
+        },
+        menu::Entry::Road => Frame {
+            title: road::WINDOW_TITLE,
+            size: [440.0, 540.0],
+            min: road::MIN_SIZE,
+            place: Place::Run([580, 200]),
+        },
+        menu::Entry::Maps => Frame {
+            title: menu::Entry::Maps.label(),
+            size: [440.0, 540.0],
+            min: road::MIN_SIZE,
+            place: Place::Run([600, 220]),
+        },
+        menu::Entry::Deaths => Frame {
+            title: menu::Entry::Deaths.label(),
+            size: [440.0, 540.0],
+            min: road::MIN_SIZE,
+            place: Place::Run([620, 240]),
+        },
+        menu::Entry::BossTimes => Frame {
+            title: menu::Entry::BossTimes.label(),
+            size: [440.0, 540.0],
+            min: road::MIN_SIZE,
+            place: Place::Run([640, 260]),
+        },
+        menu::Entry::Settings => Frame {
+            title: settings::WINDOW_TITLE,
+            size: [560.0, 680.0],
+            min: settings::MIN_SIZE,
+            place: Place::Run([660, 160]),
+        },
+        menu::Entry::LootFilter => Frame {
+            title: loot_filter::WINDOW_TITLE,
+            size: [560.0, 760.0],
+            min: [420.0, 320.0],
+            place: Place::Run([680, 140]),
         },
         // The others have their own code in `app_windows.rs` still.
         other => unreachable!("{} isn't drawn here", other.label()),
@@ -282,6 +359,9 @@ impl App {
             menu::Entry::PobConfig => Some(&mut self.pob_config.open),
             menu::Entry::Calcs => Some(&mut self.calcs.open),
             menu::Entry::Build => Some(&mut self.build_win.open),
+            menu::Entry::Campaign => Some(&mut self.campaign.open),
+            menu::Entry::Road => Some(&mut self.road.open),
+            menu::Entry::LootFilter => Some(&mut self.loot_filter.open),
             _ => None,
         }
     }
@@ -312,7 +392,19 @@ impl App {
             self.window_asks.clear();
             return;
         }
-        for (entry, act) in std::mem::take(&mut self.window_asks) {
+        let mut settings_closed = false;
+        for (entry, mut act) in std::mem::take(&mut self.window_asks) {
+            // The Settings' key and row never close them: what was typed
+            // would go with them. They only bring them up.
+            let up = match entry {
+                menu::Entry::Settings => self.on_screen(entry),
+                menu::Entry::Setup => self.shown_tab(entry).is_some(),
+                _ => false,
+            };
+            if act == Act::Press && up {
+                act = Act::Show;
+            }
+            settings_closed |= entry == menu::Entry::Settings && act == Act::Close;
             if entry == menu::Entry::Sheet {
                 self.do_sheet_ask(act);
                 continue;
@@ -351,6 +443,7 @@ impl App {
                 *open = on;
             }
         }
+        self.keep_settings(settings_closed);
         // (Worked out while the window is folded or on any tab: it is a
         // glance away, and PoB answers it with the tab's own numbers.)
         self.sheet.open = self.sheet_out || self.sheet_beside();
@@ -392,6 +485,30 @@ impl App {
             if *w == window {
                 tabs.press_window();
             }
+        }
+    }
+
+    /// Whether `entry`, a tab, is drawn somewhere.
+    pub(super) fn on_screen(&self, entry: menu::Entry) -> bool {
+        self.tabbed.iter().any(|(_, tabs)| tabs.on_screen(entry))
+    }
+
+    /// The Settings are made when they are first shown and dropped with
+    /// what was typed in them when they are closed, but not when only the
+    /// tab beside them is shown, or the window is closed on that tab: then
+    /// changes not saved yet would be lost without having been in sight.
+    fn keep_settings(&mut self, closed: bool) {
+        let settings = menu::Entry::Settings;
+        if self.on_screen(settings) {
+            if self.settings.is_none() {
+                self.new_settings();
+            }
+            return;
+        }
+        let window = self.shown_tab(menu::Entry::Setup).is_some();
+        let same = |s: &settings::Settings| s.config == self.config();
+        if !window && (closed || self.settings.as_ref().is_some_and(same)) {
+            self.settings = None;
         }
     }
 
@@ -531,14 +648,22 @@ impl App {
             ctx.request_repaint();
         }
         kept.placed.follow_fold(look.title);
-        let saved = (look.place)(&mut self.config()).map(|v| *v);
+        let saved = match look.place {
+            Place::Config(of) => of(&mut self.config()).map(|v| *v),
+            Place::Run([x, y]) => *self.run_places.entry(at).or_insert([x, y, 0, 0]),
+        };
         let min = points_to_pixels(ctx, look.min);
         if let Some(place) = kept.placed.keep(true, look.title, saved, hold, min) {
-            self.change_config("where a window is", |c| {
-                for (now, to) in (look.place)(c).into_iter().zip(place) {
-                    *now = to;
+            match look.place {
+                Place::Config(of) => self.change_config("where a window is", |c| {
+                    for (now, to) in of(c).into_iter().zip(place) {
+                        *now = to;
+                    }
+                }),
+                Place::Run(_) => {
+                    self.run_places.insert(at, place);
                 }
-            });
+            }
         }
         if kept.placed.busy() {
             ctx.request_repaint();
@@ -562,7 +687,7 @@ impl App {
         if !self.config().sheet_sidebar {
             let shown = egui::Panel::left("sheet put away")
                 .resizable(false)
-                .default_size(26.0)
+                .default_size(38.0)
                 .show(ui, |ui| {
                     side_arrow(ui, false, "Show your character's stats here")
                 });

@@ -1,4 +1,4 @@
-//! The map tracker, a tab of the Endgame tracker (`road.rs` draws the
+//! The map tracker, a tab of the Progress window (`shell.rs` draws the
 //! window): which maps and which waystone mods suit the character, by the
 //! time they take, the deaths in them and the experience they give
 //! (`pricer_core::maps` does the sums and says where each comes from).

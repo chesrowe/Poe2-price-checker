@@ -496,7 +496,7 @@ game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
 windows: Market at a glance, My character, Upgrades, Crafting simulator,
-Campaign tracker, Endgame tracker, Loot filter and Settings. A row opens its window, or closes it when it is open (the row is
+Progress and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
 its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
@@ -510,7 +510,9 @@ same windows.
 My character has everything about the character you're playing: Check-up,
 Items, Skills, Passive tree, Skill rotation, Configuration, Calcs, and
 Notes and share, with the character's stats beside whichever is shown.
-Upgrades has Optimizer and Trade for items. The menu opens a window on
+Upgrades has Optimizer and Trade for items. Progress has the campaign and
+what the game's log tells of your maps, deaths and bosses. Settings has the
+loot filter beside the app's settings. The menu opens a window on
 the tab it was left on; a tab's own hotkey opens it on that tab, moves an
 open window to it, and closes the window when that tab is showing. The
 small arrow on the current tab lifts it out into a window of its own, to
@@ -682,7 +684,7 @@ waystones show no mods, so avoiding a mod doesn't leave them out.
 
 ### Loot filter
 
-The menu's **Loot filter** window sets up a loot filter for the game:
+The **Loot filter** tab of Settings sets up a loot filter for the game:
 [NeverSink's filter](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2)
 at the level you pick (Soft to Uber Plus Strict), with price rules of the
 app's written on top from poe.ninja's prices. The rules are ported from
@@ -1286,7 +1288,7 @@ boss is dead. Fights a quarter shorter to a quarter longer are averaged,
 and the long fight's DPS stands beside it. It's kept with the rotation
 and everything that ranks by the rotation follows it; it starts off
 (`--fight 10` from the command line). "Use my boss timer" under it takes
-your own average from the Endgame tracker's Boss times. With a fight's length set and a trap
+your own average from Progress's Boss times. With a fight's length set and a trap
 skill on the build, "Traps set before the boss wakes" adds the traps you
 throw during its intro: you say how many of each, and throwing them takes
 none of the fight's time. By the game's rules they wait while you're in
@@ -2025,10 +2027,11 @@ priority, and not when the PC is short of memory (the line under the box says
 so). `poe2-pricer upgrades --budget "3 divine" --looks 3` does a few looks
 from the command line, for agents.
 
-### Endgame tracker
+### Progress
 
-"Endgame tracker" in the menu button's list or the tray has four tabs, the
-Road to 100, Maps, the Death journal and Boss times. Optional hotkey: `road_hotkey`.
+"Progress" in the menu button's list or the tray has five tabs: Campaign
+(below), the Road to 100, Maps, the Death journal and Boss times. Optional
+hotkeys: `campaign_hotkey` and `road_hotkey`.
 
 #### Road to 100
 
@@ -2154,8 +2157,8 @@ sees in a picture of the whole screen (Windows).
 
 ### Campaign tracker and the game's log
 
-"Campaign tracker" in the menu button's list, or in
-the tray's menu, opens a window for the campaign. "Rewards" lists, act
+The Campaign tab of "Progress" in the menu button's list or
+the tray's menu is for the campaign. "Rewards" lists, act
 by act, every permanent bonus the campaign gives that you could walk past
 (spirit, resistances, life, charm slots, the reward choices) and the
 Books of Specialisation with their weapon set passive points, each with
@@ -2384,7 +2387,8 @@ key (`alert_move_pct: invalid type …`).
 | `upgrades_window_x`, `upgrades_window_y`, `upgrades_window_width`, `upgrades_window_height` | `700`, `120`, `0`, `0` | The same for the Upgrades window |
 | `trader_window_x`, `trader_window_y`, `trader_window_width`, `trader_window_height` | `760`, `160`, `0`, `0` | The same for Trade for items in a window of its own |
 | `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
-| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Endgame tracker |
+| `road_window_x`, `road_window_y`, `road_window_width`, `road_window_height` | `500`, `160`, `0`, `0` | The same for the Progress window |
+| `settings_window_x`, `settings_window_y`, `settings_window_width`, `settings_window_height` | `640`, `130`, `0`, `0` | The same for the Settings window |
 | `death_pictures` | `true` | After a death, ask for a picture of the game's Death Summary (the Death journal's box) |
 | `recap_hotkey` | `"F8"` | The key that takes that picture, held only while the note asks for it; empty = only the note's button |
 | `omen_reminders` | `true` | Remind on screen when no Omen of Amelioration is ticked as active, and after a death that used one up or had none (the Road to 100's "Remind me on screen") |

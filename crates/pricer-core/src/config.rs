@@ -92,7 +92,7 @@ pub struct Config {
     /// Whose shop the Market's My shop tab shows (`Name#1234`); empty: the
     /// account signed in.
     pub shop_account: String,
-    /// Where the Endgame tracker opens, and its size.
+    /// Where the Progress window opens, and its size.
     pub road_window_x: i32,
     pub road_window_y: i32,
     pub road_window_width: i32,
@@ -142,6 +142,11 @@ pub struct Config {
     pub optimizer_window_y: i32,
     pub optimizer_window_width: i32,
     pub optimizer_window_height: i32,
+    /// Where the Settings window opens, and its size.
+    pub settings_window_x: i32,
+    pub settings_window_y: i32,
+    pub settings_window_width: i32,
+    pub settings_window_height: i32,
     /// Where the My character window opens (the build's screens as tabs), and
     /// its size. Each screen's own keys are for it lifted out into a window.
     pub character_window_x: i32,
@@ -350,6 +355,10 @@ impl Default for Config {
             optimizer_window_y: 140,
             optimizer_window_width: 0,
             optimizer_window_height: 0,
+            settings_window_x: 640,
+            settings_window_y: 130,
+            settings_window_width: 0,
+            settings_window_height: 0,
             character_window_x: 420,
             character_window_y: 90,
             character_window_width: 0,
@@ -559,7 +568,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "road_window_x",
-        "where the Endgame tracker opens (pixels); move it to change",
+        "where the Progress window opens (pixels); move it to change",
     ),
     ("road_window_y", ""),
     (
@@ -658,6 +667,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("optimizer_window_height", ""),
     (
+        "settings_window_x",
+        "where the Settings window opens (pixels); move it to change",
+    ),
+    ("settings_window_y", ""),
+    (
+        "settings_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("settings_window_height", ""),
+    (
         "character_window_x",
         "where the My character window opens (pixels); move it to change",
     ),
@@ -722,10 +741,7 @@ const KEYS: &[(&str, &str)] = &[
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("checkup_hotkey", "the Check-up window"),
-    (
-        "road_hotkey",
-        "the Endgame tracker (Road to 100, Maps, Death journal, Boss times)",
-    ),
+    ("road_hotkey", "the Road to 100 (in Progress)"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -1269,6 +1285,10 @@ mod tests {
             optimizer_window_y: 150,
             optimizer_window_width: 520,
             optimizer_window_height: 700,
+            settings_window_x: 130,
+            settings_window_y: 140,
+            settings_window_width: 610,
+            settings_window_height: 770,
             character_window_x: 140,
             character_window_y: 150,
             character_window_width: 1100,

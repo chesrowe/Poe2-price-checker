@@ -495,9 +495,7 @@ impl App {
             Place::Items => menu::Entry::Items,
             Place::Optimizer => menu::Entry::Optimizer,
             Place::Trader => menu::Entry::Trader,
-            // Not a window with tabs yet: its menu row would close it.
-            Place::Campaign if self.campaign.open && self.harness.is_none() => return,
-            Place::Campaign => return self.menu_pick(menu::Entry::Campaign),
+            Place::Campaign => menu::Entry::Campaign,
         };
         self.show_entry(entry);
     }
@@ -1094,22 +1092,10 @@ impl App {
         if self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        if !self.loot_filter.open {
-            self.loot_filter_iconed = false;
-            self.loot_filter_window = Placed::default();
-            return;
-        }
-        loot_filter::window(
-            ctx,
-            &mut self.loot_filter,
-            &mut self.loot_filter_window.fold,
-        );
-        self.loot_filter_window
-            .follow_fold(loot_filter::WINDOW_TITLE);
-        if !self.loot_filter_iconed
-            && let Some(window) = win::find(loot_filter::WINDOW_TITLE)
-        {
-            self.loot_filter_iconed = win::use_exe_icon(window);
+        if self.loot_filter.open {
+            self.draw_window(ctx, menu::Entry::LootFilter, None, |app, ui| {
+                loot_filter::contents(ui, &mut app.loot_filter, f32::INFINITY);
+            });
         }
     }
 
@@ -1125,17 +1111,10 @@ impl App {
             return;
         }
         self.campaign.notice_open();
-        if !self.campaign.open {
-            self.campaign_iconed = false;
-            self.campaign_window = Placed::default();
-            return;
-        }
-        campaign::window(ctx, &mut self.campaign, &mut self.campaign_window.fold);
-        self.campaign_window.follow_fold(campaign::WINDOW_TITLE);
-        if !self.campaign_iconed
-            && let Some(window) = win::find(campaign::WINDOW_TITLE)
-        {
-            self.campaign_iconed = win::use_exe_icon(window);
+        if self.campaign.open {
+            self.draw_window(ctx, menu::Entry::Campaign, None, |app, ui| {
+                campaign::contents(ui, &mut app.campaign, f32::INFINITY);
+            });
         }
     }
 
@@ -1186,8 +1165,7 @@ impl App {
             Some(deaths::Press::Close) => self.deaths.close_note(),
             Some(deaths::Press::Journal) => {
                 self.deaths.close_note();
-                self.road.open = true;
-                self.road.tab = road::Tab::Deaths;
+                self.show_entry(menu::Entry::Deaths);
             }
             None => {}
         }
@@ -1240,7 +1218,7 @@ impl App {
         }
     }
 
-    /// The Endgame tracker, while open, and the omen's reminders on screen,
+    /// Progress's screens from the game's log, while open, and the omen's reminders on screen,
     /// open or not.
     pub(super) fn show_road(&mut self, ctx: &egui::Context) {
         if let Some(remind) = self.road.take_remind() {
@@ -1265,51 +1243,24 @@ impl App {
         if self.road.wants_price() {
             self.worker.omen_price();
         }
-        if !self.road.open {
-            self.road_iconed = false;
-            self.road_window = Placed::default();
-            return;
-        }
-        // A preview or harness run shows it in the panel.
+        // A preview or harness run shows them in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let config = self.config();
-        let hold = road::window(
-            ctx,
-            &mut self.road,
-            &mut self.deaths,
-            &mut self.boss_timer,
-            &mut self.maps,
-            &mut self.icons,
-            &mut self.road_window.fold,
-        );
-        self.road_window.follow_fold(road::WINDOW_TITLE);
-        let saved = [
-            config.road_window_x,
-            config.road_window_y,
-            config.road_window_width,
-            config.road_window_height,
-        ];
-        let min = points_to_pixels(ctx, road::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.road_window
-                .keep(self.road.open, road::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Endgame tracker is", |c| {
-                (c.road_window_x, c.road_window_y) = (x, y);
-                (c.road_window_width, c.road_window_height) = (w, h);
-            });
-        }
-        if self.road_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(road::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.road_iconed {
-                self.road_iconed = win::use_exe_icon(window);
+        use menu::Entry::{BossTimes, Deaths, Maps, Road};
+        for entry in [Road, Maps, Deaths, BossTimes] {
+            if !self.on_screen(entry) {
+                continue;
             }
+            self.draw_window(ctx, entry, None, |app, ui| {
+                let height = f32::INFINITY;
+                match entry {
+                    Maps => maps::contents(ui, &mut app.maps, height),
+                    Deaths => deaths::contents(ui, &mut app.deaths, height),
+                    BossTimes => boss_timer::contents(ui, &mut app.boss_timer, height),
+                    _ => road::contents(ui, &mut app.road, &mut app.icons, height),
+                }
+            });
         }
     }
 

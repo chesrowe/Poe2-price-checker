@@ -83,6 +83,17 @@ pub enum Entry {
     Trader,
     Craft,
     Settings,
+    /// The rest of the log's screens: tabs beside `Road`, with no hotkeys.
+    Maps,
+    Deaths,
+    BossTimes,
+    /// The window with what the game's log tells: the campaign, then the
+    /// endgame. (Ches's plan names it: the campaign made "Endgame tracker",
+    /// what the last four tabs were called, a poor fit.)
+    Progress,
+    /// The window with the app's settings and the loot filter as its tabs.
+    /// `Settings` is the first of them.
+    Setup,
     /// The window about the character playing: its build's screens as tabs,
     /// its sheet (`Sheet`) beside them.
     Character,
@@ -116,19 +127,17 @@ impl Entry {
     /// The list's rows (and the tray's), in order: the windows. What is a
     /// tab of one has no row of its own (Ches, 2026-12-26: as few windows
     /// as possible).
-    pub const ROWS: [Entry; 8] = [
+    pub const ROWS: [Entry; 6] = [
         Entry::Market,
         Entry::Character,
         Entry::Upgrades,
         Entry::Craft,
-        Entry::Campaign,
-        Entry::Road,
-        Entry::LootFilter,
-        Entry::Settings,
+        Entry::Progress,
+        Entry::Setup,
     ];
 
     /// The windows with tabs, and theirs in order.
-    pub const TABBED: [(Entry, &'static [Entry]); 2] = [
+    pub const TABBED: [(Entry, &'static [Entry]); 4] = [
         (
             Entry::Character,
             &[
@@ -145,6 +154,17 @@ impl Entry {
             ],
         ),
         (Entry::Upgrades, &[Entry::Optimizer, Entry::Trader]),
+        (
+            Entry::Progress,
+            &[
+                Entry::Campaign,
+                Entry::Road,
+                Entry::Maps,
+                Entry::Deaths,
+                Entry::BossTimes,
+            ],
+        ),
+        (Entry::Setup, &[Entry::Settings, Entry::LootFilter]),
     ];
 
     /// Its name on its tab, where the window's title says the rest.
@@ -160,6 +180,8 @@ impl Entry {
             Entry::PobConfig => "Configuration",
             Entry::Calcs => "Calcs",
             Entry::Build => "Notes and share",
+            Entry::Campaign => "Campaign",
+            Entry::Settings => "General",
             other => other.label(),
         }
     }
@@ -170,7 +192,12 @@ impl Entry {
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Checkup => "Check-up: what to fix",
-            Entry::Road => "Endgame tracker",
+            Entry::Road => "Road to 100",
+            Entry::Maps => "Maps",
+            Entry::Deaths => "Death journal",
+            Entry::BossTimes => "Boss times",
+            Entry::Progress => "Progress",
+            Entry::Setup => "Settings",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
             Entry::Rotation => "Skill rotation (PoB)",
@@ -199,9 +226,15 @@ impl Entry {
             Entry::Checkup => {
                 "What's wrong with the character you're playing, worst first, and how to fix each"
             }
-            Entry::Road => {
-                "Your pace to level 100, what killed you before, and how long your bosses take"
+            Entry::Road => "Your XP an hour, the maps to your next level, what a death costs",
+            Entry::Maps => "Which maps and waystone mods suit you: time, deaths and XP",
+            Entry::Deaths => "Every death: when, where, and what killed you",
+            Entry::BossTimes => "How long your bosses take to die, by the hourglass timer",
+            Entry::Progress => {
+                "What you've done and what's next: the campaign's rewards, the road to \
+                 100, your maps, deaths and boss times"
             }
+            Entry::Setup => "The app's settings and the loot filter",
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
             }
