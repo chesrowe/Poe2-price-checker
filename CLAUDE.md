@@ -109,6 +109,8 @@ crates/
     route.rs                           poe.ninja exchange / unique / trade search
     free_search.rs                     a trade search by hand (`trade-search`): flags and
                                        a raw query -> the site's JSON; stats by their words
+    stash_search.rs                    Stash search: text for the game's search box (250 characters),
+                                       waystones and gear; each mod by its shortest telling words
     shop.rs                            My shop: the seller search, what each listing is worth,
                                        too cheap / too dear / sitting, what left and what sold
                                        (cache shop.json), how sales move the suggestions
@@ -171,6 +173,8 @@ crates/
                                        (Darkness, traps, Impale, Plague Burst, Herald of Plague,
                                        Whispers, warcries' Rage...) behind the Mechanic trait's hooks
                                        (opening.rs: Opening Blows, by each enemy's life;
+                                       storm.rs: storms that hit by themselves;
+                                       withered.rs: Withered building up;
                                        lives.rs: enemies that die, averaged over a range of lives)
     build_compare.rs                   a build against itself with a search's changes: every
                                        stat now and after, rotations, what the score is
@@ -298,7 +302,8 @@ crates/
                                        the Market window; app_windows.rs: what each window
                                        asks for and does with an answer, called every frame;
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
-                                       (PoB's sidebar); shop.rs: the Market's My
+                                       (PoB's sidebar); stash_search.rs:
+                                       the Market's Stash search tab; shop.rs: the Market's My
                                        shop tab (read, then priced an item each half
                                        minute, only while shown); calcs.rs: the Calcs window; checkup.rs:
                                        the Check-up window; pob_config.rs:

@@ -200,6 +200,8 @@ pub enum Action {
     /// Mark a waystone mod (by its lines' templates) to avoid, to want, or
     /// neither.
     MarkWaystone(Vec<String>, Option<Mark>),
+    /// Open the Market's Stash search tab, on waystones.
+    StashSearch,
     /// Open the item in the crafting simulator.
     Craft,
     /// Import the character into the PoB build now (signed in), or open
@@ -2657,6 +2659,14 @@ fn waystone_check(ui: &mut Ui, check: &Check, map: Option<&MapCheck>) -> Option<
                 ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
             });
         }
+    }
+    // Here, because the marks above are what it searches by.
+    if ui
+        .small_button("Find waystones in your stash...")
+        .on_hover_text("Text for the stash's search box that lights up the maps you want")
+        .clicked()
+    {
+        action = Some(Action::StashSearch);
     }
     action
 }

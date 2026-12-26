@@ -624,6 +624,10 @@ fn a_copy_of_pobs_source_counts_patch_1_0_1() {
     let multi = numbers(Some("Multitrap"));
     println!("{plain:?}\n{multi:?}");
     assert!(plain.trap);
+    // The game's limit, which the traps set before a fight count up to.
+    if since_1_0_1 {
+        assert_eq!(plain.trap_limit, Some(7.0));
+    }
     let gain = multi.hit.unwrap() / plain.hit.unwrap();
     if since_1_0_1 {
         assert!((gain - 0.8).abs() < 0.02, "{gain}");
@@ -634,6 +638,150 @@ fn a_copy_of_pobs_source_counts_patch_1_0_1() {
     } else {
         assert!((gain - 1.0).abs() < 1e-6, "{gain}");
     }
+}
+
+/// Poison Trap's cloud is one Necrotic Poison on the enemy, held up for the
+/// cloud's 8 s, whichever of the gas_traps patch and PoB itself (since 0.28)
+/// reads it. On 0.28 it was read as a poison landing now and then, a
+/// twentieth of it (found on Ches's build, 2026-12-26).
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_keeps_a_poison_traps_cloud_up() {
+    use pricer_core::rotation::{Settings, StepAsk};
+    let (mut calc, _cache) = one_handed(None);
+    for slot in ["Weapon 1", "Weapon 1 Swap"] {
+        let item =
+            "Rarity: RARE\nDoom Snare\nLead Trap\nImplicits: 0\nAdds 20 to 34 Physical Damage";
+        calc.edit(
+            &Change::Equip {
+                slot: slot.into(),
+                item: item.into(),
+            },
+            None,
+        )
+        .unwrap();
+    }
+    let change = Change::AddGem {
+        group: 0,
+        name: "Poison Trap".into(),
+        replace: None,
+    };
+    let b = calc.edit(&change, None).unwrap().build;
+    let at = b.skill_named("Poison Trap").unwrap();
+    let ask = StepAsk {
+        group: at.group,
+        active: at.active,
+        part: None,
+        variants: vec![Settings::new()],
+    };
+    let trap = calc.rotation(&[ask], None, None).unwrap().steps[0].variants[0].clone();
+    let cloud = trap.ailments.iter().find(|a| a.kind == "Poison").unwrap();
+    println!("{cloud:?}");
+    assert_eq!((cloud.gas, cloud.necrotic), (Some(true), Some(true)));
+    assert_eq!(cloud.per_use, 1.0);
+    assert!(cloud.cloud.unwrap() >= 8.0 && cloud.limit.is_none());
+}
+
+/// The trap_order patch: what the first, second and third trap set off by
+/// breaking Stealth get (Careful Planning, Prospero's Pact, Devastating
+/// Devices, in the tree's words), only for the trap in that place, and
+/// Rearming counted as going off again. With the patch off PoB reads none of
+/// it (Ches, 2026-12-26: which trap to throw first).
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_counts_traps_by_their_order() {
+    use pricer_core::pob::CustomModGroup;
+    use pricer_core::rotation::{Settings, StepAsk, StepNumbers, TRAP_ORDER};
+    let run = |off: &[&str], text: &str| -> Vec<StepNumbers> {
+        set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let (mut calc, _cache) = one_handed(None);
+        for slot in ["Weapon 1", "Weapon 1 Swap"] {
+            let item =
+                "Rarity: RARE\nDoom Snare\nLead Trap\nImplicits: 0\nAdds 20 to 34 Physical Damage";
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: item.into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Traps".into(),
+                    enabled: true,
+                    text: text.into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc
+            .edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Fire Trap".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap()
+            .build;
+        let at = b.skill_named("Fire Trap").unwrap();
+        // Not set off by breaking Stealth, then in each place.
+        let variants = (0..=3)
+            .map(|k| match k {
+                0 => Settings::new(),
+                k => Settings::from([(TRAP_ORDER.to_owned(), k.into())]),
+            })
+            .collect();
+        let ask = StepAsk {
+            group: at.group,
+            active: at.active,
+            part: None,
+            variants,
+        };
+        let answer = calc.rotation(&[ask], None, None).unwrap();
+        answer.steps[0].variants.clone()
+    };
+    let gains = |of: &[StepNumbers], plain: &StepNumbers| -> Vec<f64> {
+        of.iter()
+            .map(|n| n.hit.unwrap() / plain.hit.unwrap())
+            .collect()
+    };
+    let plain = run(&[], "").remove(0);
+    let careful = gains(&run(&[], "First Trap: 50% increased Damage"), &plain);
+    let lucky = gains(
+        &run(
+            &[],
+            "First Trap: 11% chance for Damage with Hits to be Lucky\nSecond Trap: 33% chance for Damage with Hits to be Lucky\nThird Trap: 66% chance for Damage with Hits to be Lucky",
+        ),
+        &plain,
+    );
+    let rearm = gains(
+        &run(
+            &[],
+            "First Trap: +10% Surpassing chance to Rearm\nSecond Trap: +20% Surpassing chance to Rearm\nThird Trap: +40% Surpassing chance to Rearm\nTraps have 100% Surpassing Chance to Rearm",
+        ),
+        &plain,
+    );
+    let unread = gains(
+        &run(&["trap_order"], "First Trap: 50% increased Damage"),
+        &plain,
+    );
+    set_patches_off(&[]);
+    println!("{careful:?}\n{lucky:?}\n{rearm:?}\n{unread:?}");
+    let near = |got: f64, want: f64| (got - want).abs() < 1e-3;
+    assert!(careful[1] > 1.1, "{careful:?}");
+    assert!([0, 2, 3].iter().all(|&k| near(careful[k], 1.0)));
+    assert!(near(lucky[0], 1.0) && lucky[1] > 1.0);
+    assert!(lucky[2] > lucky[1] && lucky[3] > lucky[2], "{lucky:?}");
+    for (got, want) in rearm.iter().zip([2.0, 2.1, 2.2, 2.4]) {
+        assert!(near(*got, want), "{rearm:?}");
+    }
+    assert!(unread.iter().all(|&g| near(g, 1.0)), "{unread:?}");
 }
 
 /// The impale patch's lines (PoB gap scan, 2026-12-19: every Impale
@@ -2201,4 +2349,328 @@ fn a_waystones_mods_change_the_build_and_leave_it_alone() {
     println!("{effect:#?}");
     // Penetration is what hurts this one most, resistances capped.
     assert!(effect.rows[2].hurts);
+}
+
+/// The Shadow's passives Ches asked for on 2026-12-26, all unread before:
+/// Torturer's Thrill, Excruciation, Blighted Barbs (Impales), Blighted
+/// Blade and Instilled Venom (Withered from hits) and Dark Entropy. Each
+/// line is read, reaches the rotation's numbers as the rotation needs it,
+/// and counts only when its condition holds.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_reads_the_shadows_impale_and_withered_passives() {
+    use pricer_core::pob::CustomModGroup;
+    use pricer_core::rotation::{IMPALES_ON_ENEMY, Settings, StepAsk, StepNumbers};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, cache.path()).unwrap();
+    calc.load(&build).unwrap();
+    for slot in ["Weapon 1", "Weapon 2"] {
+        calc.edit(
+            &Change::Equip {
+                slot: slot.into(),
+                item: "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n".into(),
+            },
+            None,
+        )
+        .unwrap();
+    }
+    for gem in ["Ethereal Knives", "Viper Strike", "Withering Presence"] {
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: gem.into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+    }
+    // Ethereal Knives, then Viper Strike: as they are, Ambushing, with 10
+    // Impales on the enemy and against a Pinned one.
+    let mut run = |text: &str| -> (Vec<StepNumbers>, Vec<StepNumbers>, f64) {
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Passives".into(),
+                    enabled: true,
+                    text: format!("50% increased Impale Magnitude\n{text}"),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc.config(None).unwrap();
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        let ask = |name: &str| {
+            let at = info.build.skill_named(name).expect(name);
+            let with = |var: &str, value| Settings::from([(var.to_owned(), value)]);
+            StepAsk {
+                group: at.group,
+                active: at.active,
+                part: None,
+                variants: vec![
+                    Settings::new(),
+                    with("conditionAmbushing", json!(true)),
+                    with(IMPALES_ON_ENEMY, json!(10)),
+                    with("conditionEnemyPinned", json!(true)),
+                ],
+            }
+        };
+        let a = calc
+            .rotation(&[ask("Ethereal Knives"), ask("Viper Strike")], None, None)
+            .unwrap();
+        (
+            a.steps[0].variants.clone(),
+            a.steps[1].variants.clone(),
+            calc.output(&["PhysicalMaximumHitTaken".to_string()], false, None)
+                .unwrap()
+                .1["PhysicalMaximumHitTaken"]
+                .as_f64()
+                .expect("the sidebar's maximum hit"),
+        )
+    };
+    let (knives_plain, strike, tanked) = run("");
+    let plain = knives_plain[0].impales.clone().unwrap();
+    assert!(plain.extracted.is_none() && plain.necrotic.is_none());
+    // Withering Presence alone: how many PoB counted, what puts them on.
+    let w = strike[0].withered.clone().expect("the build Withers");
+    let aura = w.aura.clone().expect("Withering Presence");
+    println!("{w:?}");
+    let held = (aura.seconds / aura.every).min(10.0);
+    assert!(
+        w.told == held.floor() && w.told > 1.0,
+        "PoB counts whole ones"
+    );
+    assert_eq!((w.chance, w.chance_per_necrotic), (0.0, 0.0));
+    // A stack's 5% over 100 and the counted stacks' own.
+    let poison = strike[0].ailments.iter().find(|a| a.kind == "Poison");
+    let each = poison.expect("Viper Strike poisons").withered.unwrap();
+    assert!((each - 0.05 / (1.0 + 0.05 * w.told)).abs() < 1e-6, "{each}");
+
+    let (knives, _, _) = run(
+        "4% increased Impale Magnitude per Impale you have extracted in the past 8 seconds, up to 40%\n\
+         Impales inflicted on targets Pinned by you have 50% increased Magnitude",
+    );
+    let i = knives[0].impales.clone().unwrap();
+    let grow = i.extracted.expect("Torturer's Thrill's line");
+    // 50% increased already: 4% more of the base is 4 of 150.
+    assert!((grow.each / i.magnitude - 4.0 / 150.0).abs() < 1e-6);
+    assert!((grow.most / i.magnitude - 40.0 / 150.0).abs() < 1e-6);
+    assert!((i.magnitude / plain.magnitude - 1.0).abs() < 1e-6);
+    let pinned = knives[3].impales.clone().unwrap().magnitude;
+    // Against the same without the line: the fixture has a line of its own
+    // for Immobilised enemies, which a Pinned one is.
+    let up = pinned / knives_plain[3].impales.as_ref().unwrap().magnitude;
+    assert!((up - 200.0 / 150.0).abs() < 1e-6, "{up}");
+
+    let (_, strike, tankier) = run(
+        "50% chance to Wither on Hit for 4 seconds with Ambushing Dagger Skills\n\
+         10% chance to Wither on Hit for 4 seconds per Necrotic Poison on targets\n\
+         Withered you inflict has infinite Duration\n\
+         Withered also causes enemies to deal 1% reduced Damage",
+    );
+    let (calm, ambush) = (
+        strike[0].withered.clone().unwrap(),
+        strike[1].withered.clone().unwrap(),
+    );
+    assert_eq!((calm.chance, calm.chance_per_necrotic), (0.0, 0.1));
+    assert_eq!((ambush.chance, ambush.chance_per_necrotic), (0.5, 0.1));
+    assert!(ambush.hits > 0.5 && ambush.hits <= 2.0, "{ambush:?}");
+    assert!(ambush.endless && ambush.aura.unwrap().endless);
+    assert!((ambush.told - 10.0).abs() < 1e-6);
+    // Dark Entropy: 10 Withered, 10% less of the enemy's damage.
+    println!("{tanked} -> {tankier}");
+    assert!((tankier / tanked - 1.0 / 0.9).abs() < 0.03);
+
+    // Blighted Barbs: a Curse's effect, by the Impales told.
+    // Despair lowers Chaos Resistance: the poison's damage.
+    let poison = |s: &StepNumbers| {
+        let a = s.ailments.iter().find(|a| a.kind == "Poison");
+        a.expect("Viper Strike poisons").each_dps
+    };
+    calc.edit(
+        &Change::AddGem {
+            group: 0,
+            name: "Despair".into(),
+            replace: None,
+        },
+        None,
+    )
+    .unwrap();
+    let mut run = |text: &str| {
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Passives".into(),
+                    enabled: true,
+                    text: text.into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc.config(None).unwrap();
+        assert_eq!(info.custom_mods[0].unread().count(), 0);
+        let at = info.build.skill_named("Viper Strike").unwrap();
+        let told = |n: i64| Settings::from([(IMPALES_ON_ENEMY.to_owned(), json!(n))]);
+        let ask = StepAsk {
+            group: at.group,
+            active: at.active,
+            part: None,
+            variants: vec![told(0), told(10), told(20)],
+        };
+        let a = calc.rotation(&[ask], None, None).unwrap();
+        a.steps[0].variants.iter().map(poison).collect::<Vec<_>>()
+    };
+    let without = run("30% increased Area of Effect of Curses");
+    let with =
+        run("2% increased Magnitude of Curses you inflict on targets per Impale on them up to 20%");
+    println!("poison with 0, 10 and 20 Impales: {without:?} {with:?}");
+    assert!((without[0] - without[2]).abs() < 1e-6);
+    assert!(with[1] > with[0] * 1.001, "10 Impales strengthen the Curse");
+    assert!((with[2] - with[1]).abs() < 1e-6, "20% at most");
+}
+
+/// Perfect Crime (Ches, 2026-12-26): "20% of Damage from Hits is taken
+/// from your nearest Shade's Life before you" was unread. The Shade's Life
+/// comes from its own Scapegoat, grown to the character's level, and takes
+/// a fifth of each Hit until it runs out; a weaker Shade, or one typed in,
+/// takes less.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn perfect_crimes_shade_takes_part_of_each_hit() {
+    use super::audit_optimizer::{Player, of_class};
+    let shadow = |off: &[&str]| {
+        set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let name = ["Shadow", "Infiltrator", "Shadow2"];
+        Player::new(|x: String| of_class(&x, name, [4, 2], "nodes=\"\">"))
+    };
+    let hit = |p: &mut Player| p.number("PhysicalMaximumHitTaken");
+    let set = |p: &mut Player, life: Option<f64>| {
+        p.does(&Change::Config {
+            var: "TotalRadianceSentinelLife".into(),
+            value: life.map(|n| json!(n)),
+        });
+    };
+    let mut p = shadow(&[]);
+    let without = hit(&mut p);
+    assert_eq!(p.number("TotalRadianceSentinelLife"), 0.0);
+    p.takes("Perfect Crime");
+    let life = p.number("TotalRadianceSentinelLife");
+    let with = hit(&mut p);
+    println!("Shade's Life {life}, biggest hit {without} -> {with}");
+    // Level 90: just under the 1,586 of the skill's level for 90.5.
+    assert!((1570.0..1586.0).contains(&life), "{life}");
+    // A fifth of the hit is the Shade's.
+    assert!((with / without - 1.0 / 0.8).abs() < 0.03);
+    // A second skill that makes Shades never raises it: the weakest counts.
+    p.uses("Shroud", &[]);
+    let weaker = p.number("TotalRadianceSentinelLife");
+    println!("with Shroud's Shade too: {weaker}");
+    assert!(weaker > 0.0 && weaker <= life);
+    // Typed in: none up; then one that dies to a small part of the hit.
+    set(&mut p, Some(0.0));
+    assert!((hit(&mut p) / without - 1.0).abs() < 1e-3);
+    set(&mut p, Some(50.0));
+    let small = hit(&mut p);
+    assert!((small - without - 50.0).abs() < 5.0, "{without} {small}");
+    // The patch off: unread, as PoB has it.
+    let mut p = shadow(&["perfect_crime"]);
+    let without = hit(&mut p);
+    p.takes("Perfect Crime");
+    assert!((hit(&mut p) - without).abs() < 1.0);
+    set_patches_off(&[]);
+}
+
+/// Belmund's Bane (Ches, 2026-12-26: "worth modeling to see"): "Hits with
+/// this Weapon Impale 5 times", and, by the game's own rule, "Hits that can
+/// inflict Impale cannot Extract Impale". So with a shield beside it every
+/// strike Impales and none Extracts; with another dagger beside it, that
+/// one's hit Extracts.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn belmunds_bane_impales_with_every_hit_and_extracts_with_none() {
+    use pricer_core::rotation::{Settings, StepAsk, StepNumbers};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let bane = "Rarity: UNIQUE\nBelmund's Bane\nWinged Dagger\n--------\nItem Level: 80\n--------\n\
+                250% increased Physical Damage\n+6% to Critical Hit Chance\n\
+                Hits with this Weapon Impale 5 times\n";
+    let plain = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+    let used = |skill: &str, main: &str, off: &str| -> StepNumbers {
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        for (slot, item) in [("Weapon 1", main), ("Weapon 2", off)] {
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: item.into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let added = Change::AddGem {
+            group: 0,
+            name: "Viper Strike".into(),
+            replace: None,
+        };
+        let build = calc.edit(&added, None).unwrap().build;
+        let at = build.skill_named(skill).unwrap();
+        let ask = StepAsk {
+            group: at.group,
+            active: at.active,
+            part: None,
+            variants: vec![Settings::new()],
+        };
+        let a = calc.rotation(&[ask], None, None).unwrap();
+        a.steps[0].variants[0].clone()
+    };
+    let strike = |main: &str, off: &str| used("Viper Strike", main, off);
+    let shield = "Rarity: NORMAL\nSplintered Tower Shield\n--------\nItem Level: 80\n";
+    let n = strike(bane, shield);
+    let i = n.impales.clone().expect("Belmund's Bane Impales");
+    println!("with a shield: {i:?}, hit {:?}", n.hit);
+    assert!(
+        i.per_use > 3.0 && i.per_use <= 5.0,
+        "5 for each hit that lands"
+    );
+    assert!(!n.attack_hit && n.extracts.is_none(), "and takes none off");
+    // Both hands strike at once: one Impales, the other Extracts.
+    let both = strike(bane, plain);
+    println!(
+        "with a plain dagger: {:?} {:?}",
+        both.impales, both.extracts
+    );
+    let b = both.impales.expect("still Impales");
+    assert!(both.attack_hit);
+    assert!(b.per_use > 2.0 && b.per_use <= 5.0);
+    // Without it nothing Impales.
+    let none = strike(plain, shield);
+    assert!(none.impales.is_none() && none.attack_hit);
+    // The storm of the skill it grants "cannot Impale", so its hits are
+    // the ones that Extract. Its own numbers are the game's: a hit every
+    // 0.33 s for 12 s, two at most, 50% longer from Stealth.
+    let granted = bane.replace(
+        "250% increased",
+        "Grants Skill: Level 20 Batwing Brume\n250% increased",
+    );
+    let bats = used("Batwing Brume", &granted, shield);
+    println!("the bats: {bats:?}");
+    let storm = bats.storm.expect("a storm left behind");
+    assert!((storm.every - 0.33).abs() < 0.01, "{storm:?}");
+    assert!(storm.seconds >= 12.0 && storm.limit == 2.0, "{storm:?}");
+    assert_eq!(storm.from_stealth, 0.5);
+    assert!(bats.attack_hit && bats.impales.is_none());
+    assert!(bats.use_time.is_some_and(|t| t > 0.3 && t < 3.0));
+    // PoB rounds a cooldown up to a server tick (4.026).
+    assert!(bats.cooldown.is_some_and(|c| (c - 4.0).abs() < 0.05));
 }

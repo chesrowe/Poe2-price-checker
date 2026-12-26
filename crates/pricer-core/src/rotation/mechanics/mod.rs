@@ -60,10 +60,12 @@ mod recently;
 mod serpent;
 mod shroud_reset;
 mod stances;
+mod storm;
 mod traps;
 mod warcry;
 mod weapon_swap;
 mod whispers;
+mod withered;
 
 /// A step a mechanic wants used now, by itself (a triggered skill): its
 /// number among the played steps, and how many times. `order` is where
@@ -191,10 +193,15 @@ pub(super) trait Mechanic {
     }
 
     /// After a use: the steps held back ([`Mechanic::holds`]) that land
-    /// now.
-    fn released(&mut self, _play: &Play<'_>) -> Vec<usize> {
+    /// now, in turn, each with its place among the traps that breaking
+    /// Stealth sets off ([`TRAP_ORDER`]), if that is what sets it off.
+    fn released(&mut self, _play: &Play<'_>) -> Vec<(usize, Option<usize>)> {
         Vec::new()
     }
+
+    /// Traps lying there as the fight begins ([`Play::open`]), the first
+    /// thrown first.
+    fn lying(&mut self, _traps: &[usize]) {}
 
     /// Time has passed up to `until` and the enemies' ailments have
     /// ticked (the deaths they caused not yet resolved).
@@ -265,7 +272,13 @@ pub(super) fn build(
     if let Some(e) = empowered::Empowered::new(triggered) {
         list.push(Box::new(e));
     }
-    list.push(Box::new(impale::Impale::default()));
+    if let Some(s) = storm::Storm::new(numbers) {
+        list.push(Box::new(s));
+    }
+    list.push(Box::new(impale::Impale::new(numbers)));
+    if let Some(w) = withered::Withered::new(numbers) {
+        list.push(Box::new(w));
+    }
     if let Some(g) = glory::Glory::new(steps, numbers) {
         list.push(Box::new(g));
     }

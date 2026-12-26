@@ -59,6 +59,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
 - **[My shop](#my-shop).** Everything you have for sale, checked against
   today's prices: what asks too little, too much or has sat too long, and
   what to ask instead.
+- **[Stash search](#stash-search).** Tick what you want, such as waystones
+  with at least 40% item rarity, and get the text that makes the game's
+  own search box light them up, in your stash or at a vendor.
 - **[Road to 100](#road-to-100).** Your XP an hour, the maps to your next
   level, what a death would cost you in minutes of play, and a reminder
   when no Omen of Amelioration is active.
@@ -602,6 +605,29 @@ checks: only while the tab is open, the shop is read at most every 15
 minutes by itself, and one item is priced each half minute, the dearest
 first, each good for 12 hours.
 
+### Stash search
+
+The Market window's **Stash search** tab writes text for the search box the
+game has over your stash and over a vendor's window. Pick what you want,
+press **Copy**, click the box in game and press Ctrl+V: what matches lights
+up. The app never types it into the game itself.
+
+- **Waystones:** the lowest tier, and the least Item Rarity, Pack Size,
+  Monster Rarity, Monster Effectiveness and Waystone Drop Chance ("any"
+  leaves one out). It starts at 40% item rarity.
+  - **Leave out the ones with a mod you avoid** and **Only the ones with at
+    least one mod you want** go by the marks of the price panel's waystone
+    check. Add to or take from either list here or there; it is the same
+    list. The panel's "Find waystones in your stash..." opens this page.
+- **Gear and vendors:** movement speed, life, resistances, attributes, skill
+  levels and more, each with the least you'd take, and whether an item needs
+  any one of them or all.
+
+The game takes 250 characters. The app shortens the words it searches by
+when they'd be too many, and says so if it still doesn't fit. A mod is
+looked for by itself: the box can't add up two resistances. Unidentified
+waystones show no mods, so avoiding a mod doesn't leave them out.
+
 ### Loot filter
 
 The menu's **Loot filter** window sets up a loot filter for the game:
@@ -1126,7 +1152,12 @@ the Impaling skill), which is part of that hit, so its Poison grows with
 it. Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
 from a Poisoned enemy erupts for 20% on the pack and leaves each a
-Festering Wound (2% more from Poison, 8 s, up to 20). Weapon sets: a step
+Festering Wound (2% more from Poison, 8 s, up to 20). Belmund's Bane
+Impales 5 times a hit, and its Strikes then Extract none; the storm of the
+Batwing Brume it grants hits by itself every 0.33 s while you use other
+skills, and Extracts one a hit. Withered builds up during the fight, from
+Withering Presence and from hits (Blighted Blade, Instilled Venom), up to
+10, instead of counting in full from the first second. Weapon sets: a step
 whose skill is only in your other weapon set (a trap in weapon set 2:
 its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
 first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap
@@ -1204,7 +1235,18 @@ late, like long poisons, then counts only as far as it's dealt before the
 boss is dead. Fights a quarter shorter to a quarter longer are averaged,
 and the long fight's DPS stands beside it. It's kept with the rotation
 and everything that ranks by the rotation follows it; it starts off
-(`--fight 10` from the command line). Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+(`--fight 10` from the command line). With a fight's length set and a trap
+skill on the build, "Traps set before the boss wakes" adds the traps you
+throw during its intro: you say how many of each, and throwing them takes
+none of the fight's time. By the game's rules they wait while you're in
+Stealth and go off when you break it, in the order you placed them. The
+DPS without them stands beside it, traps past your Trap Limit don't count,
+and a trap from the other weapon set counts with that set's bonuses, which
+isn't confirmed in the game. With two kinds, pick which you throw first
+(they alternate): the DPS of each order is shown, with Careful Planning,
+Prospero's Pact and Devastating Devices counted for the first, second and
+third trap (`--opener "Shrapnel Trap x4, Poison Trap x3"`, `--opener off`).
+Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New" starts another, "Rename" renames it and
 "Delete" drops it. The window follows the character you play,
@@ -1306,13 +1348,17 @@ Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
 no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
 Poison on targets within the cloud as though Hitting them", which PoB
-doesn't read (it showed no poison). Multitrap: its "20% less Damage" (its
+doesn't read (it showed no poison). Trap passives: "First Trap: 50%
+increased Damage" and the like count for the trap in that place as Stealth
+breaks, and a trap's chance to Rearm counts as going off again. Multitrap: its "20% less Damage" (its
 extra traps land apart, so an enemy is hit by one). Found by a scan of every line PoB
 can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
 while dual wielding; Impale lines (magnitude, maximum Impales, extra
 Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
 with a "# of Impales on the enemy" option, Necrosectomy's magnitude per
-Necrotic Poison, and Weak Points' damage after Extracting one); Find Weakness and other lines
+Necrotic Poison, Torturer's Thrill's per Impale Extracted lately, and Weak
+Points' damage after Extracting one); Dark Entropy's Withered; Perfect
+Crime's Shade taking part of each hit; Find Weakness and other lines
 that inflict Critical Weakness (PoB's "Is the enemy Critically Weak" now
 shows); cooldown uses for non-instant skills and traps (Expert Planning,
 Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);

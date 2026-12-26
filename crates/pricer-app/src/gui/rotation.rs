@@ -467,6 +467,7 @@ impl RotationWindow {
             "tough": self.rotation.tough,
             "enemy": self.rotation.enemy,
             "fight": self.rotation.fight,
+            "opener": self.rotation.opener,
             "typing": self.typing,
             "note": self.note.as_ref().map(|n| &n.text),
             "note_bad": self.note.as_ref().is_some_and(|n| n.bad),
@@ -485,6 +486,7 @@ impl RotationWindow {
                     v["result_fight"] = json!(r.fight);
                     v["result_kills"] = json!(r.kills);
                     v["one_target"] = json!(r.one_target);
+                    v["opener_first"] = json!(r.opener_first);
                     v["rows"] = json!(
                         r.steps
                             .iter()
@@ -1367,6 +1369,9 @@ fn fight_summary(r: &Rotation) -> String {
     if let Some(s) = r.fight_given() {
         parts.push(format!("bosses die in about {s:.0} s"));
     }
+    if let Some(o) = r.opener_given() {
+        parts.push(format!("set before the fight: {}", o.label()));
+    }
     if let Some(e) = r.enemy {
         parts.push(format!("against: {}", e.label().to_lowercase()));
     }
@@ -1456,6 +1461,158 @@ pub fn fight_length(ui: &mut Ui, fight: &mut Option<f64>) -> bool {
         }
     });
     done
+}
+
+/// The traps set before the boss wakes ([`Opener`]): the switch, and how many
+/// of each trap the build throws. Nothing for a build without a trap, which
+/// would only be one more control that does nothing. True once a change is
+/// made.
+fn opener_row(ui: &mut Ui, rotation: &mut Rotation, worked: &RotationWorked) -> bool {
+    use pricer_core::rotation::{OPENER_MAX, Opener, THROWN_TRAPS};
+    let kept = |skill: &str| {
+        let opener = rotation.opener.as_ref();
+        opener.is_some_and(|o| o.count(skill) > 0)
+    };
+    let traps: Vec<&str> = THROWN_TRAPS
+        .iter()
+        .copied()
+        .filter(|t| worked.build.skill_named(t).is_some() || kept(t))
+        .collect();
+    if traps.is_empty() {
+        return false;
+    }
+    let mut done = false;
+    ui.horizontal_wrapped(|ui| {
+        let mut on = rotation.opener.as_ref().is_some_and(|o| !o.off);
+        let timed = rotation.fight.is_some();
+        if ui
+            .add_enabled(
+                timed,
+                egui::Checkbox::new(&mut on, "Traps set before the boss wakes"),
+            )
+            .on_hover_text(
+                "Traps thrown during the boss's intro, all going off as it becomes active. \
+                 They cost no fight time. Set how many you get down: a short intro leaves time \
+                 for one, or none.\n\
+                 The result shows the DPS with and without them. Poison Trap's clouds keep only \
+                 one Poison between them on an enemy, so a second one adds little.\n\
+                 Kept with the rotation: everything that ranks by it follows.",
+            )
+            .on_disabled_hover_text(
+                "Needs \"My bosses die in about\" above: traps thrown once are worth nothing \
+                 in an endless fight.",
+            )
+            .changed()
+        {
+            match &mut rotation.opener {
+                Some(o) => o.off = !on,
+                // One of each to start: how many depends on the boss's
+                // intro, so the least that shows what they do.
+                None => {
+                    let mut o = Opener::default();
+                    for t in &traps {
+                        o.set(t, 1);
+                    }
+                    rotation.opener = Some(o);
+                }
+            }
+            done = true;
+        }
+        if !on || !timed {
+            return;
+        }
+        let Some(opener) = &mut rotation.opener else {
+            return;
+        };
+        for t in &traps {
+            let mut count = opener.count(t);
+            super::gem_icons::skill_label(ui, t, *t);
+            let resp = ui.add(
+                egui::DragValue::new(&mut count)
+                    .range(0..=OPENER_MAX)
+                    .speed(0.05)
+                    .update_while_editing(false),
+            );
+            if resp.changed() {
+                opener.set(t, count);
+            }
+            done |= (resp.changed() && !resp.dragged()) || resp.drag_stopped();
+        }
+        // Which goes first matters to Careful Planning and the like; with
+        // one kind there's nothing to pick.
+        let kinds: Vec<String> = traps
+            .iter()
+            .filter(|t| opener.count(t) > 0)
+            .map(|t| (*t).to_owned())
+            .collect();
+        if kinds.len() > 1 {
+            ui.label(RichText::new("·").color(MUTED));
+            for t in &kinds {
+                let first = opener.traps.first().is_some_and(|x| x.skill == *t);
+                super::gem_icons::paint_skill(ui, t, ui.text_style_height(&egui::TextStyle::Body));
+                if ui
+                    .selectable_label(first, format!("{t} first"))
+                    .on_hover_text(
+                        "Traps go off in the order you placed them, one of each kind in turn. \
+                         Careful Planning, Prospero's Pact and Devastating Devices give the \
+                         first, second and third a bonus each. The DPS of each order is shown \
+                         with the result.",
+                    )
+                    .clicked()
+                    && !first
+                {
+                    opener.throw_first(t);
+                    done = true;
+                }
+            }
+        }
+        // Past the limit the oldest go, which the notes say too; here so it
+        // shows beside the numbers.
+        let limit = worked
+            .numbers
+            .iter()
+            .flat_map(|a| &a.variants)
+            .filter_map(|v| v.trap_limit)
+            .reduce(f64::max);
+        if let Some(limit) = limit {
+            let (total, over) = (opener.total(), f64::from(opener.total()) > limit);
+            let text = format!("{total} of {limit:.0} (your Trap Limit)");
+            ui.label(RichText::new(text).color(if over { BAD } else { MUTED }));
+        }
+    });
+    done
+}
+
+/// The DPS with each kind of trap thrown first, side by side, the better one
+/// standing out (Ches, 2026-12-26: which to throw first). Said in words when
+/// it makes no difference: two equal numbers would look like a fault.
+fn opener_orders(ui: &mut Ui, r: &RotationResult) {
+    let Some(best) = r.opener_first.iter().map(|(_, d)| *d).reduce(f64::max) else {
+        return;
+    };
+    if r.opener_makes_no_difference() {
+        ui.label(
+            RichText::new("Whichever trap you throw first, the DPS is the same.").color(MUTED),
+        );
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (i, (trap, dps)) in r.opener_first.iter().enumerate() {
+            if i > 0 {
+                ui.label(RichText::new("·").color(MUTED));
+            }
+            let better = *dps >= best;
+            super::gem_icons::skill_label(
+                ui,
+                trap,
+                RichText::new(format!("{trap} first: {} DPS", dps_number(*dps))).color(if better {
+                    RISING
+                } else {
+                    MUTED
+                }),
+            );
+        }
+    });
 }
 
 /// "The fight": everything about the enemies and the time between steps,
@@ -1554,6 +1711,9 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
     });
     // Enemies that die are fought from the start already.
     if !r.rotation.kills && fight_length(ui, &mut r.rotation.fight) {
+        edited = true;
+    }
+    if !r.rotation.kills && opener_row(ui, &mut r.rotation, worked) {
         edited = true;
     }
     // One tougher enemy (Ches, 2026-12-21: "set up a tanky
@@ -1982,6 +2142,16 @@ fn headline(ui: &mut Ui, r: &RotationResult, working: bool) {
             }
         });
     }
+    if let Some(without) = r.fight.and_then(|f| f.no_opener_dps) {
+        ui.label(
+            RichText::new(format!(
+                "{} DPS without the traps set before the fight",
+                dps_number(without)
+            ))
+            .color(MUTED),
+        );
+    }
+    opener_orders(ui, r);
     if let Some(long) = r.fight.and_then(|f| f.long_dps) {
         ui.label(RichText::new(format!("{} DPS in a long fight", dps_number(long))).color(MUTED));
     }
@@ -2127,10 +2297,15 @@ fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
                 if !s.conditions.is_empty() {
                     name.on_hover_text(format!("Worked out with: {}", s.conditions.join(", ")));
                 }
-                ui.label(format!("{:.1}", s.uses_per_cycle));
+                // Thrown once a fight, not once a cycle.
+                ui.label(match s.before_fight {
+                    0 => format!("{:.1}", s.uses_per_cycle),
+                    n => n.to_string(),
+                });
                 let time = match (s.use_time, s.cooldown) {
                     (t, Some(cd)) if t > 0.0 => format!("{t:.2} s (cooldown {cd:.1} s)"),
                     (t, _) if t > 0.0 => format!("{t:.2} s"),
+                    _ if s.before_fight > 0 => "before the fight".into(),
                     _ => "triggered".into(),
                 };
                 ui.label(time);

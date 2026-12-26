@@ -38,6 +38,16 @@ pub const DARKNESS_EXPENDED: &str = "darknessExpended";
 /// and sets this on each use that deals damage.
 pub const RAGE: &str = "multiplierRage";
 
+/// "Which trap set off by breaking Stealth:" (the app's `trap_order`
+/// patch): 1, 2 or 3. Careful Planning, Prospero's Pact and Devastating
+/// Devices each give the first three traps something of their own. The
+/// rotation sets it on each trap that goes off as Stealth breaks
+/// ([`super::mechanics`]'s `traps`) and on nothing else: left out, none of
+/// their lines count.
+pub const TRAP_ORDER: &str = "stealthTrapOrder";
+/// The places [`TRAP_ORDER`] has lines for; a fourth trap gets nothing.
+pub const TRAP_ORDER_MAX: usize = 3;
+
 /// "Plague on the enemy (Plague Burst):" (the app's `plague` patch): the
 /// Plague Plague Burst is worked out for. The driver works the burst out
 /// at 20% of a normal monster's life (where Plague nearly always is by
@@ -83,6 +93,23 @@ pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 pub const IMPALE_EXTRACTED: &str = "conditionImpaleExtractedPast8Sec";
 /// How long [`IMPALE_EXTRACTED`] lasts.
 pub const IMPALE_EXTRACTED_SECONDS: f64 = 8.0;
+
+/// How many Impales are on the enemy hit (the app's `impale` patch: PoB has
+/// none). Festering Wounds asks ("1% increased Magnitude of Poison you
+/// inflict per Impale on target"), and Blighted Barbs for its Curses; until
+/// 2026-12-26 both counted none in a rotation, for fear of the extra
+/// calculations. With the look-ups listened to (driver.lua `heard`), only a
+/// build with such a line pays for them.
+pub const IMPALES_ON_ENEMY: &str = "impalesOnEnemyPatched";
+
+/// [`IMPALES_ON_ENEMY`] for `count` Impales: to the nearest 10. Each number
+/// told is a PoB calculation of its own for every change tried, and a
+/// rotation that Extracts one a hit passes through all twenty: 0, 10 and 20
+/// are at most 5 off, 5% increased Poison Magnitude among a build's
+/// hundreds.
+pub fn impales_told(count: f64) -> i64 {
+    ((count / 10.0).round() * 10.0) as i64
+}
 
 /// You've hit with a projectile attack lately (PoB's "Have you Hit with a
 /// Proj. Att. Recently?"; Pursuit's "in the last eight seconds"): set by
@@ -563,6 +590,9 @@ pub struct Played {
     /// ([`Rotation::filler_unpoisoned`]), its place.
     pub filler_unpoisoned: Option<usize>,
     pub triggered: Vec<Triggered>,
+    /// The traps set before the boss wakes ([`Opener`]), each one's place,
+    /// in the order they're thrown.
+    pub opener: Vec<usize>,
 }
 
 /// Whether the enemy counts as Poisoned for a step.

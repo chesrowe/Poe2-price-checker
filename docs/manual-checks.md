@@ -1194,6 +1194,15 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       tab asks whether it sold.
 - [ ] Price checks made while it works through the shop still answer.
 
+### Stash search (a Market tab)
+
+- [ ] (Harness, `stash_search`) From the waystone check's button, the
+      search for 40% item rarity is copied, a mod added to the ones avoided
+      is in the search and the config, and the gear page's any and all.
+- [ ] In game, paste the waystone search over a tab of waystones: exactly
+      the ones with that much item rarity and no mod you avoid light up.
+- [ ] The same at a vendor with movement speed 10% or more.
+
 ### Check-up window
 
 - [ ] (Harness, `checkup`) On the fixture build: Strength short comes
@@ -1390,6 +1399,14 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       uses come back one at a time, that traps go off when Stealth ends,
       Poison Trap's gas poison (one per enemy, held for the 8 s cloud),
       and Shrapnel Trap's Impales Extracted by the Viper Strikes and Bites.
+- [ ] Traps set before a boss wakes (2026-12-26; the window is covered by
+      `rotation_opener`). Not yet checked against the game: that a trap
+      thrown from weapon set 2 keeps that set's bonuses after you swap back
+      (compare one trap's damage thrown with and without trap passives in
+      set 2; an eighth trap staying down proves nothing, as the limit is
+      only looked at when a trap is thrown), that of two Poison Trap clouds
+      the stronger counts, and that a Rearmed trap goes off again soon
+      enough to count in a short fight.
 - [ ] Impale (2026-12-19): not yet checked against the game: how many
       of Ethereal Knives' fan hit one enemy, that each attack hit
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
@@ -1398,6 +1415,18 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] Necrosectomy (2026-12-26): not yet checked against the game: whether
       its Impale Magnitude counts the Necrotic Poisons on the enemy when
       the Impale is inflicted (as taken) or when it is Extracted.
+- [ ] Withered building up (2026-12-26): not yet checked against the game:
+      that Withering Presence doesn't Wither a boss while it is immune, that
+      its first stack comes after half its time on average, and that at 10
+      stacks a new one replaces the one soonest to run out.
+- [ ] Belmund's Bane (2026-12-26): not yet checked against the game: that a
+      Strike with it never Extracts (its hits "can inflict Impale"), and
+      that Batwing Brume's storm, which cannot Impale, Extracts one Impale
+      a hit. Impale strength (Torturer's Thrill) is taken as fixed when the
+      Impale is inflicted.
+- [ ] Perfect Crime (2026-12-26): not yet checked against the game: one
+      Shade at a time (the nearest) takes its 20% of each hit until its
+      Life is gone.
 - [ ] PoB gap patches (2026-12-19), checked against a clone of PoB 0.26
       by ignored tests only. Check in game: Viper Strike's poison count with
       two daggers (2 stacks); Find Weakness's crit with "Is the enemy
