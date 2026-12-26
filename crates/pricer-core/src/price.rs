@@ -234,8 +234,9 @@ pub struct Summary {
     /// The search matched too many to count exactly.
     pub inexact: bool,
     pub listings: Vec<Listing>,
-    /// Most listings ask for a token amount of some lesser currency: likely
-    /// price fixing, which a filter on exalted and divine prices avoids.
+    /// Most listings are in person and ask for a token amount of some lesser
+    /// currency: likely price fixing, which a filter on exalted and divine
+    /// prices avoids. Never said of instant buyouts ([`is_token`]).
     pub price_fixed: bool,
     /// Worth nothing much: it won't sell, so vendor it ([`Summary::worthless_why`]).
     pub worthless: bool,
@@ -371,11 +372,18 @@ fn unsellable(estimate: &Estimate, rates: Option<&Rates>) -> bool {
     }
 }
 
-/// Whether a listing's price looks like a token: asked in a currency
-/// other than [`PRICE_CURRENCIES`] and, by `rates`, worth less than a
-/// divine (or of no known worth). A mirror is a real price.
+/// Whether a listing's price looks like a token: in person, asked in a
+/// currency other than [`PRICE_CURRENCIES`] and, by `rates`, worth less than
+/// a divine (or of no known worth). A mirror is a real price.
+///
+/// An instant buyout never is, whatever its currency: price fixing works by
+/// listing low and then not answering buyers, and an instant buyout sells to
+/// whoever comes, so its price is one the item can be had for. (Ches,
+/// 2026-12-26: price fixing "really isn't a thing anymore" there. In-person
+/// listings, searched when instant buyout finds too few, keep the rule: their
+/// sellers can still not answer.)
 pub(crate) fn is_token(l: &Listing, rates: Option<&Rates>) -> bool {
-    if PRICE_CURRENCIES.contains(&l.price.currency.as_str()) {
+    if l.instant || PRICE_CURRENCIES.contains(&l.price.currency.as_str()) {
         return false;
     }
     let divine = rates.and_then(|r| r.to_primary(1.0, "divine"));

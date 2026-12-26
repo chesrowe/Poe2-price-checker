@@ -342,6 +342,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [x] On a price-fixed search, "Exalted or divine only" searches again and
       the warning goes.
       (automated: `price_fixed_exalted_divine` script, 2026-12-15)
+- [x] The same low prices on instant buyout are never called price fixing,
+      and count. (automated: `instant_buyout_not_price_fixed` script)
 - [x] `trade_filters.collapse` keeps one listing a seller: live on
       2026-12-12 the same ring search had the same total with and without
       it, 24 of the first 100 results differed, and the cheapest ten came

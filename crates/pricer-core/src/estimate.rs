@@ -15,7 +15,7 @@ const FAST: f64 = 0.25;
 /// dearer listings say little about what sells.
 const COMPARED: usize = 10;
 /// Listings this many times cheaper than the next one up are left out, as
-/// mistakes or bait, if listed under [`FRESH`] ago...
+/// mistakes (or, in person, bait), if listed under [`FRESH`] ago...
 const GAP: f64 = 3.0;
 /// ...if they are among this many of the cheapest...
 const GAP_MOST: usize = 3;
@@ -42,11 +42,12 @@ const DAY: u64 = 86_400;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeftOut {
-    /// A token amount of a lesser currency, among listings that look
-    /// price-fixed.
+    /// An in-person listing asking a token amount of a lesser currency,
+    /// among listings that look price-fixed.
     TokenPrice,
-    /// Far below the next listings and listed only just now: a mistake or
-    /// bait.
+    /// Far below the next listings and listed only just now. Instant buyouts
+    /// too, though they can't be bait: one a buyer will take within the hour
+    /// is a bargain, not what the item sells for.
     FarBelow,
     /// In a currency poe.ninja has no rate for, so it can't be compared.
     NoRate,
@@ -545,12 +546,22 @@ mod tests {
         assert_eq!(e.why[0], "few sellers");
     }
 
-    #[test]
-    fn token_prices_are_left_out_when_price_fixed() {
-        // Twelve "4 ex" listings asked in a tenth of an annul, three real.
+    /// Twelve listings at a tenth of an annul (4 ex) and three asked in
+    /// exalts, all up for hours: on instant buyout, or in person.
+    fn mostly_annuls(instant: bool) -> Summary {
         let mut prices: Vec<(f64, &str)> = vec![(0.1, "annul"); 12];
         prices.extend(ex(&[30.0, 33.0, 35.0]));
-        let s = summary(&prices, SearchFacts::default());
+        let l: Vec<String> = prices
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| offer(&format!("s{i}"), p, "2026-12-10T18:00:00Z", instant, ONLINE))
+            .collect();
+        sum_up(&l, SearchFacts::default())
+    }
+
+    #[test]
+    fn in_person_token_prices_are_left_out_when_price_fixed() {
+        let s = mostly_annuls(false);
         assert!(s.price_fixed);
         let tokens = s
             .listings
@@ -562,6 +573,19 @@ mod tests {
         assert_eq!(e.fair.to_string(), "33 ex");
         assert_eq!(e.sellers, 3);
         assert!(e.why.contains(&"price fixing seen"));
+    }
+
+    /// The same prices on instant buyout are what the item costs: the seller
+    /// can't refuse to sell at them, so nothing is called price fixing or
+    /// left out (Ches, 2026-12-26).
+    #[test]
+    fn instant_buyouts_in_a_lesser_currency_are_real_prices() {
+        let s = mostly_annuls(true);
+        assert!(!s.price_fixed);
+        assert!(s.listings.iter().all(|l| l.left_out.is_none()));
+        let e = s.estimate.unwrap();
+        assert_eq!(e.fair.to_string(), "4 ex");
+        assert!(!e.why.contains(&"price fixing seen"), "{:?}", e.why);
     }
 
     #[test]

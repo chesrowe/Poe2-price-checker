@@ -404,7 +404,7 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   config, recent checks and price-move marks in memory, never written.
   Offline (prefer it while iterating): `python scripts/preview_mock.py
   --out-dir <scratchpad> --lists <dir> item.txt...` runs both sites' stand-ins
-  (`mock_sites.py`; scenarios `varied`, `fixed`, `recorded`, `empty`) and saves
+  (`mock_sites.py`; scenarios `varied`, `fixed`, `regals`, `recorded`, `empty`) and saves
   a PNG per item, plus `requests.jsonl` with every request the app sent.
   `--lists` is a folder with GGG's `stats-*.json`/`static-*.json`:
   `fixtures/http/lists` (recorded 2026-12-13), or newer ones (copy them
