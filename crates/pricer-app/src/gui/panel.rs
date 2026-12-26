@@ -1570,7 +1570,7 @@ fn trade(
         super::look::line(ui, |ui| {
             ui.label(
                 RichText::new(
-                    "Most listings ask a token price in a lesser currency: likely price fixing.",
+                    "Most in-person listings ask a token price in a lesser currency: likely price fixing.",
                 )
                 .small()
                 .color(BAD),

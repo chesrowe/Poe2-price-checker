@@ -20,8 +20,11 @@ depends on the scenario:
               same item twice and three times at one price, sellers online,
               away and offline, instant buyouts (a `fee`), prices in exalts,
               a divine, an annul, ages from minutes to weeks.
-- `fixed`:    like varied, but most listings ask 1 regal: what price fixing
-              looks like. A search with a currency filter gets varied ones.
+- `fixed`:    like varied, but most listings ask 1 regal, in person: what
+              price fixing looks like. A search with a currency filter gets
+              varied ones.
+- `regals`:   the same prices, all on instant buyout: real prices, however
+              odd the currency, since anyone can buy at them.
 - `empty`:    the search finds nothing.
 
 When a run names the item being priced (`Mock.like`, which
@@ -206,7 +209,7 @@ def coe_data():
         "tags": {"entries": [{"id": i, "key": t, "label": i + 1} for i, t in enumerate(COE_TAGS)]},
         "classmods": {"33": weights},
     }) + ";"
-SCENARIOS = ("recorded", "varied", "fixed", "empty")
+SCENARIOS = ("recorded", "varied", "fixed", "regals", "empty")
 
 
 def trade_list(name, lists):
@@ -271,7 +274,7 @@ SHOP = [
 
 def listing(i, now, scenario, priced_in=None):
     """The made-up `listing` part of result `i`."""
-    if scenario == "fixed" and not priced_in and i % 5 != 4:
+    if scenario in ("fixed", "regals") and not priced_in and i % 5 != 4:
         seller, amount, currency = f"Fixer{i}", 1, "regal"
     elif i < len(VARIED):
         seller, amount, currency = VARIED[i]
@@ -294,6 +297,11 @@ def listing(i, now, scenario, priced_in=None):
     }
     # Sellers by turns: instant buyout, online, away, offline.
     state = i % 4
+    if scenario == "regals":
+        state = 0
+    elif currency == "regal" and state == 0:
+        # A price fixer never sells on instant buyout: it would be bought.
+        state = 1
     if state == 0:
         out["fee"] = 9
     if state in (0, 1):

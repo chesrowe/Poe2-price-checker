@@ -1,0 +1,15 @@
+{
+  "about": "Instant buyouts asking a lesser currency are real prices: no price-fixing line, none left out of the estimate.",
+  "scenario": "regals",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/quote/summary/listings/0/price/currency", "equals": "regal"}},
+    {"expect_state": {"path": "/panel/content/quote/summary/listings/0/instant", "equals": true}},
+    {"expect_state": {"path": "/panel/content/quote/summary/price_fixed", "equals": false}},
+    {"expect_no_text": "price fixing"},
+    {"expect_no_text": "not counted"}
+  ]
+}

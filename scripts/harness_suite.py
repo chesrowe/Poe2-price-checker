@@ -15,7 +15,7 @@ keys of its own beside the steps:
                 something)
     "refused":  "text": the harness must refuse the script before it runs,
                 saying this
-    "scenario": the stand-in's scenario (varied, fixed, recorded, empty)
+    "scenario": the stand-in's scenario (varied, fixed, regals, recorded, empty)
     "pob":      false: run without a PoB copy, as before the first is fetched
     "config":   extra config lines (TOML) for the scratch config
 
