@@ -1234,7 +1234,8 @@ late, like long poisons, then counts only as far as it's dealt before the
 boss is dead. Fights a quarter shorter to a quarter longer are averaged,
 and the long fight's DPS stands beside it. It's kept with the rotation
 and everything that ranks by the rotation follows it; it starts off
-(`--fight 10` from the command line). With a fight's length set and a trap
+(`--fight 10` from the command line). "Use my boss timer" under it takes
+your own average from the Endgame tracker's Boss times. With a fight's length set and a trap
 skill on the build, "Traps set before the boss wakes" adds the traps you
 throw during its intro: you say how many of each, and throwing them takes
 none of the fight's time. By the game's rules they wait while you're in
@@ -1947,8 +1948,8 @@ for a focus).
 
 ### Endgame tracker
 
-"Endgame tracker" in the menu button's list or the tray has two tabs, the
-Road to 100 and the Death journal. Optional hotkey: `road_hotkey`.
+"Endgame tracker" in the menu button's list or the tray has three tabs, the
+Road to 100, the Death journal and Boss times. Optional hotkey: `road_hotkey`.
 
 #### Road to 100
 
@@ -2007,6 +2008,31 @@ must be in Windowed or Windowed Fullscreen, and Windows needs a language with
 text reading (English has it). For agents:
 `poe2-pricer deaths` prints it as JSON, and `poe2-pricer deaths --picture
 summary.png` reads one picture (Windows).
+
+#### Boss times
+
+How long your bosses take to die, by your own presses.
+
+- **Timing a kill:** click the small hourglass over the game when the boss
+  can first be hurt, and click it again when it dies. The time counts up
+  beside it. A key does the same: set "Boss timer key" in Settings
+  (`boss_timer_hotkey`; none to start with). Drag the hourglass to move it;
+  Settings can hide it (`boss_timer_button`), and with a key set it still
+  shows while a fight is timed.
+- **Not counted:** a fight you die in, one you leave the area during, one
+  you right-click away, and one left running for 10 minutes.
+- **The averages** are over your last 20 kills, so they follow your build as
+  it grows. Pinnacle bosses have their own, told by their arena; a click on
+  "Map boss" or "Pinnacle" in the list moves a kill to the other. "Remove"
+  forgets one timed wrong.
+- **Your damage over your own average:** from 3 kills on, tick "Use my boss
+  timer" under "The fight" in the Skill rotation window (or beside the
+  optimizer's rotation goal). The fight's length then keeps up with your
+  average, in whole seconds, once it has moved by a second or more.
+
+The game's log never says when a boss fight starts or ends, or that a map
+was completed, so the timer can't run by itself.
+`poe2-pricer boss-times` prints the kills and averages as JSON.
 
 ### Campaign tracker and the game's log
 
@@ -2223,6 +2249,9 @@ key (`alert_move_pct: invalid type …`).
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
 | `wait_for_search` | `true` | Rare and magic items and most gems wait for Search (EE2's smart initial search) |
+| `boss_timer_button` | `true` | Show the boss timer's hourglass over the game |
+| `boss_timer_x`, `boss_timer_y` | `16`, `280` | Where it is; drag it to move it |
+| `boss_timer_hotkey` | `""` | The key that starts and stops the boss timer, taken only while the game or one of the app's windows is in front; empty = none |
 | `menu_button` | `true` | Show the menu button, which opens the app's windows |
 | `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |
 | `ui_scale_pct` | `100` | How big the panel, the Settings, the Market (and its button) and the crafting window are drawn, 50 to 300 percent; "UI scale" in Settings |

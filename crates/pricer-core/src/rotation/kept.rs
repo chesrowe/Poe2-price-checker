@@ -147,9 +147,10 @@ impl Kept {
     }
 
     /// Sets how long the fight of the build's rotation `name` lasts
-    /// ([`Rotation::fight`]), wherever it's kept, leaving which one is
-    /// picked alone. False if there's none by that name.
-    pub fn set_fight(&mut self, key: &str, name: &str, fight: Option<f64>) -> bool {
+    /// ([`Rotation::fight`], [`Rotation::fight_timed`]), wherever it's
+    /// kept, leaving which one is picked alone. False if there's none by
+    /// that name.
+    pub fn set_fight(&mut self, key: &str, name: &str, fight: FightLength) -> bool {
         let others = self.others.get_mut(key).into_iter().flatten();
         match self
             .builds
@@ -159,11 +160,22 @@ impl Kept {
             .find(|r| r.shown_name() == name)
         {
             Some(r) => {
-                r.fight = fight;
+                r.set_fight_length(fight);
                 true
             }
             None => false,
         }
+    }
+
+    /// Every rotation of the build's that follows the boss timer, at its
+    /// averages ([`Rotation::follow_timer`]); whether any changed.
+    pub fn follow_timer(&mut self, key: &str, averages: &crate::boss_times::Averages) -> bool {
+        let others = self.others.get_mut(key).into_iter().flatten();
+        let mut changed = false;
+        for r in self.builds.get_mut(key).into_iter().chain(others) {
+            changed |= r.follow_timer(averages);
+        }
+        changed
     }
 
     /// The picked rotation goes; the first of the others is picked instead
@@ -343,6 +355,12 @@ pub struct Rotation {
     /// fresh pack is fought from the start there already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fight: Option<f64>,
+    /// The fight lasts as long as the player's own bosses do, by the boss
+    /// timer ([`crate::boss_times`]): [`Rotation::follow_timer`] keeps
+    /// [`Rotation::fight`] at their average, so everything that reads the
+    /// length needs to know nothing of the timer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fight_timed: bool,
     /// The traps set before the boss wakes ([`Opener`] says why it's apart
     /// from the steps). None (the default, and every rotation kept before
     /// 2026-12-26): none are.
@@ -358,6 +376,26 @@ pub const FIGHT_RANGE: (f64, f64) = (3.0, 120.0);
 /// What [`Rotation::fight`] starts at when it's turned on: a guess, to
 /// change (Ches's own bosses' time).
 pub const FIGHT_START: f64 = 10.0;
+
+/// How long the player's bosses last ([`Rotation::fight`]), and whether
+/// that is the boss timer's average ([`Rotation::fight_timed`]). One value,
+/// since every place that sets the one has to say the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FightLength {
+    pub seconds: Option<f64>,
+    pub timed: bool,
+}
+
+impl FightLength {
+    /// The timer's `average`, as a rotation takes it: whole seconds, within
+    /// what a fight can be.
+    pub fn of(average: &crate::boss_times::Average) -> FightLength {
+        FightLength {
+            seconds: Some(average.seconds.round().clamp(FIGHT_RANGE.0, FIGHT_RANGE.1)),
+            timed: true,
+        }
+    }
+}
 
 /// The kinds of enemy a rotation can be worked out against
 /// ([`Rotation::enemy`]).
@@ -463,6 +501,52 @@ impl Rotation {
         self.fight
             .filter(|s| !self.kills && s.is_finite())
             .map(|s| s.clamp(FIGHT_RANGE.0, FIGHT_RANGE.1))
+    }
+
+    /// The fight's length and whose it is, as the window sets them.
+    pub fn fight_length(&self) -> FightLength {
+        FightLength {
+            seconds: self.fight,
+            timed: self.fight_timed,
+        }
+    }
+
+    pub fn set_fight_length(&mut self, length: FightLength) {
+        self.fight = length.seconds;
+        self.fight_timed = length.timed;
+    }
+
+    /// Which of the boss timer's averages is this rotation's: the pinnacle
+    /// bosses' only for one set to fight them.
+    pub fn boss_kind(&self) -> crate::boss_times::Kind {
+        match self.enemy {
+            Some(Enemy::Pinnacle) => crate::boss_times::Kind::Pinnacle,
+            _ => crate::boss_times::Kind::Map,
+        }
+    }
+
+    /// Takes the boss timer's average as the fight's length, when it
+    /// follows it; whether the length changed.
+    ///
+    /// Not at every kill: each change has PoB work everything out again,
+    /// and makes a long search one for another fight. So the length is a
+    /// whole number of seconds, and moves only once the average is a
+    /// second or more away from it.
+    pub fn follow_timer(&mut self, averages: &crate::boss_times::Averages) -> bool {
+        let Some(average) = averages.of(self.boss_kind()).filter(|a| a.enough()) else {
+            return false;
+        };
+        if !self.fight_timed || self.kills {
+            return false;
+        }
+        let now = FightLength::of(&average);
+        // (`now` too: an average outside the range is never near.)
+        let near = |f: f64| Some(f) == now.seconds || (f - average.seconds).abs() < 1.0;
+        if self.fight.is_some_and(near) {
+            return false;
+        }
+        self.set_fight_length(now);
+        true
     }
 
     /// How many times the others' life the tough enemy has

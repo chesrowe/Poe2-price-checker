@@ -102,6 +102,10 @@ impl Rotation {
     pub fn code(&self) -> Result<String, String> {
         let mut sent = self.clone();
         sent.name = clean_name(&self.shown_name());
+        // The length goes along, not whose timer it's from: the receiver
+        // sees the sender's numbers, and an app without the timer can read
+        // the code.
+        sent.fight_timed = false;
         check(&sent)?;
         let json = serde_json::to_vec(&sent).map_err(|e| e.to_string())?;
         let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
@@ -426,6 +430,8 @@ mod tests {
             tough: Some(7.3),
             enemy: Some(Enemy::Pinnacle),
             fight: Some(12.5),
+            // Not sent, so not set (`fight_timed` says whose number it is here).
+            fight_timed: false,
             opener: Some(Opener {
                 off: true,
                 traps: vec![OpenerTrap {

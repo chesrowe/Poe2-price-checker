@@ -19,11 +19,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, RichText, Ui};
+use pricer_core::boss_times::{Average, Averages};
 use pricer_core::pack_layout::Preset;
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
-    EFFECT_CHOICES, Effect, Enemy, Kept, Lasts, Poisoned, Rotation, RotationResult, RotationWorked,
-    SERPENT_PARTS, Step, setting_label,
+    EFFECT_CHOICES, Effect, Enemy, FightLength, Kept, Lasts, Poisoned, Rotation, RotationResult,
+    RotationWorked, SERPENT_PARTS, Step, setting_label,
 };
 use serde_json::{Value, json};
 
@@ -93,6 +94,10 @@ pub struct RotationWindow {
     /// What came of the last copy or paste, shown beside the two buttons
     /// until the rotation is changed or another is shown.
     note: Option<Note>,
+    /// The boss timer's averages, to show and to follow.
+    averages: Averages,
+    /// What the timer was last followed by ([`RotationWindow::follow_timer`]).
+    followed: Option<(Averages, u64, PathBuf)>,
 }
 
 /// See [`RotationWindow::take_clip_ask`].
@@ -142,6 +147,8 @@ impl RotationWindow {
             renaming: false,
             clip_ask: None,
             note: None,
+            averages: Averages::default(),
+            followed: None,
         }
     }
 
@@ -211,9 +218,9 @@ impl RotationWindow {
     /// optimizer's goal. Written to the rotation itself, so there is one
     /// such number and everything that counts by it agrees: how long a
     /// boss lives is a fact of the player's fights, not of one search.
-    pub fn set_fight(&mut self, build: &Path, name: &str, fight: Option<f64>) {
+    pub fn set_fight(&mut self, build: &Path, name: &str, fight: FightLength) {
         if self.build.as_deref() == Some(build) && self.rotation.shown_name() == name {
-            self.rotation.fight = fight;
+            self.rotation.set_fight_length(fight);
             self.edited();
             return;
         }
@@ -234,6 +241,40 @@ impl RotationWindow {
         }
         self.kept_changed = changed_at(&store);
         self.kept_times += 1;
+    }
+
+    /// The boss timer's averages: the rotations of the build that follow it
+    /// take them ([`Rotation::follow_timer`]), the one shown and the others,
+    /// which the optimizer and Next passives can be going by.
+    ///
+    /// Called every frame, so it looks only when something it goes by has
+    /// changed. `keep`: not on a run that must leave the user's files alone,
+    /// which shows the averages and changes nothing by itself.
+    pub fn follow_timer(&mut self, averages: Averages, keep: bool) {
+        self.averages = averages;
+        let Some(build) = self.build.clone().filter(|_| keep) else {
+            return;
+        };
+        let by = (averages, self.kept_times, build);
+        if self.followed.as_ref() == Some(&by) {
+            return;
+        }
+        if self.rotation.follow_timer(&averages) {
+            self.edited();
+        }
+        // Read before writing, as `keep` does.
+        self.catch_up();
+        let key = crate::rotation::build_key(&by.2);
+        if self.kept.follow_timer(&key, &averages)
+            && let Some(store) = &self.store
+        {
+            if let Err(e) = crate::rotation::write_kept(store, &self.kept) {
+                tracing::warn!(error = format!("{e:#}"), "the timer's average not kept");
+            }
+            self.kept_changed = changed_at(store);
+            self.kept_times += 1;
+        }
+        self.followed = Some((averages, self.kept_times, by.2));
     }
 
     /// The build in use: its kept rotation is shown.
@@ -467,6 +508,7 @@ impl RotationWindow {
             "tough": self.rotation.tough,
             "enemy": self.rotation.enemy,
             "fight": self.rotation.fight,
+            "fight_timed": self.rotation.fight_timed,
             "opener": self.rotation.opener,
             "typing": self.typing,
             "note": self.note.as_ref().map(|n| &n.text),
@@ -1423,13 +1465,16 @@ fn enemy_row(ui: &mut Ui, rotation: &mut Rotation) -> bool {
 }
 
 /// How long the player's bosses last ([`Rotation::fight`]): here and with
-/// the optimizer's goal, the same number. True once a change is made: not
-/// at every step of a drag or key typed, as each is a round of PoB.
-pub fn fight_length(ui: &mut Ui, fight: &mut Option<f64>) -> bool {
+/// the optimizer's goal, the same number, typed or the boss timer's
+/// `average` of the bosses this rotation fights. True once a change is
+/// made: not at every step of a drag or key typed, as each is a round of
+/// PoB.
+pub fn fight_length(ui: &mut Ui, fight: &mut FightLength, average: Option<Average>) -> bool {
     use pricer_core::rotation::{FIGHT_RANGE, FIGHT_START};
+    let average = average.filter(Average::enough);
     let mut done = false;
     ui.horizontal(|ui| {
-        let mut on = fight.is_some();
+        let mut on = fight.seconds.is_some();
         if ui
             .checkbox(&mut on, "My bosses die in about")
             .on_hover_text(
@@ -1443,10 +1488,18 @@ pub fn fight_length(ui: &mut Ui, fight: &mut Option<f64>) -> bool {
             )
             .changed()
         {
-            *fight = on.then_some(FIGHT_START);
+            *fight = match (&average, on) {
+                (_, false) => FightLength::default(),
+                // A measured time beats a guess.
+                (Some(a), true) => FightLength::of(a),
+                (None, true) => FightLength {
+                    seconds: Some(FIGHT_START),
+                    timed: false,
+                },
+            };
             done = true;
         }
-        if let Some(seconds) = fight {
+        if let Some(seconds) = &mut fight.seconds {
             let resp = ui.add(
                 egui::DragValue::new(seconds)
                     .range(FIGHT_RANGE.0..=FIGHT_RANGE.1)
@@ -1455,12 +1508,60 @@ pub fn fight_length(ui: &mut Ui, fight: &mut Option<f64>) -> bool {
                     .update_while_editing(false)
                     .suffix(" seconds"),
             );
+            if resp.changed() {
+                // Set by hand: the timer's next average mustn't undo it.
+                fight.timed = false;
+            }
             done |= (resp.changed() && !resp.dragged()) || resp.drag_stopped();
         } else {
             ui.label(RichText::new("(off: counted as a long fight)").color(MUTED));
         }
     });
+    if fight.seconds.is_none() {
+        return done;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(20.0);
+        let Some(a) = average else {
+            let text = if fight.timed {
+                "Follows your boss timer once 3 kills are timed"
+            } else {
+                "Time 3 bosses with the hourglass to use your own average"
+            };
+            ui.label(RichText::new(text).color(MUTED));
+            return;
+        };
+        let mut timed = fight.timed;
+        if ui
+            .checkbox(
+                &mut timed,
+                format!("Use my boss timer ({})", average_words(&a)),
+            )
+            .on_hover_text(
+                "The length is your own average over your last 20 timed kills, and keeps up \
+                 with it as you time more. A rotation against a pinnacle boss goes by your \
+                 pinnacle kills, any other by the rest.",
+            )
+            .changed()
+        {
+            if timed {
+                *fight = FightLength::of(&a);
+            } else {
+                fight.timed = false;
+            }
+            done = true;
+        }
+    });
     done
+}
+
+/// `average 9.4 s over 12 kills`.
+fn average_words(a: &Average) -> String {
+    format!(
+        "average {} over {} kills",
+        pricer_core::boss_times::shown(a.seconds),
+        a.kills
+    )
 }
 
 /// The traps set before the boss wakes ([`Opener`]): the switch, and how many
@@ -1710,8 +1811,10 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
         }
     });
     // Enemies that die are fought from the start already.
-    if !r.rotation.kills && fight_length(ui, &mut r.rotation.fight) {
-        edited = true;
+    if !r.rotation.kills {
+        let mut length = r.rotation.fight_length();
+        edited |= fight_length(ui, &mut length, r.averages.of(r.rotation.boss_kind()));
+        r.rotation.set_fight_length(length);
     }
     if !r.rotation.kills && opener_row(ui, &mut r.rotation, worked) {
         edited = true;
@@ -2427,15 +2530,52 @@ mod tests {
 
         // The optimizer sets a fight's length: of the one shown, and of
         // another (picking neither), a write since the last look kept.
-        w.set_fight(build, "Third", Some(10.0));
+        let given = |seconds| FightLength {
+            seconds: Some(seconds),
+            timed: false,
+        };
+        w.set_fight(build, "Third", given(10.0));
         assert_eq!(w.rotation.fight, Some(10.0));
         elsewhere("Fourth", 30);
-        w.set_fight(build, "Mapping", Some(25.0));
+        w.set_fight(build, "Mapping", given(25.0));
         let kept = crate::rotation::read_kept(&store);
         assert_eq!(kept.names(&key)[0], "Fourth");
         let of = |name: &str| kept.named(&key, Some(name)).unwrap().fight;
         assert_eq!((of("Third"), of("Mapping")), (Some(10.0), Some(25.0)));
         assert_eq!(of("Fourth"), None);
+
+        // The boss timer's average: for the ones that follow it, shown
+        // ("Fourth", picked up from elsewhere just now) or not, and kept.
+        // "Third", typed by hand, stays.
+        assert_eq!(w.rotation.name, "Fourth");
+        let timed = FightLength {
+            seconds: Some(10.0),
+            timed: true,
+        };
+        w.set_fight(build, "Fourth", timed);
+        w.set_fight(build, "Mapping", timed);
+        let averages = Averages {
+            map: Some(Average {
+                seconds: 7.2,
+                kills: 4,
+                fastest: 6.0,
+                slowest: 9.0,
+            }),
+            pinnacle: None,
+        };
+        // Not on a run that must leave the files alone.
+        w.follow_timer(averages, false);
+        assert_eq!(w.rotation.fight, Some(10.0));
+        w.follow_timer(averages, true);
+        assert_eq!(w.rotation.fight, Some(7.0));
+        let kept = crate::rotation::read_kept(&store);
+        let of = |name: &str| kept.named(&key, Some(name)).unwrap().fight;
+        assert_eq!((of("Fourth"), of("Mapping")), (Some(7.0), Some(7.0)));
+        assert_eq!(of("Third"), Some(10.0));
+        // And no write a frame.
+        let times = w.kept_times();
+        w.follow_timer(averages, true);
+        assert_eq!(w.kept_times(), times);
     }
 
     /// What was unfolded, picked or being renamed was the old build's

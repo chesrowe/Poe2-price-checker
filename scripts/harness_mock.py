@@ -81,6 +81,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
         (cache / name).unlink(missing_ok=True)
     # And the death journal.
     shutil.rmtree(cache / "deaths", ignore_errors=True)
+    # And kills timed by an earlier run: they'd count in this one's average.
+    (cache / "boss_times.json").unlink(missing_ok=True)
     # The loot filter starts from its defaults, and writes only to the
     # run's own folder (never the game's).
     (out / "loot_filter.json").unlink(missing_ok=True)

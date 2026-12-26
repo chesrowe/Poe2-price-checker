@@ -173,6 +173,8 @@ crates/
                                        storm.rs: storms that hit by themselves;
                                        withered.rs: Withered building up;
                                        lives.rs: enemies that die, averaged over a range of lives)
+    boss_times.rs                      the boss timer: the clock, the kills timed by hand, the
+                                       averages (map and pinnacle apart) a rotation can follow
     build_compare.rs                   a build against itself with a search's changes: every
                                        stat now and after, rotations, what the score is
     pack_layout.rs                     where the enemies stand: preset layouts in metres,
@@ -235,6 +237,7 @@ crates/
                                        account_xp.json), the log followed into cache road.json; `road`
     deaths.rs                          the death journal's files (cache deaths/: journal.json, the
                                        pictures); `deaths`, `deaths --picture`
+    boss_times.rs                      the boss timer's file (cache boss_times.json); `boss-times`
     recap.rs                           a picture of the screen (GDI) and Windows' own text reading
                                        (Windows.Media.Ocr) of the game's Death Summary in it
     pob.rs                             the PoB build in use: found, read again when saved; `pob`,
@@ -324,8 +327,9 @@ crates/
                                        renews the POESESSID; craft.rs:
                                        the crafting simulator's window; road.rs: the Endgame
                                        tracker (a tab each: the Road to 100, with the omen's
-                                       reminders, and deaths.rs: the Death journal, with the
-                                       note after a death); campaign.rs:
+                                       reminders, deaths.rs: the Death journal, with the
+                                       note after a death, and boss_timer.rs: Boss times,
+                                       with the hourglass over the game); campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
                                        the game's look (game_look); clip.rs:
