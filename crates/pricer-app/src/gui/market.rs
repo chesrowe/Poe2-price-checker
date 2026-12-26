@@ -22,6 +22,7 @@ use pricer_core::runeshape;
 use pricer_core::waystone::Mark;
 use pricer_net::pricer::MarketQuote;
 
+use super::flips::FlipsTab;
 use super::panel::{BAD, MUTED, PRICE, RISING, chart, money};
 use super::shop::ShopTab;
 use super::stash_search::StashTab;
@@ -41,6 +42,8 @@ pub const LIVE: usize = TABS.len() + 2;
 pub const SHOP: usize = TABS.len() + 3;
 /// The Stash search tab's index: text for the game's own search box.
 pub const STASH: usize = TABS.len() + 4;
+/// The Flips tab's index: what to buy and sell on (`super::flips`).
+pub const FLIPS: usize = TABS.len() + 5;
 /// How many new listings an alert keeps.
 const HITS_KEPT: usize = 30;
 
@@ -241,6 +244,8 @@ pub struct Market {
     pub shop: ShopTab,
     /// The Stash search tab.
     pub stash: StashTab,
+    /// The Flips tab.
+    pub flips: FlipsTab,
     /// The recent checks, for the Recent tab.
     pub history: History,
     /// The Runeshape Rewards tab: only this kind of reward
@@ -272,10 +277,11 @@ impl BoardsFor {
 }
 
 impl Market {
-    pub fn new(shop: ShopTab, stash: StashTab) -> Self {
+    pub fn new(shop: ShopTab, stash: StashTab, flips: FlipsTab) -> Self {
         Self {
             shop,
             stash,
+            flips,
             open: false,
             tab: 0,
             favourites: Vec::new(),
@@ -521,6 +527,11 @@ impl Market {
         self.open && !self.searching() && self.tab == SHOP
     }
 
+    /// Whether the Flips tab is on screen.
+    pub fn shows_flips(&self) -> bool {
+        self.open && !self.searching() && self.tab == FLIPS
+    }
+
     /// Whether the Kalguuran gems' tab has an answer that a newly found
     /// price should replace. While one is on its way it may have missed the
     /// price, so the caller waits.
@@ -592,6 +603,9 @@ impl Market {
         if self.tab == STASH {
             return true;
         }
+        if self.tab == FLIPS {
+            return self.flips.settled();
+        }
         if self.tab == LIVE {
             return self
                 .live
@@ -660,6 +674,7 @@ fn tab_name(tab: usize) -> &'static str {
         LIVE => "Live",
         SHOP => "My shop",
         STASH => "Stash search",
+        FLIPS => "Flips",
         i => TABS.get(i).map_or("Market at a glance", |t| t.label),
     }
 }
@@ -714,6 +729,18 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
         {
             m.show_tab(STASH);
         }
+        // Counted as the live alerts are: found since the tab was looked at.
+        let label = match m.flips.unseen() {
+            0 => "Flips".to_owned(),
+            n => format!("Flips ({n} new)"),
+        };
+        if ui
+            .selectable_label(picked(FLIPS), label)
+            .on_hover_text("Things for sale under their price, to buy and sell on")
+            .clicked()
+        {
+            m.show_tab(FLIPS);
+        }
         for (i, tab) in TABS.iter().enumerate() {
             if ui.selectable_label(picked(i), tab.label).clicked() {
                 m.show_tab(i);
@@ -758,6 +785,9 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     }
     if m.tab == STASH {
         return super::stash_search::contents(ui, &mut m.stash, height).or(used);
+    }
+    if m.tab == FLIPS {
+        return super::flips::contents(ui, &mut m.flips, icons, height).or(used);
     }
     if m.tab == FAVOURITES {
         return favourites(ui, m, &filter, icons, height).or(used);
@@ -1551,6 +1581,7 @@ mod tests {
         Market::new(
             ShopTab::new(nowhere, true, false),
             StashTab::new(nowhere, false),
+            FlipsTab::new(nowhere, true, false),
         )
     }
 

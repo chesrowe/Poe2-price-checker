@@ -1,0 +1,26 @@
+{
+  "about": "The flip finder's note: what is found while the player is in a map waits, counted on the menu's Market row, and comes up once the game's log says hideout, with the price, what to sell it for and what the others ask. \"Open Flips\" opens the Market on that tab with it listed, and it isn't told twice.",
+  "steps": [
+    {"client_log": ["2026/12/25 10:00:00 1 a [DEBUG Client 1] Generating level 79 area \"MapOasis\" with seed 5"]},
+    {"config": {"flip_watch": true, "flip_spend": "1 divine"}},
+    {"wait_ms": 8000},
+    {"expect_state": {"path": "/market/flips/waiting", "equals": 1}},
+    {"expect_state": {"path": "/market/flips/unseen", "equals": 1}},
+    {"expect_state": {"path": "/market/flips/note", "equals": null}},
+    {"expect_state": {"path": "/menu/0/news", "equals": 1}},
+    {"client_log": ["2026/12/25 10:10:00 1 a [DEBUG Client 1] Generating level 65 area \"HideoutFelled\" with seed 1"]},
+    {"wait_for": "For sale too cheap"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "flip_note"}},
+    {"expect_text": "Mock Loop, Ruby Ring"},
+    {"expect_text": "The next cheapest ask"},
+    {"shot": "note.png"},
+    {"click": "Open Flips"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "market"}},
+    {"wait_for": "See all 7 like it"},
+    {"shot": "listed.png"},
+    {"expect_state": {"path": "/market/flips/unseen", "equals": 0}},
+    "close_window",
+    {"wait_ms": 1000},
+    {"expect_no_text": "For sale too cheap"}
+  ]
+}

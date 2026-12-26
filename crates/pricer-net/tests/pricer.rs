@@ -1365,6 +1365,155 @@ async fn the_upgrade_watch_never_searches_twice_in_a_look() {
     assert!(matches!(e, pricer_net::NetError::RateLimited { .. }), "{e}");
 }
 
+/// A ring for the flip finder: three good mods, for `price` exalted.
+fn flip_ring(id: &str, price: f64) -> serde_json::Value {
+    let mods = [
+        ("+110 to maximum Life", "P1"),
+        ("+42% to Fire Resistance", "S1"),
+        ("18% increased Rarity of Items found", "S1"),
+    ]
+    .map(|(text, tier)| {
+        serde_json::json!({ "description": text, "mods": [{ "name": text, "tier": tier }] })
+    });
+    serde_json::json!({
+        "id": id,
+        "listing": {
+            "account": { "name": format!("{id}#1") }, "fee": 9,
+            "price": { "type": "~price", "amount": price, "currency": "exalted" },
+        },
+        "item": {
+            "rarity": "Rare", "name": "Doom Loop", "baseType": "Ruby Ring",
+            "typeLine": "Ruby Ring", "ilvl": 80, "identified": true, "explicitMods": mods,
+        }
+    })
+}
+
+/// A flip takes two looks, each of one search and one fetch: the first finds
+/// a cheap ring, the second what its like asks (a divine is 908 exalted).
+/// With only a price check's room left, a third sends nothing.
+#[tokio::test]
+async fn the_flip_finder_leaves_room_for_a_price_check() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    let likes = ids("b", 5);
+    let search = |id: &str, found: &[String], used: u32| {
+        json(search_answer(id, found, found.len() as u64))
+            .insert_header("X-Rate-Limit-Policy", "trade-search-request-limit")
+            .insert_header("X-Rate-Limit-Rules", "Ip")
+            .insert_header("X-Rate-Limit-Ip", "10:10:60")
+            .insert_header("X-Rate-Limit-Ip-State", format!("{used}:10:0"))
+    };
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains("3days"))
+        .and(body_string_contains(SECURABLE))
+        .respond_with(search("hunt", &["cheap".to_owned()], 5))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(SECURABLE))
+        .respond_with(search("like", &likes, 8))
+        .with_priority(9)
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let fetch =
+        |rings: Vec<serde_json::Value>| json(serde_json::json!({ "result": rings }).to_string());
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/cheap"))
+        .respond_with(fetch(vec![flip_ring("cheap", 100.0)]))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let dearer = likes.iter().enumerate();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", likes.join(","))))
+        .respond_with(fetch(
+            dearer
+                .map(|(i, id)| flip_ring(id, 2000.0 + 100.0 * i as f64))
+                .collect(),
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let look = |watch, now| pricer.flip_look(watch, "1 divine", "1 divine", None, now);
+    let (watch, first) = look(pricer_core::flips::Watch::default(), 1000).await;
+    assert!(!first.unwrap().unwrap().new);
+    assert!(watch.finds.is_empty());
+    let (watch, second) = look(watch, 1100).await;
+    assert!(second.unwrap().unwrap().new);
+    let [find] = &watch.finds[..] else {
+        panic!("{:?}", watch.finds)
+    };
+    assert_eq!(find.listing.id, "cheap");
+    assert_eq!(find.others.len(), 3);
+    // Sold for 95% of 2000.
+    assert!((find.gain - 1800.0).abs() < 1.0, "{}", find.gain);
+    // 8 of 10 used: a price check's three wouldn't fit any more.
+    let (after, third) = look(watch.clone(), 1200).await;
+    let e = third.unwrap_err();
+    assert!(matches!(e, NetError::RateLimited { .. }), "{e}");
+    assert_eq!(after.finds, watch.finds, "what was found stays");
+    assert_eq!(after.looks, 2, "it wasn't a look");
+}
+
+/// The currency list asks poe.ninja for a few items' pages, each kept, and
+/// the trade site for nothing.
+#[tokio::test]
+async fn currency_flips_come_from_poe_ninja_alone() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("type", "Ritual"))
+        .respond_with(json(fixture("http/ninja", "exchange_ritual.json")))
+        .mount(&sites.ninja)
+        .await;
+    let details = "/poe2/api/economy/exchange/current/details";
+    let page = serde_json::json!({
+        "item": { "id": "chaos", "name": "Chaos Orb" },
+        "pairs": [
+            { "id": "divine", "rate": 0.1, "volumePrimaryValue": 5000 },
+            { "id": "exalted", "rate": 45.4, "volumePrimaryValue": 5000 },
+        ],
+    });
+    Mock::given(method("GET"))
+        .and(path(details))
+        .and(query_param("id", "chaos-orb"))
+        .respond_with(json(page.to_string()))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(details))
+        .respond_with(json(r#"{"item":{},"pairs":[]}"#))
+        .with_priority(9)
+        .mount(&sites.ninja)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let first = pricer.currency_flips("").await.unwrap();
+    // 45.4 exalted are half the 0.1 divine it sells for.
+    let [gap] = &first.flips.gaps[..] else {
+        panic!("{first:?}")
+    };
+    assert_eq!(&*gap.buy.currency, "exalted");
+    assert!((gap.percent - 100.0).abs() < 1.0, "{}", gap.percent);
+    let sent = sites.ninja.received_requests().await.unwrap().len();
+    assert!(sent <= 3 + pricer_core::currency_flips::ASKED, "{sent}");
+    assert_eq!(pricer.currency_flips("").await.unwrap().flips, first.flips);
+    let again = sites.ninja.received_requests().await.unwrap().len();
+    assert_eq!(again, sent, "kept an hour");
+    assert!(sites.trade.received_requests().await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn an_upgrade_search_too_complex_is_smaller_the_next_time() {
     let sites = Sites::new().await;

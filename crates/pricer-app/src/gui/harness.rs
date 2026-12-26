@@ -2251,6 +2251,7 @@ fn market_tab(name: &str) -> Option<usize> {
         "live" => Some(super::market::LIVE),
         "my shop" => Some(super::market::SHOP),
         "stash search" => Some(super::market::STASH),
+        "flips" => Some(super::market::FLIPS),
         _ => tabs
             .iter()
             .position(|t| Some(t) == pricer_core::market::tab(name)),
@@ -2288,7 +2289,7 @@ fn ready(app: &App) -> bool {
         Content::Campaign => app.campaign.settled(),
         Content::Road => app.road.settled() && app.deaths.settled(),
         Content::DeathNote => app.deaths.settled(),
-        Content::UpgradeNote => true,
+        Content::UpgradeNote | Content::FlipNote => true,
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
@@ -2369,6 +2370,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Road => json!({ "kind": "road" }),
             Content::DeathNote => json!({ "kind": "death_note" }),
             Content::UpgradeNote => json!({ "kind": "upgrade_note" }),
+            Content::FlipNote => json!({ "kind": "flip_note" }),
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
@@ -2444,6 +2446,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "upgrade_watch": c.upgrade_watch,
             "upgrade_budget": c.upgrade_budget,
             "upgrade_skip": c.upgrade_skip,
+            "flip_watch": c.flip_watch,
+            "flip_spend": c.flip_spend,
+            "flip_profit": c.flip_profit,
             "pob_skill": c.pob_skill,
             "pob_patches_off": c.pob_patches_off,
         });
@@ -2510,6 +2515,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "shop": m.shop.state(),
         // The Stash search tab: the text it made.
         "stash": m.stash.state(),
+        // The Flips tab: its finds, its note and the currency list.
+        "flips": m.flips.state(),
         "live_alerts": m.live.len(),
         "live": live,
         "session": app.session.is_some(),

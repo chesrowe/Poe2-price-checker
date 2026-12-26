@@ -55,6 +55,13 @@ the real site does, so taking that one by mistake would show.
 The Trader's searches: a weighted one finds made-up rares of the category
 asked for, and one for a unique by name made-up copies of that unique.
 
+The flip finder's searches for cheap rares (known by their "listed in the last
+three days") find rings alone (FLIP_RINGS): a good one asking far too little
+among poor ones. The search for its like that follows finds as good ones
+asking what they are worth. poe.ninja's page of an exchange item (`details`)
+is made up for a few (EXCHANGE_ITEMS): one with a gap between its markets,
+one off its week's average.
+
 A live search (`/api/trade2/live/...`, a WebSocket) accepts any session,
 says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
 and closes after a few seconds (a `live` control changes both). The log says whether a cookie came, never
@@ -272,6 +279,38 @@ SHOP = [
 ]
 
 
+# The flip finder's rings: (price in exalted, mods with their tiers). The
+# hunt finds HUNTED, the search for the first one's like finds ALIKE.
+GOOD_RING = [("+110 to maximum Life", "P1"), ("+42% to Fire Resistance", "S1"),
+             ("18% increased Rarity of Items found", "S1")]
+POOR_RING = [("+20 to maximum Life", "P9"), ("+8% to Fire Resistance", "S8")]
+HUNTED = [(30, GOOD_RING), (31, POOR_RING), (32, POOR_RING)]
+# (A divine is 3939 exalted in the fixtures.)
+ALIKE = [(30, GOOD_RING)] + [(8000 + 500 * i, GOOD_RING) for i in range(6)]
+
+# poe.ninja's page of an exchange item, by its details id: what one costs in
+# each market (at the fixture's rates: see `ninja_item`), as a multiple of
+# its price, and that rate's multiple of the week before.
+EXCHANGE_ITEMS = {
+    "chaos-orb": ("chaos", {"divine": (1.0, 1.0), "exalted": (1.0, 1.25)}),
+    "divine-orb": ("divine", {"exalted": (1.0, 1.0)}),
+    "perfect-chaos-orb": ("perfect-chaos-orb",
+                          {"divine": (1.0, 1.0), "exalted": (0.85, 1.0)}),
+}
+
+
+def flip_ring(id_, i, price, mods, now):
+    """A ring the flip finder finds, as the trade site gives one."""
+    sold = listing(0, now, "varied")
+    sold["price"] = {"type": "~price", "amount": price, "currency": "exalted"}
+    sold["account"]["name"] = f"Ringer{i}#0001" if id_.startswith("F") or i else "Ringer0#0001"
+    return {"id": id_, "listing": sold, "item": {
+        "id": id_, "rarity": "Rare", "name": "Mock Loop", "typeLine": "Ruby Ring",
+        "baseType": "Ruby Ring", "ilvl": 80, "identified": True, "frameType": 2,
+        "explicitMods": [{"description": text, "mods": [{"name": text, "tier": tier}]}
+                         for text, tier in mods]}}
+
+
 def listing(i, now, scenario, priced_in=None):
     """The made-up `listing` part of result `i`."""
     if scenario in ("fixed", "regals") and not priced_in and i % 5 != 4:
@@ -474,6 +513,9 @@ class Mock:
         # Each seller's listings handed out so far, for "Travel to
         # Hideout"'s search for one listing (see the docstring).
         self.sellers = {}
+        # The flip finder has looked for cheap rares: a search for a ring's
+        # like is its next (see the docstring).
+        self.hunted = False
         # Which of SHOP are for sale (see `control`).
         self.shop = list(range(len(SHOP)))
         # How the whisper endpoint answers: `done`, or `demand` (in demand
@@ -652,6 +694,11 @@ class Mock:
                 i = int(number)
                 out.append({"id": id_, "listing": listing(i, now, self.scenario),
                             "item": unique_item(i, name, base)})
+                continue
+            if id_[0] in "FG":
+                i = int(id_[1:])
+                price, mods = (HUNTED if id_[0] == "F" else ALIKE)[i]
+                out.append(flip_ring(id_, i, price, mods, now))
                 continue
             if id_.startswith("W"):
                 number, _, category = id_[1:].partition(".")
@@ -915,10 +962,30 @@ class Mock:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def ninja_item(self, details_id):
+                """The page of one of EXCHANGE_ITEMS, its rates worked out
+                from the Currency fixture's prices."""
+                if details_id not in EXCHANGE_ITEMS:
+                    return self.send({"item": {}, "pairs": []}, trade=False)
+                id_, markets = EXCHANGE_ITEMS[details_id]
+                board = json.loads((ROOT / "ninja" / EXCHANGE["Currency"]).read_bytes())
+                worth = {l["id"]: l["primaryValue"] for l in board["lines"]}
+                item = next(i for i in board["items"] if i["id"] == id_)
+                pairs = []
+                for currency, (now, change) in markets.items():
+                    rate = worth[id_] / worth[currency] * now
+                    pairs.append({
+                        "id": currency, "rate": rate, "volumePrimaryValue": 5000,
+                        "history": [{"rate": rate}] + [{"rate": rate / change}] * 9,
+                    })
+                self.send({"item": item, "pairs": pairs}, trade=False)
+
             def ninja(self, p):
                 if p.endswith("/leagues"):
                     return self.send((ROOT / "ninja" / "leagues.json").read_bytes(), trade=False)
                 kind = self.query().get("type", "")
+                if p.endswith("/exchange/current/details"):
+                    return self.ninja_item(self.query().get("id", ""))
                 if "/exchange/" in p:
                     name = EXCHANGE.get(kind, "exchange_currency_empty.json")
                     return self.send((ROOT / "ninja" / name).read_bytes(), trade=False)
@@ -959,6 +1026,9 @@ class Mock:
                         ids = list(mock.sellers.get(seller, []))
                     return self.send({"id": "mock-seller", "result": ids, "total": len(ids)})
                 found = mock.found()
+                if (rings := self.flips(body)) is not None:
+                    return self.send({"id": "mock-flips", "result": rings,
+                                      "total": len(rings)})
                 try:
                     query = json.loads(body)["query"]
                     # The Trader looking a unique up by name. A price check
@@ -995,6 +1065,23 @@ class Mock:
                         seen.add(seller)
                     ids = kept
                 self.send({"id": "mock", "result": ids, "total": found})
+
+            def flips(self, body):
+                """The flip finder's rings, for its searches; None for any
+                other search."""
+                try:
+                    filters = json.loads(body)["query"]["filters"]
+                    trade = filters["trade_filters"]["filters"]
+                    category = filters["type_filters"]["filters"]["category"]["option"]
+                except (ValueError, KeyError, TypeError):
+                    return None
+                if trade.get("indexed", {}).get("option") == "3days":
+                    mock.hunted = True
+                    ring = category == "accessory.ring" and mock.found()
+                    return [f"F{i}" for i in range(len(HUNTED))] if ring else []
+                if mock.hunted and category == "accessory.ring":
+                    return [f"G{i}" for i in range(len(ALIKE))]
+                return None
 
             def whisper(self, body):
                 """The whisper endpoint "Travel to Hideout" presses: 401

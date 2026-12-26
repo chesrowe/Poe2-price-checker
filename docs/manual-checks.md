@@ -2077,6 +2077,16 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       the game, "Travel to hideout" works, and the item, once bought and
       imported, gains about what the note said.
 
+### Flips (the Market's Flips tab)
+
+- [ ] On the real trade site: with a limit set, an evening's looks find rares
+      whose "others ask" really are as good or worse, and the note comes up
+      in town only. Not automated: the stand-in has one made-up ring.
+- [ ] A price check pressed during a look is never refused for it.
+- [ ] Judgement: do the finds sell for about what "sell for" says?
+- [ ] The Currency list's gaps are there on the exchange in the game, and
+      what the gold fee leaves of them.
+
 ### The Trader (Path of Building's "Trade for these items")
 
 - [ ] (Harness, `trader`) The Trader lists the fixture build's slots;
