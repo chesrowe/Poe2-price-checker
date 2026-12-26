@@ -58,6 +58,7 @@ pub mod route;
 pub mod runeshape;
 pub mod sheet;
 pub mod socketables;
+pub mod stash_search;
 pub mod stats;
 pub mod steps;
 pub mod trade;

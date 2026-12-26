@@ -141,7 +141,7 @@ pub fn remark(
 }
 
 /// Two templates are one mod: the same words, case and spacing aside.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     let words = |s: &str| {
         s.split_whitespace()
             .map(str::to_lowercase)
