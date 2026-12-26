@@ -16,6 +16,7 @@
 
 pub mod abyss;
 pub mod advisor;
+pub mod advisor_words;
 pub mod coe;
 pub mod desc;
 pub mod forge;

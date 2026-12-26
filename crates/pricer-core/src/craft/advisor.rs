@@ -31,6 +31,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::abyss::Bone;
+use super::coe::BoneSlot;
 use super::desc::Descriptions;
 use super::forge::{Mark, Material};
 use super::kit::{Kit, Pool};
@@ -63,6 +64,11 @@ pub enum Use {
     /// A reforging material on the item's worst modifier it can mark, and
     /// the Reforging Bench.
     Reforge(CurrencyDef, Material),
+    /// The Well of Souls, for an item that still has an Unrevealed modifier
+    /// (copied between the bone and the reveal). Costs nothing by itself.
+    Reveal,
+    /// The Reforging Bench, for an item that already has a mark.
+    Bench,
 }
 
 /// One step: what is used, with which omens.
@@ -83,10 +89,12 @@ impl Move {
     /// Everything it uses up, by the game's names, the currency first.
     pub fn uses(&self, data: &CraftData) -> Vec<String> {
         let first = match &self.what {
-            Use::Orb(o) => o.name(),
-            Use::Essence(d) | Use::Bone(d, _) | Use::Reforge(d, _) => d.name.clone(),
+            Use::Orb(o) => Some(o.name()),
+            Use::Essence(d) | Use::Bone(d, _) | Use::Reforge(d, _) => Some(d.name.clone()),
+            Use::Reveal | Use::Bench => None,
         };
-        std::iter::once(first)
+        first
+            .into_iter()
             .chain(self.omens.iter().filter_map(|&o| omen_name(o, data)))
             .collect()
     }
@@ -108,6 +116,10 @@ pub enum Then {
 /// two good ones.
 const GO_ON: [f64; 4] = [0.0, 5.0, 8.0, 11.0];
 
+/// A good mod's worth: a T3 life. Options at a reveal worse than this are
+/// rolled again, and the window names only better ones among the good news.
+pub(super) const GOOD: f64 = 5.0;
+
 /// What currencies cost, by the game's names, in Exalted Orbs.
 pub type Costs = HashMap<String, f64>;
 
@@ -117,6 +129,8 @@ pub type Costs = HashMap<String, f64>;
 pub struct Market {
     /// (score, price) of each item priced.
     found: Vec<(f64, f64)>,
+    /// Scores the trade site had no answer for: not asked about again.
+    nobody: Vec<f64>,
 }
 
 impl Market {
@@ -146,6 +160,12 @@ impl Market {
         if score.is_finite() && price.is_finite() {
             self.found.push((score, price.max(0.5)));
         }
+    }
+
+    /// Learns that nobody sells anything like an item of this score, so
+    /// there is no price to learn: it isn't asked for again.
+    pub fn no_price(&mut self, score: f64) {
+        self.nobody.push(score);
     }
 
     /// How many real prices it rests on.
@@ -297,7 +317,8 @@ impl<'a> Bench<'a> {
         }
     }
 
-    fn worth(&self, m: &ItemMod) -> f64 {
+    /// A mod's worth on this base.
+    pub(super) fn worth(&self, m: &ItemMod) -> f64 {
         match m.id.as_deref().and_then(|id| self.worth.get(id)) {
             Some(w) => *w,
             // A mark or an Unrevealed mod shows nothing to buy.
@@ -319,6 +340,31 @@ impl<'a> Bench<'a> {
     pub fn moves(&self, session: &Session) -> Vec<Move> {
         use OmenKind as O;
         const TIERS: [Tier; 3] = [Tier::Normal, Tier::Greater, Tier::Perfect];
+        let known = |m: &Move| m.omens.iter().all(|&o| omen_name(o, &self.data).is_some());
+        // Half way through a craft: that is finished first, or the item is
+        // judged without the modifier it is about to have.
+        let half_way = if session.can_reveal() {
+            vec![
+                Move {
+                    what: Use::Reveal,
+                    omens: Vec::new(),
+                },
+                Move {
+                    what: Use::Reveal,
+                    omens: vec![O::AbyssalEchoes],
+                },
+            ]
+        } else if session.can_reforge() {
+            vec![Move {
+                what: Use::Bench,
+                omens: Vec::new(),
+            }]
+        } else {
+            Vec::new()
+        };
+        if !half_way.is_empty() {
+            return half_way.into_iter().filter(known).collect();
+        }
         let mut out = Vec::new();
         let mut orbs = |kind: OrbKind, omens: &[&[OmenKind]]| {
             let tiers = if kind.tiered() {
@@ -410,15 +456,25 @@ impl<'a> Bench<'a> {
         for def in &self.data.currencies {
             if let Some(bone) = Bone::from_id(&def.id) {
                 if session.bone_refuses(bone, &self.kit.coe).is_none() {
-                    for omens in [
-                        &[][..],
-                        &[O::SinistralNecromancy][..],
-                        &[O::DextralNecromancy][..],
-                    ] {
+                    let mut add = |omens: &[OmenKind]| {
                         out.push(Move {
                             what: Use::Bone(def.clone(), bone),
                             omens: omens.to_vec(),
                         });
+                    };
+                    add(&[]);
+                    add(&[O::SinistralNecromancy]);
+                    add(&[O::DextralNecromancy]);
+                    add(&[O::AbyssalEchoes]);
+                    // The lords' omens do nothing for armour. With the omen
+                    // that keeps to suffixes and the one that rolls the
+                    // options again: how the dearest modifiers are aimed at.
+                    if bone.slot != BoneSlot::Rib {
+                        for lord in [O::Sovereign, O::Liege, O::Blackblooded] {
+                            add(&[lord]);
+                            add(&[lord, O::SinistralNecromancy, O::AbyssalEchoes]);
+                            add(&[lord, O::DextralNecromancy, O::AbyssalEchoes]);
+                        }
                     }
                 }
             } else if let Some(material) = Material::from_id(&def.id)
@@ -433,7 +489,7 @@ impl<'a> Bench<'a> {
             }
         }
         // An omen the game's files don't have can't be told about or priced.
-        out.retain(|m| m.omens.iter().all(|&o| omen_name(o, &self.data).is_some()));
+        out.retain(known);
         out
     }
 
@@ -456,7 +512,7 @@ impl<'a> Bench<'a> {
 
     /// Does `m`, the game's rolls rolled. `Err`: it can't be done.
     fn play(&self, s: &mut Session, m: &Move, dice: &mut Dice) -> Result<(), String> {
-        let (data, coe, pool, d) = (&self.data, &self.kit.coe, &self.entries[..], &wordless());
+        let (data, coe, pool) = (&self.data, &self.kit.coe, &self.entries[..]);
         s.omens.clone_from(&m.omens);
         match &m.what {
             Use::Orb(orb) => s.use_orb(*orb, data, pool)?,
@@ -471,23 +527,42 @@ impl<'a> Bench<'a> {
                 s.mark(at, data, pool)?;
                 s.start_reforge(data, pool)?;
             }
+            Use::Reveal => {}
+            Use::Bench => s.start_reforge(data, pool)?,
         }
         // An omen that didn't apply would stay for the next orb: nobody
         // would have it active.
         s.omens.clear();
         self.roll(s, dice)?;
-        if matches!(m.what, Use::Bone(..)) && s.can_reveal() {
-            s.start_reveal(data, coe)?;
-            s.roll_reveal(data, dice)?;
-            let best = s
-                .reveal_offers(data)
-                .into_iter()
-                .max_by(|a, b| self.worth[&a.m.id].total_cmp(&self.worth[&b.m.id]))
-                .ok_or("nothing to reveal")?
-                .m;
-            s.reveal(best, data, pool, d, dice)?;
+        if matches!(m.what, Use::Bone(..) | Use::Reveal) && s.can_reveal() {
+            self.reveal(s, m.omens.contains(&OmenKind::AbyssalEchoes), dice)?;
         }
         Ok(())
+    }
+
+    /// Reveals the Unrevealed modifier as the best of the options. With an
+    /// Omen of Abyssal Echoes (`echoes`), poor options are rolled again.
+    fn reveal(&self, s: &mut Session, echoes: bool, dice: &mut Dice) -> Result<(), String> {
+        let (data, coe, pool) = (&self.data, &self.kit.coe, &self.entries[..]);
+        if echoes {
+            s.omens = vec![OmenKind::AbyssalEchoes];
+        }
+        s.start_reveal(data, coe)?;
+        s.omens.clear();
+        s.roll_reveal(data, dice)?;
+        let best = |s: &Session| {
+            s.reveal_offers(data)
+                .into_iter()
+                .map(|o| (self.worth[&o.m.id], o.m))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+        };
+        let mut pick = best(s);
+        if pick.is_some_and(|(worth, _)| worth < GOOD) && s.reveal_rolls_left() > 0 {
+            s.roll_reveal(data, dice)?;
+            pick = best(s);
+        }
+        let (_, m) = pick.ok_or("nothing to reveal")?;
+        s.reveal(m, data, pool, &wordless(), dice)
     }
 
     /// Rolls whatever the step in use still asks.
@@ -538,10 +613,15 @@ impl<'a> Bench<'a> {
 
 /// One run of a craft: what the item ended as, and what it took.
 #[derive(Debug, Clone)]
-struct Run {
-    item: CraftItem,
-    score: f64,
-    spent: f64,
+pub(super) struct Run {
+    /// The item as the first step left it: what the player has in hand when
+    /// the advisor is asked again.
+    pub after: CraftItem,
+    /// Whether more was used on it after that.
+    pub went_on: bool,
+    pub item: CraftItem,
+    pub score: f64,
+    pub spent: f64,
 }
 
 /// A craft, judged.
@@ -563,7 +643,7 @@ pub struct Advice {
     /// A bad run (1 in 10 is worse) and a good one (1 in 10 is better).
     pub bad: f64,
     pub good: f64,
-    runs: Vec<Run>,
+    pub(super) runs: Vec<Run>,
 }
 
 /// The advisor's answer.
@@ -599,7 +679,10 @@ impl Advised {
         for r in runs() {
             *money.entry((r.score / width) as i64).or_default() += price(r.score).max(0.1);
         }
-        let checked = |band: i64| market.found.iter().any(|(s, _)| (s / width) as i64 == band);
+        let checked = |band: i64| {
+            let asked = market.found.iter().map(|(s, _)| s).chain(&market.nobody);
+            asked.into_iter().any(|s| (s / width) as i64 == band)
+        };
         let all: f64 = money.values().sum();
         let (band, _) = money
             .into_iter()
@@ -656,8 +739,10 @@ pub fn currencies(kit: &Kit, session: &Session) -> Vec<String> {
                 OmenKind::from_id(&o.id).is_some_and(|k| match k.target() {
                     Target::Orb(orb) => orb != OrbKind::Vaal,
                     Target::Essence => true,
-                    Target::Desecration => k.side().is_some(),
-                    Target::Reveal => false,
+                    // Putrefaction corrupts the item: a last resort nobody
+                    // makes money by, as a Vaal Orb.
+                    Target::Desecration => k != OmenKind::Putrefaction,
+                    Target::Reveal => true,
                 })
             })
             .map(|o| o.name.clone()),
@@ -803,7 +888,9 @@ fn run(
 ) -> Option<Run> {
     let mut s = start.clone();
     bench.play(&mut s, first, dice).ok()?;
+    let after = s.item.clone();
     let mut spent = cost;
+    let mut went_on = false;
     if let Then::Finish { go_on } = then {
         for _ in 0..LONGEST {
             let Some((orb, cost)) = next(bench, &s, go_on, costs, budget - spent, price) else {
@@ -814,9 +901,12 @@ fn run(
                 break;
             }
             spent += cost;
+            went_on = true;
         }
     }
     Some(Run {
+        after,
+        went_on,
         score: bench.score(&s.item),
         item: s.item,
         spent,
@@ -899,7 +989,7 @@ pub fn side_of(m: &Move) -> Option<Affix> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::craft::coe::CoeData;
     use crate::craft::{BaseDef, ModDef, StatRange, desc};
@@ -923,7 +1013,7 @@ mod tests {
 
     /// A ring with one good suffix (chaos resistance, worth 6) and plain
     /// ones, by weight.
-    fn kit(weights: &[(&str, u32)]) -> Kit {
+    pub fn kit(weights: &[(&str, u32)]) -> Kit {
         let mods = vec![
             m("Life1", Affix::Prefix, 1, "Life"),
             m("Mana1", Affix::Prefix, 1, "Mana"),
@@ -966,7 +1056,7 @@ mod tests {
         Kit::new(data, coe)
     }
 
-    fn session(kit: &Kit, rarity: Rarity, mods: &[&str]) -> Session {
+    pub fn session(kit: &Kit, rarity: Rarity, mods: &[&str]) -> Session {
         let mut item = CraftItem {
             base: "Iron Ring".into(),
             item_level: 80,
@@ -986,18 +1076,18 @@ mod tests {
         Session::new(item, kit.data.bases[0].clone())
     }
 
-    fn costs(list: &[(&str, f64)]) -> Costs {
+    pub fn costs(list: &[(&str, f64)]) -> Costs {
         list.iter().map(|(n, c)| ((*n).to_owned(), *c)).collect()
     }
 
-    fn ask(kit: &Kit, s: &Session, costs: &Costs, market: &Market, budget: f64) -> Advised {
+    pub fn ask(kit: &Kit, s: &Session, costs: &Costs, market: &Market, budget: f64) -> Advised {
         let pool = kit.pool(&s.base);
         let bench = Bench::new(kit, s, &pool);
         advise(&bench, s, costs, market, budget, 7, &|| false).unwrap()
     }
 
     /// Two items priced: a plain one for 1, one with the good mod for 101.
-    fn market() -> Market {
+    pub fn market() -> Market {
         let mut market = Market::default();
         market.learn(6.5, 1.0);
         market.learn(12.5, 101.0);
