@@ -798,6 +798,105 @@ fn a_copy_of_pobs_source_reads_impale_lines_with_the_patch() {
     assert_eq!(info.custom_mods[0].unread().count(), 5);
 }
 
+/// Necrosectomy's and Weak Points' own lines (Ches, 2026-12-26): both
+/// were unread, so neither gave a rotation anything. Necrosectomy's
+/// reaches the Impales as what one Necrotic Poison adds, an "increased"
+/// beside the build's others, and its most; Weak Points' counts only
+/// while an Impale was Extracted lately, on top of its ailment line.
+#[test]
+#[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+fn a_copy_of_pobs_source_reads_necrosectomy_and_weak_points() {
+    use pricer_core::pob::CustomModGroup;
+    use pricer_core::rotation::{
+        AILMENT_RECENTLY, IMPALE_EXTRACTED, Settings, StepAsk, StepNumbers,
+    };
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let run = |text: &str| -> (Vec<StepNumbers>, Vec<StepNumbers>) {
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        for slot in ["Weapon 1", "Weapon 2"] {
+            calc.edit(
+                &Change::Equip {
+                    slot: slot.into(),
+                    item: "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n".into(),
+                },
+                None,
+            )
+            .unwrap();
+        }
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![CustomModGroup {
+                    title: "Passives".into(),
+                    enabled: true,
+                    text: text.into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        for gem in ["Ethereal Knives", "Viper Strike"] {
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: gem.into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let info = calc.config(None).unwrap();
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        let ask = |name: &str| {
+            let at = info.build.skill_named(name).expect(name);
+            let under = |on: &[&str]| -> Settings {
+                [AILMENT_RECENTLY, IMPALE_EXTRACTED]
+                    .iter()
+                    .map(|s| ((*s).to_owned(), json!(on.contains(s))))
+                    .collect()
+            };
+            StepAsk {
+                group: at.group,
+                active: at.active,
+                part: None,
+                variants: vec![
+                    under(&[]),
+                    under(&[AILMENT_RECENTLY]),
+                    under(&[AILMENT_RECENTLY, IMPALE_EXTRACTED]),
+                ],
+            }
+        };
+        let a = calc
+            .rotation(&[ask("Ethereal Knives"), ask("Viper Strike")], None, None)
+            .unwrap();
+        (a.steps[0].variants.clone(), a.steps[1].variants.clone())
+    };
+    let (knives, _) = run("50% increased Impale Magnitude\n\
+         15% increased Impale Magnitude per Necrotic Poison on target, up to a maximum of 45%");
+    let i = knives[0].impales.clone().expect("Ethereal Knives Impale");
+    let n = i.necrotic.expect("Necrosectomy's line");
+    // 50% increased already: 15% more of the base is 15 of 150.
+    assert!((n.each / i.magnitude - 0.1).abs() < 1e-6, "{n:?}");
+    assert!((n.most / i.magnitude - 0.3).abs() < 1e-6, "{n:?}");
+    let (knives, strike) = run(
+        "50% increased Damage if your Hits have Extracted Impale in the past 8 seconds\n\
+         50% increased Damage if you've inflicted a Damaging Ailment in the past 8 seconds",
+    );
+    assert_eq!(knives[0].impales.clone().unwrap().necrotic, None);
+    let hit: Vec<f64> = strike.iter().map(|s| s.hit.unwrap()).collect();
+    println!("neither, the ailment, both: {hit:?}");
+    assert!(hit[1] > hit[0] * 1.1 && hit[2] > hit[1] * 1.1, "{hit:?}");
+    // Equal lines of "increased" add up: each gives the same.
+    let (one, two) = (hit[1] - hit[0], hit[2] - hit[1]);
+    assert!((two / one - 1.0).abs() < 0.1, "{hit:?}");
+}
+
 /// The cooldown_uses, critical_weakness and withered patches' new
 /// pieces (PoB gap scan, 2026-12-19): Expert Planning's and
 /// Engineering Enigma's cooldown uses, Find Weakness showing PoB's
@@ -2006,4 +2105,100 @@ fn a_copy_of_pobs_source_counts_the_rage_a_warcry_grants() {
     let (typed, typed_dps) = run(&[], Some(20));
     assert!(typed[1].asked.iter().all(|s| !s.contains_key(RAGE)));
     assert!(typed_dps > on_dps, "{} {}", typed_dps, on_dps);
+}
+
+/// A waystone's mods on the build, by PoB: each changes what it should and
+/// nothing else, and the build is left as it was (the first run, a map
+/// without mods, asked again at the end comes out the same).
+#[test]
+#[ignore]
+fn a_waystones_mods_change_the_build_and_leave_it_alone() {
+    use pricer_core::map_effect::{Asked, MapEffect, Numbers};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut calc = Calc::start(&pob, cache.path()).unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    calc.load(&build).unwrap();
+    // The fixture has no resistances or armour: nothing for penetration,
+    // lower maximums or broken armour to take. With these it has.
+    calc.edit(
+        &Change::CustomMods {
+            groups: vec![pricer_core::pob::CustomModGroup {
+                title: "Defences".into(),
+                enabled: true,
+                text: "+200% to all Elemental Resistances\n+3000 to Armour\n\
+                       Regenerate 100 Life per second"
+                    .into(),
+            }],
+        },
+        None,
+    )
+    .unwrap();
+    let mods = [
+        "30% increased Monster Damage",
+        "Monsters deal 40% of Damage as Extra Cold",
+        "Monster Damage Penetrates 20% Elemental Resistances",
+        "Monsters have 300% increased Critical Hit Chance",
+        "-10% maximum Player Resistances",
+        "Players have 50% less Recovery Rate of Life and Energy Shield",
+        "+40% Monster Elemental Resistances",
+        "Monsters Break Armour equal to 36% of Physical Damage dealt",
+        "Monsters have 50% increased Accuracy Rating",
+    ];
+    let text = format!(
+        "Item Class: Waystones\nRarity: Rare\nDesolate Route\nWaystone (Tier 15)\n--------\n\
+         Item Level: 80\n--------\n{}",
+        mods.map(|m| format!("{{ Prefix Modifier \"X\" (Tier: 1) }}\n{m}\n"))
+            .concat()
+    );
+    let item = pricer_core::parse(&text).unwrap();
+    let check = pricer_core::waystone::check(&item, &[], &[]).unwrap();
+    let asked = Asked::new(&item, &check);
+    let before = calc.sheet(None).unwrap();
+    let mut runs = asked.runs.clone();
+    runs.push(runs[0].clone());
+    let mut answer = calc.map_effect(&runs, None).unwrap();
+    let again = answer.runs.pop().unwrap();
+    let plain = answer.runs[0].clone();
+    assert_eq!(plain, again, "the runs before left something behind");
+    assert_eq!(before.lines, calc.sheet(None).unwrap().lines);
+
+    // Runs 2 on are the mods alone, in order.
+    let alone = |i: usize| &answer.runs[i + 2];
+    let ratio = |a: Option<f64>, b: Option<f64>| a.unwrap() / b.unwrap();
+    let hit = |n: &Numbers, t: &str| n.hits[t];
+    for t in pricer_core::map_effect::TYPES {
+        let r = hit(alone(0), t) / hit(&plain, t);
+        assert!((r - 1.0 / 1.3).abs() < 0.001, "{t}: {r}");
+    }
+    assert!(ratio(alone(0).ehp, plain.ehp) < 0.9);
+    // Extra damage isn't in PoB's biggest hit (the app adds it), but is in
+    // the hit pool.
+    assert_eq!(alone(1).hits, plain.hits);
+    assert!(ratio(alone(1).ehp, plain.ehp) < 0.95);
+    for t in ["Fire", "Cold", "Lightning"] {
+        assert!(hit(alone(2), t) < hit(&plain, t), "penetration: {t}");
+    }
+    assert_eq!(hit(alone(2), "Physical"), hit(&plain, "Physical"));
+    assert_eq!(hit(alone(2), "Chaos"), hit(&plain, "Chaos"));
+    assert!(ratio(alone(3).crit, plain.crit) > 3.9);
+    assert!(ratio(alone(3).ehp, plain.ehp) < 1.0);
+    for t in ["Fire", "Cold", "Lightning"] {
+        // Ten points more is taken: of about 25% (the build's maximums
+        // aren't all 75%), so the share taken before comes out near that.
+        let r = hit(alone(4), t) / hit(&plain, t);
+        let taken = 0.1 * r / (1.0 - r);
+        assert!(
+            (0.2..0.3).contains(&taken),
+            "maximum resistance, {t}: {taken}"
+        );
+    }
+    assert!((ratio(alone(5).life_regen, plain.life_regen) - 0.5).abs() < 0.02);
+    assert!(alone(6).dps <= plain.dps);
+    let effect = MapEffect::new(&asked, &answer).unwrap();
+    println!("{effect:#?}");
+    // Penetration is what hurts this one most, resistances capped.
+    assert!(effect.rows[2].hurts);
 }

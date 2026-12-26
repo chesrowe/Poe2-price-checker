@@ -43,3 +43,4 @@ rare_ruby_ring.txt: Trade
 unidentified_unique_ring.txt: Trade
 unique_andvarius.txt: Unique { name: "Andvarius", base: Some("Gold Ring"), types: ["UniqueAccessories"] }
 unique_corrupted_headhunter.txt: Unique { name: "Headhunter", base: Some("Heavy Belt"), types: ["UniqueAccessories"] }
+waystone_dangerous.txt: Trade

@@ -48,6 +48,26 @@ fn label(signed_in: bool) -> &'static str {
     }
 }
 
+/// Whether the app is signed in to GGG.
+pub fn signed_in(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Import>(state_id()))
+        .unwrap_or_default()
+        .signed_in
+}
+
+/// The button that signs in (or, signed in, imports), for a window that
+/// needs GGG's answers but no build.
+pub fn sign_in_button(ui: &mut Ui) {
+    let pressed = ui
+        .button(label(signed_in(ui.ctx())))
+        .on_hover_text("Opens the Settings, where you sign in to GGG under Character import")
+        .clicked();
+    if pressed {
+        ui.ctx().data_mut(|d| d.insert_temp(press_id(), true));
+        ui.ctx().request_repaint();
+    }
+}
+
 /// `problem` (why there is no build), and the way to one.
 pub fn show(ui: &mut Ui, problem: &str) {
     let import: Import = ui

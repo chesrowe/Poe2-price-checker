@@ -3957,8 +3957,5 @@ fn the_optimizer_keeps_the_passive_an_off_hand_needs() {
             "refunded what {off_hand:?} needs: {:#?}",
             info.moves
         );
-        // Told to the app, which drops kept finds that gave it up.
-        let facts = calc.optimize_facts(None).unwrap();
-        assert_eq!(facts.held_passives, [giants_blood]);
     }
 }

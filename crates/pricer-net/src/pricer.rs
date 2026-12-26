@@ -24,6 +24,7 @@ use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::runeshape;
+use pricer_core::shop;
 use pricer_core::trade::FetchResult;
 use pricer_core::trader;
 use pricer_core::{Config, ListingStatus};
@@ -149,6 +150,28 @@ pub struct CouldBe {
     /// poe.ninja's price, when it has one.
     pub price: Option<Money>,
     pub listing_count: Option<u32>,
+}
+
+/// The user's own listings ([`Pricer::shop`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShopQuote {
+    pub league: String,
+    /// Each with its asking price in exalted orbs, when there are rates.
+    pub listings: Vec<(FetchResult, Option<f64>)>,
+    /// A divine orb in exalted orbs.
+    pub divine: Option<f64>,
+    /// How many the trade site says the seller has.
+    pub total: u64,
+    /// How many of them weren't read: past what the searches can show, or
+    /// a fetch that failed or was refused. One the search found and the
+    /// fetch had nothing for isn't among them: it was taken down between
+    /// the two.
+    pub missing: u64,
+    /// Listings the site answered that are another seller's: left out, and
+    /// counted because any at all means its seller filter didn't hold.
+    pub others: u64,
+    /// Why the fetching ended early, if it did.
+    pub stopped: Option<String>,
 }
 
 /// What the bulk exchange offers for a stackable.
@@ -422,6 +445,17 @@ impl Pricer {
 
     /// Prices an item: poe.ninja when it has it, a trade search otherwise.
     pub async fn check(&self, item: &ParsedItem) -> Result<Check, NetError> {
+        self.check_beside(item, None).await
+    }
+
+    /// [`Self::check`], for an item that is itself on sale when `own` is
+    /// its listing: that seller's listings are left out, or the item would
+    /// be priced by its own asking price.
+    async fn check_beside(
+        &self,
+        item: &ParsedItem,
+        own: Option<&FetchResult>,
+    ) -> Result<Check, NetError> {
         let league = self.league().await?;
         let route = route(item);
         let mut note = None;
@@ -451,7 +485,7 @@ impl Pricer {
             item,
             &QueryOptions::from_config(&self.config, stats.as_ref()),
         );
-        let mut quote = self.search_in(&league, plan).await?;
+        let mut quote = self.search_in(&league, plan, own).await?;
         // poe.ninja's note first, then the search's own.
         quote.note = match (note, quote.note.take()) {
             (Some(a), Some(b)) => Some(format!("{a}; {b}")),
@@ -690,14 +724,26 @@ impl Pricer {
     /// Runs a trade search for a plan (as edited in the overlay).
     pub async fn search(&self, plan: QueryPlan) -> Result<TradeQuote, NetError> {
         let league = self.league().await?;
-        self.search_in(&league, plan).await
+        self.search_in(&league, plan, None).await
     }
 
-    async fn search_in(&self, league: &str, mut plan: QueryPlan) -> Result<TradeQuote, NetError> {
+    async fn search_in(
+        &self,
+        league: &str,
+        mut plan: QueryPlan,
+        own: Option<&FetchResult>,
+    ) -> Result<TradeQuote, NetError> {
         let sent_before = self.trade.requests_sent();
+        // The user's own listing matches its own search, and is no other
+        // offer: without this, an item nothing else is like counted as
+        // "one found" and was never searched for less strictly. Only an
+        // instant buyout is sure to be among them (another shows by whether
+        // the seller is online).
+        let itself = u64::from(own.is_some_and(|o| o.listing.fee.is_some()));
         let mut found = self.trade.search(league, &plan.to_request()).await?;
         let mut note = None;
-        let mut widened = plan.status == ListingStatus::Securable && found.total < MIN_SECURABLE;
+        let mut widened = plan.status == ListingStatus::Securable
+            && found.total.saturating_sub(itself) < MIN_SECURABLE;
         if widened {
             plan.status = ListingStatus::Available;
             match self.trade.search(league, &plan.to_request()).await {
@@ -714,7 +760,7 @@ impl Pricer {
             }
         }
         let mut dropped = Vec::new();
-        if found.total == 0 {
+        if found.total <= itself {
             dropped = plan.drop_lowest_tier();
             if !dropped.is_empty() {
                 found = self.trade.search(league, &plan.to_request()).await?;
@@ -739,6 +785,11 @@ impl Pricer {
                     break;
                 }
             }
+        }
+
+        if let Some(own) = own {
+            results.retain(|r| !shop::is_own(r, &own.listing.account.name));
+            found.total = found.total.saturating_sub(itself);
         }
 
         // What each check cost the trade site's limits, so a penalty can be
@@ -828,6 +879,129 @@ impl Pricer {
             search_id: found.id,
             fetched: results.len(),
             summary,
+        })
+    }
+
+    /// Everything `account` has for sale ([`pricer_core::shop`]): a search
+    /// (more for a shop of over a hundred), then fetches of ten, with
+    /// `pause` before each request but the first. A whole shop is far more
+    /// than a price check asks for, and faster collectors drew 600 s
+    /// penalties (`kalguuran::PAUSE`), so the caller sets the pace.
+    /// Anonymous: anyone may search for a seller (rule 7).
+    ///
+    /// A failure after the first search keeps what was read and says so
+    /// ([`ShopQuote::stopped`]): the caller must not take what is missing
+    /// for sold.
+    pub async fn shop(&self, account: &str, pause: Duration) -> Result<ShopQuote, NetError> {
+        let league = self.league().await?;
+        let mut found = shop::Found::default();
+        let mut stopped = None;
+        // The fetch names the search its ids came from: the first one's id
+        // is right for all but a large shop's, whose ids are fetched under
+        // the search that showed them.
+        let mut batches: Vec<(String, Vec<String>)> = Vec::new();
+        let mut first = true;
+        while let Some(part) = found.next_search() {
+            if !first {
+                tokio::time::sleep(pause).await;
+            }
+            let before = found.ids.len();
+            match self
+                .trade
+                .search_now(&league, &shop::request(account, part))
+                .await
+            {
+                Ok(answer) => {
+                    found.take(&answer.result, answer.total);
+                    for batch in found.ids[before..].chunks(FETCH_BATCH) {
+                        batches.push((answer.id.clone(), batch.to_vec()));
+                    }
+                }
+                Err(e) if first => return Err(e),
+                Err(e) => {
+                    stopped = Some(e.to_string());
+                    break;
+                }
+            }
+            first = false;
+        }
+        let mut listings = Vec::new();
+        let mut others = 0;
+        let mut fetched = 0;
+        for (search, ids) in &batches {
+            tokio::time::sleep(pause).await;
+            match self.trade.fetch_now(search, ids).await {
+                Ok(results) => {
+                    fetched += ids.len() as u64;
+                    for r in results {
+                        if shop::is_own(&r, account) {
+                            listings.push(r);
+                        } else {
+                            others += 1;
+                        }
+                    }
+                }
+                Err(e) => {
+                    stopped = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+        let rates = self.rates(&league).await;
+        let listings: Vec<_> = listings
+            .into_iter()
+            .map(|l| {
+                let price = l.listing.price.as_ref().zip(rates.as_ref());
+                let ask = price.and_then(|(p, rates)| shop::asked(p, rates));
+                (l, ask)
+            })
+            .collect();
+        let divine = rates.as_ref().and_then(|r| {
+            let one = Money {
+                amount: 1.0,
+                currency: "divine".into(),
+            };
+            shop::exalted(&one, r)
+        });
+        Ok(ShopQuote {
+            league,
+            divine,
+            total: found.total,
+            missing: found.total.saturating_sub(fetched),
+            listings,
+            others,
+            stopped,
+        })
+    }
+
+    /// What one of the user's own listings is worth today, by the check the
+    /// hotkey makes ([`Self::check`]), without the user's own listings; and
+    /// its search's page. `None` when nothing says (nothing like it on
+    /// sale, or an item the app can't read).
+    pub async fn shop_worth(
+        &self,
+        listing: &FetchResult,
+    ) -> Result<(Option<shop::Worth>, Option<String>), NetError> {
+        let Some(item) = shop::parsed(&listing.item) else {
+            return Ok((None, None));
+        };
+        // The rates first, as for a gem: without them the listings couldn't
+        // be read, and the search would be spent for nothing.
+        let league = self.league().await?;
+        let rates = self
+            .rates(&league)
+            .await
+            .ok_or_else(|| NetError::NotReady("no currency rates from poe.ninja yet".into()))?;
+        Ok(match self.check_beside(&item, Some(listing)).await? {
+            Check::Ninja(q) => {
+                let price = q.stack.as_ref().unwrap_or(&q.each);
+                let worth = shop::Worth::from_ninja(price, q.price.thin().is_some(), &rates);
+                (worth, None)
+            }
+            Check::Trade(q) => (
+                shop::Worth::from_summary(&q.summary, &rates),
+                Some(q.url.clone()),
+            ),
         })
     }
 

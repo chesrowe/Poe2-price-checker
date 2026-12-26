@@ -23,11 +23,18 @@
 //!   {"price": "item.txt"},            // open the panel on an item (path from the script's folder)
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
+//!   "road",                           // the Endgame tracker at its Road to 100 tab, in the panel
+//!   "deaths",                         // the same window at its Death journal tab
+//!   {"recap_picture": "summary.png"}, // the screen the Death Summary is read off (path from
+//!                                     // the script's folder), in place of the real one
+//!   {"account_xp": {"name": "Hero", "level": 92, "experience": 2268549086}}, // as GGG would answer
 //!   "campaign",                       // the Campaign window, drawn in the panel
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
+//!   "close_window",                 // the window shown in the panel closed: drawn there it has
+//!                                     // no x of its own to click (a notice's x is real: click it)
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
 //!   "checkup",                        // the Check-up window, in the panel
 //!   "sheet",                          // the Character window, in the panel
@@ -221,6 +228,15 @@ pub enum Step {
     Settings,
     /// The campaign tracker, drawn in the panel.
     Campaign,
+    /// The Endgame tracker at its Road to 100 tab, drawn in the panel.
+    Road,
+    /// A character answer with this name, level and total experience, as
+    /// if GGG had just given it (a scripted run is never signed in).
+    AccountXp(serde_json::Value),
+    /// The Endgame tracker at its Death journal tab.
+    Deaths,
+    /// A PNG to read the Death Summary off, in place of the screen.
+    RecapPicture(PathBuf),
     /// The Trader, drawn in the panel.
     Trader,
     /// The menu button's list, drawn in the panel: a row clicked there
@@ -231,6 +247,9 @@ pub enum Step {
     /// The passive tree window closed, the menu's list in its place: what
     /// it goes on working out is seen from there.
     CloseTree,
+    /// The window drawn in the panel closed, as its own x would. Here it
+    /// has a title but no x: that one belongs to the real window's frame.
+    CloseWindow,
     /// The Check-up window, drawn in the panel.
     Checkup,
     /// The Character window, drawn in the panel.
@@ -1412,6 +1431,38 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::CloseWindow => {
+                // Only the Road to 100 needs its own flag put back: its
+                // reminders are the one thing that goes on once closed.
+                app.road.open = false;
+                app.close();
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::Road => {
+                app.road.open = true;
+                app.road.tab = super::road::Tab::Road;
+                app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::Deaths => {
+                app.road.open = true;
+                app.road.tab = super::road::Tab::Deaths;
+                app.open = Some(Open::new(0, None, Content::Road, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::RecapPicture(path) => {
+                app.deaths.picture_from = Some(self.input_path(&path));
+                self.next("");
+            }
+            Step::AccountXp(character) => {
+                match crate::road::keep_told(&app.paths.cache_dir, &character) {
+                    Ok(()) => self.next(""),
+                    Err(e) => self.fail(app, ctx, format!("{e:#}")),
+                }
+            }
             Step::Campaign => {
                 app.campaign.open = true;
                 app.open = Some(Open::new(0, None, Content::Campaign, self.anchor()));
@@ -2187,6 +2238,7 @@ fn market_tab(name: &str) -> Option<usize> {
         "recent" => Some(super::market::RECENT),
         "favourites" | "favorites" => Some(super::market::FAVOURITES),
         "live" => Some(super::market::LIVE),
+        "my shop" => Some(super::market::SHOP),
         _ => tabs
             .iter()
             .position(|t| Some(t) == pricer_core::market::tab(name)),
@@ -2199,7 +2251,13 @@ fn ready(app: &App) -> bool {
     let Some(open) = &app.open else {
         return false;
     };
-    if matches!(open.art, Art::Waiting) || matches!(open.pob, Some(super::panel::PobCalc::Asking)) {
+    if matches!(open.art, Art::Waiting)
+        || matches!(open.pob, Some(super::panel::PobCalc::Asking))
+        || open
+            .map
+            .as_ref()
+            .is_some_and(super::panel::MapCheck::asking)
+    {
         return false;
     }
     // The game's fonts and art are loaded and drawn (the fonts take a frame
@@ -2216,6 +2274,8 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
+        Content::Road => app.road.settled() && app.deaths.settled(),
+        Content::DeathNote => app.deaths.settled(),
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
@@ -2293,6 +2353,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
+            Content::Road => json!({ "kind": "road" }),
+            Content::DeathNote => json!({ "kind": "death_note" }),
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
@@ -2336,6 +2398,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "pob_saved": o.pob_saved,
             "pob_plan": o.pob_plan,
             "pob_plan_failed": o.pob_plan_failed,
+            "map": o.map.as_ref().map(super::panel::MapCheck::json),
             "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,
             "focused": o.focused,
@@ -2362,6 +2425,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "waystone_want": c.waystone_want,
             "ui_scale_pct": c.ui_scale_pct,
             "campaign_hide_done": c.campaign_hide_done,
+            "omen_reminders": c.omen_reminders,
+            "death_pictures": c.death_pictures,
             "pob_skill": c.pob_skill,
             "pob_patches_off": c.pob_patches_off,
         });
@@ -2408,10 +2473,45 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             })
         })
         .collect();
+    // Apart from the object below: `json!` recurses once per word, and with
+    // every window in one object it ran past the compiler's limit.
+    let market = json!({
+        "open": m.open,
+        "tab": m.tab,
+        "tab_name": pricer_core::market::TABS.get(m.tab).map(|t| t.label),
+        "filter": m.filter,
+        // The converter's two currencies (ids): what its drop-downs set.
+        "convert_from": m.convert_from,
+        "convert_to": m.convert_to,
+        "favourites": m.favourites,
+        "boards": m.boards.keys().collect::<Vec<_>>(),
+        // The tabs whose last answer was an error, with it.
+        "board_errors": m.board_errors(),
+        // The Kalguuran gems' background look-ups.
+        "gem_scan": app.gem_scan.state(),
+        // The My shop tab: the user's own listings, judged.
+        "shop": m.shop.state(),
+        "live_alerts": m.live.len(),
+        "live": live,
+        "session": app.session.is_some(),
+        "recent_checks": m.history.entries.len(),
+        // Title and what was found, newest first.
+        "recent": m.history.entries.iter().map(|e| json!({
+            "title": e.title,
+            "found": e.found,
+        })).collect::<Vec<_>>(),
+        // As kept on disk for the next start (`--cache-dir` runs only).
+        "recent_saved": (!app.paths.user_data_read_only)
+            .then(|| std::fs::read_to_string(super::history_file(&app.paths)).ok())
+            .flatten()
+            .map(|j| pricer_core::history::History::from_json(&j).entries.len()),
+    });
     json!({
         "panel": panel,
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
+        "road": app.road.state(),
+        "deaths": app.deaths.state(),
         "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
         // Each listing's "Travel to Hideout", by the trade site's id.
@@ -2443,35 +2543,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).
         "ui_scale": app.zoom,
-        "market": {
-            "open": m.open,
-            "tab": m.tab,
-            "tab_name": pricer_core::market::TABS.get(m.tab).map(|t| t.label),
-            "filter": m.filter,
-            // The converter's two currencies (ids): what its drop-downs set.
-            "convert_from": m.convert_from,
-            "convert_to": m.convert_to,
-            "favourites": m.favourites,
-            "boards": m.boards.keys().collect::<Vec<_>>(),
-            // The tabs whose last answer was an error, with it.
-            "board_errors": m.board_errors(),
-            // The Kalguuran gems' background look-ups.
-            "gem_scan": app.gem_scan.state(),
-            "live_alerts": m.live.len(),
-            "live": live,
-            "session": app.session.is_some(),
-            "recent_checks": m.history.entries.len(),
-            // Title and what was found, newest first.
-            "recent": m.history.entries.iter().map(|e| json!({
-                "title": e.title,
-                "found": e.found,
-            })).collect::<Vec<_>>(),
-            // As kept on disk for the next start (`--cache-dir` runs only).
-            "recent_saved": (!app.paths.user_data_read_only)
-                .then(|| std::fs::read_to_string(super::history_file(&app.paths)).ok())
-                .flatten()
-                .map(|j| pricer_core::history::History::from_json(&j).entries.len()),
-        },
+        "market": market,
         "settings_open": app.settings.is_some(),
         // The Settings' own status lines, apart: "No session saved." is
         // always shown and holds "saved.", so text alone can't tell a save.

@@ -265,7 +265,7 @@ pub(super) fn build(
     if let Some(e) = empowered::Empowered::new(triggered) {
         list.push(Box::new(e));
     }
-    list.push(Box::new(impale::Impale));
+    list.push(Box::new(impale::Impale::default()));
     if let Some(g) = glory::Glory::new(steps, numbers) {
         list.push(Box::new(g));
     }

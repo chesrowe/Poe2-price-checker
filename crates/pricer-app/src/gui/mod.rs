@@ -18,6 +18,7 @@ mod capture;
 mod checkup;
 mod clip;
 mod craft;
+mod deaths;
 mod dropdown;
 mod gem_icons;
 mod gem_scan;
@@ -36,10 +37,12 @@ mod panel;
 mod placed;
 mod pob_config;
 mod preview;
+mod road;
 mod rotation;
 pub(crate) mod session;
 mod settings;
 mod sheet;
+mod shop;
 mod skills;
 mod textures;
 mod title_bar;
@@ -71,6 +74,7 @@ pub use harness::Harness;
 use panel::{Action, Bulk, Content, Failure};
 use placed::*;
 pub use preview::Preview;
+pub(crate) use textures::png_rgba;
 use win::Window;
 pub use win::wait_for_exit;
 use worker::{Anchor, ToUi, Worker};
@@ -78,6 +82,44 @@ use worker::{Anchor, ToUi, Worker};
 /// The id bits of a save or drop of the build's plan (the panel's id
 /// beside; with [`crate::pob_calc::TRADER`], so no panel job replaces it).
 const PLAN: u64 = crate::pob_calc::TRADER | 1 << 59;
+
+/// The bit set in the id of a waystone check's ask (what its mods do to the
+/// character). Each has a count of its own after it, so an answer about the
+/// build before a change, or for a panel since closed, is told apart.
+const MAP: u64 = 1 << 47;
+
+/// No two of these are the same bit: an answer would go to the wrong
+/// window. Checked here because they live in a file each, so two features
+/// built side by side can take the same one without git seeing a conflict
+/// (the check-up and the waystone check both took 48). A new one goes in.
+const _: () = {
+    let bits = [
+        MAP,
+        checkup::CHECKUP,
+        rotation::ROTATION,
+        optimizer::OPTIMIZER,
+        craft::CRAFT_PLAN,
+        build::BUILD,
+        tree::TREE,
+        items::ITEMS,
+        skills::SKILLS,
+        pob_config::POB_CONFIG,
+        calcs::CALCS,
+        sheet::SHEET,
+        PLAN & !crate::pob_calc::TRADER,
+        crate::pob_calc::TRADER,
+        crate::pob_calc::CRAFT,
+    ];
+    let (mut seen, mut i) = (0u64, 0);
+    while i < bits.len() {
+        assert!(
+            bits[i].count_ones() == 1 && seen & bits[i] == 0,
+            "two windows share a job id bit"
+        );
+        seen |= bits[i];
+        i += 1;
+    }
+};
 
 /// The height, in points, the panel is laid out in (the window then fits it).
 const PANEL_ROOM: f32 = 4000.0;
@@ -169,6 +211,10 @@ struct Shared {
     window_keys: Mutex<Vec<(u32, menu::Entry)>>,
     /// Windows whose hotkey was pressed, for the UI to open or close.
     window_pressed: Mutex<Vec<menu::Entry>>,
+    /// The Death Summary's picture key while it is held (0: none), and
+    /// whether it was pressed.
+    recap_key: AtomicU32,
+    recap_pressed: AtomicBool,
 }
 
 /// The item's picture, as far as the worker got.
@@ -205,6 +251,8 @@ struct Open {
     pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
+    /// A waystone's mods on the character, once asked.
+    map: Option<panel::MapCheck>,
     /// The build compared with has a plan (edits not saved).
     pob_plan: bool,
     /// Why the last save or drop of that plan failed.
@@ -219,6 +267,7 @@ struct MenuIds {
     price_clipboard: MenuId,
     market: MenuId,
     campaign: MenuId,
+    road: MenuId,
     trader: MenuId,
     checkup: MenuId,
     sheet: MenuId,
@@ -293,6 +342,9 @@ struct App {
     market: market::Market,
     /// The Market's Kalguuran gems, looked up in the background.
     gem_scan: gem_scan::GemScan,
+    /// The account signed in to GGG, for the My shop tab, and when it was
+    /// looked up.
+    shop_signed_in: Option<(Instant, Option<String>)>,
     /// The crafting simulator: its window's state.
     craft: craft::Craft,
     /// The simulator's window has the exe's icon.
@@ -304,6 +356,19 @@ struct App {
     campaign_iconed: bool,
     /// Its fold alone: it opens at a place of its own each time.
     campaign_window: Placed,
+    /// The Road to 100: its window's state, and the log followed for it.
+    road: road::RoadWindow,
+    road_iconed: bool,
+    road_window: Placed,
+    /// The Death journal, and the note after a death; the picture's key
+    /// while the note asks for one.
+    deaths: deaths::DeathJournal,
+    recap_key: Option<HotKey>,
+    /// What the key was last asked to be, so one that can't be had isn't
+    /// asked for every frame.
+    recap_key_for: Option<String>,
+    /// A press in the note as a harness run draws it, in the panel.
+    death_note_press: Option<deaths::Press>,
     /// The Loot filter window, and the filter kept written on its schedule.
     loot_filter: loot_filter::LootFilter,
     loot_filter_iconed: bool,
@@ -416,6 +481,8 @@ struct App {
     pob: crate::pob::Watched,
     /// Path of Building's own calculations (a helper process).
     calc: crate::pob_calc::Service,
+    /// How many waystone checks PoB was asked for ([`MAP`]).
+    map_asks: u64,
     /// Importing the character into the PoB build (signed in to GGG).
     importer: crate::pob_import::Importer,
     /// The app's first copy of PoB just came in ([`App::first_pob_copy`]).
@@ -473,6 +540,7 @@ impl App {
             scripted,
             Arc::clone(&clip),
         );
+        let shop = shop::ShopTab::new(&paths.cache_dir, scripted, !paths.user_data_read_only);
         let gem_scan = gem_scan::GemScan::new(&paths.cache_dir, scripted);
         let stage = job
             .as_ref()
@@ -512,6 +580,8 @@ impl App {
         let shared = Arc::new(Shared {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
+            recap_key: AtomicU32::new(0),
+            recap_pressed: AtomicBool::new(false),
             game_in_front: AtomicBool::new(false),
             clip: Arc::clone(&clip),
             window_keys: Mutex::new(Vec::new()),
@@ -525,6 +595,7 @@ impl App {
                 price_clipboard: none(),
                 market: none(),
                 campaign: none(),
+                road: none(),
                 trader: none(),
                 checkup: none(),
                 sheet: none(),
@@ -546,6 +617,7 @@ impl App {
         } else {
             tray(&ctx)
         };
+        let (cache_dir, read_only) = (paths.cache_dir.clone(), paths.user_data_read_only);
         let icons = textures::Icons::new(paths.cache_dir.clone());
         gem_icons::set_cache_dir(paths.cache_dir.clone());
         // A preview never holds the real session (`preview --live` makes
@@ -591,14 +663,22 @@ impl App {
             preview: None,
             harness: None,
             stage,
-            market: market::Market::new(),
+            market: market::Market::new(shop),
             gem_scan,
+            shop_signed_in: None,
             craft: craft::Craft::new(),
             craft_iconed: false,
             craft_window: Placed::default(),
             campaign: campaign::Campaign::new(config.campaign_hide_done),
             campaign_iconed: false,
             campaign_window: Placed::default(),
+            road: road::RoadWindow::new(config.omen_reminders),
+            road_iconed: false,
+            road_window: Placed::default(),
+            deaths: deaths::DeathJournal::new(&ctx, &cache_dir, !read_only, config.death_pictures),
+            recap_key: None,
+            recap_key_for: None,
+            death_note_press: None,
             loot_filter,
             loot_filter_iconed: false,
             loot_filter_window: Placed::default(),
@@ -675,6 +755,7 @@ impl App {
             exe: None,
             restart_pending: false,
             restart_now: false,
+            map_asks: 0,
             calc: {
                 let waker = ctx.clone();
                 crate::pob_calc::Service::new(move || waker.request_repaint())
@@ -717,6 +798,15 @@ impl App {
                 .contact()
                 .filter(|_| harness.is_none() && !app.paths.user_data_read_only)
                 .map(str::to_owned),
+        );
+        // The Road to 100 follows it too, for the pace and the omen's
+        // reminders; a scripted run's experience comes from its script.
+        app.road.start(
+            &ctx,
+            config.game_dir.clone(),
+            app.paths.cache_dir.clone(),
+            !app.paths.user_data_read_only,
+            app.deaths.teller(),
         );
         if harness.is_some() {
             app.harness = harness;
@@ -909,6 +999,49 @@ impl App {
     }
 
     /// Uses this config from now on, in memory (a harness `config` step).
+    /// Holds the Death Summary's picture key while the note after a death
+    /// asks for a picture and the game is in front, and only then: the
+    /// game has its own use for it (F8 takes a screenshot), as for any key.
+    fn keep_recap_key(&mut self) {
+        let Some(manager) = &self.hotkeys else {
+            return;
+        };
+        let in_front = self.shared.game_in_front.load(Ordering::Relaxed);
+        let wanted = (in_front && self.deaths.wants_picture())
+            .then(|| self.config().recap_hotkey.trim().to_owned())
+            .filter(|keys| !keys.is_empty());
+        if wanted == self.recap_key_for {
+            return;
+        }
+        if let Some(old) = self.recap_key.take() {
+            let _ = manager.unregister(old);
+        }
+        self.shared.recap_key.store(0, Ordering::Relaxed);
+        self.deaths.key = None;
+        if let Some(keys) = &wanted {
+            let held = keys
+                .parse::<HotKey>()
+                .map_err(|e| e.to_string())
+                .and_then(|key| {
+                    manager
+                        .register(key)
+                        .map(|()| key)
+                        .map_err(|e| e.to_string())
+                });
+            match held {
+                Ok(key) => {
+                    self.shared.recap_key.store(key.id(), Ordering::Relaxed);
+                    self.recap_key = Some(key);
+                    self.deaths.key = Some(keys.clone());
+                }
+                // Another key of the app's, or another program's: the note
+                // has its button.
+                Err(e) => tracing::warn!(%keys, error = %e, "no key for the death picture"),
+            }
+        }
+        self.recap_key_for = wanted;
+    }
+
     fn set_config(&mut self, config: Config) {
         crate::pob_calc::set_patches_off(&config.pob_patches_off);
         *self.shared.config.lock().unwrap() = config.clone();
@@ -1182,6 +1315,21 @@ impl App {
                 setting,
                 result,
             } => self.gem_scan.answered(&name, &setting, result),
+            ToUi::ShopRead {
+                account,
+                setting,
+                result,
+            } => self.market.shop.read(
+                &account,
+                &setting,
+                result.map(|q| *q),
+                std::time::SystemTime::now(),
+            ),
+            ToUi::ShopPriced { id, result } => {
+                self.market
+                    .shop
+                    .priced(&id, result, std::time::SystemTime::now());
+            }
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::TraderStats(result) => self.trader.stats_answered(result),
             ToUi::TraderListingPage { slot, result } if slot == OPTIMIZER_LISTING => match result {
@@ -1257,6 +1405,7 @@ impl App {
                     *until = (*until).max(Instant::now() + crate::self_update::NOTES_FOR);
                 }
             }
+            ToUi::OmenPrice(price) => self.road.priced(price),
             ToUi::PobCopy { note, first } => {
                 self.pob_copy_first |= first;
                 if let Some(settings) = &mut self.settings {
@@ -1310,15 +1459,17 @@ impl App {
 
     /// Nothing the user is looking at or waiting on: a restart loses nothing.
     fn idle(&self) -> bool {
-        restart_waits_for(
-            &self.menu_rows(),
-            self.open.is_some(),
-            self.market.live.iter().any(market::LiveAlert::running),
-            self.optimizer_run.is_some(),
-            self.importer.busy(),
-            self.pob_tree.finishing(),
-        )
-        .is_none()
+        // The note after a death waits for its picture.
+        !self.deaths.noting()
+            && restart_waits_for(
+                &self.menu_rows(),
+                self.open.is_some(),
+                self.market.live.iter().any(market::LiveAlert::running),
+                self.optimizer_run.is_some(),
+                self.importer.busy(),
+                self.pob_tree.finishing(),
+            )
+            .is_none()
     }
 
     /// Starts the installed release and quits; it waits for this process
@@ -1366,6 +1517,8 @@ impl App {
             self.market.open = !self.market.open;
         } else if *id == self.menu.campaign {
             self.campaign.open = !self.campaign.open;
+        } else if *id == self.menu.road {
+            self.road.open = !self.road.open;
         } else if *id == self.menu.trader {
             self.trader.open = !self.trader.open;
         } else if *id == self.menu.checkup {
@@ -1457,6 +1610,9 @@ impl App {
     fn first_pob_copy(&mut self, ctx: &egui::Context) {
         self.pob_windows_changed();
         if let Some(open) = self.open.as_mut() {
+            // All of what is asked of PoB goes with the gear compared: it
+            // is what has it asked again.
+            open.yours = None;
             open.pob = None;
         }
         let config = self.config();
@@ -1683,6 +1839,29 @@ impl App {
                     skill: config.pob_skill.clone(),
                     trader: None,
                 });
+            }
+            // A waystone: what its mods do to the character, asked again
+            // (as the gear above) whenever the build or the skill changes.
+            open.map = None;
+            if let (Some(check), true, Some(path)) = (&waystone, build.is_some(), self.pob.path()) {
+                let asked = pricer_core::map_effect::Asked::new(item, check);
+                if !asked.is_empty() {
+                    self.map_asks += 1;
+                    let id = crate::pob_calc::TRADER | MAP | self.map_asks;
+                    self.calc.ask(crate::pob_calc::Job {
+                        id,
+                        calc_dir: self.paths.cache_dir.join("pob-calc"),
+                        build: path.to_owned(),
+                        item: None,
+                        skill: config.pob_skill.clone(),
+                        trader: Some(crate::pob_calc::TraderAsk::MapEffect(asked.runs.clone())),
+                    });
+                    open.map = Some(panel::MapCheck {
+                        id,
+                        asked,
+                        effect: None,
+                    });
+                }
             }
         }
 
@@ -1936,6 +2115,28 @@ impl App {
                             campaign::contents(ui, &mut self.campaign, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
+                        if matches!(open.content, Content::Road) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(road::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            road::contents(
+                                ui,
+                                &mut self.road,
+                                &mut self.deaths,
+                                &mut self.icons,
+                                CRAFT_PANEL_HEIGHT,
+                            );
+                            return None;
+                        }
+                        if matches!(open.content, Content::DeathNote) {
+                            look::set_dress(ui.ctx(), None);
+                            let press = deaths::note(ui, &mut self.deaths);
+                            self.death_note_press = press.or(self.death_note_press);
+                            return None;
+                        }
                         if matches!(open.content, Content::Craft) {
                             panel::drag_title(
                                 ui,
@@ -1980,6 +2181,7 @@ impl App {
                                 triage: open.triage.as_ref(),
                                 sockets: open.sockets.as_ref(),
                                 waystone: waystone.as_ref(),
+                                map: open.map.as_ref(),
                                 yours: open.yours.as_deref().unwrap_or_default(),
                                 pob_saved: open.pob_saved.as_deref(),
                                 pob: open.pob.as_ref(),
@@ -2246,6 +2448,7 @@ impl Open {
             yours: None,
             pob_saved: None,
             pob: None,
+            map: None,
             pob_plan: false,
             pob_plan_failed: None,
             triage,
@@ -2481,6 +2684,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.keep_window_hotkeys();
+        self.keep_recap_key();
         // The PoB build in use is the character playing's, when there is one.
         self.pob.playing = self.campaign.playing();
         {
@@ -2642,7 +2846,16 @@ impl eframe::App for App {
                 }
                 continue;
             }
-            if id & build::BUILD != 0 {
+            if id & MAP != 0 {
+                if let Some(map) = self
+                    .open
+                    .as_mut()
+                    .and_then(|o| o.map.as_mut())
+                    .filter(|m| m.id == id)
+                {
+                    map.answered(answer);
+                }
+            } else if id & build::BUILD != 0 {
                 self.build_win.answered(id, answer);
             } else if id & optimizer::OPTIMIZER != 0 {
                 self.optimizer.answered(id, answer);
@@ -2738,14 +2951,16 @@ impl eframe::App for App {
                 .open
                 .as_ref()
                 .is_some_and(|o| !matches!(o.art, Art::Waiting))
-                && !self
-                    .open
-                    .as_ref()
-                    .is_some_and(|o| matches!(o.pob, Some(panel::PobCalc::Asking)))
+                && !self.open.as_ref().is_some_and(|o| {
+                    matches!(o.pob, Some(panel::PobCalc::Asking))
+                        || o.map.as_ref().is_some_and(panel::MapCheck::asking)
+                })
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
+                    Content::Road => self.road.settled() && self.deaths.settled(),
+                    Content::DeathNote => self.deaths.settled(),
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
@@ -2783,6 +2998,8 @@ impl eframe::App for App {
         self.show_market(&ctx);
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
+        self.show_deaths(&ctx);
+        self.show_road(&ctx);
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
         self.show_checkup(&ctx);
@@ -2843,6 +3060,9 @@ impl App {
             }
             market::MarketUse::Seen => self.market.seen(),
             market::MarketUse::Settings => self.open_settings(),
+            market::MarketUse::ShopAccount(name) => {
+                self.change_config("whose shop is shown", |c| c.shop_account.clone_from(&name));
+            }
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
@@ -3052,6 +3272,7 @@ impl App {
                 let (open, enabled, news) = match entry {
                     menu::Entry::Market => (self.market.open, true, self.market_news()),
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
+                    menu::Entry::Road => (self.road.open, true, 0),
                     menu::Entry::LootFilter => (self.loot_filter.open, true, 0),
                     menu::Entry::Checkup => (self.checkup.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
@@ -3097,6 +3318,10 @@ impl App {
                 menu::Entry::Campaign => {
                     self.campaign.open = true;
                     Content::Campaign
+                }
+                menu::Entry::Road => {
+                    self.road.open = true;
+                    Content::Road
                 }
                 menu::Entry::LootFilter => {
                     self.loot_filter.open = true;
@@ -3163,6 +3388,7 @@ impl App {
         match entry {
             menu::Entry::Market => self.market.open = !self.market.open,
             menu::Entry::Campaign => self.campaign.open = !self.campaign.open,
+            menu::Entry::Road => self.road.open = !self.road.open,
             menu::Entry::LootFilter => self.loot_filter.open = !self.loot_filter.open,
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
@@ -3733,6 +3959,13 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Cont
                     }
                     continue;
                 }
+                if event.id() == shared.recap_key.load(Ordering::Relaxed) {
+                    if event.state() == HotKeyState::Pressed {
+                        shared.recap_pressed.store(true, Ordering::Relaxed);
+                        ctx.request_repaint();
+                    }
+                    continue;
+                }
                 if event.id() != shared.hotkey_id.load(Ordering::Relaxed) || event.state() != HotKeyState::Pressed {
                     continue;
                 }
@@ -3772,6 +4005,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
+    let road = MenuItem::new(road::WINDOW_TITLE, true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let checkup = MenuItem::new("Check-up: what to fix", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
@@ -3795,6 +4029,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &market,
         &campaign,
         &checkup,
+        &road,
         &sheet,
         &calcs,
         &rotation,
@@ -3818,6 +4053,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         price_clipboard: price_clipboard.id().clone(),
         market: market.id().clone(),
         campaign: campaign.id().clone(),
+        road: road.id().clone(),
         trader: trader.id().clone(),
         checkup: checkup.id().clone(),
         sheet: sheet.id().clone(),

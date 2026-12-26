@@ -57,6 +57,16 @@
 --    either (its PoB numbers are asked for before the Impales are played
 --    out, and asking again for every count would multiply the work for
 --    ~1% each): it stays what the option says.
+--  * "N% increased Impale Magnitude per Necrotic Poison on target, up to a
+--    maximum of M%" (Necrosectomy; Ches, 2026-12-26): mods of their own,
+--    ImpaleEffectPerNecrotic and ImpaleEffectNecroticMost, not a counted
+--    ImpaleEffect: the rotation knows each enemy's Necrotic Poisons and
+--    adds what they give itself (rotation/target.rs `impale`), so PoB
+--    needn't be asked again for every count;
+--  * "... if your Hits have Extracted Impale in the past 8 seconds" (Weak
+--    Points, the same day; its line on ailments is the ailment_recently
+--    patch's): counts while the option below is ticked, which the
+--    rotation does use by use.
 -- Lines not read: "Hits with Empowered Attacks Impale" (an Empowered
 -- attack is the rotation's, not a PoB condition), Impales on Pinned or
 -- Frozen enemies, cold counted as physical for Impale, Neurotoxin.
@@ -93,6 +103,14 @@ return {
 		P.exact("critical hits impale", function()
 			return { P.mod("ImpaleOnCrit", "FLAG", true) }
 		end),
+		P.exact("(%d+)%% increased impale magnitude per necrotic poison on target, up to a maximum of (%d+)%%", function(n, most)
+			return {
+				P.mod("ImpaleEffectPerNecrotic", "BASE", n_of(n)),
+				P.mod("ImpaleEffectNecroticMost", "BASE", n_of(most)),
+			}
+		end),
+		P.suffix(" if your hits have extracted impale in the past 8 seconds",
+			{ type = "Condition", var = "ImpaleExtractedPast8Sec" }),
 		P.suffix(" per impale on target", { type = "Multiplier", var = "ImpalesOnTarget", actor = "enemy" }),
 	},
 	skill_stats = function(mod, flag, skill)
@@ -110,6 +128,12 @@ return {
 		}
 	end,
 	config = {
+		{ after = "conditionEnemyPoisoned", var = "conditionImpaleExtractedPast8Sec", type = "check",
+			label = "Extracted an Impale in the past 8 seconds?", ifCond = "ImpaleExtractedPast8Sec",
+			tooltip = "An attack hit of yours took an Impale off an enemy in the last 8 seconds (Weak Points).\nThe skill rotation works this out for you.\n(Added by poe2-pricer: Path of Building (PoE2) has no Impale yet.)",
+			apply = function(val, modList, enemyModList)
+				modList:NewMod("Condition:ImpaleExtractedPast8Sec", "FLAG", true, "Config")
+			end },
 		{ after = "multiplierImpalesOnEnemy", var = "impalesOnEnemyPatched", type = "count",
 			label = "# of Impales on the enemy:", ifEnemyMult = "ImpalesOnTarget",
 			tooltip = "For lines \"per Impale on target\" (Festering Wounds' poison magnitude).\nEmpty: none. The skill rotation doesn't count them for you.\n(Added by poe2-pricer: Path of Building (PoE2) has no Impale yet.)",

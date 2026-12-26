@@ -1,0 +1,27 @@
+Item Class: Waystones
+Rarity: Rare
+Desolate Route
+Waystone (Tier 15)
+--------
+Revives Available: 0 (augmented)
+Monster Effectiveness: +30% (augmented)
+--------
+Item Level: 80
+--------
+{ Prefix Modifier "Painful" (Tier: 1) }
+28(26-30)% increased Monster Damage
+{ Prefix Modifier "Unknown" (Tier: 1) }
+Monsters deal 28% of Damage as Extra Fire
+{ Prefix Modifier "Unknown" (Tier: 1) }
+Monster Damage Penetrates 15% Elemental Resistances
+{ Suffix Modifier "of Destruction" (Tier: 1) }
+Monsters have 293(260-300)% increased Critical Hit Chance
++26(26-30)% to Monster Critical Damage Bonus
+{ Suffix Modifier "Unknown" (Tier: 1) }
+-10% maximum Player Resistances
+{ Suffix Modifier "Unknown" (Tier: 1) }
+Players have 40% less Recovery Rate of Life and Energy Shield
+{ Suffix Modifier "Unknown" (Tier: 1) }
+Players are periodically Cursed with Elemental Weakness — Unscalable Value
+{ Suffix Modifier "of Shattering" (Tier: 1) }
+Monsters Break Armour equal to 36(30-45)% of Physical Damage dealt

@@ -281,6 +281,15 @@ pub async fn trade_bearer(contact_email: &str, cache_dir: &Path) -> Result<Beare
     Ok(Bearer::new(&token.access_token))
 }
 
+/// The signed-in account's name (`Name#1234`), as GGG gave it with the
+/// sign-in; none when signed out. For the shop helper: only the name leaves
+/// the sign-in, never the token.
+pub fn account_name(cache_dir: &Path) -> Option<String> {
+    load_token(&token_file(cache_dir))?
+        .account
+        .filter(|name| !name.trim().is_empty())
+}
+
 /// Whether a sign-in is kept.
 pub fn signed_in(cache_dir: &Path) -> bool {
     token_file(cache_dir).exists()
@@ -404,9 +413,13 @@ pub fn import(req: &Request) -> Result<Outcome> {
         }?
         .clone();
         let character = client.character(&token, &chosen.name).await?;
-        // The campaign bonuses it has used, for the campaign tracker.
-        if let Err(e) = crate::campaign::save_passives(&req.cache_dir, &character) {
-            tracing::warn!(error = format!("{e:#}"), "keeping the character's passives");
+        // The campaign bonuses it has used, for the campaign tracker, and
+        // its experience, for the Road to 100.
+        if let Err(e) = crate::campaign::save_character(&req.cache_dir, &character) {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "keeping the character's passives and experience"
+            );
         }
         anyhow::Ok((chosen, character))
     })?;

@@ -93,7 +93,13 @@ pub fn check(item: &ParsedItem, avoid: &[String], want: &[String]) -> Option<Che
         .filter(|m| {
             matches!(
                 m.kind,
-                ModKind::Explicit | ModKind::Desecrated | ModKind::Implicit
+                // An enchant is an instilled waystone's "Players in Area are
+                // 60% Delirious": as much a danger as any other.
+                ModKind::Explicit
+                    | ModKind::Desecrated
+                    | ModKind::Implicit
+                    | ModKind::Enchant
+                    | ModKind::Fractured
             )
         })
         .filter(|m| !m.lines.is_empty())
