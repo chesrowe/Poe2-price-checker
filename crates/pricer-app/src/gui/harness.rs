@@ -2424,6 +2424,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "waystone_want": c.waystone_want,
             "ui_scale_pct": c.ui_scale_pct,
             "campaign_hide_done": c.campaign_hide_done,
+            "omen_reminders": c.omen_reminders,
             "pob_skill": c.pob_skill,
             "pob_patches_off": c.pob_patches_off,
         });
