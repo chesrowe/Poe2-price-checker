@@ -276,6 +276,15 @@ fn check(r: &Rotation) -> Result<(), String> {
                 step.skill
             ));
         }
+        if step
+            .distance
+            .is_some_and(|d| !within(d, DISTANCE_RANGE.0, DISTANCE_RANGE.1))
+        {
+            return Err(format!(
+                "{} is used from a distance out of range",
+                step.skill
+            ));
+        }
         // Path of Building settings of a step's own: nothing in the app
         // sets them, or shows them. One that came with a rotation (PoB's
         // Configuration has a box for any modifier) would change its
@@ -380,6 +389,7 @@ mod tests {
         bite.poisoned = Poisoned::Yes;
         bite.targets = 0;
         bite.spread = Some(4);
+        bite.distance = Some(7.5);
         bite.effects = vec![Effect {
             setting: "conditionEnemyIntimidated".into(),
             lasts: Lasts::Seconds(4.0),
@@ -481,14 +491,24 @@ mod tests {
             "33kowuzyln7yxybrrskricte22liu4f6lkx5kmagfgwk35q755s4qqncwmmmddny",
             "e3ulzkhulwy",
         );
-        assert_eq!(
-            Rotation::from_code(code),
-            Ok(Rotation {
-                // Sent before fights had a length.
-                fight: None,
-                ..full()
-            })
-        );
+        // Sent before fights had a length and steps a distance.
+        let mut sent = full();
+        sent.fight = None;
+        sent.steps[1].distance = None;
+        assert_eq!(Rotation::from_code(code), Ok(sent));
+    }
+
+    /// A rotation with no distance set is sent without the word, so an app
+    /// from before steps had one still pastes it (it refuses a code with a
+    /// setting it has no place for: [`all_known`]).
+    #[test]
+    fn a_step_without_a_distance_is_sent_as_before_there_was_one() {
+        let mut r = full();
+        assert!(serde_json::to_string(&r).unwrap().contains("distance"));
+        for step in &mut r.steps {
+            step.distance = None;
+        }
+        assert!(!serde_json::to_string(&r).unwrap().contains("distance"));
     }
 
     #[test]
@@ -556,6 +576,8 @@ mod tests {
             ("/steps/0/times", json!(4_000_000_000u32)),
             ("/steps/1/targets", json!(PACK_MAX + 1)),
             ("/steps/1/spread", json!(PACK_MAX + 1)),
+            ("/steps/1/distance", json!(0.0)),
+            ("/steps/1/distance", json!(1e300)),
             ("/steps/1/effects/0/setting", json!("customMods")),
             ("/steps/1/effects/0/lasts", json!({"seconds": -1.0})),
             ("/steps/1/effects/0/lasts", json!({"seconds": 1e300})),

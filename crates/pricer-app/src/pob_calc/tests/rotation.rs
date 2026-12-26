@@ -80,6 +80,67 @@ fn a_rotation_step_locked_to_weapon_set_2_is_worked_out_in_set_2() {
     );
 }
 
+/// A step's own distance to the enemy is the Configuration's for that step
+/// alone: at 7 metres it's what the whole build at 7 metres gives it, the
+/// other step stays where the build has it, and the build's own setting is
+/// back afterwards. Longshot on the skill makes the distance count.
+#[test]
+#[ignore]
+fn a_rotation_step_has_its_own_distance() {
+    use pricer_core::rotation::{ENEMY_DISTANCE, Rotation, Step};
+    let dir = std::env::var("POE2_PRICER_POB_DIR")
+        .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+    let pob = find(&dir).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+    let mut calc = Calc::start(&pob, cache.path()).unwrap();
+    calc.load(&build).unwrap();
+    let longshot = Change::AddGem {
+        group: calc.gems(None, None).unwrap().group.unwrap(),
+        name: "Longshot II".into(),
+        replace: None,
+    };
+    let b = calc.edit(&longshot, None).unwrap().build;
+    let rotation = |distance| Rotation {
+        steps: vec![
+            Step {
+                distance,
+                ..Step::new("Fragmentation Rounds")
+            },
+            Step::new("High Velocity Rounds"),
+        ],
+        ..Rotation::default()
+    };
+    // Each step's hit, as first asked.
+    let hits = |calc: &mut Calc, b: &CalcBuild, distance| -> Vec<f64> {
+        let w = calc.work_rotation(b, &rotation(distance), None).unwrap();
+        assert!(w.unknown_settings.is_empty(), "{:?}", w.unknown_settings);
+        w.numbers
+            .iter()
+            .map(|n| n.variants[0].hit.unwrap())
+            .collect()
+    };
+    let near = hits(&mut calc, &b, None);
+    let far = hits(&mut calc, &b, Some(7.0));
+    let again = hits(&mut calc, &b, None);
+    assert_eq!(near, again, "the build's own distance is put back");
+    assert!(far[0] != near[0], "{far:?} {near:?}");
+    assert_eq!(far[1], near[1], "the other step stays");
+    let all = Change::Config {
+        var: ENEMY_DISTANCE.into(),
+        value: Some(json!(70)),
+    };
+    let b = calc.edit(&all, None).unwrap().build;
+    let whole = hits(&mut calc, &b, None);
+    assert!((whole[0] / far[0] - 1.0).abs() < 1e-9, "{whole:?} {far:?}");
+    // And a step's own wins over the build's.
+    let close = hits(&mut calc, &b, Some(2.0));
+    assert!(
+        (close[0] / near[0] - 1.0).abs() < 1e-9,
+        "{close:?} {near:?}"
+    );
+}
+
 /// The glory patch. Zerphi's Infamy needs 50 Glory and builds it only
 /// from Life spent on skills. PoB has no Glory, so it scored the gem's
 /// 50% more damage as if the skill could always be used: on Ches's

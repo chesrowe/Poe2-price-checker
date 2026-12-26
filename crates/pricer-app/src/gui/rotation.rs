@@ -737,7 +737,10 @@ fn step_card_inside(
         let arrow = if *open { "▾" } else { "▸" };
         if ui
             .selectable_label(*open, format!("{arrow} Settings"))
-            .on_hover_text("This step's settings: Ambushing, Poisoned, what it reaches and leaves")
+            .on_hover_text(
+                "This step's settings: Ambushing, Poisoned, how far the enemy is, what it \
+                 reaches and leaves",
+            )
             .clicked()
         {
             *open = !*open;
@@ -812,6 +815,9 @@ fn step_card_inside(
                 }
             });
     });
+    if distance_row(ui, i, step) {
+        change = Some(RowChange::Edited);
+    }
     if pack > 1 && pack_row(ui, i, step, pack) {
         change = Some(RowChange::Edited);
     }
@@ -828,6 +834,43 @@ fn enemies_label(n: u32, whole: &str) -> String {
         1 => "1 enemy".to_owned(),
         n => format!("{n} enemies"),
     }
+}
+
+/// The distances the window offers, in metres: close enough together where
+/// supports change (Close Combat fades from 1 to 3.5 metres, Longshot grows
+/// from 3.5 to 7), and up to 12, where accuracy stops falling. A list rather
+/// than a slider, as nobody measures a throw closer than this; the command
+/// line takes any.
+const DISTANCES: &[f64] = &[
+    1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0,
+];
+
+/// "7 m", or where the distance comes from when the step has none.
+fn distance_label(distance: Option<f64>) -> String {
+    match distance {
+        Some(d) => format!("{d} m"),
+        None => "As in Configuration".to_owned(),
+    }
+}
+
+/// How far the enemy is when the step is used. True if it changed.
+fn distance_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
+    let was = step.distance;
+    ui.horizontal(|ui| {
+        ui.label("Distance to enemy:").on_hover_text(
+            "How far away the enemy is when you use this skill. Supports such as Longshot \
+             and Close Combat depend on it, and so does your accuracy. As in Configuration: \
+             2 m, unless you set \"Distance to enemy\" there",
+        );
+        egui::ComboBox::from_id_salt(("rotation-distance", i))
+            .selected_text(distance_label(was))
+            .show_ui(ui, |ui| {
+                for d in std::iter::once(None).chain(DISTANCES.iter().copied().map(Some)) {
+                    ui.selectable_value(&mut step.distance, d, distance_label(d));
+                }
+            });
+    });
+    step.distance != was
 }
 
 /// With a pack: how many enemies the step reaches, and spreads poison to.

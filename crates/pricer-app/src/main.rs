@@ -695,7 +695,9 @@ enum Command {
         /// no-necrotic, triggered, x<N> (times in a row), part<N>,
         /// then=<setting>/<next|N|afterN>, no-effects, targets=<N|all>
         /// (enemies of the pack it reaches), spread=<N|all|none> (enemies
-        /// it spreads the main target's strongest poison to, as Necrotic).
+        /// it spreads the main target's strongest poison to, as Necrotic),
+        /// distance=<metres> (how far the enemy is when it's used; default:
+        /// as the build's Configuration has it).
         /// A step after Shroud Ambushes; Viper's Bite turns poisons
         /// Necrotic; Pestilent Volley spreads to the whole pack.
         /// None: the build's kept rotation.

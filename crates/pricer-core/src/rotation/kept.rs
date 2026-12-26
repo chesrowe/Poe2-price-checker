@@ -529,6 +529,17 @@ impl Rotation {
         Some(filler)
     }
 
+    /// The distance of the first step `which` picks: what a skill that
+    /// step sets off is worked out at. The first, as a set-off skill is one
+    /// step however many set it off; the same skill used from two distances
+    /// in one rotation is rare, and its own steps still have their own.
+    fn distance_of(&self, which: impl Fn(&Step) -> bool) -> Option<f64> {
+        self.steps
+            .iter()
+            .find(|s| which(s))
+            .and_then(|s| s.distance)
+    }
+
     /// The steps PoB works out: the rotation's, then the filler's (its
     /// place in the list, if any), then the one used instead while the
     /// enemy isn't Poisoned (it comes right after the filler's).
@@ -605,6 +616,8 @@ impl Rotation {
                     skill: s.name.clone(),
                     free: true,
                     targets,
+                    // You stand where the skill that set it off was used.
+                    distance: self.distance_of(|x| by.contains(&x.skill)),
                     settings,
                     ..Step::default()
                 });
@@ -640,6 +653,7 @@ impl Rotation {
                     part: Some(*part),
                     free: true,
                     targets: self.serpent_targets,
+                    distance: self.distance_of(|x| x.skill == *skill && x.necrotic),
                     ..Step::default()
                 });
                 triggered.push(Triggered {
@@ -674,6 +688,7 @@ impl Rotation {
                     free: true,
                     // On a layout its own radius decides.
                     targets: own.targets,
+                    distance: own.distance,
                     ..Step::default()
                 });
                 triggered.push(Triggered {

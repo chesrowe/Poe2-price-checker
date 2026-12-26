@@ -395,6 +395,57 @@ fn pack_settings_read_from_the_command_line() {
     assert_eq!(r.pack(), 1);
 }
 
+/// A step's own distance is PoB's "Distance to enemy" on every one of its
+/// calculations, and a step without one says nothing about it: PoB then
+/// takes the build's Configuration, as before steps had one.
+#[test]
+fn a_step_is_worked_out_at_its_own_distance() {
+    let knives = Step::parse("Ethereal Knives+part2+x2+distance=7").unwrap();
+    assert_eq!(knives.distance, Some(7.0));
+    assert_eq!(knives.label(), "Ethereal Knives (part 2, from 7 m) x2");
+    assert_eq!(knives.summary(1), "From 7 m away");
+    for asked in knives.variants() {
+        assert_eq!(asked[ENEMY_DISTANCE], serde_json::json!(70));
+    }
+    for asked in Step::new("Viper Strike").variants() {
+        assert!(!asked.contains_key(ENEMY_DISTANCE));
+    }
+    assert_eq!(Step::parse("A+distance=2.5m").unwrap().distance, Some(2.5));
+    for bad in ["0", "-1", "21", "inf", "nan", "far", ""] {
+        assert!(Step::parse(&format!("A+distance={bad}")).is_err(), "{bad}");
+    }
+}
+
+/// What a step sets off, and a step used as the filler, are worked out from
+/// where that step is used.
+#[test]
+fn what_a_step_sets_off_is_at_its_distance() {
+    let build = calc_build(&[
+        ("Ethereal Knives", 1, 1),
+        ("Viper Strike", 2, 1),
+        ("Virulent Burst", 2, 2),
+        ("Viper's Bite", 3, 1),
+    ]);
+    let steps = |far: &str, near: &str| Rotation {
+        steps: vec![
+            Step::parse(&format!("Ethereal Knives{far}")).unwrap(),
+            Step::parse(&format!("Viper Strike{near}")).unwrap(),
+            Step::parse(&format!("Viper's Bite{near}")).unwrap(),
+        ],
+        ..Rotation::default()
+    };
+    let r = steps("+distance=7", "+distance=1.5");
+    let played = r.played_with(&build);
+    assert_eq!(played.steps[0].distance, Some(7.0));
+    // The Bite again as the filler, Virulent Burst and the serpent.
+    let rest: Vec<_> = played.steps[1..].iter().map(|s| s.distance).collect();
+    assert_eq!(rest, vec![Some(1.5); 5], "{:?}", played.steps);
+    // Only the knives given one: the rest stays the build's.
+    let played = steps("+distance=7", "").played_with(&build);
+    assert_eq!(played.steps.len(), 6);
+    assert!(played.steps[1..].iter().all(|s| s.distance.is_none()));
+}
+
 #[test]
 fn rotations_kept_before_the_pack_spread_as_their_skill_does() {
     let old =
