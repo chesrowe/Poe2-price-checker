@@ -58,6 +58,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
 - **[My shop](#my-shop).** Everything you have for sale, checked against
   today's prices: what asks too little, too much or has sat too long, and
   what to ask instead.
+- **[Stash search](#stash-search).** Tick what you want, such as waystones
+  with at least 40% item rarity, and get the text that makes the game's
+  own search box light them up, in your stash or at a vendor.
 - **[Road to 100](#road-to-100).** Your XP an hour, the maps to your next
   level, what a death would cost you in minutes of play, and a reminder
   when no Omen of Amelioration is active.
@@ -600,6 +603,29 @@ It is slow on purpose, as it shares the trade site's limits with your price
 checks: only while the tab is open, the shop is read at most every 15
 minutes by itself, and one item is priced each half minute, the dearest
 first, each good for 12 hours.
+
+### Stash search
+
+The Market window's **Stash search** tab writes text for the search box the
+game has over your stash and over a vendor's window. Pick what you want,
+press **Copy**, click the box in game and press Ctrl+V: what matches lights
+up. The app never types it into the game itself.
+
+- **Waystones:** the lowest tier, and the least Item Rarity, Pack Size,
+  Monster Rarity, Monster Effectiveness and Waystone Drop Chance ("any"
+  leaves one out). It starts at 40% item rarity.
+  - **Leave out the ones with a mod you avoid** and **Only the ones with at
+    least one mod you want** go by the marks of the price panel's waystone
+    check. Add to or take from either list here or there; it is the same
+    list. The panel's "Find waystones in your stash..." opens this page.
+- **Gear and vendors:** movement speed, life, resistances, attributes, skill
+  levels and more, each with the least you'd take, and whether an item needs
+  any one of them or all.
+
+The game takes 250 characters. The app shortens the words it searches by
+when they'd be too many, and says so if it still doesn't fit. A mod is
+looked for by itself: the box can't add up two resistances. Unidentified
+waystones show no mods, so avoiding a mod doesn't leave them out.
 
 ### Loot filter
 

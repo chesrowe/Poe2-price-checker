@@ -2249,6 +2249,7 @@ fn market_tab(name: &str) -> Option<usize> {
         "favourites" | "favorites" => Some(super::market::FAVOURITES),
         "live" => Some(super::market::LIVE),
         "my shop" => Some(super::market::SHOP),
+        "stash search" => Some(super::market::STASH),
         _ => tabs
             .iter()
             .position(|t| Some(t) == pricer_core::market::tab(name)),
@@ -2501,6 +2502,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "gem_scan": app.gem_scan.state(),
         // The My shop tab: the user's own listings, judged.
         "shop": m.shop.state(),
+        // The Stash search tab: the text it made.
+        "stash": m.stash.state(),
         "live_alerts": m.live.len(),
         "live": live,
         "session": app.session.is_some(),

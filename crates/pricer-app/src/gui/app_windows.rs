@@ -558,7 +558,7 @@ impl App {
     /// write ([`ClipWatch::own_writes`]). Not egui's `copy_text`: that
     /// writes after the frame has been drawn, when nothing can hold the
     /// watcher off any more.
-    fn copy_out(&mut self, text: String) -> Result<(), String> {
+    pub(super) fn copy_out(&mut self, text: String) -> Result<(), String> {
         if let Some(held) = &mut self.harness_clipboard {
             *held = text;
             return Ok(());
@@ -1568,6 +1568,7 @@ impl App {
         // A league or display currency saved in Settings (or set by a
         // harness step): the boards loaded are of the old one.
         self.market.use_settings(market::BoardsFor::of(&config));
+        self.market.stash.configure(&config);
         if let Some(tab) = self.market.wanted() {
             self.worker.market(tab);
         }
