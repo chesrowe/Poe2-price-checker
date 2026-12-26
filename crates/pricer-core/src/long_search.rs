@@ -34,7 +34,7 @@ pub type Combo = BTreeMap<String, String>;
 /// One polished try a worker reported: its combination, and the whole
 /// plan that makes it (the seed's changes, the combination's uniques,
 /// and what was polished around them), as the greedy's answer has it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Find {
     #[serde(default)]
     pub combo: Combo,
@@ -385,6 +385,13 @@ pub struct LongState {
     /// the window then shows no buttons that would do nothing.
     #[serde(default)]
     pub takes_focus: bool,
+    /// Every idea it had, in short, and the best build for each price,
+    /// whole: the family tree's (evolution.rs says why). Missing from a
+    /// search kept, or still run, by a version before 2026-12-26.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ideas: Vec<crate::evolution::Idea>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priced: Vec<crate::evolution::Priced>,
 }
 
 /// How long without a word before a running search counts as ended.
@@ -447,6 +454,7 @@ impl LongState {
             self.before = Some(before);
         }
         find.start = find.start.or_else(|| self.start());
+        self.keep_idea(&find);
         if find.stage == "seed" {
             // Each run's seed is the same greedy answer (unless the build
             // or the prices changed): one tally line, the first time.
@@ -542,6 +550,7 @@ impl LongState {
         }
         self.seed = None;
         self.base = None;
+        self.ideas_are_old();
         // The old build's; the first find on the new one brings its own.
         self.before = None;
         self.forget_scores();
@@ -573,6 +582,7 @@ impl LongState {
         }
         self.seed = None;
         self.base = None;
+        self.ideas_are_old();
         // The workers measure against the best they had, gone with it.
         self.forget_scores();
         self.note(

@@ -365,6 +365,11 @@ fn shown_text(text: &str) -> Shown {
     shown(first, base, rarity.as_deref(), text)
 }
 
+/// An item only its names are kept of (a long search's idea): its picture.
+pub fn named(name: &str, base: Option<&str>, rarity: Option<&str>) -> Shown {
+    shown(name, base, rarity, "")
+}
+
 fn shown(name: &str, base: Option<&str>, rarity: Option<&str>, raw: &str) -> Shown {
     Shown {
         name: name.to_owned(),

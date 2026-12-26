@@ -1751,6 +1751,7 @@ fn print_state(state: &LongState, at: u64) {
             println!("        {item}");
         }
     }
+    print_ideas(state);
     if !state.tally.is_empty() {
         println!("  each new best:");
         for t in &state.tally {
@@ -1769,6 +1770,40 @@ fn print_state(state: &LongState, at: u64) {
                     }
                 ),
             }
+        }
+    }
+}
+
+/// The family tree of its ideas, and the best build for each price
+/// (`pricer_core::evolution`), for agents: the window's, all of it.
+fn print_ideas(state: &LongState) {
+    let price = |p: Option<f64>| match p {
+        Some(p) => format!("{p:.1} {}", state.ask.currency),
+        None => "price not known".to_owned(),
+    };
+    let ideas = state.ideas_now();
+    if ideas.len() > 1 {
+        println!("  its ideas, each under the one it's a step from:");
+        for node in pricer_core::evolution::tree(&ideas, None, None, 0) {
+            let idea = &ideas[node.idea];
+            println!(
+                "    {}{}  {}, {}",
+                "  ".repeat(node.depth),
+                pricer_core::evolution::words(&node, idea),
+                state.gain_text(idea.score).unwrap_or_default(),
+                price(idea.price)
+            );
+        }
+    }
+    if !state.priced.is_empty() {
+        println!("  the best build for each price:");
+        for p in &state.priced {
+            println!(
+                "    {}: {}  {}",
+                price(Some(p.price)),
+                state.gain_text(p.find.score).unwrap_or_default(),
+                p.find.items().join(", ")
+            );
         }
     }
 }

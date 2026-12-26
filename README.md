@@ -1854,7 +1854,17 @@ set-up, best first, a line each: what the build does to your DPS and to
 your EHP as two numbers (the DPS named for what it's of: Poison DPS, your
 rotation's; every change is against your build as it is), when it was
 found and how. Rotations it lowers are named there once "Compare with my
-build" has worked them out. "Open" shows one, laid out on
+build" has worked them out. Over the list, "How your build could evolve"
+says what's new since you last looked and, for the amount you type under "I
+can spend", the best build found that costs no more than that in all (its
+uniques, runes, Lineage gems and bought rares; a build with a part that has
+no price isn't offered). It keeps the best build for each price, so a cheap
+one isn't lost to ten dearer ones; "Open it" shows it in the list. "The
+ideas it tried" is their family tree: each line is what one idea changes of
+the idea it is a step from, with its gain and price; it opens by itself when
+there is news, shows the eight that matter most ("Show N more" for the
+rest), and a click on an idea still kept whole opens it. After your build
+changes the tree starts again from the ideas found on the new one. "Open" shows one, laid out on
 the game's inventory: the slots a
 find changes lit green, hover one to compare with what you wear; its
 gems, passives and runes folded beside it, each with its picture, repeats
