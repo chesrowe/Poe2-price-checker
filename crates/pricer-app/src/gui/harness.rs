@@ -2218,7 +2218,13 @@ fn ready(app: &App) -> bool {
     let Some(open) = &app.open else {
         return false;
     };
-    if matches!(open.art, Art::Waiting) || matches!(open.pob, Some(super::panel::PobCalc::Asking)) {
+    if matches!(open.art, Art::Waiting)
+        || matches!(open.pob, Some(super::panel::PobCalc::Asking))
+        || open
+            .map
+            .as_ref()
+            .is_some_and(super::panel::MapCheck::asking)
+    {
         return false;
     }
     // The game's fonts and art are loaded and drawn (the fonts take a frame
@@ -2357,6 +2363,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "pob_saved": o.pob_saved,
             "pob_plan": o.pob_plan,
             "pob_plan_failed": o.pob_plan_failed,
+            "map": o.map.as_ref().map(super::panel::MapCheck::json),
             "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,
             "focused": o.focused,

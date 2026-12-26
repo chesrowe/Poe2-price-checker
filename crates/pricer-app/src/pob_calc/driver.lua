@@ -3038,7 +3038,10 @@ end
 
 function changes.unequip(b, c)
 	local slot = slot_named(b, c.slot)
-	if (slot.selItemId or 0) == 0 then error("nothing is worn in " .. slot.slotName, 0) end
+	-- Empty already is as asked, not an error: PoB itself takes an off-hand
+	-- out when a plan's tree or weapon leaves no hand for it, before the
+	-- plan's own edit saying so comes.
+	if (slot.selItemId or 0) == 0 then return "items" end
 	slot:SetSelItemId(0)
 	b.itemsTab:PopulateSlots()
 	b.itemsTab:AddUndoState()
@@ -3665,6 +3668,94 @@ end
 local function json_number(v)
 	if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then return nil end
 	return v
+end
+
+-- The build in maps with other mods on them (pricer_core::map_effect, which
+-- knows what each waystone mod is): one answer per set of changes asked for,
+-- the first being a map without any. Nothing of the build changes: the mods
+-- are put at the end of the lists the Configuration tab hands to each
+-- calculation, and its options for the enemy's hits set, only while one runs.
+-- (Adding them to the build's "Custom Modifiers" instead would need them as
+-- text, and PoB's parser has no words for most enemy mods.)
+function ops.map_effect(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local tab = b.configTab
+	local input, placeholder = tab.input, tab.placeholder or {}
+	local types = { "Physical", "Lightning", "Cold", "Fire", "Chaos" }
+	local minion = is_minion(b)
+	local calc = b.calcsTab:GetMiscCalculator()
+	-- The headline damage is told by the stat of the plain map throughout.
+	local dps_stat = nil
+	-- What one hit of each type deals in a plain map, all of them together:
+	-- the scale every run's hit pool is told in.
+	local plain_hit = nil
+
+	local function run(knobs)
+		local lists = { tab.modList, tab.enemyModList }
+		local lengths = { #lists[1], #lists[2] }
+		local was = {}
+		local function set(var, value)
+			if was[var] == nil then was[var] = { value = input[var] } end
+			input[var] = value
+		end
+		local function option(var)
+			return tonumber(input[var]) or tonumber(placeholder[var]) or 0
+		end
+		local ok, out = pcall(function()
+			for _, m in ipairs(knobs.mods or {}) do
+				lists[m.enemy and 2 or 1]:NewMod(m.name, m.kind, m.value, "Map mod")
+			end
+			for t, v in pairs(knobs.pen or {}) do
+				set("enemy" .. t .. "Pen", option("enemy" .. t .. "Pen") + v)
+			end
+			-- Extra damage of all the monster deals, not of its physical
+			-- part alone as PoB's "DamageGainAs" for enemies has it: put
+			-- on that type's hit, for the hit pool.
+			local all = 0
+			for _, t in ipairs(types) do all = all + option("enemy" .. t .. "Damage") end
+			local more = {}
+			for t, v in pairs(knobs.extra or {}) do
+				more["enemy" .. t .. "Damage"] = option("enemy" .. t .. "Damage") + all * v / 100
+			end
+			for var, v in pairs(more) do set(var, v) end
+			return calc({})
+		end)
+		for i, list in ipairs(lists) do
+			for at = #list, lengths[i] + 1, -1 do list[at] = nil end
+		end
+		for var, old in pairs(was) do input[var] = old.value end
+		if not ok then error(out, 0) end
+
+		if not dps_stat then dps_stat = headline(out, minion, b) end
+		plain_hit = plain_hit or tonumber(out.totalEnemyDamageIn)
+		local hits = setmetatable({}, { __jsontype = "object" })
+		local over = setmetatable({}, { __jsontype = "object" })
+		for _, t in ipairs(types) do
+			hits[t] = json_number(out[t .. "MaximumHitTaken"])
+			over[t] = json_number(out[t .. "ResistOverCap"])
+		end
+		local before_death = tonumber(out.TotalNumberOfHits)
+		return {
+			hits = hits,
+			over_cap = over,
+			-- PoB's hit pool is hits survived times what each deals before
+			-- the enemy's modifiers. A map's extra damage was put into the
+			-- latter above, so the plain map's is used for every run.
+			ehp = before_death and plain_hit and json_number(before_death * plain_hit),
+			life_regen = json_number(out.LifeRegenRecovery),
+			life_leech = json_number(out.LifeLeechGainRate),
+			es_recharge = json_number(out.EnergyShieldRecharge),
+			dps = json_number(stat_value(minion and out.Minion or out, dps_stat)),
+			crit = json_number(out.EnemyCritChance),
+			armour = json_number(out.Armour),
+			curse_avoid = json_number(out.CurseAvoidChance),
+		}
+	end
+
+	local runs = setmetatable({}, { __jsontype = "array" })
+	for i, knobs in ipairs(req.runs or {}) do runs[i] = run(knobs) end
+	return build_facts(b, { ok = true, runs = runs })
 end
 
 -- PoB's raw numbers (calcsTab.mainOutput, what the sidebar is drawn from)
@@ -4788,7 +4879,12 @@ local function give_recipes(tree)
 	tree.poe2pricerRecipes = true
 end
 
+-- Not a corrupted, mirrored or sanctified one: the game changes those no
+-- more. PoB offers it all the same, though its own copying of an anoint
+-- heeds it, and the optimizer told a corrupted amulet to be anointed
+-- (audit, 2026-12-26).
 local function is_anointable(item)
+	if item.corrupted or item.mirrored or item.sanctified then return false end
 	return item.canBeAnointed or (item.base and item.base.type == "Amulet") or false
 end
 
@@ -4861,7 +4957,7 @@ end
 function ops.item_anoint(req)
 	local b = build()
 	local item = item_from_text(req.item)
-	if not is_anointable(item) then error("Path of Building says this item can't be anointed", 0) end
+	if not is_anointable(item) then error("this item can't be anointed (not an amulet, or corrupted or mirrored)", 0) end
 	local name = req.notable and tostring(req.notable) or nil
 	if name then
 		local found = false
@@ -6444,13 +6540,6 @@ function full_rage.optimize(req)
 				facts.life_back, facts.rage_assumed = life_back(out), tonumber(out.Rage) or nil
 			end)
 		end
-		-- Those no search refunds, for the long search to know which of its
-		-- kept finds did (made before the rule: LongState::drop_refunds_of).
-		facts.held_passives = setmetatable({}, { __jsontype = "array" })
-		for id, node in pairs(b.spec.allocNodes) do
-			if hands.holds(b, node) then facts.held_passives[#facts.held_passives + 1] = id end
-		end
-		table.sort(facts.held_passives)
 		-- The passives that can be asked for (always had).
 		local list = setmetatable({}, { __jsontype = "array" })
 		for id, node in pairs(b.spec.nodes) do
@@ -6703,7 +6792,17 @@ function full_rage.optimize(req)
 	-- resistances, attributes, speed), and you'll wear either, so each
 	-- must hold against its own. `goal_of` is the set's goal (what `keep`
 	-- guards depends on it), `dps_fn` its damage.
+	-- How much more Spirit the skills reserve than there is. PoB shows it as
+	-- negative Spirit left and counts every skill all the same; the game
+	-- turns one off. So an amulet with Spirit, a passive cutting what
+	-- Heralds reserve, or a support that makes a minion cost more was
+	-- swapped as if it gave or took nothing (audit, 2026-12-26).
+	function W.spirit_short(output)
+		return math.max(0, -(tonumber(output.SpiritUnreserved) or 0))
+	end
 	function W.guard_for(base, goal_of, dps_fn)
+	-- (A build may start short of it, as PoB sees it: never by more.)
+	local spirit0 = W.spirit_short(base)
 	local dps0, ehp0 = dps_fn(base), ehp_of(base)
 	local mana_net0, mana_seconds0 = mana_net(base), mana_seconds(base)
 	local speed0 = tonumber(base.EffectiveMovementSpeedMod)
@@ -6719,6 +6818,7 @@ function full_rage.optimize(req)
 			if short(output, a) > short0[a] + 1e-9 then return false, "attributes" end
 			if other_short(output, a) > other0[a] + 1e-9 then return false, "attributes" end
 		end
+		if W.spirit_short(output) > spirit0 + 1e-9 then return false, "Spirit" end
 		if keep_resists then
 			for _, r in ipairs(OPT_RESISTS) do
 				if (tonumber(output[r]) or 0) < resist0[r] - 0.5 then return false, "resistances" end
@@ -6757,6 +6857,7 @@ function full_rage.optimize(req)
 		for _, a in ipairs(OPT_ATTRS) do
 			v = v + math.max(0, short(output, a) - short0[a], other_short(output, a) - other0[a])
 		end
+		v = v + math.max(0, W.spirit_short(output) - spirit0)
 		if keep_resists then
 			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
 		end
@@ -6815,6 +6916,7 @@ function full_rage.optimize(req)
 			held = (ehp_of(output) / ehp0 - keep) * 50
 		end
 		v[#v + 1] = held
+		v[#v + 1] = ((tonumber(output.SpiritUnreserved) or 0) + spirit0) / 10
 		return v
 	end
 	-- What the search has met stays met: an attribute `output` has enough
@@ -6827,6 +6929,7 @@ function full_rage.optimize(req)
 			if short(output, a) <= 1e-9 then short0[a] = 0 end
 			if other_short(output, a) <= 1e-9 then other0[a] = 0 end
 		end
+		spirit0 = math.min(spirit0, W.spirit_short(output))
 	end
 	return allowed, shortfall, slacks, tighten
 	end
@@ -7141,6 +7244,10 @@ function full_rage.optimize(req)
 			o1.weaponSet = 1
 		end
 		local ok, output
+		-- As it could be worn (W.wear_as): what the change takes out of the
+		-- hands or switches off is out for the calculation too.
+		local put_back = W.wear_as(override)
+		if not put_back then return nil end
 		if W.dual and only == 2 then
 			-- A fresh table, not `current` itself: pair_of and rot_of are
 			-- keyed by output, and this one pairs with a new set 2.
@@ -7176,6 +7283,7 @@ function full_rage.optimize(req)
 			local ok_rot, dps, answers = pcall(rotation_dps, o1, W.reuse)
 			if ok_rot then rot_of[output], W.rot_answers = dps, answers end
 		end
+		put_back()
 		for n, g in ipairs(W.gem_groups or {}) do g.group.displayGemList = display[n] end
 		if ok and type(output) == "table" then return output end
 		return nil
@@ -7467,7 +7575,9 @@ function full_rage.optimize(req)
 			if (c.kind == change.kind and ((c.kind == "add_gem" and change.replace and c.replace == change.replace
 					and c.group == change.group)
 				or (c.kind == "add_item" and c.slot == change.slot)))
-				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot) then
+				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot)
+				-- An off-hand taken off (W.take_off), its hand filled again.
+				or (c.kind == "unequip" and change.kind == "add_item" and c.slot == change.slot) then
 				table.remove(moves, i)
 			end
 		end
@@ -7477,6 +7587,7 @@ function full_rage.optimize(req)
 			if not quiet then committed() end
 			return
 		end
+		W.take_off()
 		moves[#moves + 1] = {
 			kind = kind, text = text, change = change,
 			gain = gain_text(current, output),
@@ -7651,6 +7762,310 @@ function full_rage.optimize(req)
 	-- leave them alone while the try is polished. The rest still may
 	-- change the item (a rune in its sockets, an anoint on its amulet).
 	local locked = {}
+	-- ===== What the game lets be worn together =====
+	-- A try only puts an item in its slot, or a passive in the tree, and
+	-- asks PoB's calculator. What else the game would then do, PoB does (if
+	-- at all) only once the plan is really made: an off-hand drops when the
+	-- weapon beside it needs both hands, a skill goes with the item that
+	-- granted it. So a try's numbers held things the finished build lost,
+	-- as with Giant's Blood (hands.holds); the audit of 2026-12-26 found
+	-- the same with items. Every calculation now goes through W.wear_as,
+	-- which makes the build what it would be, or refuses the try.
+
+	-- What `name` holds in a try.
+	function W.item_in(name, override)
+		if override and override.repSlotName == name then return override.repItem end
+		local slot = itemsTab.slots[name]
+		return slot and itemsTab.items[slot.selItemId or 0]
+	end
+	-- The passives of the tree that let an off-hand be held (hands.RULES),
+	-- by flag. Looked for once: the tree's passives don't change.
+	W.rule_nodes = {}
+	for flag in pairs(hands.RULES) do
+		W.rule_nodes[flag] = {}
+		for _, node in pairs(spec.nodes) do
+			if node.modList and node.modList:Flag(nil, flag) then table.insert(W.rule_nodes[flag], node) end
+		end
+	end
+	-- Which of those hold in a try, from its tree and its items (The
+	-- Bringer of Rain does what Giant's Blood does), as
+	-- IsItemValidForSlot takes them.
+	W.rule_always = {}
+	function W.rules(override)
+		local add, remove = override and override.addNodes or {}, override and override.removeNodes or {}
+		local state = {}
+		for flag, field in pairs(hands.RULES) do
+			local on = W.rule_always[flag] or false
+			for _, node in ipairs(W.rule_nodes[flag]) do
+				on = on or add[node] or (node.alloc and not remove[node]) or false
+			end
+			for _, slot in ipairs(on and {} or itemsTab.orderedSlots) do
+				local item = not slot.slotName:match("^Weapon") and W.item_in(slot.slotName, override)
+				if item and item.baseModList and item.baseModList:Flag(nil, flag) then on = true break end
+			end
+			state[field] = on and true or false
+		end
+		return state
+	end
+	-- One the build has from elsewhere (its Configuration's own lines)
+	-- isn't the search's to lose.
+	do
+		local state, db = W.rules(), b.calcsTab.mainEnv.modDB
+		for flag, field in pairs(hands.RULES) do
+			W.rule_always[flag] = not state[field] and db:Flag(nil, flag) or false
+		end
+	end
+	-- A Smith of Kitava's Smith's Masterwork: "Can only use a Normal Body
+	-- Armour". PoB reads the line as nothing.
+	W.normal_body = false
+	for _, node in pairs(spec.allocNodes) do
+		for _, line in ipairs(node.sd or {}) do
+			if line:find("Can only use a Normal Body Armour", 1, true) then W.normal_body = true end
+		end
+	end
+	-- Whether an item can be in a slot, by what the try has in the others.
+	-- PoB's IsItemValidForSlot, asked with those: by itself it goes by its
+	-- item set, which the search's changes aren't in.
+	W.NO_RULES = {}
+	for _, field in pairs(hands.RULES) do W.NO_RULES[field] = false end
+	function W.fits(item, name, override)
+		if name == "Body Armour" and W.normal_body and item.rarity ~= "NORMAL" then return false end
+		local new = override and override.repItem
+		-- (-1: PoB looks its set's items up by number, and an item tried
+		-- has none yet.)
+		itemsTab.items[-1] = new
+		local worn = setmetatable({}, { __index = function(_, n)
+			if new and override.repSlotName == n then return { selItemId = -1 } end
+			local slot = itemsTab.slots[n]
+			return { selItemId = slot and slot.selItemId or 0 }
+		end })
+		-- Nearly everything fits without any of the rules: they're only
+		-- looked for when it doesn't.
+		local ok = itemsTab:IsItemValidForSlot(item, name, worn, W.NO_RULES)
+			or name:match("^Weapon 2") and itemsTab:IsItemValidForSlot(item, name, worn, W.rules(override))
+		itemsTab.items[-1] = nil
+		return ok and true or false
+	end
+	-- The slots whose item has to come off in a try: an off-hand no hand is
+	-- left for, a flask only the belt let in there (Waistgate). One that
+	-- didn't fit to begin with is how the build is, and stays.
+	W.never_fit = {}
+	function W.falls(override)
+		local list
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			if not slot.parentSlot and (name:match("^Weapon 2") or name:match("^Flask")) then
+				local item = W.item_in(name, override)
+				if item and W.never_fit[name] ~= item and not W.fits(item, name, override) then
+					list = list or {}
+					list[#list + 1] = slot
+				end
+			end
+		end
+		return list
+	end
+	for _, slot in ipairs(W.falls() or {}) do
+		W.never_fit[slot.slotName] = itemsTab.items[slot.selItemId or 0]
+	end
+	-- The skills an item grants, as a group of the build has them: which of
+	-- them `group` is, if `item` grants it.
+	function W.granted_by(item, group)
+		local gem = group.gemList and group.gemList[1]
+		for _, skill in ipairs(gem and item and item.grantedSkills or {}) do
+			if skill.skillId == gem.skillId then return skill end
+		end
+		return nil
+	end
+	-- The build's groups that are an item's or a passive's skill, as it
+	-- started.
+	W.granted = {}
+	for _, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		local slot = group.sourceItem and group.slot and itemsTab.slots[group.slot]
+		if slot and W.granted_by(itemsTab.items[slot.selItemId or 0], group) then
+			W.granted[#W.granted + 1] = { group = group, slot = group.slot }
+		elseif group.sourceNode and spec.nodes[group.sourceNode.id] and spec.nodes[group.sourceNode.id].alloc then
+			W.granted[#W.granted + 1] = { group = group, node = spec.nodes[group.sourceNode.id] }
+		end
+	end
+	-- A group for a skill an item being tried grants, as PoB makes one when
+	-- the item is really put on: what it does counts (an aura), and so does
+	-- the Spirit it reserves.
+	W.new_groups = setmetatable({}, { __mode = "k" })
+	function W.group_of(item, skill, name)
+		local kept = W.new_groups[item] or {}
+		W.new_groups[item] = kept
+		local key = name .. "/" .. skill.skillId
+		if kept[key] == nil then
+			local ok, group = pcall(function()
+				local effect = data.skills[skill.skillId]
+				local g = {
+					label = "", enabled = true, source = skill.source, slot = name, sourceItem = item,
+					noSupports = skill.noSupports,
+					gemList = { {
+						skillId = skill.skillId, nameSpec = effect and effect.name, fromItem = true,
+						level = skill.level, sourceLevel = skill.level, quality = 0, enabled = true, count = 1,
+						corrupted = false, corruptLevel = 0, enableGlobal1 = true, enableGlobal2 = true,
+						noSupports = skill.noSupports, noReservation = skill.noReservation, triggered = skill.triggered,
+					} },
+				}
+				b.skillsTab:ProcessSocketGroup(g)
+				return g
+			end)
+			kept[key] = ok and group or false
+		end
+		return kept[key]
+	end
+	-- How many copies of one lineage support the build may have beside the
+	-- one everyone may, by its items (Solus Ipse), and how many it has. PoB
+	-- only warns of one too many.
+	function W.lineage_room(override)
+		local n = 0
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local item = W.item_in(slot.slotName, override)
+			if item and item.baseModList then n = n + item.baseModList:Sum("BASE", nil, "MaxLineageCount") end
+		end
+		return n
+	end
+	W.lineage_start = W.lineage_room()
+	function W.lineage_copies()
+		local count, most = {}, 0
+		for _, group in ipairs(b.skillsTab.socketGroupList or {}) do
+			for _, gem in ipairs(group.enabled ~= false and group.gemList or {}) do
+				local gd = gem.gemData
+				if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.isLineage then
+					count[gd.name] = (count[gd.name] or 0) + 1
+					most = math.max(most, count[gd.name])
+				end
+			end
+		end
+		return most
+	end
+	-- The build made what it would be in a try, for one calculation; a
+	-- function that puts it back, or nil when the try can't be: it would
+	-- take off what's to be left alone, or away a skill searched for.
+	function W.wear_as(override)
+		local undo = {}
+		local function put_back()
+			for i = #undo, 1, -1 do undo[i]() end
+		end
+		local function refuse()
+			put_back()
+			return nil
+		end
+		if W.lineage_start > 0 and W.lineage_copies() > 1 + W.lineage_room(override)
+			and W.lineage_room(override) < W.lineage_start then return refuse() end
+		for _, slot in ipairs(W.falls(override) or {}) do
+			local name = slot.slotName
+			-- (The very item tried: it doesn't go there.)
+			if not searched(name) or locked[name] or override and override.repSlotName == name then return refuse() end
+			local was = slot.selItemId
+			slot.selItemId = 0
+			undo[#undo + 1] = function() slot.selItemId = was end
+		end
+		local held = {}
+		for _, g in ipairs(W.granted) do
+			local group = g.group
+			if g.node then
+				if not g.node.alloc or override and override.removeNodes and override.removeNodes[g.node] then
+					if W.searched_group(group) then return refuse() end
+					local was = group.enabled
+					group.enabled = false
+					undo[#undo + 1] = function() group.enabled = was end
+				end
+			else
+				local skill = W.granted_by(W.item_in(g.slot, override), group)
+				local gem = group.gemList[1]
+				if not skill then
+					if W.searched_group(group) then return refuse() end
+					local was = group.enabled
+					group.enabled = false
+					undo[#undo + 1] = function() group.enabled = was end
+				else
+					held[g.slot .. "/" .. skill.skillId] = true
+					-- The same skill at the new item's level.
+					local own = W.granted_by(group.sourceItem, group)
+					if own and skill ~= own and skill.level ~= own.level then
+						-- (sourceLevel is the one PoB works an item's skill
+						-- out from; level what it shows.)
+						local was, was_source = gem.level, gem.sourceLevel
+						gem.level, gem.sourceLevel = skill.level, skill.level
+						undo[#undo + 1] = function() gem.level, gem.sourceLevel = was, was_source end
+					end
+				end
+			end
+		end
+		-- The skills the items the search put on (or tries) bring.
+		local groups = b.skillsTab.socketGroupList
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local item = W.item_in(name, override)
+			local tried = override and override.repSlotName == name
+			if item and item.grantedSkills and item.grantedSkills[1] and (tried or temp_items[slot.selItemId or 0]) then
+				for _, skill in ipairs(item.grantedSkills) do
+					if skill.source ~= "Default Attack" and not held[name .. "/" .. skill.skillId] then
+						local group = W.group_of(item, skill, name)
+						if group then
+							-- Last, so that no other group's number moves.
+							groups[#groups + 1] = group
+							undo[#undo + 1] = function() groups[#groups] = nil end
+						end
+					end
+				end
+			end
+		end
+		return put_back
+	end
+	-- Whether a group's skill is one the search is for: the main skill,
+	-- weapon set 2's, or one of the rotation's.
+	function W.searched_group(group)
+		for _, g in ipairs(W.gem_groups) do if g.group == group then return true end end
+		return false
+	end
+	-- What a change just made takes off for good, each a row of its own
+	-- before the change's: the player should know, not find it out. One the
+	-- search itself had put there is just not bought.
+	function W.take_off()
+		for _, slot in ipairs(W.falls() or {}) do
+			local name = slot.slotName
+			local item = itemsTab.items[slot.selItemId or 0]
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			slot.selItemId = 0
+			W.spent[name] = nil
+			for i = #moves, 1, -1 do
+				local c = moves[i].change
+				if (c.kind == "add_item" or c.kind == "edit_item") and c.slot == name then table.remove(moves, i) end
+			end
+			local own = itemsTab.items[slots_saved[name]]
+			if own then
+				moves[#moves + 1] = {
+					kind = "item", text = string.format("Take off %s (%s)", own.name or (item and item.name) or name,
+						name:match("^Flask") and "only the old belt let it go in that slot" or "no hand is left for it"),
+					change = { kind = "unequip", slot = name }, gain = "", score_after = current_score,
+				}
+			end
+		end
+	end
+	-- Passives of the tree that are only joined to it by the jewel in this
+	-- socket (Controlled Metamorphosis, From Nothing: "Passives in Radius
+	-- can be Allocated without being connected to your tree"). Without the
+	-- jewel the game takes them away, which the advice didn't say.
+	function W.jewel_holds(slot)
+		local socket = slot.nodeId and spec.nodes[slot.nodeId]
+		if not socket or (slot.selItemId or 0) == 0 then return false end
+		for _, node in pairs(spec.allocNodes) do
+			if not node.connectedToStart then
+				for _, by in ipairs(node.intuitiveLeapLikesAffecting or {}) do
+					if by == socket then
+						W.note_once(string.format("The jewel in socket %s stays: passives of your tree are only joined through it.",
+							slot.nodeId))
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
 	-- A weapon set 2 slot ("Weapon 1 Swap") with no budget of its own
 	-- takes its set 1 twin's ("Weapon 1"): a budget set for "the weapon"
 	-- before set 2 was searched shouldn't leave set 2's weapon unlimited.
@@ -7853,6 +8268,7 @@ function full_rage.optimize(req)
 	-- shouldn't suggest a rune on it worth divs": socketables count
 	-- against their slot's budget like anything else bought for it.
 	local spent = {}
+	W.spent = spent
 	-- A socketable named `name` may go in the slot `slot_name` at its
 	-- price, on top of what's spent there (with a budget, one poe.ninja
 	-- has no price for isn't tried, as for a unique). Its price back too.
@@ -8185,7 +8601,7 @@ function full_rage.optimize(req)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
 						and not copies.useless(b, slot, item)
-						and itemsTab:IsItemValidForSlot(item, name) then
+						and W.fits(item, name) then
 						local was_active = slot.active
 						if kept_up then slot.active = true end
 						local output = calc({ repSlotName = name, repItem = item })
@@ -8347,7 +8763,8 @@ function full_rage.optimize(req)
 		for _, slot in ipairs(tree_sockets()) do
 			local id = slot.selItemId or 0
 			local item = id ~= 0 and itemsTab.items[id]
-			if item and not temp_items[id] and item.jewelRadiusIndex and spec.allocNodes[slot.nodeId] then
+			if item and not temp_items[id] and item.jewelRadiusIndex and spec.allocNodes[slot.nodeId]
+				and not W.jewel_holds(slot) then
 				list[#list + 1] = { item = item, from = slot }
 			end
 		end
@@ -8659,7 +9076,7 @@ function full_rage.optimize(req)
 		local slots, labels = {}, {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			if slot.nodeId and spec.allocNodes[slot.nodeId] and slot.slotName:match("^Jewel")
-				and not slot.parentSlot and searched(slot.slotName) then
+				and not slot.parentSlot and searched(slot.slotName) and not W.jewel_holds(slot) then
 				slots[#slots + 1] = slot
 				labels[slot.slotName] = "the jewel socket " .. slot.nodeId
 			end
@@ -9143,7 +9560,7 @@ function full_rage.optimize(req)
 			local first = l[1]
 			if first then
 				local probe = rare_of(first, {})
-				if itemsTab:IsItemValidForSlot(probe, name) then
+				if W.fits(probe, name) then
 					local jewellery = first.base.type == "Ring" or first.base.type == "Amulet" or first.base.type == "Belt"
 					local keep_n = jewellery and #l or (weapon and 3 or 1)
 					for i = 1, math.min(keep_n, #l) do add(l[i]) end
@@ -9157,7 +9574,7 @@ function full_rage.optimize(req)
 	function long_fns.best_rare(slot, entry)
 		local name = slot.slotName
 		local blank = rare_of(entry, {})
-		if not itemsTab:IsItemValidForSlot(blank, name) then return nil end
+		if not W.fits(blank, name) then return nil end
 		local offer = long_fns.rare_offer(blank)
 		local picks, used = {}, {}
 		local counts = { Prefix = 0, Suffix = 0 }
@@ -9521,7 +9938,7 @@ function full_rage.optimize(req)
 			-- site's filter misses, say a socketed rune's own).
 			local wearable = not level_cap or not (item and item.requirements)
 				or (tonumber(item.requirements.level) or 0) <= level_cap
-			if made and item and item.base and wearable and itemsTab:IsItemValidForSlot(item, name)
+			if made and item and item.base and wearable and W.fits(item, name)
 				and kind_ok(name, nil, item.base) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
@@ -9593,7 +10010,9 @@ function full_rage.optimize(req)
 						if time_up() then break end
 						-- One listing is one item: not in two slots at once.
 						local where = long_fns.wears_listing(l.id)
-						if not where or where == name then
+						-- (Listed when the slot was first searched: a weapon
+						-- put on since may leave no hand for it.)
+						if (not where or where == name) and W.fits(l.item, name) then
 							local out = calc({ repSlotName = name, repItem = l.item })
 							tried = tried + 1
 							local ok_out, why = false, nil
@@ -9674,26 +10093,32 @@ function full_rage.optimize(req)
 	-- Keystones, jewel sockets and ascendancy passives are never one
 	-- set's (PoB's AllocNode makes them shared; the game too).
 	W.ws_cap = (tonumber(b.maxWeaponSets) or 24) + (tonumber(calcBase.PassivePointsToWeaponSetPoints) or 0)
+	--
+	-- A Master at Arms has a third set, whose passives share those points
+	-- too (the biggest of the three counts). The search allocates none to
+	-- it, but a point refunded in set 1 frees nothing while set 3 has as
+	-- many (audit, 2026-12-26: a build of 9 points was told to spend 14).
 	function W.set_counts()
 		local sets = weapon_set_points(spec)
-		return sets[1], sets[2]
+		return sets[1], sets[2], sets[3]
 	end
 	-- The points allocating `k` passives in weapon set `mode` costs (0:
 	-- shared, a point each), from counts n1, n2; nil past the set's cap.
-	function W.set_cost(mode, k, n1, n2)
+	function W.set_cost(mode, k, n1, n2, n3)
 		if mode == 0 then return k end
 		local a1 = n1 + (mode == 1 and k or 0)
 		local a2 = n2 + (mode == 2 and k or 0)
 		if (mode == 1 and a1 or a2) > W.ws_cap then return nil end
-		return math.max(a1, a2) - math.max(n1, n2)
+		return math.max(a1, a2, n3) - math.max(n1, n2, n3)
 	end
 	-- The points refunding an allocated passive gives back.
-	function W.refund_value(node, n1, n2)
+	function W.refund_value(node, n1, n2, n3)
 		local m = node.allocMode or 0
 		if m == 0 then return 1 end
 		local a1 = n1 - (m == 1 and 1 or 0)
 		local a2 = n2 - (m == 2 and 1 or 0)
-		return math.max(n1, n2) - math.max(a1, a2)
+		local a3 = n3 - (m == 3 and 1 or 0)
+		return math.max(n1, n2, n3) - math.max(a1, a2, a3)
 	end
 	-- The weapon sets a new path (its passives not yet allocated) may be
 	-- allocated as: the game joins a shared passive only to shared ones,
@@ -9725,7 +10150,7 @@ function full_rage.optimize(req)
 		return list
 	end
 	function W.set_note(mode)
-		if mode == 1 or mode == 2 then return " (weapon set " .. mode .. ")" end
+		if mode and mode ~= 0 then return " (weapon set " .. mode .. ")" end
 		return ""
 	end
 	-- The ids of the passives a row took on the way to the one it names
@@ -9905,7 +10330,7 @@ function full_rage.optimize(req)
 		local refused = {}
 		while not time_up() do
 			local left = points - spent
-			local n1, n2 = W.set_counts()
+			local n1, n2, n3 = W.set_counts()
 			local best, best_out, best_per, best_cost, best_set, best_mode, best_new
 			-- The two best tries of each weapon set's own, for pairs (below).
 			local tops = { [1] = {}, [2] = {} }
@@ -9927,7 +10352,7 @@ function full_rage.optimize(req)
 					end
 					if #new > 0 then
 						for _, mode in ipairs(W.modes_for(new)) do
-							local cost = W.set_cost(mode, #new, n1, n2)
+							local cost = W.set_cost(mode, #new, n1, n2, n3)
 							if cost and cost <= left and not (refused[node] and refused[node][mode]) then
 								-- Every new passive marked as this try has it: an
 								-- unallocated passive keeps whatever mode it last
@@ -9978,7 +10403,7 @@ function full_rage.optimize(req)
 							end
 							local a1, a2 = n1 + #a.new, n2 + #b2.new
 							if not overlap and a1 <= W.ws_cap and a2 <= W.ws_cap then
-								local cost = math.max(a1, a2) - math.max(n1, n2)
+								local cost = math.max(a1, a2, n3) - math.max(n1, n2, n3)
 								if cost > 0 and cost <= left then
 									local per = (a.gain + b2.gain) / cost
 									if (not best_per or per > best_per) and (not pick or per > pick.per) then
@@ -9992,7 +10417,7 @@ function full_rage.optimize(req)
 				if pick then
 					-- The one of the two that costs points goes first.
 					local first, mode = pick.a, 1
-					if (W.set_cost(1, #pick.a.new, n1, n2) or 0) == 0 then first, mode = pick.b, 2 end
+					if (W.set_cost(1, #pick.a.new, n1, n2, n3) or 0) == 0 then first, mode = pick.b, 2 end
 					best, best_out, best_per, best_cost = first.node, first.out, pick.per, first.cost
 					best_set, best_mode, best_new = first.set, mode, first.new
 				end
@@ -10126,6 +10551,48 @@ function full_rage.optimize(req)
 	-- refunded (hands.holds says why). A field of W: ops.optimize is near
 	-- Lua's 200-locals limit.
 	function W.holds_off_hand(node) return hands.holds(b, node) end
+	-- Or that does something no number here shows, so that it would be the
+	-- first to go for giving nothing (Ches, 2026-12-26: "telling you to
+	-- refund something because it doesn't understand the effects that it
+	-- has"):
+	--   * one with a line PoB can't read, whole or in part;
+	--   * one of a weapon set whose skills aren't searched for.
+	-- Nor refunded, whatever the rest of it is worth: the player took it
+	-- for a reason, and letting it go is theirs to decide. Said in a note.
+	function W.other_set(node)
+		local set = node.allocMode or 0
+		return set ~= 0 and not (W.sets_used[set] or W.dual and set == 2)
+	end
+	function W.unseen(node)
+		if W.other_set(node) then return true end
+		for i in ipairs(node.sd or {}) do
+			local mod = node.mods and node.mods[i]
+			if mod and (mod.extra or not mod.list) then return true end
+		end
+		return false
+	end
+	function W.keeps(node) return W.holds_off_hand(node) or W.unseen(node) end
+	function W.say_unseen()
+		local names, sets = {}, {}
+		for id, node in pairs(spec.allocNodes) do
+			if start_alloc[id] and not node.ascendancyName and node.type ~= "ClassStart" and node.type ~= "Socket"
+				and node.isFreeAllocate == nil then
+				if W.other_set(node) then
+					sets[node.allocMode] = (sets[node.allocMode] or 0) + 1
+				elseif W.unseen(node) then
+					names[#names + 1] = node.dn or "?"
+				end
+			end
+		end
+		table.sort(names)
+		if #names > 0 then
+			W.note_once("Not refunded, as the app can't count all they do: " .. table.concat(names, ", ") .. ".")
+		end
+		for set, n in pairs(sets) do
+			W.note_once(string.format("Weapon set %d's own passives (%d) aren't refunded: no skill used in that set is searched for.",
+				set, n))
+		end
+	end
 	-- The allocated passive that gives least, of those with nothing
 	-- hanging from them (a refund takes only it).
 	local function cheapest_leaf()
@@ -10134,7 +10601,7 @@ function full_rage.optimize(req)
 			if time_up() then break end
 			if start_alloc[id] and not wanted[node] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart"
 				and node.type ~= "Socket" and not node.ascendancyName and node.isFreeAllocate == nil
-				and node.depends and #node.depends == 1 and not W.holds_off_hand(node) then
+				and node.depends and #node.depends == 1 and not W.keeps(node) then
 				local output = calc({ removeNodes = { [node] = true } })
 				if output and allowed(output) then
 					local s = score(output)
@@ -10446,6 +10913,7 @@ function full_rage.optimize(req)
 	end
 	local function passive_phase()
 		if not req.passives then return false end
+		if respec > 0 then W.say_unseen() end
 		local improved = false
 		local depth_cap = math.max(1, math.min(tonumber(req.depth) or 6, 10))
 		-- Points and refunds are a budget for the whole search (this runs
@@ -10470,8 +10938,7 @@ function full_rage.optimize(req)
 				if not node then break end
 				-- The points it gives back: a weapon set's passive may give
 				-- none (the other set has as many or more).
-				local n1, n2 = W.set_counts()
-				freed = freed + W.refund_value(node, n1, n2)
+				freed = freed + W.refund_value(node, W.set_counts())
 				local mode = node.allocMode or 0
 				spec:DeallocNode(node)
 				tree_changed = true
@@ -10763,7 +11230,10 @@ function full_rage.optimize(req)
 					-- would start the pairs from the first again.)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name, true)
 						and (not worn or worn.name ~= item.name)
-						and itemsTab:IsItemValidForSlot(item, name) then
+						-- (An off-hand by whether any main hand of the
+						-- combination could leave a hand for it, which is
+						-- looked at with both on: here by PoB's own set.)
+						and W.fits(item, name) then
 						us[#us + 1] = u
 						by_name[u.name] = u
 					end
@@ -10793,6 +11263,14 @@ function full_rage.optimize(req)
 		raw_ids[u] = id
 		return id
 	end
+	-- Whether a combination's uniques, all put on, can be worn together: a
+	-- shield beside a two-hander can't, and would be scored as neither.
+	function W.combo_fits(combo)
+		for name, uname in pairs(combo) do
+			if not W.fits(by_name[uname].item, name) then return false end
+		end
+		return true
+	end
 	-- One calculation of the combination in the seed's build (nil: it
 	-- can't be worked out, or a guard refuses it).
 	function long_fns.raw_score(combo)
@@ -10807,7 +11285,7 @@ function full_rage.optimize(req)
 			undo[#undo + 1] = { slot = slot, id = slot.selItemId }
 			slot.selItemId = long_fns.raw_id(by_name[uname])
 		end
-		local out = calc({})
+		local out = W.combo_fits(combo) and calc({})
 		for i = #undo, 1, -1 do undo[i].slot.selItemId = undo[i].id end
 		if out and allowed(out) then return score(out) end
 		return nil
@@ -10842,6 +11320,7 @@ function full_rage.optimize(req)
 			spent[name] = moves[#moves].price or 0
 			locked[name] = true
 		end
+		if not W.combo_fits(combo) then return false end
 		return true
 	end
 	-- The greedy phases again around what's locked, a few rounds, until a
@@ -11296,7 +11775,7 @@ function full_rage.optimize(req)
 					-- them), a wanted passive is Ches's to keep, and one a
 					-- worn off-hand needs would empty the hand.
 					if node.alloc and (wanted[node] or node.type == "Socket" or not takes(node)
-						or W.holds_off_hand(node)) then
+						or W.keeps(node)) then
 						fixed[id] = true
 					end
 				end
@@ -11323,6 +11802,8 @@ function full_rage.optimize(req)
 			if W.dual or has[m] then modes[#modes + 1] = m end
 			if not W.dual then back[m] = true end
 		end
+		-- (A Master at Arms's third: its own, never new ones.)
+		if has[3] then modes[#modes + 1], back[3] = 3, true end
 		return {
 			links = links, global = global, named = named, flex = flex, fixed = fixed, free = free,
 			roots = roots, start = start, now = now, modes = modes, back = back, cap = W.ws_cap,
@@ -11472,7 +11953,7 @@ function full_rage.optimize(req)
 	-- of the tree is other builds' passives), so later rounds are quick.
 	function long_fns.deep_measure(ts, e, by_key, skip)
 		local m = {
-			base = e.tree, worth = { [0] = {}, {}, {} }, pairs = {}, once = {}, moves = {},
+			base = e.tree, worth = { [0] = {}, {}, {}, {} }, pairs = {}, once = {}, moves = {},
 			slack = long_fns.deep_slack(current), flex_n = #OPT_ATTRS, flex_by = 0.5, flex_each = {}, jewel = {},
 			nothing = {},
 		}

@@ -32,6 +32,8 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   the game's 1.0 Strength1 (5 to 8).
   `craft_normal_iron_ring.txt` (a Normal Iron Ring) is hand-written from
   it for the Orb of Chance's harness script.
+  `waystone_dangerous.txt` is hand-written from `ee2_rare_map.txt`, with one
+  of each kind of mod the waystone check works out (`map_effect`).
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).
 - `kalguuran_skill_gem.txt` and `kalguuran_support_gem.txt` are
