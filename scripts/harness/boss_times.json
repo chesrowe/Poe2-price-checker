@@ -1,7 +1,7 @@
 {
   "about": "The boss timer (Ches, 2026-12-26): three fights timed by the hourglass in the Endgame tracker's Boss times, one of them in a pinnacle arena, and one left without a kill, which counts for nothing. The averages are apart, a kill can be moved to the other kind or removed, and three kills are enough for a rotation to go by: its fight takes the average (these are a second or two long, so the least a fight can be), until a length is set without it.",
   "needs": ["pob"],
-  "config": {"omen_reminders": false},
+  "config": "omen_reminders = false",
   "steps": [
     "boss_times",
     {"wait": "ready"},
