@@ -2425,6 +2425,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "ui_scale_pct": c.ui_scale_pct,
             "campaign_hide_done": c.campaign_hide_done,
             "omen_reminders": c.omen_reminders,
+            "death_pictures": c.death_pictures,
             "pob_skill": c.pob_skill,
             "pob_patches_off": c.pob_patches_off,
         });
