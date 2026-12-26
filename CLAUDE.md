@@ -270,6 +270,8 @@ crates/
                                        takes: one from before the build changed is dropped
                                        (`About`, `Hovers`); a new build window uses it
     free_memory.rs                     the memory the PC has left (the long search's workers)
+    window_tabs.rs                     which of a window's tabs are on screen (lifted out,
+                                       hotkeys); gui/shell.rs draws them
     clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
@@ -351,6 +353,8 @@ crates/
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; app_windows.rs: what each window
                                        asks for and does with an answer, called every frame;
+                                       shell.rs: a window around one screen or several as tabs
+                                       (menu::Entry::TABBED): new screens go in one of these;
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
                                        (PoB's sidebar); stash_search.rs:
                                        the Market's Stash search tab; shop.rs: the Market's My
@@ -367,7 +371,7 @@ crates/
                                        the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
-                                       build_history.rs: its History tab (charts, two dates
+                                       build_history.rs: My character's History tab (charts, two dates
                                        compared);
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
@@ -389,13 +393,13 @@ crates/
                                        Hideout buttons every window shares; login.rs: the
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:
-                                       the crafting simulator's window; road.rs: the Endgame
-                                       tracker (a tab each: the Road to 100, with the omen's
+                                       the crafting simulator's window; the Progress
+                                       window's tabs: road.rs: the Road to 100, with the omen's
                                        reminders, deaths.rs: the Death journal, with the
                                        note after a death, maps.rs: Maps, and boss_timer.rs: Boss times,
                                        with the hourglass over the game); campaign.rs:
-                                       the Campaign window; loot_filter.rs: the Loot
-                                       filter window; look.rs:
+                                       the Campaign tab; loot_filter.rs: the Loot
+                                       filter, a tab of the Settings; look.rs:
                                        the game's look (game_look): `paint_piece`,
                                        `art_icon`, `art_button` draw the list's; clip.rs:
                                        the clipboard, every format, kept

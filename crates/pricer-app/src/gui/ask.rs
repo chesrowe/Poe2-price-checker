@@ -436,11 +436,11 @@ impl AskWindow {
             Card::Rotation { name, code, .. } => {
                 self.dos.push(Do::Rotation(code));
                 self.note(
-                    format!("Added \"{name}\" to your skill rotations. The Skill rotation window shows it."),
+                    format!("Added \"{name}\" to your skill rotations. It's in My character, on the Skill rotation tab."),
                     false,
                 );
                 let _ = asked.reply.send(Ok(
-                    "The player agreed: it is added beside their own rotations, and shown in the Skill rotation window.".into(),
+                    "The player agreed: it is added beside their own rotations, and shown on My character's Skill rotation tab.".into(),
                 ));
             }
         }
@@ -466,11 +466,11 @@ impl AskWindow {
         };
         if a.failed.is_empty() {
             self.note(
-                "Added to your build's plan. Any of the build windows can undo, save or drop it.",
+                "Added to your build's plan. You can undo, save or drop it in My character.",
                 false,
             );
             let _ = a.reply.send(Ok(
-                "The player agreed and the changes are in the build's plan, not saved yet: they can undo, save or drop it in any build window.".into(),
+                "The player agreed and the changes are in the build's plan, not saved yet: they can undo, save or drop it in My character.".into(),
             ));
         } else {
             let why = a.failed.join("; ");

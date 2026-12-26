@@ -1,4 +1,4 @@
-//! The death journal, a tab of the Endgame tracker (`road.rs` draws the
+//! The death journal, a tab of the Progress window (`shell.rs` draws the
 //! window), and the note that asks for a picture of the
 //! game's Death Summary after a death.
 //!

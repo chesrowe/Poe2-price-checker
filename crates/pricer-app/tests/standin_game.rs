@@ -864,7 +864,7 @@ fn the_overlay_against_a_stand_in_game() {
     let settings = wait_for(Duration::from_secs(20), || {
         windows_of(first.0.id())
             .iter()
-            .any(|(_, t, v)| t == "poe2-pricer settings" && *v)
+            .any(|(_, t, v)| t == "Settings" && *v)
     });
     check(
         settings,
@@ -876,7 +876,7 @@ fn the_overlay_against_a_stand_in_game() {
     std::thread::sleep(Duration::from_secs(2));
     if let Some((h, ..)) = windows_of(first.0.id())
         .into_iter()
-        .find(|(_, t, v)| t == "poe2-pricer settings" && *v)
+        .find(|(_, t, v)| t == "Settings" && *v)
     {
         let n = colours(h);
         check(n > 20, format!("the Settings draw ({n} colours)"));

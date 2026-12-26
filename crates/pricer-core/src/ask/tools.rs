@@ -885,7 +885,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "add_rotation",
-            "Proposes a skill rotation to keep beside the build's own, in the Skill rotation window. The player chooses. Work it out with skill_rotation first.",
+            "Proposes a skill rotation to keep beside the build's own, in My character's Skill rotation tab. The player chooses. Work it out with skill_rotation first.",
             object(
                 json!({
                     "why": text("One plain sentence for the player."),

@@ -54,6 +54,9 @@ mod tree_art;
 mod ui_art;
 mod upgrade_watch;
 mod waystone;
+// Only the overlay has windows; its rules are tested everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod window_tabs;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -218,41 +218,6 @@ impl Calcs {
 
 pub const MIN_SIZE: [f32; 2] = [420.0, 300.0];
 
-pub fn window(
-    ctx: &egui::Context,
-    c: &mut Calcs,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard.
-        .with_active(false)
-        .with_inner_size([560.0, 820.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("calcs"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    c.open = false;
-                    return;
-                }
-                if bar.folded {
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, c, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-            },
-        )
-    });
-    hold
-}
-
 /// A PoB colour code as a colour (its first run's).
 fn colour_of(code: Option<&str>) -> Option<Color32> {
     let code = code?;

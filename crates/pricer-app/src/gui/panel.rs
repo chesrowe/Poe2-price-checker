@@ -71,7 +71,8 @@ pub enum Content {
     LootFilter,
     /// The Trader (PoB's "Trade for these items"), for a harness run.
     Trader,
-    /// The Endgame tracker, for a harness run.
+    /// Progress's screens from the game's log (`road::Tab`), for a harness
+    /// run.
     Road,
     /// The note after a death, for a harness run.
     DeathNote,

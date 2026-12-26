@@ -129,10 +129,6 @@ pub struct Items {
     new_tips: Hovers<String, Vec<String>>,
     /// The found item hovered last, for its tooltip to be asked.
     hovered_new: Option<NewItem>,
-    /// A text box has the keyboard (the window takes it from the game
-    /// while one is typed in), and whether it was given it.
-    pub typing: bool,
-    pub keyboard: bool,
     /// The item being edited, if one is; its mods' list and an added
     /// mod being worked out (by the job's id).
     editor: Option<Editor>,
@@ -167,8 +163,6 @@ impl Items {
             asking_db: None,
             new_tips: Hovers::new(),
             hovered_new: None,
-            typing: false,
-            keyboard: false,
             editor: None,
             asking_mods: None,
             asking_add: None,
@@ -590,44 +584,6 @@ pub(super) fn rarity_colour(rarity: Option<&str>) -> Color32 {
 }
 
 pub const MIN_SIZE: [f32; 2] = [440.0, 320.0];
-
-pub fn window(
-    ctx: &egui::Context,
-    it: &mut Items,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard (but while a box is typed in).
-        .with_active(false)
-        .with_inner_size([560.0, 720.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("pob_items"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    it.open = false;
-                    return;
-                }
-                if bar.folded {
-                    // No box to type in: the game gets the keyboard back.
-                    it.typing = false;
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, it, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-                it.typing = ui.ctx().text_edit_focused();
-            },
-        )
-    });
-    hold
-}
 
 /// PoB's tooltip for an item, or a word while it's worked out.
 fn tip(ui: &mut Ui, tip: Option<&Result<Vec<String>, String>>) {
