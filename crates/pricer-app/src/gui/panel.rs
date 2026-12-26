@@ -10,6 +10,7 @@ use pricer_core::config::ListingStatus;
 use pricer_core::estimate::{Confidence, Estimate};
 use pricer_core::filler::{Filler, Removal};
 use pricer_core::item::Rarity;
+use pricer_core::map_effect::{MapEffect, RowEffect};
 use pricer_core::pob::{CalcAnswer, CalcSlot, Yours};
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
@@ -304,6 +305,34 @@ impl PobCalc {
     }
 }
 
+/// What a waystone's mods do to the character: PoB's answer, or its wait.
+pub struct MapCheck {
+    /// The ask's id: an answer to an older one isn't this one's.
+    pub id: u64,
+    pub asked: pricer_core::map_effect::Asked,
+    pub effect: Option<Result<MapEffect, String>>,
+}
+
+impl MapCheck {
+    pub fn asking(&self) -> bool {
+        self.effect.is_none()
+    }
+
+    pub fn answered(&mut self, answer: crate::build_asks::Reply) {
+        let answer = crate::build_asks::answer_of!(answer, MapEffect);
+        self.effect = Some(answer.and_then(|a| MapEffect::new(&self.asked, &a)));
+    }
+
+    /// For the harness's state: `"asking"`, the effect, or `{failed}`.
+    pub fn json(&self) -> serde_json::Value {
+        match &self.effect {
+            None => serde_json::json!("asking"),
+            Some(Ok(e)) => serde_json::json!(e),
+            Some(Err(e)) => serde_json::json!({ "failed": e }),
+        }
+    }
+}
+
 /// What sits in the item's sockets (`socketables::identify`), and
 /// poe.ninja's price of one of each once asked.
 pub struct Sockets {
@@ -328,6 +357,8 @@ pub struct Beside<'a> {
     /// What sits in its sockets.
     pub sockets: Option<&'a Sockets>,
     pub waystone: Option<&'a Check>,
+    /// What its mods do to the character, by PoB.
+    pub map: Option<&'a MapCheck>,
     pub yours: &'a [Yours],
     /// Which build that gear is from and when PoB saved it.
     pub pob_saved: Option<&'a str>,
@@ -348,6 +379,7 @@ pub fn draw(
         triage,
         sockets,
         waystone,
+        map,
         yours,
         pob_saved,
         pob,
@@ -380,7 +412,7 @@ pub fn draw(
         super::look::separator(ui);
     }
     if let Some(check) = waystone {
-        action = action.or(waystone_check(ui, check));
+        action = action.or(waystone_check(ui, check, map));
         super::look::separator(ui);
     }
     if !yours.is_empty() || pob.is_some() {
@@ -2523,7 +2555,40 @@ fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {
 /// The waystone check: each mod with its mark, the mods to avoid in red and
 /// the ones wanted in green. A mark is a button: a click moves the mod to
 /// the next list (none, avoid, want), kept in the config.
-fn waystone_check(ui: &mut Ui, check: &Check) -> Option<Action> {
+///
+/// Under each mod, what it does to the character ([`MapEffect`]), and above
+/// them all what the whole map comes to. The panel never says whether to run
+/// it: that is the player's call, and no one knows a monster's exact hits
+/// (Ches, 2026-12-26, who runs very juiced maps anyway).
+fn waystone_check(ui: &mut Ui, check: &Check, map: Option<&MapCheck>) -> Option<Action> {
+    let effects: &[RowEffect] = match map.map(|m| &m.effect) {
+        Some(Some(Ok(effect))) => {
+            map_effect(ui, effect);
+            &effect.rows
+        }
+        Some(Some(Err(e))) => {
+            let short: String = e.lines().next().unwrap_or(e).chars().take(90).collect();
+            ui.label(
+                RichText::new(format!("What this map does to you: {short}"))
+                    .small()
+                    .color(MUTED),
+            )
+            .on_hover_text(e);
+            &[]
+        }
+        Some(None) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("Working out what this map does to you...")
+                        .small()
+                        .color(MUTED),
+                );
+            });
+            &[]
+        }
+        None => &[],
+    };
     let mut action = None;
     let avoid = check.count(Mark::Avoid);
     let want = check.count(Mark::Want);
@@ -2542,7 +2607,7 @@ fn waystone_check(ui: &mut Ui, check: &Check) -> Option<Action> {
     };
     ui.label(RichText::new(summary).strong().color(color))
         .on_hover_text("Click a mod's mark to change it: none, avoid, want. Your marks are kept in the config (waystone_avoid, waystone_want).");
-    for line in &check.rows {
+    for (i, line) in check.rows.iter().enumerate() {
         ui.horizontal(|ui| {
             let (word, color) = match line.mark {
                 Some(Mark::Avoid) => ("avoid", BAD),
@@ -2570,8 +2635,66 @@ fn waystone_check(ui: &mut Ui, check: &Check) -> Option<Action> {
             // Wrapped: a hybrid's two lines mustn't widen the panel.
             ui.add(egui::Label::new(text).wrap());
         });
+        if let Some(effect) = effects.get(i).filter(|e| !e.text.is_empty()) {
+            ui.horizontal(|ui| {
+                // Under the mod's words, past its mark.
+                ui.add_space(44.0 + ui.spacing().item_spacing.x);
+                let (text, color) = if effect.hurts {
+                    (format!("Hurts you: {}", effect.text), BAD)
+                } else {
+                    (effect.text.clone(), MUTED)
+                };
+                ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+            });
+        }
     }
     action
+}
+
+/// The character in a map without mods beside this one: the biggest hits
+/// survived, the hit pool, what else changes, and how much longer kills take.
+fn map_effect(ui: &mut Ui, effect: &MapEffect) {
+    ui.label(RichText::new("You in this map").strong())
+        .on_hover_text(
+            "Your character in a map without mods, then in this one, by Path of Building. A hit \
+             is measured as the monster would deal it without the map's mods, so it falls when \
+             the map makes monsters hit harder. What a particular monster hits for isn't known, \
+             so this can't say what will kill you.",
+        );
+    egui::Grid::new("map-effect")
+        .num_columns(4)
+        .spacing(egui::vec2(12.0, 2.0))
+        .show(ui, |ui| {
+            // Which number is which: two bare columns don't say.
+            ui.label("");
+            ui.label(RichText::new("No mods").small().color(MUTED));
+            ui.label(RichText::new("This map").small().color(MUTED));
+            ui.end_row();
+            for l in &effect.lines {
+                let color = match (l.change.as_str(), l.worse) {
+                    ("same", _) => MUTED,
+                    (_, true) => BAD,
+                    (_, false) => RISING,
+                };
+                ui.label(&l.label);
+                ui.label(RichText::new(&l.before).color(MUTED));
+                ui.label(&l.after);
+                ui.label(RichText::new(&l.change).color(color));
+                ui.end_row();
+            }
+        });
+    if let Some(kill) = &effect.kill {
+        let text = RichText::new(match &effect.skill {
+            Some(skill) => format!("Kills with {skill} take {kill}"),
+            None => format!("Kills take {kill}"),
+        });
+        match &effect.skill {
+            Some(skill) => super::gem_icons::skill_label(ui, skill, text),
+            None => ui.label(text),
+        }
+        .on_hover_text("Tougher monsters and less damage from you, against a map without mods.");
+    }
+    super::look::separator(ui);
 }
 
 /// Room for the omen and currency icons at the start of a removal line,

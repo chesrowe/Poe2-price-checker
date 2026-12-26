@@ -342,6 +342,21 @@ player resistances, Temporal Chains, elemental penetration and more
 monster crit chance, and want more rare monsters. In the config they're `waystone_avoid` and
 `waystone_want`: each mod line with its numbers as `#`.
 
+**You in this map:** with your character in the app, the waystone check also
+shows what the map does to you, by Path of Building's calculation: the biggest
+physical, elemental and chaos hits you survive in a map without mods and in
+this one, your effective hit pool, life regeneration, leech and energy shield
+recharge when they change, how many monster hits crit, and how much longer
+kills take. Under each mod is what it does on its own, and the few that hurt
+your character most say "Hurts you". A hit is measured as the monster would
+deal it without the map's mods. It never says whether to run the map: what a
+particular monster hits for isn't known. Mods with no number say so in words:
+curses (the waystone doesn't say how strong; for Elemental Weakness you see
+your spare resistance), ground effects, extra projectiles, monster speed,
+poison and bleeding, "Armoured" and "Evasive". A broken armour line says
+what's left with all your armour broken, and isn't in the total. From the
+command line: `poe2-pricer waystone --file item.txt`.
+
 **Links out:** the panel's title row links the item to poe2db (mods, tiers
 and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
 a currency's or gem's own. Each link lights up under the pointer.

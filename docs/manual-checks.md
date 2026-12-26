@@ -495,6 +495,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       change is in the config file and stays after a restart.
       Automated: `waystone_marks` script, being fixed. Staying after a
       restart is not in it.
+- [ ] A waystone's panel says what the map does to you ("You in this map")
+      and which mods hurt you most, and the numbers for a map without mods
+      are the Character window's. Automated: `waystone_effect` script and
+      `a_waystones_mods_change_the_build_and_leave_it_alone`. Whether the
+      mods called out are the ones that feel worst is for a person.
 - [ ] The starter lists suit your build; say which mods to add or drop.
       Not automated: a judgement, for a person.
 - [x] Link forms: poe2db's `us/Name_With_Underscores` pages load for a

@@ -1,0 +1,82 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/waystone_dangerous.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "explicit.stat_1890519597",
+            "value": {
+              "min": 26
+            }
+          },
+          {
+            "id": "explicit.stat_92381065",
+            "value": {
+              "min": 26
+            }
+          },
+          {
+            "id": "explicit.stat_1898978455",
+            "value": {
+              "min": 14
+            }
+          },
+          {
+            "id": "explicit.stat_2753083623",
+            "value": {
+              "min": 264
+            }
+          },
+          {
+            "id": "explicit.stat_554690751"
+          },
+          {
+            "id": "explicit.stat_1879340377",
+            "value": {
+              "min": 33
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "map.waystone"
+          }
+        }
+      },
+      "map_filters": {
+        "filters": {
+          "map_tier": {
+            "min": 15,
+            "max": 15
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}
