@@ -10,6 +10,7 @@
 //! never hidden: when idle it is one pixel, off the screen, so it keeps
 //! running and shows again without the window library activating it.
 
+mod advisor;
 mod app_windows;
 mod ask;
 mod boss_timer;
@@ -78,6 +79,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
 use crate::clip_watch::ClipWatch;
+use crate::craft_advisor::Advisor;
 use crate::paths::Paths;
 pub use harness::Harness;
 use panel::{Action, Bulk, Content, Failure};
@@ -343,10 +345,10 @@ struct App {
     shop_signed_in: Option<(Instant, Option<String>)>,
     /// The crafting simulator: its window's state.
     craft: craft::Craft,
-    /// The simulator's window has the exe's icon.
-    craft_iconed: bool,
-    /// Its fold alone: it opens at a place of its own each time.
-    craft_window: Placed,
+    /// The crafting advisor, the tab beside it.
+    advisor: Advisor,
+    /// What was pressed in it, done after the frame.
+    advisor_press: Option<advisor::Press>,
     /// The campaign tracker: its window's state, and the log followed.
     campaign: campaign::Campaign,
     /// The Road to 100: its window's state, and the log followed for it.
@@ -664,8 +666,8 @@ impl App {
             gem_scan,
             shop_signed_in: None,
             craft: craft::Craft::new(),
-            craft_iconed: false,
-            craft_window: Placed::default(),
+            advisor: Advisor::new(&config.craft_budget, crate::shop::pause()),
+            advisor_press: None,
             campaign: campaign::Campaign::new(config.campaign_hide_done),
             road: road::RoadWindow::new(config.omen_reminders),
             deaths: deaths::DeathJournal::new(&ctx, &cache_dir, !read_only, config.death_pictures),
@@ -1323,6 +1325,20 @@ impl App {
                 ));
             }
             ToUi::CraftData(result) => self.craft.loaded(result),
+            ToUi::Crafting(item) => {
+                self.advisor.bring(*item);
+                // Folded away meanwhile, say: the next step is to be seen.
+                self.show_entry(menu::Entry::Advisor);
+            }
+            ToUi::CraftCosts(result) => self
+                .advisor
+                .costs_answered(result.map_err(|e| advisor::refused(&e))),
+            ToUi::CraftWorth { n, result } => self.advisor.price_answered(
+                n,
+                result
+                    .map(|w| w.map(|w| advisor::worth(&w)))
+                    .map_err(|e| advisor::refused(&e)),
+            ),
             ToUi::CraftPrice { n, result } => self.craft.priced(
                 n,
                 result
@@ -1785,7 +1801,7 @@ impl App {
     /// Prices item text, opening the panel by `anchor`.
     fn price_text_at(&self, text: String, anchor: Anchor) {
         match pricer_core::parse(&text) {
-            Ok(item) => self.worker.check(item, anchor),
+            Ok(item) => self.worker.copied(item, anchor),
             Err(e) => self.worker.fail(
                 anchor,
                 format!("That isn't an item's text ({e}). Copy one in game with Ctrl+Alt+C."),
@@ -1825,6 +1841,8 @@ impl App {
             Content::Road => Some(self.road.tab.entry()),
             Content::Settings => Some(menu::Entry::Settings),
             Content::LootFilter => Some(menu::Entry::LootFilter),
+            Content::Craft => Some(menu::Entry::Craft),
+            Content::Advisor => Some(menu::Entry::Advisor),
             _ => None,
         });
         let tab_row = tab_row.map(|entry| (entry, self.tabs_of(entry)));
@@ -2050,6 +2068,29 @@ impl App {
                                 menu::Entry::BossTimes => {
                                     boss_timer::contents(ui, &mut self.boss_timer, HEIGHT);
                                 }
+                                menu::Entry::Craft => {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("craft in panel")
+                                        .max_height(HEIGHT)
+                                        .show(ui, |ui| {
+                                            craft::contents(
+                                                ui,
+                                                &mut self.craft,
+                                                &mut self.icons,
+                                                320.0,
+                                            )
+                                        });
+                                }
+                                menu::Entry::Advisor => {
+                                    let press = advisor::contents(
+                                        ui,
+                                        &mut self.advisor,
+                                        &mut self.craft,
+                                        &mut self.icons,
+                                        HEIGHT,
+                                    );
+                                    self.advisor_press = press.or(self.advisor_press.take());
+                                }
                                 menu::Entry::LootFilter => {
                                     loot_filter::contents(ui, &mut self.loot_filter, HEIGHT);
                                 }
@@ -2119,21 +2160,6 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             ask::contents(ui, &mut self.ask, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Craft) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(craft::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            egui::ScrollArea::vertical()
-                                .id_salt("craft in panel")
-                                .max_height(CRAFT_PANEL_HEIGHT)
-                                .show(ui, |ui| {
-                                    craft::contents(ui, &mut self.craft, &mut self.icons, 320.0)
-                                });
                             return None;
                         }
                         let art = match &open.art {
@@ -2287,10 +2313,26 @@ impl App {
                         Content::Ninja { quote, .. } => Some(craft::Price::ninja(quote)),
                         _ => None,
                     };
+                    // Both tabs have it: the window opens on the one it was
+                    // left on.
+                    self.advisor.bring(item.clone());
                     self.craft.open_item(item, price);
-                    // A scripted run shows the simulator in the panel.
+                    let tab = self
+                        .tabbed
+                        .iter()
+                        .find(|(w, _)| *w == menu::Entry::Crafting)
+                        .map_or(menu::Entry::Advisor, |(_, tabs)| tabs.last());
+                    // A scripted run shows the window in the panel.
                     if harnessed || self.preview.is_some() {
-                        open.content = Content::Craft;
+                        let (content, shown) = if tab == menu::Entry::Craft {
+                            (Content::Craft, &mut self.craft.open)
+                        } else {
+                            (Content::Advisor, &mut self.advisor.open)
+                        };
+                        *shown = true;
+                        open.content = content;
+                    } else {
+                        self.window_asks.push((tab, shell::Act::Show));
                     }
                 }
             }
@@ -2951,6 +2993,7 @@ impl eframe::App for App {
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
+                    Content::Advisor => self.craft.data_settled() && self.advisor.settled(),
                     Content::Campaign => self.campaign.settled(),
                     Content::Road => {
                         self.road.settled() && self.deaths.settled() && self.maps.settled()
@@ -3312,6 +3355,8 @@ impl App {
             menu::Entry::Optimizer => (self.optimizer.open, true, 0),
             menu::Entry::Trader => (self.trader.open, true, self.upgrades.unseen()),
             menu::Entry::Craft => (self.craft.open, true, 0),
+            menu::Entry::Advisor => (self.advisor.open, true, 0),
+            menu::Entry::Crafting => (self.craft.open || self.advisor.open, true, 0),
             menu::Entry::Ask => (self.ask.open, true, 0),
             menu::Entry::Settings => (self.settings.is_some(), true, 0),
             menu::Entry::Maps
@@ -3395,11 +3440,17 @@ impl App {
                 }
                 menu::Entry::Craft => {
                     self.craft.open = true;
+                    self.advisor.open = false;
                     Content::Craft
                 }
                 menu::Entry::Ask => {
                     self.ask.open = true;
                     Content::Ask
+                }
+                menu::Entry::Advisor => {
+                    self.advisor.open = true;
+                    self.craft.open = false;
+                    Content::Advisor
                 }
                 menu::Entry::Checkup => {
                     self.checkup.open = true;
@@ -3448,6 +3499,7 @@ impl App {
                 }
                 menu::Entry::Upgrades
                 | menu::Entry::Character
+                | menu::Entry::Crafting
                 | menu::Entry::Progress
                 | menu::Entry::Setup => {
                     let tab = self.last_tab(entry);
@@ -3469,7 +3521,6 @@ impl App {
         }
         match entry {
             menu::Entry::Market => self.market.open = !self.market.open,
-            menu::Entry::Craft => self.craft.open = !self.craft.open,
             menu::Entry::Ask => self.ask.open = !self.ask.open,
             // Above: windows with tabs.
             _ => {}
@@ -3986,7 +4037,7 @@ fn spawn_clipboard_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
                     None => {}
                     Some(Ok(item)) => {
                         tracing::info!(name = %item.name, "copied in the game");
-                        worker.check(item, anchor);
+                        worker.copied(item, anchor);
                     }
                     Some(Err(e)) => {
                         worker.fail(anchor, format!("Couldn't read the copied text: {e}"))
@@ -4059,7 +4110,7 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Cont
                         match pricer_core::parse(&captured.text) {
                             Ok(item) => {
                                 tracing::info!(elapsed = ?started.elapsed(), name = %item.name, "captured");
-                                worker.check(item, anchor);
+                                worker.copied(item, anchor);
                             }
                             Err(e) => worker.fail(anchor, format!("Couldn't read the copied text: {e}")),
                         }

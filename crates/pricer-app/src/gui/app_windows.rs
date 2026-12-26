@@ -1355,10 +1355,11 @@ impl App {
     /// The crafting simulator's window, while open; asks for its data the
     /// first time.
     pub(super) fn show_craft(&mut self, ctx: &egui::Context) {
-        if self.craft.wants_data() {
+        self.follow_craft(ctx);
+        if self.craft.wants_data(self.advisor.open) {
             self.worker.craft_data(&self.config());
         }
-        if let Some(arts) = self.craft.wants_art() {
+        if let Some(arts) = self.craft.wants_art(self.advisor.open) {
             self.worker.pictures(arts);
         }
         if let Some((n, item)) = self.craft.wants_price() {
@@ -1390,26 +1391,74 @@ impl App {
                 }
             }
         }
-        // A preview or harness run shows the simulator in the panel.
+        // A preview or harness run shows them in the panel.
         if self.preview.is_some() || self.harness.is_some() {
+            if let Some(press) = self.advisor_press.take() {
+                self.advisor_pressed(press);
+            }
             return;
         }
-        if !self.craft.open {
-            self.craft_iconed = false;
-            self.craft_window = Placed::default();
+        for entry in [menu::Entry::Advisor, menu::Entry::Craft] {
+            if !self.on_screen(entry) {
+                continue;
+            }
+            self.draw_window(ctx, entry, None, |app, ui| {
+                if entry == menu::Entry::Advisor {
+                    let press = advisor::contents(
+                        ui,
+                        &mut app.advisor,
+                        &mut app.craft,
+                        &mut app.icons,
+                        f32::INFINITY,
+                    );
+                    app.advisor_press = press.or(app.advisor_press.take());
+                } else {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            craft::contents(ui, &mut app.craft, &mut app.icons, 420.0)
+                        });
+                }
+            });
+        }
+        if let Some(press) = self.advisor_press.take() {
+            self.advisor_pressed(press);
+        }
+    }
+
+    /// The crafting advisor's asks and answers, while its tab is on screen.
+    fn follow_craft(&mut self, ctx: &egui::Context) {
+        self.worker.follow(self.advisor.follow());
+        if !self.advisor.open {
             return;
         }
-        craft::window(
-            ctx,
-            &mut self.craft,
-            &mut self.icons,
-            &mut self.craft_window.fold,
-        );
-        self.craft_window.follow_fold(craft::WINDOW_TITLE);
-        if !self.craft_iconed
-            && let Some(window) = win::find(craft::WINDOW_TITLE)
-        {
-            self.craft_iconed = win::use_exe_icon(window);
+        let Some(kit) = self.craft.kit() else { return };
+        let waker = ctx.clone();
+        let key = self.config().hotkey;
+        self.advisor
+            .tick(&kit, &key, move || waker.request_repaint());
+        if let Some(ask) = self.advisor.ask(&kit) {
+            self.worker.craft_ask(ask);
+        }
+        if let Some(wake) = self.advisor.wake().filter(|_| self.advisor.pricing()) {
+            ctx.request_repaint_after(wake);
+        }
+    }
+
+    pub(super) fn advisor_pressed(&mut self, press: advisor::Press) {
+        match press {
+            advisor::Press::Budget(text) => {
+                self.advisor.set_budget(text.clone());
+                self.change_config("the most to spend on a craft", |c| {
+                    c.craft_budget.clone_from(&text);
+                });
+            }
+            advisor::Press::Simulate => {
+                if let Some(item) = self.advisor.to_simulate() {
+                    self.craft.open_item(item, None);
+                    self.show_entry(menu::Entry::Craft);
+                }
+            }
         }
     }
 

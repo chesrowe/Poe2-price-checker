@@ -2,6 +2,8 @@
   "about": "Path of Building in the crafting simulator: the item as checked is asked about at once; after an Augmentation and a Regal, PoB is asked again about the item as crafted (a Magic, then a Rare copy with the new mods), and its DPS line shows under the item.",
   "needs": ["game", "pob"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},

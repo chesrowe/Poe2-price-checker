@@ -2,6 +2,8 @@
   "about": "The crafting simulator takes the panel's price for the item as found: Search, then Craft, and no search of its own until an orb is used.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Search"},

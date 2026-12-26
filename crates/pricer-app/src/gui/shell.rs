@@ -107,6 +107,33 @@ fn frame(entry: menu::Entry) -> Frame {
                 ]
             }),
         },
+        menu::Entry::Crafting => Frame {
+            title: menu::Entry::Crafting.label(),
+            // The advisor's item beside its steps, as in the picture Ches
+            // approved.
+            size: [1000.0, 740.0],
+            min: [420.0, 360.0],
+            place: Place::Config(|c| {
+                [
+                    &mut c.crafting_window_x,
+                    &mut c.crafting_window_y,
+                    &mut c.crafting_window_width,
+                    &mut c.crafting_window_height,
+                ]
+            }),
+        },
+        menu::Entry::Advisor => Frame {
+            title: menu::Entry::Advisor.label(),
+            size: [1000.0, 700.0],
+            min: [420.0, 360.0],
+            place: Place::Run([660, 120]),
+        },
+        menu::Entry::Craft => Frame {
+            title: craft::WINDOW_TITLE,
+            size: [560.0, 760.0],
+            min: [420.0, 360.0],
+            place: Place::Run([680, 140]),
+        },
         menu::Entry::Checkup => Frame {
             title: checkup::WINDOW_TITLE,
             size: [440.0, 640.0],
@@ -368,6 +395,8 @@ impl App {
             menu::Entry::Campaign => Some(&mut self.campaign.open),
             menu::Entry::Road => Some(&mut self.road.open),
             menu::Entry::LootFilter => Some(&mut self.loot_filter.open),
+            menu::Entry::Craft => Some(&mut self.craft.open),
+            menu::Entry::Advisor => Some(&mut self.advisor.open),
             _ => None,
         }
     }

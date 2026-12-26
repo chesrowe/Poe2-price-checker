@@ -65,6 +65,8 @@ pub enum Content {
     /// The crafting simulator in the panel (only the harness and preview
     /// do this; the overlay opens its window).
     Craft,
+    /// The crafting advisor in the panel (the same).
+    Advisor,
     /// The campaign tracker in the panel (only the harness does this).
     Campaign,
     /// The Loot filter window in the panel (only the harness does this).
@@ -482,6 +484,7 @@ pub fn draw(
         | Content::Craft
         | Content::Campaign
         | Content::LootFilter
+        | Content::Advisor
         | Content::Trader
         | Content::Menu
         | Content::Ask

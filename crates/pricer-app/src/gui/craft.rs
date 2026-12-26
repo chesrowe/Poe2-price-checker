@@ -36,19 +36,20 @@ use super::textures::Icons;
 pub const WINDOW_TITLE: &str = "Crafting simulator";
 
 /// The game's colours for fractured and crafted mods' lines.
-const FRACTURED: Color32 = Color32::from_rgb(163, 141, 109);
-const CRAFTED: Color32 = Color32::from_rgb(184, 218, 242);
+pub(super) const FRACTURED: Color32 = Color32::from_rgb(163, 141, 109);
+pub(super) const CRAFTED: Color32 = Color32::from_rgb(184, 218, 242);
 /// The ground of the game's item tooltips.
-const TOOLTIP_GROUND: Color32 = Color32::from_rgb(10, 8, 7);
-const MAGIC: Color32 = Color32::from_rgb(136, 136, 255);
+pub(super) const TOOLTIP_GROUND: Color32 = Color32::from_rgb(10, 8, 7);
+pub(super) const MAGIC: Color32 = Color32::from_rgb(136, 136, 255);
 const UNIQUE: Color32 = Color32::from_rgb(175, 96, 37);
 /// The game's colour for enchantments and desecrated mods' marks.
 const ENCHANTED: Color32 = Color32::from_rgb(184, 218, 242);
-const DESECRATED: Color32 = Color32::from_rgb(170, 60, 60);
+pub(super) const DESECRATED: Color32 = Color32::from_rgb(170, 60, 60);
 
 /// What was loaded for the simulator.
 pub struct Loaded {
-    pub kit: Kit,
+    /// Shared with the advisor's thread.
+    pub kit: Arc<Kit>,
     /// When Craft of Exile was last asked.
     pub checked: SystemTime,
     /// Craft of Exile couldn't be reached: this is the copy kept from before.
@@ -364,10 +365,10 @@ impl Craft {
         self.pob.answered(id, answer);
     }
 
-    /// Opens the window on `item` (once the data is in), with the price
-    /// the panel found for it, if any.
+    /// Puts `item` in the simulator (once the data is in), with the price
+    /// the panel found for it, if any. Whether its tab is shown is the
+    /// window's to say.
     pub fn open_item(&mut self, item: ParsedItem, price: Option<Price>) {
-        self.open = true;
         self.problem = None;
         self.prices.clear();
         if let Some(p) = price {
@@ -435,9 +436,18 @@ impl Craft {
             .is_some_and(|item| !self.prices.contains_key(&price_key(&item)))
     }
 
+    /// The loaded kit, for the advisor.
+    pub fn kit(&self) -> Option<Arc<Kit>> {
+        match &self.load {
+            Load::Ready(l) => Some(Arc::clone(&l.kit)),
+            _ => None,
+        }
+    }
+
     /// Whether the data should be asked for now (it is noted as asked).
-    pub fn wants_data(&mut self) -> bool {
-        if self.open && matches!(self.load, Load::NotAsked) {
+    /// `beside`: the advisor's tab is open, which works from it too.
+    pub fn wants_data(&mut self, beside: bool) -> bool {
+        if (self.open || beside) && matches!(self.load, Load::NotAsked) {
             self.load = Load::Loading;
             return true;
         }
@@ -446,18 +456,14 @@ impl Craft {
 
     /// The orbs' pictures to extract from the game's files, once, when the
     /// window first opens; the omens' once the data names them.
-    pub fn wants_art(&mut self) -> Option<Vec<String>> {
-        if !self.open {
+    pub fn wants_art(&mut self, beside: bool) -> Option<Vec<String>> {
+        if !self.open && !beside {
             return None;
         }
         let mut arts = Vec::new();
         if !self.art_asked {
             self.art_asked = true;
-            arts.extend(
-                session::orbs()
-                    .into_iter()
-                    .filter_map(|o| orb_art(o).map(str::to_owned)),
-            );
+            arts.extend(session::orbs().into_iter().filter_map(orb_art));
         }
         if !self.omen_art_asked
             && let Load::Ready(l) = &self.load
@@ -472,19 +478,14 @@ impl Craft {
                     // The bones, the Orbs of Sacrifice and the reforging
                     // materials are drawn as currency too.
                     .chain(&l.kit.data.currencies)
-                    .filter_map(|o| item_art(&o.name).map(str::to_owned)),
+                    .filter_map(|o| item_art(&o.name)),
             );
         }
         if let Some(o) = &self.opened
             && self.unique_art_base.as_deref() != Some(o.session.base.name.as_str())
         {
             self.unique_art_base = Some(o.session.base.name.clone());
-            arts.extend(
-                o.session
-                    .chance_uniques()
-                    .into_iter()
-                    .filter_map(|n| item_art(n).map(str::to_owned)),
-            );
+            arts.extend(o.session.chance_uniques().into_iter().filter_map(item_art));
         }
         (!arts.is_empty()).then_some(arts)
     }
@@ -503,6 +504,11 @@ impl Craft {
         if matches!(self.load, Load::Failed(_)) {
             self.load = Load::NotAsked;
         }
+    }
+
+    /// The data is in, or couldn't be read.
+    pub fn data_settled(&self) -> bool {
+        matches!(self.load, Load::Ready(_) | Load::Failed(_))
     }
 
     /// The data isn't being loaded, nor a price or Path of Building asked.
@@ -898,39 +904,25 @@ fn change(found: Option<&Price>, now: &Price) -> Option<String> {
     ))
 }
 
-/// The window, while open.
-pub fn window(
-    ctx: &egui::Context,
-    c: &mut Craft,
-    icons: &mut Icons,
-    fold: &mut super::title_bar::Fold,
-) {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        .with_inner_size([560.0, 760.0])
-        .with_min_inner_size(fold.least([420.0, 360.0]));
-    ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("craft"),
-        builder,
-        |ui, _class| {
-            let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-            if bar.closed {
-                c.open = false;
-                return;
-            }
-            if bar.folded {
-                return;
-            }
-            egui::CentralPanel::default().show(ui, |ui| {
-                // Both ways: at a high UI scale, rows can be wider than the window.
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| contents(ui, c, icons, 420.0));
+/// Whether the crafting data is in; says how it stands when it isn't.
+pub(super) fn loaded_or_says(ui: &mut Ui, c: &mut Craft) -> bool {
+    match &c.load {
+        Load::NotAsked | Load::Loading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Reading the game's mods and Craft of Exile's weights...");
             });
-            super::title_bar::resize_edges(ui);
-        },
-    );
+            false
+        }
+        Load::Failed(e) => {
+            ui.colored_label(BAD, e);
+            if ui.button("Try again").clicked() {
+                c.load = Load::NotAsked;
+            }
+            false
+        }
+        Load::Ready(_) => true,
+    }
 }
 
 /// The simulator: in its window, or in the panel for a harness run. The
@@ -938,23 +930,11 @@ pub fn window(
 pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32) {
     // No heading of its own: the window's title bar (or, in the panel,
     // its drag title) already names it.
-    let loaded = match &c.load {
-        Load::NotAsked | Load::Loading => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Reading the game's mods and Craft of Exile's weights...");
-            });
-            return;
-        }
-        Load::Failed(e) => {
-            ui.colored_label(BAD, e);
-            if ui.button("Try again").clicked() {
-                c.load = Load::NotAsked;
-            }
-            return;
-        }
-        Load::Ready(l) => Arc::clone(l),
-    };
+    if !loaded_or_says(ui, c) {
+        return;
+    }
+    let Load::Ready(loaded) = &c.load else { return };
+    let loaded = Arc::clone(loaded);
     if let Some(why) = &c.problem {
         ui.colored_label(BAD, why);
     }
@@ -992,7 +972,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     let Some(o) = c.opened.as_mut() else {
         return;
     };
-    let kit = &loaded.kit;
+    let kit: &Kit = &loaded.kit;
     let entries = kit.entries(&o.pool);
 
     let mut changed = false;
@@ -1560,7 +1540,7 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
 }
 
 /// The item's prefixes and suffixes, and how many of each it can have.
-fn slots(s: &Session) -> (usize, usize, usize) {
+pub(super) fn slots(s: &Session) -> (usize, usize, usize) {
     let count = |a| s.item.mods.iter().filter(|m| m.affix == a).count();
     let room = match s.item.rarity {
         orbs::Rarity::Normal | orbs::Rarity::Unique => 0,
@@ -1722,15 +1702,18 @@ fn kind_order(k: socketables::Kind) -> u8 {
 
 /// An orb's picture in the game's files (`Art/2DItems/...`), from EE2's
 /// item list.
-fn orb_art(orb: Orb) -> Option<&'static str> {
+fn orb_art(orb: Orb) -> Option<String> {
     item_art(&orb.name())
 }
 
-/// An item's picture by its name, from EE2's item list.
-fn item_art(name: &str) -> Option<&'static str> {
+/// An item's picture in the game's files by its name, from EE2's
+/// item list, or from the game's own tables for what is newer than that
+/// list (the reforging materials showed as words for it).
+pub(super) fn item_art(name: &str) -> Option<String> {
     pricer_core::items::index()
         .find(name)
-        .find_map(|i| i.art.as_deref())
+        .find_map(|i| i.art.clone())
+        .or_else(|| pricer_core::items::item_art(name))
 }
 
 /// The essences and alloys the base can take, as their pictures in two
@@ -1780,7 +1763,7 @@ fn essence_buttons<'k>(
         ui.horizontal_wrapped(|ui| {
             for (def, e) in row {
                 let refused = s.essence_mods(e, &kit.coe, &kit.data).err();
-                let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
+                let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), &art));
                 let enabled = refused.is_none();
                 // A stable id (see `stable`).
                 let response = stable(
@@ -1847,7 +1830,7 @@ fn omen_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, icons: &mut Icons) {
                 continue;
             };
             let active = s.omens.contains(&kind);
-            let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
+            let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), &art));
             // A stable id (see `stable`).
             let response = stable(ui, ("craft-omen", def.name.as_str()), |ui| match &texture {
                 Some(t) => look::slot_button(ui, t, OMEN_ICON, true, active),
@@ -2008,7 +1991,7 @@ fn orb_button(
             "; the modifiers it adds are of level {level} or more"
         ));
     }
-    let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
+    let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), &art));
     let enabled = refused.is_none();
     // A stable id (see `stable`).
     let response = stable(ui, ("craft-orb", name.as_str()), |ui| match &texture {
@@ -2168,7 +2151,7 @@ fn chance_list(
     let mut picked: Option<Option<&str>> = None;
     for name in &uniques {
         ui.horizontal(|ui| {
-            if let Some(t) = item_art(name).and_then(|art| icons.item(ui.ctx(), art)) {
+            if let Some(t) = item_art(name).and_then(|art| icons.item(ui.ctx(), &art)) {
                 ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(24.0, 24.0)));
             }
             if ui.button(RichText::new(*name).color(UNIQUE)).clicked() {
@@ -2756,7 +2739,7 @@ fn currency_button(
     refused: Option<&str>,
     icons: &mut Icons,
 ) -> bool {
-    let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
+    let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), &art));
     let enabled = refused.is_none();
     // A stable id (see `stable`).
     let response = stable(

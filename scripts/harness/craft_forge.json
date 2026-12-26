@@ -2,6 +2,8 @@
   "about": "The crafting simulator's reforging: only the ring's materials are shown, plain Gold refused over item level 64; Auric Gold marks the modifiers picked, two of them; the bench makes each a Fractured one of its side, rolled; nothing more can be marked then; Undo goes back to the marks.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},

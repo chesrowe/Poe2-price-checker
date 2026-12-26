@@ -2,6 +2,8 @@
   "about": "The crafting simulator's essences: the base's essences are buttons named for the harness, the game's text and what each adds on hover, why one can't be used in the state; a Lesser essence makes the magic ring Rare and adds a crafted mod (not the family it has: of the Infinite's Strength is left out); an item holds one crafted mod; a Perfect essence with an Omen of Dextral Crystallisation removes a suffix, then adds its own crafted prefix; Undo takes an essence back.",
   "needs": ["game"],
   "steps": [
+    "crafting",
+    {"wait": "ready"},
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
     {"wait": "ready"},
     {"click": "Craft"},

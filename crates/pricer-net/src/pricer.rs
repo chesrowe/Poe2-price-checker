@@ -10,7 +10,7 @@
 //! - a search that finds nothing is tried once more without its lowest-tier
 //!   mod.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -1064,6 +1064,46 @@ impl Pricer {
                 Some(q.url.clone()),
             ),
         })
+    }
+
+    /// What an item the crafting advisor made up would sell for, by the
+    /// check the hotkey makes. Only while the limits leave room for a whole
+    /// check besides, as the upgrade watch: the player is about to press the
+    /// price check key, and must not wait for the advisor's own questions.
+    /// `None`: nothing like it is on sale.
+    pub async fn craft_worth(&self, item: &ParsedItem) -> Result<Option<shop::Worth>, NetError> {
+        self.watch_room()?;
+        let rates = self
+            .current_rates()
+            .await
+            .ok_or_else(|| NetError::NotReady("no currency rates from poe.ninja yet".into()))?;
+        Ok(match self.check(item).await? {
+            Check::Ninja(q) => shop::Worth::from_ninja(&q.each, q.price.thin().is_some(), &rates),
+            Check::Trade(q) => shop::Worth::from_summary(&q.summary, &rates),
+        })
+    }
+
+    /// What each of these currencies costs in Exalted Orbs, those that
+    /// poe.ninja prices (its overviews, each kept an hour), and the rates.
+    /// An error when nothing could be priced at all.
+    pub async fn exalted_prices(
+        &self,
+        names: &[String],
+    ) -> Result<(HashMap<String, f64>, Rates), NetError> {
+        let rates = self
+            .current_rates()
+            .await
+            .ok_or_else(|| NetError::NotReady("no currency rates from poe.ninja yet".into()))?;
+        let prices = self.socketable_prices(names).await;
+        let mut out: HashMap<String, f64> = names
+            .iter()
+            .zip(prices)
+            .filter_map(|(name, price)| Some((name.clone(), shop::exalted(&price?, &rates)?)))
+            .collect();
+        // What everything is counted in; it may be missing from the list it
+        // is the unit of.
+        out.insert("Exalted Orb".into(), 1.0);
+        Ok((out, rates))
     }
 
     /// The trade site's item list, for a free-form search's unique's base.

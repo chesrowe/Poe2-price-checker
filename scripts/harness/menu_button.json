@@ -1,5 +1,5 @@
 {
-  "about": "The menu button's list opens each of the app's windows: Market at a glance (lit once open), My character, Upgrades, the Settings, one row a window; the crafting simulator opens even with no item (it starts from a base).",
+  "about": "The menu button's list opens each of the app's windows: Market at a glance (lit once open), My character, Upgrades, the Settings, one row a window; Crafting opens even with no item.",
   "steps": [
     "menu",
     {"wait": "ready"},
@@ -7,7 +7,7 @@
     {"expect_state": {"path": "/menu/0/label", "equals": "Market at a glance"}},
     {"expect_state": {"path": "/menu/1/label", "equals": "My character"}},
     {"expect_state": {"path": "/menu/2/label", "equals": "Upgrades"}},
-    {"expect_state": {"path": "/menu/3/label", "equals": "Crafting simulator"}},
+    {"expect_state": {"path": "/menu/3/label", "equals": "Crafting"}},
     {"expect_state": {"path": "/menu/4/label", "equals": "Progress"}},
     {"expect_state": {"path": "/menu/5/label", "equals": "Ask Claude"}},
     {"expect_state": {"path": "/menu/6/label", "equals": "Settings"}},

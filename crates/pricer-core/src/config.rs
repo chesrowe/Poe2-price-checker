@@ -162,6 +162,11 @@ pub struct Config {
     pub upgrades_window_y: i32,
     pub upgrades_window_width: i32,
     pub upgrades_window_height: i32,
+    /// Where the Crafting window opens, and its size.
+    pub crafting_window_x: i32,
+    pub crafting_window_y: i32,
+    pub crafting_window_width: i32,
+    pub crafting_window_height: i32,
     pub trader_window_x: i32,
     pub trader_window_y: i32,
     pub trader_window_width: i32,
@@ -262,6 +267,10 @@ pub struct Config {
     pub flip_spend: String,
     /// The least a flip must make: `1 divine` (Ches's pick, 2026-12-26).
     pub flip_profit: String,
+    /// The most to spend on crafting one item, by the crafting advisor's
+    /// steps: `1 divine`. Set from the start, so that it answers at once;
+    /// low, so that nobody is told to spend much unasked.
+    pub craft_budget: String,
     /// Long searches go on while the game is in front, rather than pause
     /// (the build optimizer has the tick, under "Keep searching"). Off by
     /// default: a search uses up to half the processor, and whoever hasn't
@@ -375,6 +384,10 @@ impl Default for Config {
             upgrades_window_y: 120,
             upgrades_window_width: 0,
             upgrades_window_height: 0,
+            crafting_window_x: 640,
+            crafting_window_y: 100,
+            crafting_window_width: 0,
+            crafting_window_height: 0,
             trader_window_x: 760,
             trader_window_y: 160,
             trader_window_width: 0,
@@ -421,6 +434,7 @@ impl Default for Config {
             flip_watch: false,
             flip_spend: String::new(),
             flip_profit: "1 divine".into(),
+            craft_budget: "1 divine".into(),
             long_search_while_playing: false,
             trader_required: String::new(),
             auto_update: true,
@@ -711,6 +725,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("upgrades_window_height", ""),
     (
+        "crafting_window_x",
+        "where the Crafting window opens (pixels); move it to change",
+    ),
+    ("crafting_window_y", ""),
+    (
+        "crafting_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("crafting_window_height", ""),
+    (
         "trader_window_x",
         "where Trade for items opens in a window of its own (pixels); move it to change",
     ),
@@ -836,6 +860,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "flip_profit",
         "the least a flip must make, such as \"1 divine\" (set in the Flips tab)",
+    ),
+    (
+        "craft_budget",
+        "the most to spend on crafting one item, such as \"1 divine\" (set in the Crafting window)",
     ),
     (
         "long_search_while_playing",
@@ -1040,6 +1068,7 @@ impl Config {
             ("upgrade_budget", &self.upgrade_budget, true),
             ("flip_spend", &self.flip_spend, true),
             ("flip_profit", &self.flip_profit, false),
+            ("craft_budget", &self.craft_budget, true),
         ] {
             if text.trim().is_empty() && may_be_unset {
                 continue;
@@ -1318,6 +1347,10 @@ mod tests {
             upgrades_window_y: 170,
             upgrades_window_width: 800,
             upgrades_window_height: 860,
+            crafting_window_x: 165,
+            crafting_window_y: 175,
+            crafting_window_width: 990,
+            crafting_window_height: 720,
             trader_window_x: 180,
             trader_window_y: 190,
             trader_window_width: 730,
@@ -1364,6 +1397,7 @@ mod tests {
             flip_watch: true,
             flip_spend: "5 divine".into(),
             flip_profit: "150 exalted".into(),
+            craft_budget: "2 divine".into(),
             long_search_while_playing: true,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),
             auto_update: false,
