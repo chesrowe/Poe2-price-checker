@@ -13,11 +13,12 @@ use pricer_core::shop::Reading;
 use pricer_net::NetError;
 use pricer_net::pricer::{Pricer, ShopQuote};
 
-/// The pause before each request after the first. The published limits
-/// would allow more, but collectors at 2 to 7 s drew 600 s penalties from a
-/// limit GGG doesn't publish (2026-12-19), and a price check pressed
-/// meanwhile needs room too.
-const PAUSE: Duration = Duration::from_secs(10);
+/// The pause before each request after the first: the overlay's own pace for
+/// the shop. The published limits would allow more, but collectors at 2 to
+/// 7 s drew 600 s penalties from a limit GGG doesn't publish (2026-12-19),
+/// and so did the flip finder's 16th search at 10 s (2026-12-26). It blocks
+/// the player's own price checks too.
+const PAUSE: Duration = Duration::from_secs(30);
 
 /// [`PAUSE`]; none against a stand-in, which has no limits to be gentle
 /// with.
