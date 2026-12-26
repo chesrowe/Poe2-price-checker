@@ -1203,7 +1203,18 @@ late, like long poisons, then counts only as far as it's dealt before the
 boss is dead. Fights a quarter shorter to a quarter longer are averaged,
 and the long fight's DPS stands beside it. It's kept with the rotation
 and everything that ranks by the rotation follows it; it starts off
-(`--fight 10` from the command line). Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+(`--fight 10` from the command line). With a fight's length set and a trap
+skill on the build, "Traps set before the boss wakes" adds the traps you
+throw during its intro: you say how many of each, and throwing them takes
+none of the fight's time. By the game's rules they wait while you're in
+Stealth and go off when you break it, in the order you placed them. The
+DPS without them stands beside it, traps past your Trap Limit don't count,
+and a trap from the other weapon set counts with that set's bonuses, which
+isn't confirmed in the game. With two kinds, pick which you throw first
+(they alternate): the DPS of each order is shown, with Careful Planning,
+Prospero's Pact and Devastating Devices counted for the first, second and
+third trap (`--opener "Shrapnel Trap x4, Poison Trap x3"`, `--opener off`).
+Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New" starts another, "Rename" renames it and
 "Delete" drops it. The window follows the character you play,
@@ -1305,7 +1316,9 @@ Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
 no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
 Poison on targets within the cloud as though Hitting them", which PoB
-doesn't read (it showed no poison). Multitrap: its "20% less Damage" (its
+doesn't read (it showed no poison). Trap passives: "First Trap: 50%
+increased Damage" and the like count for the trap in that place as Stealth
+breaks, and a trap's chance to Rearm counts as going off again. Multitrap: its "20% less Damage" (its
 extra traps land apart, so an enemy is hit by one). Found by a scan of every line PoB
 can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
 while dual wielding; Impale lines (magnitude, maximum Impales, extra

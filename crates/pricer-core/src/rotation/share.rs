@@ -257,6 +257,19 @@ fn check(r: &Rotation) -> Result<(), String> {
     {
         return Err("its fight's length is out of range".into());
     }
+    if let Some(o) = &r.opener {
+        if o.traps.len() > OPENER_SKILLS_MAX {
+            return Err("it sets too many kinds of trap before the fight".into());
+        }
+        for (i, trap) in o.traps.iter().enumerate() {
+            if !THROWN_TRAPS.contains(&trap.skill.as_str())
+                || !(1..=OPENER_MAX).contains(&trap.count)
+                || o.traps[..i].iter().any(|t| t.skill == trap.skill)
+            {
+                return Err("the traps it sets before the fight can't be read".into());
+            }
+        }
+    }
     for name in r.filler.iter().chain(&r.filler_unpoisoned) {
         skill(name)?;
     }
@@ -413,6 +426,13 @@ mod tests {
             tough: Some(7.3),
             enemy: Some(Enemy::Pinnacle),
             fight: Some(12.5),
+            opener: Some(Opener {
+                off: true,
+                traps: vec![OpenerTrap {
+                    skill: "Weaver's Trap".into(),
+                    count: 3,
+                }],
+            }),
         }
     }
 
@@ -494,6 +514,7 @@ mod tests {
         // Sent before fights had a length and steps a distance.
         let mut sent = full();
         sent.fight = None;
+        sent.opener = None;
         sent.steps[1].distance = None;
         assert_eq!(Rotation::from_code(code), Ok(sent));
     }

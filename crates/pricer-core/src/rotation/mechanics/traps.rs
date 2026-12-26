@@ -3,23 +3,44 @@
 //! the settings then (no longer Ambushing), after the hit of the use
 //! that ended it (an ambushing Viper Strike lands first). Out of Stealth
 //! a trap goes off as it lands, the enemy standing on it.
+//!
+//! The traps set before the fight ([`Play::open`]) wait the same way: they
+//! go off with the first use that isn't made in Stealth. So a rotation that
+//! begins with Shroud and Ethereal Knives (which keeps Stealth) has them go
+//! off after the Viper Strike that breaks it, as Ches plays it.
+//!
+//! In the order they were placed: "If multiple Traps would Trigger at the
+//! same time (such as when you break Stealth), they Trigger in the order in
+//! which they were placed with a short delay between each" (the game's Trap
+//! text). The delay isn't counted, its length isn't given. The first three
+//! are told their place ([`TRAP_ORDER`]) for the passives that ask it.
 
 use super::*;
 
 #[derive(Debug, Default)]
 pub(super) struct Traps {
-    /// Traps thrown in Stealth, waiting for it to end (their steps).
+    /// Traps waiting for Stealth to end (their steps), the first thrown
+    /// first.
     set: Vec<usize>,
+    /// The rotation enters Stealth somewhere, so its player has it to set
+    /// traps from before the fight. Without it they still wait for the boss
+    /// to wake, but no Stealth is broken and no place in the order counts.
+    stealthy: bool,
 }
 
 impl Traps {
-    /// None when no step that takes time throws a trap.
+    /// None when no step throws a trap (one of the fight's, or one set
+    /// before it).
     pub(super) fn new(steps: &[Step], numbers: &[StepAnswer]) -> Option<Traps> {
-        steps
+        numbers
             .iter()
-            .zip(numbers)
-            .any(|(s, a)| !s.free && a.variants.iter().any(|v| v.trap))
-            .then(Traps::default)
+            .any(|a| a.variants.iter().any(|v| v.trap))
+            .then(|| Traps {
+                set: Vec::new(),
+                stealthy: steps
+                    .iter()
+                    .any(|s| s.effects.iter().any(|e| e.setting == IN_STEALTH)),
+            })
     }
 }
 
@@ -32,11 +53,19 @@ impl Mechanic for Traps {
         held
     }
 
-    fn released(&mut self, play: &Play<'_>) -> Vec<usize> {
+    fn lying(&mut self, traps: &[usize]) {
+        self.set.extend(traps);
+    }
+
+    fn released(&mut self, play: &Play<'_>) -> Vec<(usize, Option<usize>)> {
         if self.set.is_empty() || play.active().contains(&IN_STEALTH) {
             return Vec::new();
         }
         std::mem::take(&mut self.set)
+            .into_iter()
+            .enumerate()
+            .map(|(k, step)| (step, self.stealthy.then_some(k + 1)))
+            .collect()
     }
 
     fn notes(&self, _play: &Play<'_>, _cycles: usize, notes: &mut Vec<String>) {

@@ -1390,6 +1390,14 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
       uses come back one at a time, that traps go off when Stealth ends,
       Poison Trap's gas poison (one per enemy, held for the 8 s cloud),
       and Shrapnel Trap's Impales Extracted by the Viper Strikes and Bites.
+- [ ] Traps set before a boss wakes (2026-12-26; the window is covered by
+      `rotation_opener`). Not yet checked against the game: that a trap
+      thrown from weapon set 2 keeps that set's bonuses after you swap back
+      (compare one trap's damage thrown with and without trap passives in
+      set 2; an eighth trap staying down proves nothing, as the limit is
+      only looked at when a trap is thrown), that of two Poison Trap clouds
+      the stronger counts, and that a Rearmed trap goes off again soon
+      enough to count in a short fight.
 - [ ] Impale (2026-12-19): not yet checked against the game: how many
       of Ethereal Knives' fan hit one enemy, that each attack hit
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%

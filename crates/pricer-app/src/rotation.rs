@@ -81,6 +81,8 @@ pub struct Request {
     pub enemy: Option<String>,
     /// How long the fight lasts ([`Overrides::fight`]).
     pub fight: Option<String>,
+    /// Traps set before the boss wakes ([`Overrides::opener`]).
+    pub opener: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -109,6 +111,7 @@ impl Request {
             tough: self.tough.clone(),
             enemy: self.enemy.clone(),
             fight: self.fight.clone(),
+            opener: self.opener.clone(),
         }
     }
 
@@ -237,6 +240,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.tough.is_some()
         || req.enemy.is_some()
         || req.fight.is_some()
+        || req.opener.is_some()
         || req.no_triggers;
     let changed = changed || picked_other || pasted.is_some();
     if req.save && pasted.is_some() {
@@ -295,6 +299,10 @@ pub struct Overrides {
     /// About how many seconds the boss lives (Rotation::fight), or `off`:
     /// the long run. Of no account when the enemies die.
     pub fight: Option<String>,
+    /// The traps set before the boss wakes (Rotation::opener):
+    /// `Shrapnel Trap x4, Poison Trap x3`, or `off` / `on` for the ones it
+    /// has. Only counted with a fight's length.
+    pub opener: Option<String>,
 }
 
 impl Overrides {
@@ -401,6 +409,29 @@ impl Overrides {
                 ),
             };
         }
+        if let Some(o) = &self.opener {
+            match (o.trim().to_ascii_lowercase().as_str(), &mut rotation.opener) {
+                ("off" | "none", Some(kept)) => kept.off = true,
+                ("off" | "none", None) => {}
+                ("on", Some(kept)) => kept.off = false,
+                ("on", None) => anyhow::bail!(
+                    "--opener on: this rotation has no traps to set: name them, e.g. \"Shrapnel Trap x4, Poison Trap x3\""
+                ),
+                (_, opener) => {
+                    *opener = Some(
+                        pricer_core::rotation::Opener::parse(o)
+                            .map_err(|e| anyhow::anyhow!("--opener {e}"))?,
+                    );
+                }
+            }
+            // Said rather than silently worth nothing.
+            if rotation.opener.as_ref().is_some_and(|o| !o.off) && rotation.opener_given().is_none()
+            {
+                anyhow::bail!(
+                    "--opener: traps set before the fight count only in a boss fight with a length: give --fight SECONDS (and not --kills)"
+                );
+            }
+        }
         if let Some(n) = &self.serpent_targets {
             rotation.serpent_targets = match n.trim() {
                 "all" | "pack" => 0,
@@ -484,6 +515,25 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     );
     if let Some(long) = r.fight.and_then(|f| f.long_dps) {
         let _ = writeln!(out, "  {} DPS in the long run", dps_number(long));
+    }
+    if let Some(without) = r.fight.and_then(|f| f.no_opener_dps) {
+        let _ = writeln!(
+            out,
+            "  {} DPS without the traps set before the fight ({})",
+            dps_number(without),
+            rotation
+                .opener_given()
+                .map(|o| o.label())
+                .unwrap_or_default()
+        );
+    }
+    if !r.opener_first.is_empty() {
+        let orders: Vec<String> = r
+            .opener_first
+            .iter()
+            .map(|(trap, dps)| format!("{trap} {}", dps_number(*dps)))
+            .collect();
+        let _ = writeln!(out, "  thrown first: {}", orders.join(" · "));
     }
     if r.pack > 1 {
         let _ = writeln!(
@@ -583,7 +633,11 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             out,
             "  {:<w$} {:>6.1} {:>9} {:>10} {:>9} {:>12}{pack}  {}",
             s.label,
-            s.uses_per_cycle,
+            // Thrown once a fight, not once a cycle.
+            match s.before_fight {
+                0 => s.uses_per_cycle,
+                n => f64::from(n),
+            },
             time,
             dps_number(s.hit),
             dps_number(s.hit_dps),
