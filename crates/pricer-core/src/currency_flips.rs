@@ -8,6 +8,13 @@
 //! and sold for the other, it made 17%. Those are the [`Gap`]s. A [`Move`]
 //! is a rate away from its own last week.
 //!
+//! **A rate on the move is no gap.** An hour later a divine had gone from
+//! its usual 306 exalted to 347, and four items "made" 15 to 17%, every one
+//! bought with exalted and sold for divines: their prices, averages of what
+//! traded, still had the divine at 296. So a gap counts only if it is there
+//! by the week's usual rates between the currencies as well as by now's,
+//! and is said to be the smaller of the two.
+//!
 //! **What it can't promise.** poe.ninja's rates are up to an hour old and
 //! are what traded, not what is on offer now; a gap closes as people use
 //! it; and the exchange takes a fee in gold. So both lists say what to
@@ -184,13 +191,42 @@ fn money(amount: f64, currency: &str) -> Money {
     }
 }
 
-/// The widest gap between an item's markets, if it is wide enough.
-fn gap(d: &Details, rates: &Rates) -> Option<Gap> {
+/// A market's rate over the days before today, on average; `None` with too
+/// few of them to say.
+fn usual(p: &Pair) -> Option<f64> {
+    let days: Vec<f64> = p
+        .history
+        .iter()
+        .skip(1)
+        .take(USUAL_DAYS)
+        .map(|h| h.rate)
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .collect();
+    (days.len() >= LEAST_DAYS).then(|| days.iter().sum::<f64>() / days.len() as f64)
+}
+
+/// How many of each currency a divine usually brings, off its own page.
+fn usual_per_divine(details: &[Details], currency: &str) -> Option<f64> {
+    if currency == "divine" {
+        return Some(1.0);
+    }
+    let divine = details.iter().find(|d| d.item.id == "divine")?;
+    usual(divine.pairs.iter().find(|p| p.id == currency)?)
+}
+
+/// The widest gap between an item's markets, if it is wide enough by the
+/// usual rates too (`all`: every page read, the divine's among them).
+fn gap(d: &Details, all: &[Details], rates: &Rates) -> Option<Gap> {
     let markets = markets(d, rates);
     let cost = |(p, worth): &(&Pair, f64)| p.rate * worth;
     let low = markets.iter().min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
     let high = markets.iter().max_by(|a, b| cost(a).total_cmp(&cost(b)))?;
-    let percent = (cost(high) / cost(low) - 1.0) * 100.0;
+    let now = cost(high) / cost(low);
+    let usually = |p: &Pair| Some(p.rate / usual_per_divine(all, &p.id)?);
+    // Without the divine's page there is only now's rate to go by.
+    let then = usually(high.0).zip(usually(low.0)).map(|(h, l)| h / l);
+    let share = 1.0 - 1.0 / now.min(then.unwrap_or(now));
+    let percent = (now.min(then.unwrap_or(now)) - 1.0) * 100.0;
     if percent < LEAST_GAP {
         return None;
     }
@@ -200,7 +236,7 @@ fn gap(d: &Details, rates: &Rates) -> Option<Gap> {
         name: d.item.name.clone(),
         buy: money(low.0.rate, &low.0.id),
         sell: money(high.0.rate, &high.0.id),
-        gain: money((cost(high) - cost(low)) / high.1, &high.0.id),
+        gain: money(high.0.rate * share, &high.0.id),
         percent,
         daily: daily(low).min(daily(high)),
     })
@@ -210,18 +246,9 @@ fn gap(d: &Details, rates: &Rates) -> Option<Gap> {
 fn moves(d: &Details, rates: &Rates) -> Vec<Move> {
     let mut found = Vec::new();
     for (p, _) in markets(d, rates) {
-        let days: Vec<f64> = p
-            .history
-            .iter()
-            .skip(1)
-            .take(USUAL_DAYS)
-            .map(|h| h.rate)
-            .filter(|r| r.is_finite() && *r > 0.0)
-            .collect();
-        if days.len() < LEAST_DAYS {
+        let Some(usual) = usual(p) else {
             continue;
-        }
-        let usual = days.iter().sum::<f64>() / days.len() as f64;
+        };
         let percent = (p.rate / usual - 1.0) * 100.0;
         if percent.abs() >= LEAST_MOVE {
             found.push(Move {
@@ -240,7 +267,7 @@ fn moves(d: &Details, rates: &Rates) -> Vec<Move> {
 pub fn find(details: &[Details], rates: &Rates) -> CurrencyFlips {
     let mut out = CurrencyFlips::default();
     for d in details {
-        out.gaps.extend(gap(d, rates));
+        out.gaps.extend(gap(d, details, rates));
         let moves = moves(d, rates);
         if PAID_IN.contains(&d.item.id.as_str()) {
             // "A chaos for more exalted than usual": each market of the
@@ -319,6 +346,33 @@ mod tests {
         assert!((g.gain.amount - 2.17).abs() < 0.02, "{}", g.gain);
         assert!((13.0..14.0).contains(&g.daily), "{}", g.daily);
         assert!(found.moves.is_empty(), "as it was all week");
+    }
+
+    /// 2026-12-26, 16:00 UTC: the divine up 13% on its week, and every item
+    /// "cheaper" in exalted by just that.
+    #[test]
+    fn a_divine_on_the_move_makes_no_gap() {
+        let divine = item("divine", &[("exalted", 344.2, 15_049.0, 306.0)]);
+        let omen = item(
+            "omen-of-light",
+            &[
+                ("divine", 14.64, 66434.0, 14.64),
+                ("exalted", 4314.0, 260.0, 4314.0),
+            ],
+        );
+        assert_eq!(find(&[divine.clone(), omen], &rates()).gaps, []);
+        // One wider than that is a gap, by as much as is left of it.
+        let wide = item(
+            "omen-of-light",
+            &[
+                ("divine", 14.64, 66434.0, 14.64),
+                ("exalted", 3672.0, 260.0, 3672.0),
+            ],
+        );
+        let found = find(&[divine, wide], &rates());
+        // 3672 are 12 divines at 306.
+        assert!((found.gaps[0].percent - 22.0).abs() < 0.1, "{found:?}");
+        assert!((found.gaps[0].gain.amount - 2.64).abs() < 0.01);
     }
 
     #[test]

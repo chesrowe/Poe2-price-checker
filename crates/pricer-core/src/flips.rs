@@ -13,6 +13,14 @@
 //! mods ([`HUNTS`]), keeps the best of them by the app's own ratings
 //! (`crate::quick`), and the next looks price those one by one.
 //!
+//! **How good a rare.** The cheapest of ten thousand rings sell for an
+//! exalted each, and nobody makes a divine on those: the first eight looks at
+//! the real site (2026-12-26) all went to such rings. No fixed list of rolls
+//! gets this right, as prices move all league and the limits are the
+//! player's own. So each hunt finds its own strictness ([`Strictness`]):
+//! while the cheapest ten ask next to nothing it asks for better rolls, and
+//! for lesser ones when hardly any are left.
+//!
 //! **What a flip is.** What an item is "worth" is an opinion; what the next
 //! seller asks is not. A copy bought can be sold just under the next
 //! cheapest one, and no higher while that one stands. So the price to sell
@@ -87,6 +95,21 @@ pub const LEAST_RATING: f64 = 10.0;
 /// How many rares one hunt hands on to be priced: each costs a look, and
 /// the hunts must come round too.
 const HANDED_ON: usize = 3;
+/// Fewer than this found, and a hunt is too strict.
+const FEW: u64 = 10;
+/// A hunt whose cheapest typically ask less than this share of the least
+/// profit is among the dross. Not the whole profit: the best of the ten,
+/// the ones priced, are worth more than the typical one.
+const DROSS: f64 = 0.5;
+/// How much each step of strictness adds to the rolls asked for, and how
+/// many steps ask for one more of the mods.
+const STEP: f64 = 0.12;
+const STEPS_A_MOD: u32 = 3;
+/// Where the hunts start, and how far they go. At 0 every kind had
+/// thousands for an exalted (2026-12-26); at 8 the rolls are nearly twice
+/// [`HUNTS`]', past the best there are.
+const START: u32 = 2;
+const STRICTEST: u32 = 8;
 /// How long a rare waits its turn before it is let go: bought by then, or
 /// found again by the next hunt.
 const WAIT: u64 = 3600;
@@ -119,6 +142,9 @@ pub const GEM_KIND: &str = "LineageSupportGems";
 type Want = (&'static str, f64);
 
 const LIFE: &str = "pseudo.pseudo_total_life";
+const MOVEMENT_SPEED: &str = "explicit.stat_2250533757";
+/// The most movement speed boots roll: asking for more would drop the best.
+const TOP_SPEED: f64 = 35.0;
 const RESISTANCE: &str = "pseudo.pseudo_total_elemental_resistance";
 const CHAOS: &str = "pseudo.pseudo_total_chaos_resistance";
 const RARITY: &str = "explicit.stat_3917489142";
@@ -168,8 +194,8 @@ const fn weapon(category: &'static str, pdps: f64) -> Hunt {
 
 /// What rares are looked for. The mods are the ones the ratings
 /// (`quick::WORTHS`) put highest on each kind of gear, the rolls about a
-/// third-tier one: a judgement, only there so that the ten listings a hunt
-/// fetches are worth rating. What they are worth is never read from here.
+/// third-tier one: a judgement, and only where a hunt starts from
+/// ([`Strictness`]). What they are worth is never read from here.
 pub const HUNTS: &[Hunt] = &[
     gear(
         "accessory.ring",
@@ -221,7 +247,7 @@ pub const HUNTS: &[Hunt] = &[
     gear(
         "armour.boots",
         &[
-            ("explicit.stat_2250533757", 30.0),
+            (MOVEMENT_SPEED, 30.0),
             (LIFE, 80.0),
             (RESISTANCE, 60.0),
             (CHAOS, 13.0),
@@ -304,17 +330,27 @@ impl Hunt {
     /// The search: the cheapest instant buyouts of the last three days up
     /// to `spend` exalted. Three days, as a niche piece may sit a while at
     /// a bad price (Ches, 2026-12-26); no longer, as then everybody who
-    /// knows better has passed it over.
-    pub fn search(&self, spend: f64) -> Value {
+    /// knows better has passed it over. `level`: how strict
+    /// ([`Strictness`]).
+    pub fn search(&self, spend: f64, level: u32) -> Value {
+        let harder = 1.0 + STEP * f64::from(level);
+        let need = (self.need + level / STEPS_A_MOD).min(self.wants.len() as u32);
         let filters: Vec<Value> = self
             .wants
             .iter()
-            .map(|(id, min)| json!({ "id": id, "value": { "min": min } }))
+            .map(|(id, min)| {
+                let mut min = min * harder;
+                if *id == MOVEMENT_SPEED {
+                    min = min.min(TOP_SPEED);
+                }
+                // To a tenth, as nobody reads 86.80000000000001.
+                json!({ "id": id, "value": { "min": (min * 10.0).round() / 10.0 } })
+            })
             .collect();
         let stats = if filters.is_empty() {
             json!([{ "type": "and", "filters": [] }])
         } else {
-            json!([{ "type": "count", "value": { "min": self.need }, "filters": filters }])
+            json!([{ "type": "count", "value": { "min": need }, "filters": filters }])
         };
         let mut query = json!({
             "status": { "option": "securable" },
@@ -339,9 +375,39 @@ impl Hunt {
         });
         if self.pdps > 0.0 {
             query["filters"]["equipment_filters"] =
-                json!({ "filters": { "pdps": { "min": self.pdps } } });
+                json!({ "filters": { "pdps": { "min": (self.pdps * harder).round() } } });
         }
         json!({ "query": query, "sort": { "price": "asc" } })
+    }
+}
+
+/// What a hunt's search found.
+#[derive(Debug, Clone, Copy)]
+pub struct Hunted<'a> {
+    /// Those fetched.
+    pub listings: &'a [FetchResult],
+    /// They are the very cheapest: none was passed over as rated before,
+    /// so their prices say what this strictness starts at.
+    pub cheapest: bool,
+    /// How many there are.
+    pub total: u64,
+}
+
+/// How strict one kind's hunts are, found by trying.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Strictness {
+    level: u32,
+    /// The highest worth trying: one above it found hardly any, and without
+    /// this the hunt would go back and forth between the two for ever.
+    most: u32,
+}
+
+impl Default for Strictness {
+    fn default() -> Self {
+        Strictness {
+            level: START,
+            most: STRICTEST,
+        }
     }
 }
 
@@ -742,6 +808,8 @@ pub struct Watch {
     asked: String,
     /// When each hunt and target was last looked for.
     looked: BTreeMap<String, u64>,
+    /// How strict each kind's hunts are, by category.
+    strict: BTreeMap<String, Strictness>,
     /// Rares waiting to be priced, the best first.
     candidates: Vec<Candidate>,
     /// Rares rated already, by listing id -> when: a hunt goes on to those
@@ -841,6 +909,43 @@ impl Watch {
         }
     }
 
+    /// How strict `hunt` is now, for [`Hunt::search`].
+    pub fn level(&self, hunt: &Hunt) -> u32 {
+        self.strictness(hunt).level
+    }
+
+    fn strictness(&self, hunt: &Hunt) -> Strictness {
+        self.strict.get(hunt.category).copied().unwrap_or_default()
+    }
+
+    /// Whether a hunt that found `total` is among the dross; it is stricter
+    /// from then on, and has its turn again at once. Its `listings` are then
+    /// not worth a look each.
+    fn too_cheap(&mut self, hunt: &Hunt, found: &Hunted, r: &Rules) -> bool {
+        let mut s = self.strictness(hunt);
+        if found.total < FEW {
+            // These few are still worth rating.
+            if s.level > 0 {
+                s.level -= 1;
+                s.most = s.level;
+                self.strict.insert(hunt.category.to_owned(), s);
+            }
+            return false;
+        }
+        let asks = by_ask(found.listings, r.rates);
+        let typical = asks.get(asks.len() / 2).map(|(ask, _)| *ask);
+        if !found.cheapest
+            || s.level >= s.most
+            || typical.is_none_or(|t| t >= r.limits.profit * DROSS)
+        {
+            return false;
+        }
+        s.level += 1;
+        self.strict.insert(hunt.category.to_owned(), s);
+        self.looked.remove(hunt.category);
+        true
+    }
+
     /// Of a hunt's listings (their ids, cheapest first), the next `want` not
     /// rated yet.
     pub fn unrated(&self, ids: &[String], want: usize) -> Vec<String> {
@@ -851,11 +956,14 @@ impl Watch {
             .collect()
     }
 
-    /// Takes in a hunt's listings: the few that rate best wait to be
-    /// priced. How many did.
-    pub fn hunted(&mut self, listings: &[FetchResult], rules: &Rules) -> usize {
+    /// Takes in what a hunt found: the few that rate best wait to be
+    /// priced, none when they are the dross ([`Strictness`]). How many wait.
+    pub fn hunted(&mut self, hunt: &Hunt, hunted: &Hunted, rules: &Rules) -> usize {
+        if self.too_cheap(hunt, hunted, rules) {
+            return 0;
+        }
         let mut good: Vec<Candidate> = Vec::new();
-        for l in listings {
+        for l in hunted.listings {
             self.rated.insert(l.id.clone(), rules.now);
             let Some((_, rating)) = rating(&l.item).filter(|(_, r)| *r >= LEAST_RATING) else {
                 continue;
@@ -1092,9 +1200,86 @@ mod tests {
         assert!(judge(&target(9000.0), &big, 6, &share, "").is_none());
     }
 
+    fn of(listings: &[FetchResult]) -> Hunted<'_> {
+        Hunted {
+            listings,
+            cheapest: true,
+            total: listings.len() as u64,
+        }
+    }
+
+    /// The first real looks (2026-12-26): thousands of rings for an exalted.
+    #[test]
+    fn a_hunt_gets_stricter_until_the_cheapest_cost_something() {
+        let rates = rates();
+        let r = rules(&rates);
+        let hunt = &HUNTS[0];
+        let rings = |tag: &str, price: f64| -> Vec<FetchResult> {
+            (0..10)
+                .map(|i| ring(&format!("{tag}{i}"), price, &GOOD))
+                .collect()
+        };
+        let found = |listings, cheapest, total| Hunted {
+            listings,
+            cheapest,
+            total,
+        };
+        let mut w = Watch::default();
+        let look = w.next(&[], 1000).unwrap();
+        assert_eq!(look, Look::Hunt(hunt));
+        w.tried(&look, 1000);
+        let dross = rings("a", 1.0);
+        assert_eq!(w.hunted(hunt, &found(&dross, true, 10_000), &r), 0);
+        assert_eq!(w.level(hunt), START + 1);
+        assert_eq!(
+            w.next(&[], 1000),
+            Some(look),
+            "again at once, no candidates"
+        );
+        // Half the least profit: worth pricing.
+        let good = rings("b", 60.0);
+        assert_eq!(w.hunted(hunt, &found(&good, true, 200), &r), HANDED_ON);
+        assert_eq!(w.level(hunt), START + 1);
+        // Cheap, but not the cheapest there are: no reason to be stricter.
+        assert_eq!(w.hunted(hunt, &found(&dross, false, 200), &r), HANDED_ON);
+        assert_eq!(w.level(hunt), START + 1);
+        // One step too far, and back for good.
+        assert_eq!(w.hunted(hunt, &found(&dross, true, 200), &r), 0);
+        assert_eq!(w.level(hunt), START + 2);
+        w.hunted(hunt, &found(&good[..4], true, 4), &r);
+        assert_eq!(w.level(hunt), START + 1);
+        assert!(w.hunted(hunt, &found(&dross, true, 200), &r) > 0);
+        assert_eq!(w.level(hunt), START + 1);
+        // Another kind has its own.
+        assert_eq!(w.level(&HUNTS[1]), START);
+    }
+
+    #[test]
+    fn a_stricter_hunt_asks_for_more() {
+        let first = |level| HUNTS[0].search(500.0, level)["query"]["stats"][0].clone();
+        assert_eq!(first(0)["filters"][0]["value"]["min"], 70.0);
+        assert_eq!(first(2)["filters"][0]["value"]["min"], 86.8);
+        assert_eq!(first(3)["value"]["min"], 4);
+        let hunt = |category| HUNTS.iter().find(|h| h.category == category).unwrap();
+        // A belt has only three to ask for, and no boots run faster.
+        let belt = hunt("accessory.belt").search(500.0, STRICTEST);
+        assert_eq!(belt["query"]["stats"][0]["value"]["min"], 3);
+        let boots = hunt("armour.boots").search(500.0, STRICTEST);
+        assert_eq!(
+            boots["query"]["stats"][0]["filters"][0]["value"]["min"],
+            TOP_SPEED
+        );
+        let bow = hunt("weapon.bow").search(500.0, 1);
+        let gear = &bow["query"]["filters"]["equipment_filters"]["filters"];
+        assert_eq!(gear["pdps"]["min"], 392.0);
+    }
+
     fn candidate(rules: &Rules) -> Candidate {
         let mut w = Watch::default();
-        assert_eq!(w.hunted(&[ring("c", 50.0, &GOOD)], rules), 1);
+        assert_eq!(
+            w.hunted(&HUNTS[0], &of(&[ring("c", 50.0, &GOOD)]), rules),
+            1
+        );
         w.candidates.remove(0)
     }
 
@@ -1155,7 +1340,7 @@ mod tests {
         let mut listings = vec![poor, corrupted];
         listings.extend((0..5).map(|i| ring(&format!("g{i}"), 5.0, &GOOD)));
         let mut w = Watch::default();
-        assert_eq!(w.hunted(&listings, &r), HANDED_ON);
+        assert_eq!(w.hunted(&HUNTS[0], &of(&listings), &r), HANDED_ON);
         let ids: Vec<String> = listings.iter().map(|l| l.id.clone()).collect();
         assert!(w.unrated(&ids, 10).is_empty());
         assert_eq!(w.unrated(&["new".into()], 10), ["new"]);
@@ -1307,7 +1492,7 @@ mod tests {
                 assert!(list.has(id), "{id} for {}", h.category);
             }
         }
-        let ring = HUNTS[0].search(500.7);
+        let ring = HUNTS[0].search(500.7, 0);
         assert_eq!(ring["query"]["stats"][0]["value"]["min"], 3);
         let trade = &ring["query"]["filters"]["trade_filters"]["filters"];
         assert_eq!(trade["price"], json!({ "max": 500.0 }));
