@@ -1035,6 +1035,20 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Partly automated: refusing the price hotkey's keys, saving, and the
       key on its menu row (`scripts/harness/window_hotkeys.json`).
 
+### Road to 100
+
+- [ ] (Harness, `road`) A level-up in the log names the character, GGG's
+      answers give the experience, two maps the pace; the omen ticked is
+      used up by a death, which reminds on screen.
+- [ ] In game, signed in: the percent is the game's own bar (hover it), and
+      after a map or two back in the hideout it has moved within two
+      minutes. How soon GGG's number follows the game isn't documented:
+      `POE2_PRICER_LOG=debug` logs each answer and whether it moved.
+- [ ] A death in a map with an omen active: the note says it was used up; one
+      without says so. The bar's fall is the 2.5% or 10% the window says.
+- [ ] A pinnacle boss's arena, where a death may cost nothing: the window
+      counts it as a map's (not told apart yet).
+
 ### The campaign tracker
 
 - [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick

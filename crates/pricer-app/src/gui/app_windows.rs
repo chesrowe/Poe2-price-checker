@@ -1325,6 +1325,69 @@ impl App {
         }
     }
 
+    /// The Road to 100 window, while open, and its reminders on screen,
+    /// open or not.
+    pub(super) fn show_road(&mut self, ctx: &egui::Context) {
+        if let Some(remind) = self.road.take_remind() {
+            self.change_config("the omen's reminders", |c| c.omen_reminders = remind);
+        }
+        // One at a time: a reminder never takes a price panel away.
+        let free = self.open.is_none();
+        if let Some(text) = self.road.take_reminder(free) {
+            self.notice(text, None);
+        }
+        self.road.notice_open();
+        if self.road.take_ask() {
+            self.campaign.ask_again();
+        }
+        if self.road.wants_price() {
+            self.worker.omen_price();
+        }
+        if !self.road.open {
+            self.road_iconed = false;
+            self.road_window = Placed::default();
+            return;
+        }
+        // A preview or harness run shows it in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let config = self.config();
+        let hold = road::window(
+            ctx,
+            &mut self.road,
+            &mut self.icons,
+            &mut self.road_window.fold,
+        );
+        self.road_window.follow_fold(road::WINDOW_TITLE);
+        let saved = [
+            config.road_window_x,
+            config.road_window_y,
+            config.road_window_width,
+            config.road_window_height,
+        ];
+        let min = points_to_pixels(ctx, road::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.road_window
+                .keep(self.road.open, road::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Road to 100 window is", |c| {
+                (c.road_window_x, c.road_window_y) = (x, y);
+                (c.road_window_width, c.road_window_height) = (w, h);
+            });
+        }
+        if self.road_window.busy() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(road::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.road_iconed {
+                self.road_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// The crafting simulator's window, while open; asks for its data the
     /// first time.
     pub(super) fn show_craft(&mut self, ctx: &egui::Context) {

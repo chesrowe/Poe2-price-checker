@@ -404,9 +404,13 @@ pub fn import(req: &Request) -> Result<Outcome> {
         }?
         .clone();
         let character = client.character(&token, &chosen.name).await?;
-        // The campaign bonuses it has used, for the campaign tracker.
-        if let Err(e) = crate::campaign::save_passives(&req.cache_dir, &character) {
-            tracing::warn!(error = format!("{e:#}"), "keeping the character's passives");
+        // The campaign bonuses it has used, for the campaign tracker, and
+        // its experience, for the Road to 100.
+        if let Err(e) = crate::campaign::save_character(&req.cache_dir, &character) {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "keeping the character's passives and experience"
+            );
         }
         anyhow::Ok((chosen, character))
     })?;

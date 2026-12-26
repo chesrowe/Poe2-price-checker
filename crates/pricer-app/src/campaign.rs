@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use pricer_bundle::{GameFiles, campaign_tables};
 use pricer_core::account::CharacterSummary;
 use pricer_core::campaign::{CampaignData, Change, Tracker};
-use pricer_core::client_log::parse_line;
+use pricer_core::client_log::{Line, parse_line};
 use serde::{Deserialize, Serialize};
 
 use crate::icons;
@@ -97,6 +97,16 @@ pub fn passives_of(character: &serde_json::Value) -> Option<(String, Vec<u32>)> 
         .filter_map(|h| h.as_u64().and_then(|h| u32::try_from(h).ok()))
         .collect();
     Some((name, hashes))
+}
+
+/// Keeps what the app uses of a whole character answer just fetched: its
+/// passives (the campaign's bonuses) and its experience (the Road to 100).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_character(cache_dir: &Path, character: &serde_json::Value) -> Result<()> {
+    // Each apart: one that can't be kept is no reason to lose the other.
+    let experience = crate::road::keep_told(cache_dir, character);
+    save_passives(cache_dir, character)?;
+    experience
 }
 
 /// Keeps one character's passives (from its whole character answer); an
@@ -187,11 +197,25 @@ pub fn save_state(cache_dir: &Path, tracker: &Tracker) -> Result<()> {
     icons::write_atomically(&path, &serde_json::to_vec_pretty(tracker)?)
 }
 
-/// Applies the log's lines from where the tracker stopped to the last
+/// Applies the log's new lines to the tracker ([`new_lines`]). Returns
+/// what changed.
+pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    new_lines(tracker, log, |tracker, line| {
+        changes.extend(tracker.apply(data, line));
+    })?;
+    Ok(changes)
+}
+
+/// Gives `each` the log's lines from where the tracker stopped to the last
 /// complete line, whole (the first time, the log's whole history). A
 /// different log, or one shorter than where reading stopped (deleted or
-/// emptied), is read from its start. Returns what changed.
-pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Result<Vec<Change>> {
+/// emptied), is read from its start.
+pub fn new_lines(
+    tracker: &mut Tracker,
+    log: &Path,
+    mut each: impl FnMut(&mut Tracker, &Line),
+) -> Result<()> {
     let mut file =
         std::fs::File::open(log).with_context(|| format!("can't read {}", log.display()))?;
     let len = file.metadata()?.len();
@@ -212,7 +236,6 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
     }
     file.seek(SeekFrom::Start(tracker.log_pos))?;
     let mut reader = BufReader::new(file.take(len - tracker.log_pos));
-    let mut changes = Vec::new();
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -223,13 +246,11 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
         }
         tracker.log_pos += n as u64;
         let text = String::from_utf8_lossy(&buf);
-        if let Some(line) = parse_line(&text)
-            && let Some(change) = tracker.apply(data, &line)
-        {
-            changes.push(change);
+        if let Some(line) = parse_line(&text) {
+            each(tracker, &line);
         }
     }
-    Ok(changes)
+    Ok(())
 }
 
 /// The character the log last saw playing.

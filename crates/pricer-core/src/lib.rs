@@ -54,6 +54,7 @@ pub mod price;
 pub mod pseudo;
 pub mod query;
 pub mod quick;
+pub mod road;
 pub mod rotation;
 pub mod route;
 pub mod runeshape;

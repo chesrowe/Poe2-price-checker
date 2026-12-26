@@ -74,6 +74,9 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     (cache / "history.json").unlink(missing_ok=True)
     # The campaign tracker starts from nothing, on a log of the run's own.
     (cache / "campaign.json").unlink(missing_ok=True)
+    # The Road to 100 too.
+    for name in ("road.json", "account_xp.json"):
+        (cache / name).unlink(missing_ok=True)
     # The loot filter starts from its defaults, and writes only to the
     # run's own folder (never the game's).
     (out / "loot_filter.json").unlink(missing_ok=True)
