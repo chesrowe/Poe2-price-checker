@@ -840,11 +840,7 @@ impl App {
         spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
         spawn_hotkey_thread(shared, worker, ctx.clone());
         if config.contact().is_none() {
-            app.settings = Some(settings::Settings::new(
-                &config,
-                app.session.is_some(),
-                &app.paths.cache_dir,
-            ));
+            app.open_settings();
         }
         tracing::info!(hotkey = %config.hotkey, "poe2-pricer is running; the tray icon has its menu");
         Ok(app)
@@ -1393,6 +1389,11 @@ impl App {
                 });
                 settings.update_note = Some(note);
                 settings.update_offer = offer;
+                // The answer shows there: asked from the tray, they may be
+                // closed. (A harness run's panel stays on what it shows.)
+                if self.harness.is_none() {
+                    self.show_entry(menu::Entry::Settings);
+                }
             }
             ToUi::Installed { version, asked } => {
                 self.restart_pending = true;
@@ -2290,15 +2291,18 @@ impl App {
             // Not signed in (a scripted run never is): the Settings, where
             // the sign-in is (drawn in the panel in a scripted run).
             Some(Action::ImportPob) => {
-                if self.settings.is_none() {
-                    self.settings = Some(settings::Settings::new(
-                        &config,
-                        self.session.is_some(),
-                        &self.paths.cache_dir,
-                    ));
-                }
                 if harnessed {
+                    if self.settings.is_none() {
+                        self.settings = Some(settings::Settings::new(
+                            &config,
+                            self.session.is_some(),
+                            &self.paths.cache_dir,
+                        ));
+                    }
                     open.content = Content::Settings;
+                } else {
+                    self.window_asks
+                        .push((menu::Entry::Settings, shell::Act::Show));
                 }
             }
             // Kept, and PoB asked again (with the gear compared again).
@@ -3113,6 +3117,9 @@ impl App {
                 .get_or_insert_with(|| settings::Settings::new(&config, false, &cache_dir));
             s.session_status =
                 "Live alerts need your POESESSID: paste it below and save it.".into();
+            if self.harness.is_none() {
+                self.show_entry(menu::Entry::Settings);
+            }
             return;
         }
         let title = open
