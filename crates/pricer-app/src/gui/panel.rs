@@ -2662,6 +2662,11 @@ fn map_effect(ui: &mut Ui, effect: &MapEffect) {
         .num_columns(4)
         .spacing(egui::vec2(12.0, 2.0))
         .show(ui, |ui| {
+            // Which number is which: two bare columns don't say.
+            ui.label("");
+            ui.label(RichText::new("No mods").small().color(MUTED));
+            ui.label(RichText::new("This map").small().color(MUTED));
+            ui.end_row();
             for l in &effect.lines {
                 let color = match (l.change.as_str(), l.worse) {
                     ("same", _) => MUTED,

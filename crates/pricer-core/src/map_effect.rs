@@ -646,7 +646,9 @@ impl MapEffect {
                 label: "Monster hits that crit".into(),
                 before: format!("{b:.0}%"),
                 after: format!("{a:.0}%"),
-                change: String::new(),
+                // Words, not a percentage: a percentage of a percentage
+                // (5% to 19% is "+280%") reads as something it isn't.
+                change: "more often".into(),
                 worse: true,
             });
         }
@@ -675,11 +677,15 @@ impl MapEffect {
             {
                 said.push(format!("every hit you can take {}", moved[0].1));
             } else if !moved.is_empty() {
+                // No colon of its own: the panel puts "Hurts you: " before it.
                 let each: Vec<String> = moved
                     .iter()
                     .map(|(name, p)| format!("{name} {p}"))
                     .collect();
-                said.push(format!("hits you can take: {}", each.join(", ")));
+                said.push(match moved.as_slice() {
+                    [(name, p)] => format!("{name} hits you can take {p}"),
+                    _ => format!("{} on the hits you can take", each.join(", ")),
+                });
             }
             if let Some(v) = change(plain.ehp, alone.ehp) {
                 worst = worst.max(-v);
@@ -703,7 +709,23 @@ impl MapEffect {
                 said.push(format!("kills take {l}"));
             }
             if said.is_empty() && !row.knobs.is_empty() {
-                said.push("changes nothing for you".into());
+                let recovery = row
+                    .knobs
+                    .mods
+                    .iter()
+                    .any(|m| m.name.ends_with("RecoveryRate"));
+                let has_some = RECOVERY
+                    .iter()
+                    .any(|(_, of)| of(plain).is_some_and(|v| v > 0.0));
+                said.push(if recovery && !has_some {
+                    // Only these three are asked of PoB, so "changes nothing"
+                    // would say more than is known (a flask heals too).
+                    "you have no regeneration, leech or recharge for it to slow; flasks aren't \
+                     counted"
+                        .into()
+                } else {
+                    "changes nothing for you".into()
+                });
             }
             for n in &row.notes {
                 let text = note_text(n, asked, answer);
@@ -742,17 +764,18 @@ fn note_text(note: &Note, asked: &Asked, answer: &Answer) -> String {
         // Resistance past the cap is lost to the curse first, so it is what
         // tells one character from another here.
         Note::ElementalWeakness => {
-            let spare: Vec<String> = ["Fire", "Cold", "Lightning"]
-                .iter()
-                .map(|t| {
-                    let v = plain.over_cap.get(*t).copied().unwrap_or(0.0);
-                    format!("{} {v:.0}%", t.to_lowercase())
-                })
-                .collect();
+            let spare = ["Fire", "Cold", "Lightning"]
+                .map(|t| (t, plain.over_cap.get(t).copied().unwrap_or(0.0).round()));
+            if spare.iter().all(|(_, v)| *v <= 0.0) {
+                return "while cursed your elemental resistances are lower, and you have none to \
+                        spare past the cap"
+                    .into();
+            }
+            let each = spare.map(|(t, v)| format!("{v:.0}% {}", t.to_lowercase()));
             format!(
-                "while cursed your elemental resistances are lower; you have this much past the \
-                 cap to lose first: {}",
-                spare.join(", ")
+                "while cursed your elemental resistances are lower; past the cap you have {} to \
+                 lose first",
+                each.join(", ")
             )
         }
         Note::ArmourBreak => {
@@ -849,6 +872,43 @@ mod tests {
         assert!(e.lines.iter().all(|l| !l.label.contains("chaos")));
     }
 
+    /// A character with no recovery to slow isn't told the mod is harmless,
+    /// and one whose elements differ reads each in words of its own.
+    #[test]
+    fn notes_say_what_is_and_isnt_known() {
+        let a = asked(
+            &[
+                "Players have 40% less Recovery Rate of Life and Energy Shield",
+                "Players are periodically Cursed with Elemental Weakness",
+                "Monster Damage penetrates 15% of Cold Resistance",
+            ],
+            "",
+        );
+        let none = Numbers {
+            life_regen: None,
+            ..plain()
+        };
+        let mut colder = none.clone();
+        colder.hits.insert("Cold".into(), 15000.0);
+        let mut runs = vec![none; a.runs.len()];
+        *runs.last_mut().unwrap() = colder;
+        let e = effect(&a, runs.clone());
+        assert!(e.rows[0].text.contains("flasks aren't counted"), "{e:?}");
+        assert!(
+            e.rows[1].text.ends_with("none to spare past the cap"),
+            "{e:?}"
+        );
+        assert_eq!(e.rows[2].text, "cold hits you can take -25%");
+        runs[0].over_cap.insert("Fire".into(), 12.0);
+        let e = effect(&a, runs);
+        assert!(
+            e.rows[1]
+                .text
+                .ends_with("you have 12% fire, 0% cold, 0% lightning to lose first"),
+            "{e:?}"
+        );
+    }
+
     #[test]
     fn tougher_monsters_and_less_damage_make_kills_longer() {
         let a = asked(
@@ -929,7 +989,7 @@ mod tests {
         let mut broken = plain();
         broken.hits.insert("Physical".into(), 4000.0);
         let e = effect(&a, vec![base.clone(), base.clone(), broken.clone()]);
-        assert!(e.rows[0].text.contains("cold 12%"), "{}", e.rows[0].text);
+        assert!(e.rows[0].text.contains("12% cold"), "{}", e.rows[0].text);
         assert!(e.rows[1].text.ends_with("-20%"), "{}", e.rows[1].text);
         assert_eq!(e.rows[2].text, "no number for this one");
         assert_eq!(e.rows[3].text, "");

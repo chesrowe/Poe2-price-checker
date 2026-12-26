@@ -17,6 +17,9 @@
       "expect_text": "You in this map"
     },
     {
+      "expect_text": "This map"
+    },
+    {
       "expect_text": "Biggest physical hit you survive"
     },
     {
