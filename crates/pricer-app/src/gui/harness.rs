@@ -30,6 +30,8 @@
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
+//!   "close_window",                 // the window shown in the panel closed: drawn there it has
+//!                                     // no x of its own to click (a notice's x is real: click it)
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
 //!   "checkup",                        // the Check-up window, in the panel
 //!   "sheet",                          // the Character window, in the panel
@@ -238,6 +240,9 @@ pub enum Step {
     /// The passive tree window closed, the menu's list in its place: what
     /// it goes on working out is seen from there.
     CloseTree,
+    /// The window drawn in the panel closed, as its own x would. Here it
+    /// has a title but no x: that one belongs to the real window's frame.
+    CloseWindow,
     /// The Check-up window, drawn in the panel.
     Checkup,
     /// The Character window, drawn in the panel.
@@ -1416,6 +1421,14 @@ impl Harness {
             Step::CloseTree => {
                 app.pob_tree.open = false;
                 app.open = Some(Open::new(0, None, Content::Menu, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::CloseWindow => {
+                // Only the Road to 100 needs its own flag put back: its
+                // reminders are the one thing that goes on once closed.
+                app.road.open = false;
+                app.close();
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
