@@ -177,6 +177,17 @@ jobs:
           python scripts/harness_suite.py --exe target/harness/release/poe2-pricer.exe \
             --out-dir "$RUNNER_TEMP/harness" --pob-dir "$RUNNER_TEMP/pob" \
             --no-game --screen off --shard ${{ matrix.part }}/3
+      # TEMPORARY, taken out before merging: the new screens' pictures in the
+      # log, as the build container can't download artifacts.
+      - if: always()
+        shell: bash
+        run: |
+          for f in "$RUNNER_TEMP"/harness/upgrades*/*.png; do
+            [ -f "$f" ] || continue
+            echo "PNG-BEGIN $(basename "$(dirname "$f")")-$(basename "$f")"
+            base64 -w 4000 "$f"
+            echo "PNG-END"
+          done
       # What the failing scripts saw: pictures, widgets and state.
       - uses: actions/upload-artifact@v4
         if: failure()
