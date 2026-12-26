@@ -61,6 +61,18 @@ pub const ENEMY_IS_RARE: &str = "conditionEnemyRareOrUnique";
 /// when it's rare or a boss, for modifiers that ask for one near you.
 pub const RARES_NEARBY: &str = "multiplierNearbyRareOrUniqueEnemies";
 
+/// PoB's "Distance to enemy:", 10 to a metre; 2 metres when it's left
+/// empty. One number for the whole build, where a rotation moves about:
+/// Ches throws Ethereal Knives from range and then stabs (2026-12-25). At 2
+/// metres Longshot II on the knives counted for nothing; at 7, Close Combat
+/// II on Viper Strike did. So a step can have its own ([`Step::distance`]).
+pub const ENEMY_DISTANCE: &str = "enemyDistance";
+/// The distances a step can be given, in metres. Never 0: PoB reads a count
+/// of 0 as a box left empty, so "touching the enemy" would be worked out at
+/// its 2 metres. Up to well past 12, where its accuracy penalty stops
+/// growing.
+pub const DISTANCE_RANGE: (f64, f64) = (0.1, 20.0);
+
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
@@ -578,6 +590,13 @@ pub struct Step {
     /// many other enemies (0: the rest of the pack). Always written, so a
     /// step kept before it existed can be told apart ([`Kept::read`]).
     pub spread: Option<u32>,
+    /// How far the enemy is when it's used, in metres (none: as the build's
+    /// Configuration has it, as every step was before steps had one). Left
+    /// out when it isn't set, so a rotation without one is kept and shared
+    /// exactly as before, and an app that doesn't know distances can still
+    /// paste it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f64>,
     /// Other PoB settings for this step, by PoB's name for them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: Settings,
@@ -598,6 +617,7 @@ impl Default for Step {
             free: false,
             targets: 1,
             spread: None,
+            distance: None,
             settings: BTreeMap::new(),
             effects: Vec::new(),
         }
@@ -637,6 +657,12 @@ impl Step {
         let mut base = self.settings.clone();
         if self.ambush {
             base.insert(AMBUSHING.into(), true.into());
+        }
+        if let Some(metres) = self.distance {
+            // A whole number of PoB's tenths of a metre, as typing it in
+            // PoB would give.
+            let tenths = (metres * 10.0).round() as i64;
+            base.insert(ENEMY_DISTANCE.into(), tenths.into());
         }
         base
     }
@@ -721,6 +747,9 @@ impl Step {
         if let Some(n) = self.spread {
             notes.push(format!("spreads poison to {}", enemies(n, "the pack")));
         }
+        if let Some(d) = self.distance {
+            notes.push(format!("from {d} m"));
+        }
         if !self.effects.is_empty() && self.effects != default_effects(&self.skill) {
             let then: Vec<String> = self.effects.iter().map(Effect::label).collect();
             notes.push(format!("then {}", then.join(", ")));
@@ -764,6 +793,9 @@ impl Step {
         if self.free {
             notes.push("triggered (takes no time)".into());
         }
+        if let Some(d) = self.distance {
+            notes.push(format!("from {d} m away"));
+        }
         if pack > 1 {
             if self.targets != 1 {
                 notes.push(format!(
@@ -801,7 +833,8 @@ impl Step {
     /// until the next attack, N seconds, N seconds after the next
     /// attack), `no-effects`, `targets=<N|all>` (enemies of the pack it
     /// reaches), `spread=<N|all|none>` (enemies it spreads the main
-    /// target's strongest poison to, as Necrotic). "Viper Strike+x2".
+    /// target's strongest poison to, as Necrotic), `distance=<metres>` (how
+    /// far the enemy is). "Viper Strike+x2".
     pub fn parse(spec: &str) -> Result<Step, String> {
         let mut words = spec.split('+').map(str::trim);
         let skill = words.next().unwrap_or("");
@@ -829,6 +862,16 @@ impl Step {
                         "none" | "no" => None,
                         n => Some(count(n).ok_or_else(|| format!("{w:?}: spread=<N|all|none>"))?),
                     };
+                }
+                _ if lower.starts_with("distance=") => {
+                    // "7", "7m" or "7.5". Out of range or not a number is
+                    // refused: an infinite one would be kept as `null`.
+                    let metres = lower[9..].trim_end_matches('m').trim().parse::<f64>().ok();
+                    let (least, most) = DISTANCE_RANGE;
+                    let metres = metres.filter(|m| (least..=most).contains(m));
+                    step.distance = Some(metres.ok_or_else(|| {
+                        format!("{w:?}: distance=<metres>, from {least} to {most}")
+                    })?);
                 }
                 _ if lower.starts_with("then=") => {
                     let (setting, lasts) = w[5..].split_once('/').unwrap_or((&w[5..], "next"));
@@ -868,7 +911,7 @@ impl Step {
                         step.part = Some(n);
                     } else {
                         return Err(format!(
-                            "{w:?} isn't one of ambush, no-ambush, poisoned, not-poisoned, necrotic, no-necrotic, triggered, x<N>, part<N>, then=<setting>/<next|N|afterN>, no-effects, targets=<N|all>, spread=<N|all|none>"
+                            "{w:?} isn't one of ambush, no-ambush, poisoned, not-poisoned, necrotic, no-necrotic, triggered, x<N>, part<N>, then=<setting>/<next|N|afterN>, no-effects, targets=<N|all>, spread=<N|all|none>, distance=<metres>"
                         ));
                     }
                 }

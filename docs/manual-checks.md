@@ -1168,6 +1168,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `rotation_share`) Copy rotation and Paste rotation: one
       pasted back beside the first, one whose skill the build lacks, and
       codes that are cut, missing or newer.
+- [ ] (Harness, `rotation_distance`) A step's own "Distance to enemy": set
+      in its Settings, it's named on the folded card, changes that step's
+      numbers and no other's, goes with a copied code, and "As in
+      Configuration" puts it back.
 - [ ] Copy rotation with the real clipboard (the harness has its own):
       the code pastes into Discord, and copied back from the sent message
       it pastes into the app; no price window opens with the game in front.

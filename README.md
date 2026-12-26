@@ -1055,7 +1055,12 @@ gas clouds at a time, as Pestilent Volley's spread). It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
-"Triggered" (Virulent Burst: it takes no time). "Where the enemies
+"Triggered" (Virulent Burst: it takes no time). Its "Distance to enemy",
+in its Settings, says how far away you use it (Ethereal Knives thrown from
+7 m, then Viper Strike up close), so Longshot, Close Combat and your
+accuracy count as they do there; what the step sets off is worked out from
+the same place. Left "As in Configuration", it's the Configuration's own
+"Distance to enemy" (2 m unless you set it). "Where the enemies
 stand" puts the enemies on a grid in metres, you at its centre: Boss
 alone, Tight clump, Loose pack, Line or Boss + adds, with a Spacing slider
 that spreads or squeezes them. The grid under the result shows (1 m
@@ -1134,7 +1139,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--tough 8` (with `--kills`: the nearest enemy, the boss on `adds`, has 8 times the life); `--enemy boss` (`normal`, `rare`, `pinnacle`, `config`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`, `+distance=7` (metres)...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--tough 8` (with `--kills`: the nearest enemy, the boss on `adds`, has 8 times the life); `--enemy boss` (`normal`, `rare`, `pinnacle`, `config`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Comparing build variants (command line, for agents):** `poe2-pricer
