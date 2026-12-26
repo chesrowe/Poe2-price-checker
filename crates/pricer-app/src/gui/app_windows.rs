@@ -271,13 +271,13 @@ impl App {
         }
         let Some(press) = press else { return };
         self.upgrades.close_note();
-        if in_panel {
-            self.open = None;
-        }
         if press == upgrade_watch::Press::Open {
-            // As from the menu, which a harness run shows in the panel.
+            // As from the menu: a harness run shows the window in the
+            // panel the note was in, which so mustn't close first.
             self.trader.open = false;
             self.menu_pick(menu::Entry::Trader);
+        } else if in_panel {
+            self.open = None;
         }
     }
 
