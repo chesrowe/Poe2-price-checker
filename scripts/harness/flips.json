@@ -11,7 +11,7 @@
     {"wait_for": "Set the most you'd spend"},
     {"expect_state": {"path": "/config/flip_watch", "equals": true}},
     {"expect_requests": {"method": "POST", "path": "/search", "count": 0}},
-    {"config": {"flip_spend": "1 divine"}},
+    {"config": {"flip_spend": "5 divine"}},
     {"wait_for": "Mock Loop, Ruby Ring"},
     {"expect_state": {"path": "/market/flips/finds/0/id", "equals": "F0"}},
     {"expect_state": {"path": "/market/flips/finds/0/profit", "equals": "1.92 div"}},
