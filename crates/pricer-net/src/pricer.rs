@@ -237,6 +237,20 @@ pub struct FlipLook {
     /// What the search found, and how many of them were read.
     pub total: u64,
     pub fetched: usize,
+    /// How strict a hunt's search was (0 for any other look).
+    pub level: u32,
+    /// What the rare or unique asks itself, and what those read ask and
+    /// rate: for an agent to see why a look came to nothing.
+    pub ask: Option<Money>,
+    pub read: Vec<FlipRead>,
+}
+
+/// A listing a look of the flip finder read.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FlipRead {
+    pub ask: Option<Money>,
+    /// `flips::rating`; `None` for a unique or gem too.
+    pub rating: Option<f64>,
 }
 
 /// What a look of the flip finder was for.
@@ -645,8 +659,9 @@ impl Pricer {
 
     /// poe.ninja's price of every unique that can be worn (weapons,
     /// armour, jewellery, flasks, charms, jewels), and of every rune, soul
-    /// core, idol and Distilled Emotion, in the display currency, for the
-    /// build optimizer: eleven overviews at most (each kept an hour).
+    /// core, idol, Distilled Emotion and Lineage support gem, in the display
+    /// currency, for the build optimizer: twelve overviews at most
+    /// (each kept an hour).
     pub async fn unique_prices(&self) -> Result<pricer_core::optimize::UniquePrices, NetError> {
         let league = self.league().await?;
         let Some(ninja_league) = self.ninja_league(&league).await? else {
@@ -680,7 +695,15 @@ impl Pricer {
         // kept an hour, as any exchange overview (rule 6).
         // Delirium: the Distilled Emotions an anoint takes, counted against
         // the amulet's budget the same way.
-        for kind in ["Runes", "SoulCores", "Idols", "Delirium"] {
+        // Lineage support gems: the ones that cost real money, which "Next
+        // five buys" puts in their place by price.
+        for kind in [
+            "Runes",
+            "SoulCores",
+            "Idols",
+            "Delirium",
+            "LineageSupportGems",
+        ] {
             match self.ninja.exchange(&ninja_league, kind).await {
                 Ok(o) => prices.add_exchange(&o.value),
                 Err(e) => tracing::warn!(error = %e, kind, "no socketable prices"),
@@ -1669,7 +1692,7 @@ impl Pricer {
             now,
         };
         let body = match &look {
-            flips::Look::Hunt(hunt) => hunt.search(limits.spend),
+            flips::Look::Hunt(hunt) => hunt.search(limits.spend, watch.level(hunt)),
             flips::Look::Named(target) => target.search(),
             flips::Look::Rare(c) => {
                 let stats = self.trade.stat_list().await.ok();
@@ -1702,11 +1725,32 @@ impl Pricer {
             self.trade.fetch_now(&found.id, &ids).await?
         };
         let url = trade::search_page_url(&league, &found.id);
+        let price = |l: &pricer_core::trade::FetchResult| {
+            l.listing.price.as_ref().map(|p| Money {
+                amount: p.amount,
+                currency: p.currency.clone(),
+            })
+        };
+        let read = listings
+            .iter()
+            .map(|l| FlipRead {
+                ask: price(l),
+                rating: flips::rating(&l.item).map(|(_, r)| r),
+            })
+            .collect();
+        let (mut level, mut ask) = (0, None);
         let (what, new) = match &look {
             flips::Look::Hunt(hunt) => {
-                let picked = watch.hunted(&listings, &rules);
+                level = watch.level(hunt);
+                let hunted = flips::Hunted {
+                    listings: &listings,
+                    cheapest: found.result.starts_with(&ids),
+                    total: found.total,
+                };
+                let picked = watch.hunted(hunt, &hunted, &rules);
                 tracing::info!(
                     kind = hunt.category,
+                    level,
                     total = found.total,
                     rated = listings.len(),
                     picked,
@@ -1723,6 +1767,7 @@ impl Pricer {
                 )
             }
             flips::Look::Rare(c) => {
+                ask = price(&c.listing);
                 let find = flips::judge_rare(c, &listings, found.total, &rules, &url);
                 let name = flips::title(&c.listing.item);
                 tracing::info!(
@@ -1740,6 +1785,9 @@ impl Pricer {
             new,
             total: found.total,
             fetched: listings.len(),
+            level,
+            ask,
+            read,
         }))
     }
 

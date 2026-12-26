@@ -744,6 +744,11 @@ enum Command {
         #[arg(long, value_name = "PERCENT", default_value_t = 50, requires = "set2_skill",
             value_parser = clap::value_parser!(u32).range(0..=100))]
         set1_weight: u32,
+        /// Then put the result in the order to buy it (the window's "Next
+        /// buys"): each step the most for its price that leaves nothing
+        /// broken. With --json, under `next_buys`.
+        #[arg(long, conflicts_with = "long")]
+        next_buys: bool,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
@@ -1826,6 +1831,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             set2_skill,
             set2_goal,
             set1_weight,
+            next_buys,
             json,
             long,
             workers,
@@ -1908,6 +1914,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 layout,
                 fight,
                 ask_file,
+                next_buys,
                 json,
             };
             if long {

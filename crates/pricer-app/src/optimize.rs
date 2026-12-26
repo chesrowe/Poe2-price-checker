@@ -38,6 +38,8 @@ pub struct Request {
     /// The optimizer window's set-up, as JSON (a long search started from
     /// the window): asked instead of the command line's options.
     pub ask_file: Option<PathBuf>,
+    /// The result in the order to buy it, too (the window's "Next buys").
+    pub next_buys: bool,
     pub json: bool,
 }
 
@@ -668,12 +670,83 @@ pub fn run(req: Request) -> Result<()> {
         },
         Some(&mut search),
     )?;
+    let order = if req.next_buys {
+        drop(calc);
+        next_buys(&req, &ask, &info, priced.as_ref())?
+    } else {
+        None
+    };
     if json {
-        println!("{}", serde_json::to_string_pretty(&info)?);
+        let mut out = serde_json::to_value(&info)?;
+        if let Some(n) = &order {
+            out["next_buys"] = serde_json::to_value(n)?;
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
     print(&info, priced.as_ref());
+    if let Some(n) = &order {
+        print_next_buys(&info, n, priced.as_ref());
+    }
     Ok(())
+}
+
+/// The search's result in the order to buy it, as the window works it out.
+fn next_buys(
+    req: &Request,
+    ask: &OptimizeRequest,
+    info: &OptimizeInfo,
+    priced: Option<&UniquePrices>,
+) -> Result<Option<pricer_core::next_buys::NextBuys>> {
+    let path = crate::trader::build_path(req.file.as_deref())?;
+    let calc_dir = req.cache_dir.join("pob-calc");
+    let ask = crate::pob_calc::NextBuysAsk::new(
+        crate::pob_calc::build_text(&calc_dir, &path)?,
+        pricer_core::next_buys::buys(info, &Default::default(), true, priced),
+        ask,
+        ask.skill.clone(),
+    );
+    let dir = crate::pob_calc::resolve(&req.cache_dir)?;
+    let skill = ask.skill.as_deref().or(Some(req.config.pob_skill.as_str()));
+    ask.work_out(
+        skill,
+        &|| crate::pob_calc::Calc::start_with(&dir, &calc_dir, true),
+        &mut |n| eprintln!("  … next buys: {} settled", n.steps.len()),
+    )
+}
+
+fn print_next_buys(
+    info: &OptimizeInfo,
+    n: &pricer_core::next_buys::NextBuys,
+    priced: Option<&UniquePrices>,
+) {
+    let money = |v: f64| priced.map_or_else(|| format!("{v:.1}"), |p| p.show(v));
+    println!("in the order to buy them:");
+    for (at, s) in n.steps.iter().enumerate() {
+        let price = match s.price {
+            _ if s.free => "free".to_owned(),
+            Some(p) => money(p),
+            None => "no price".to_owned(),
+        };
+        let before = n.before_step(at);
+        println!(
+            "  {}. {price}: goal {:.0} to {:.0}, EHP {:.0} to {:.0}",
+            at + 1,
+            before.score,
+            s.after.score,
+            before.ehp.unwrap_or(0.0),
+            s.after.ehp.unwrap_or(0.0)
+        );
+        for m in &s.moves {
+            println!("       {}", info.moves[*m].text);
+        }
+        for why in &s.mends {
+            println!("       (together: {why})");
+        }
+    }
+    if n.left > 0 {
+        println!("  {} more after these", n.left);
+    }
 }
 
 fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
@@ -775,6 +848,7 @@ mod tests {
                 layout: None,
                 fight: None,
                 ask_file: Some(set_up.clone()),
+                next_buys: false,
                 json: false,
             }
         };

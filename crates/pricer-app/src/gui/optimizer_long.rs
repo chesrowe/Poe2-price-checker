@@ -1381,7 +1381,27 @@ fn find_body(
                 skill: state.ask.skill.clone(),
                 second: state.ask.weapon_sets.as_ref().map(|w| w.skill.clone()),
             });
-            o.compare.toggle(of, ask);
+            o.compare.toggle(of.clone(), ask);
+        }
+        if super::buys::button(ui, o, &of, true) {
+            let ask = to_send(o).and_then(|result| {
+                // Then only its passives are left to send: nothing to buy.
+                if result.note.is_some() {
+                    return Err("your build changed since this was found".to_owned());
+                }
+                Ok(crate::pob_calc::NextBuysAsk::new(
+                    result.xml,
+                    pricer_core::next_buys::buys(
+                        &find.info(),
+                        &Default::default(),
+                        true,
+                        o.priced_ok(),
+                    ),
+                    &state.ask,
+                    state.ask.skill.clone(),
+                ))
+            });
+            o.buying.toggle(of, ask);
         }
     });
     if let Some((f, result)) = &o.long.sent
@@ -1405,6 +1425,18 @@ fn find_body(
     let slots = pricer_core::inventory::slots(o.gear.as_ref(), &find.moves);
     let shows_items = slots.iter().any(|s| s.move_at.is_some());
     let priced = o.priced_ok().cloned();
+    super::buys::show(
+        ui,
+        o,
+        &super::buys::Bought {
+            of: &of,
+            moves: &find.moves,
+            ask: Some(&state.ask),
+            label: &state.goal_label,
+            slots: &slots,
+            priced: priced.as_ref(),
+        },
+    );
     // Without the moves' own gains: a move's gain is what it added at
     // the moment the search made it, on top of the changes before it,
     // and a find's moves were polished in another order than the
