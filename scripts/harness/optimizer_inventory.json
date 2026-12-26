@@ -28,7 +28,7 @@
     {"wait_ms": 1500},
     {"shot": "optimizer-inventory.png"},
     {"expect_state": {"path": "/optimizer/moves/0/lines", "exists": true}},
-    {"hover": {"role": "Label", "label": " in ", "nth": 0}},
+    {"hover": {"role": "Label", "label": " in Belt", "nth": 0}},
     {"wait_ms": 800},
     {"expect_text": "The search's pick"},
     {"expect_text": "Instead of"},

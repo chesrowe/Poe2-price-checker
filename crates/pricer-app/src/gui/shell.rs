@@ -663,6 +663,9 @@ impl App {
                         });
                     });
                     title_bar::resize_edges(ui);
+                    if let Some((_, shot)) = self.window_shot.as_ref().filter(|(w, _)| *w == at) {
+                        take_picture(ui, shot);
+                    }
                     typing = ui.ctx().text_edit_focused();
                 },
             );
@@ -780,12 +783,23 @@ impl App {
         true
     }
 
-    /// The window the tab `name` is in, once it is there.
-    pub(super) fn real_window(&self, name: &str) -> Option<win::Window> {
+    /// The window with the tab `name` as it is drawn: asked for at the first
+    /// call, there a frame or so later, then forgotten. Taken from what the
+    /// app paints, not from the screen, which is white while the monitors
+    /// are asleep (so were the first pictures, on Ches's PC).
+    pub(super) fn window_picture(&mut self, name: &str) -> Option<egui::ColorImage> {
         let (window, _) = menu::Entry::TABBED
             .iter()
             .find(|(_, tabs)| tabs.iter().any(|e| e.tab_label() == name))?;
-        win::find(frame(*window).title)
+        let (_, shot) = self
+            .window_shot
+            .get_or_insert_with(|| (*window, WindowShot::default()));
+        let picture = shot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        self.window_shot = None;
+        Some(picture)
     }
 
     /// After every window of a frame: those closed since are forgotten, and
@@ -802,6 +816,27 @@ impl App {
             win::activate(game);
         }
     }
+}
+
+/// Where a window's picture is put once it is painted.
+pub(super) type WindowShot = std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>;
+
+/// Reads this window's picture into `shot` when all of it is painted: eframe
+/// takes `ViewportCommand::Screenshot` for the panel's window alone, not for
+/// the ones shown from within it. So a paint of its own, over everything else.
+fn take_picture(ui: &egui::Ui, shot: &WindowShot) {
+    let shot = shot.clone();
+    let read = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+        let picture = painter.read_screen_rgba(info.screen_size_px);
+        *shot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(picture);
+    });
+    let top = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("window shot"));
+    ui.ctx().layer_painter(top).add(egui::PaintCallback {
+        rect: ui.ctx().content_rect(),
+        callback: std::sync::Arc::new(read),
+    });
 }
 
 /// The tab shown, its line, and one the mouse is over.
@@ -894,6 +929,8 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
     // Moves it out, or (muted, on one already out) says it is.
     let arrow = tab.out || (lift && tab.current);
     let mut width = 2.0 * PAD + words.size().x;
+    // The art's own rounded ends take some of that room.
+    width += if art { 6.0 } else { 0.0 };
     width += if art { ICON + GAP } else { 0.0 };
     width += note.as_ref().map_or(0.0, |n| GAP + n.size().x);
     width += if tab.news > 0 { GAP + ARROW } else { 0.0 };

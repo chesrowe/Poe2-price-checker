@@ -161,7 +161,8 @@ impl Entry {
             Entry::Campaign => "menu-world",
             Entry::Maps => "menu-map",
             Entry::Deaths => "icon-lore",
-            Entry::BossTimes => "map-boss",
+            // The map's own boss pin is a dark blob on a dark tab.
+            Entry::BossTimes => "menu-events",
             Entry::LootFilter => "icon-bag",
         }
     }

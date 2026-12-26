@@ -1154,7 +1154,7 @@ Its list is a tab of Progress, beside the Road to 100.
       keyboard; a click elsewhere in the window, changing tab or closing the
       window gives it back to the game.
 
-- [ ] (Harness, `real_windows`; needs the game's files and Path of
+- [ ] (Harness, `real_windows`; its art needs the game's files and Path of
       Building) The windows wear the game's art: its title bar with the name
       in the middle, its tabs with a picture each and the open one light, a
       frame with corners round the tab, the symbols beside the defences.

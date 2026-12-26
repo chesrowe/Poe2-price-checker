@@ -1,6 +1,6 @@
 {
-  "about": "The app's real windows, frame and all, which the other scripts draw in the panel: each window with tabs comes up on the run's own screen and paints, in the game's art. (On GitHub there is one monitor, and the run's screen is off it.)",
-  "needs": ["pob", "game"],
+  "about": "The app's real windows, frame and all, which the other scripts draw in the panel: each window with tabs comes up and paints (in the game's art where the game is).",
+  "needs": ["pob"],
   "steps": [
     {"config": {"character_window_width": 1400, "character_window_height": 1000}},
     {"window": "Items"},

@@ -484,6 +484,8 @@ struct App {
     /// A harness run that asked for the app's real windows, not their
     /// screens in the panel ([`App::in_panel`]).
     real_windows: bool,
+    /// A window whose picture a script wants, and where it goes.
+    window_shot: Option<(menu::Entry, shell::WindowShot)>,
     /// How far a scripted run moves the panel's window from where it is
     /// laid out (on the main monitor) to its `--screen`; (0, 0) otherwise.
     stage: (i32, i32),
@@ -652,6 +654,7 @@ impl App {
             harness: None,
             stage,
             real_windows: false,
+            window_shot: None,
             market: market::Market::new(shop, stash, flips),
             gem_scan,
             shop_signed_in: None,
