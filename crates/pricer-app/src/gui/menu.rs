@@ -82,6 +82,7 @@ pub enum Entry {
     Optimizer,
     Trader,
     Craft,
+    Ask,
     Settings,
     /// The build's history: a tab beside `Build`, with no hotkey.
     History,
@@ -106,7 +107,7 @@ pub enum Entry {
 
 impl Entry {
     /// Every screen with a hotkey, in the order of `Config::window_hotkeys`.
-    pub const ALL: [Entry; 17] = [
+    pub const ALL: [Entry; 18] = [
         Entry::Market,
         Entry::LootFilter,
         Entry::Campaign,
@@ -123,18 +124,21 @@ impl Entry {
         Entry::Optimizer,
         Entry::Trader,
         Entry::Craft,
+        Entry::Ask,
         Entry::Settings,
     ];
 
     /// The list's rows (and the tray's), in order: the windows. What is a
     /// tab of one has no row of its own (Ches, 2026-12-26: as few windows
     /// as possible).
-    pub const ROWS: [Entry; 6] = [
+    pub const ROWS: [Entry; 7] = [
         Entry::Market,
         Entry::Character,
         Entry::Upgrades,
         Entry::Craft,
         Entry::Progress,
+        // A chat fits in none of the others (Ches's pick, 2026-12-26).
+        Entry::Ask,
         Entry::Setup,
     ];
 
@@ -193,6 +197,7 @@ impl Entry {
     pub fn label(self) -> &'static str {
         match self {
             Entry::Market => "Market at a glance",
+            Entry::Ask => super::ask::WINDOW_TITLE,
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Checkup => "Check-up: what to fix",
@@ -223,6 +228,9 @@ impl Entry {
     pub fn tip(self) -> &'static str {
         match self {
             Entry::Market => "poe.ninja's prices by category, your favourites and recent checks",
+            Entry::Ask => {
+                "Chat with Claude, an AI that can look at your character, try changes and check prices"
+            }
             Entry::LootFilter => {
                 "NeverSink's loot filter with poe.ninja's prices on top: valuable drops \
                  stand out, cheap ones are hidden or dimmed, kept up to date"

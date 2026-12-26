@@ -5,7 +5,7 @@ use super::*;
 
 /// Don't open a console window for the helper.
 #[cfg(windows)]
-pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The long search's helpers: below every normal program (the game).
 #[cfg(windows)]
@@ -87,12 +87,19 @@ pub(super) fn prepare(
 #[cfg(windows)]
 pub(crate) fn bind_to_us(child: &Child) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
+    bind_handle_to_us(child.as_raw_handle())
+}
+
+/// The same for a program started another way (the chat's tools, which are
+/// tokio's children): `process` is its handle, its owner alive for the call.
+#[cfg(windows)]
+pub(crate) fn bind_handle_to_us(process: std::os::windows::io::RawHandle) -> Result<()> {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::AssignProcessToJobObject;
     let job = our_job().context("no job object")?;
     // SAFETY: both handles are valid: the job's is kept for the program's
-    // life, the child's is owned by `child` for the duration of the call.
-    unsafe { AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) }
+    // life, the process's is owned by the caller for the call.
+    unsafe { AssignProcessToJobObject(job, HANDLE(process)) }
         .context("assigning the helper to the job")
 }
 

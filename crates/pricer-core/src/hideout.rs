@@ -182,8 +182,17 @@ mod tests {
 
     #[test]
     fn continue_goes_only_with_the_second_press() {
-        assert_eq!(request_body("t", false), r#"{"token":"t"}"#);
-        assert_eq!(request_body("t", true), r#"{"continue":true,"token":"t"}"#);
+        // Compared as JSON: the order of the keys means nothing to the site,
+        // and is another one when a crate built beside this turns on
+        // serde_json's `preserve_order` (the anthropic one does).
+        let body = |anyway| -> serde_json::Value {
+            serde_json::from_str(&request_body("t", anyway)).unwrap()
+        };
+        assert_eq!(body(false), serde_json::json!({ "token": "t" }));
+        assert_eq!(
+            body(true),
+            serde_json::json!({ "token": "t", "continue": true })
+        );
     }
 
     #[test]

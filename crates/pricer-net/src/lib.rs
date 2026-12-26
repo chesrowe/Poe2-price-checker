@@ -5,6 +5,7 @@
 
 pub mod account;
 pub mod cache;
+pub mod claude;
 pub mod coe;
 pub mod error;
 pub mod exceptional;
@@ -16,6 +17,7 @@ pub mod pob_copy;
 pub mod pob_share;
 pub mod pricer;
 pub mod rate_limit;
+pub mod report;
 pub mod trade;
 pub mod update;
 

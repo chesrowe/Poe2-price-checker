@@ -26,7 +26,7 @@ since 2026-12-26 (CI's Windows `test` job), so it needn't be run by hand.
 
 ## Setup (once)
 
-1. Install Rust (1.88 or newer) from <https://rustup.rs>, with the MSVC build tools it offers.
+1. Install Rust (1.94.1 or newer) from <https://rustup.rs>, with the MSVC build tools it offers.
 2. `git clone https://github.com/chesrowe/Poe2-price-checker` and `cd` into it.
 3. `cargo run --release -p pricer-app -- config` writes the default config and
    prints its path (`%APPDATA%\poe2-pricer\config.toml`). Set `contact_email`
@@ -2144,6 +2144,25 @@ Its list is a tab of Progress, beside the Road to 100.
 - [ ] A find's note over the game in the hideout: the keyboard stays with
       the game, "Travel to hideout" works, and the item, once bought and
       imported, gains about what the note said.
+
+### Ask Claude
+
+The harness scripts `ask` and `ask_changes` run the window against a stand-in
+Claude. What needs a person, and a real key (it costs money):
+
+- [ ] The key page opens in the browser, and a new key pasted into the window
+      works. After a restart of the app it is still there.
+- [ ] "What should I fix first on my character?" is answered from the Check-up,
+      with skills' icons in the text, and the cost shown is close to what
+      Anthropic's usage page says.
+- [ ] Ask for a better ring for 5 divine: it searches the trade site and the
+      prices it names are on it.
+- [ ] Ask it to change a support gem: the box shows the change and its effect;
+      after Yes the Skills tab of My character shows it as planned.
+- [ ] Typing in the window over the game, Enter to send, and clicking back into
+      the game all work.
+- [ ] The bug report service, once set up (`relay/README.md`): a report arrives
+      as an issue labelled `from-app`.
 
 ### Flips (the Market's Flips tab)
 

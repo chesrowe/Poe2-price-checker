@@ -226,6 +226,11 @@ impl Worker {
         Ok(worker)
     }
 
+    /// Where the chat with Claude runs its questions.
+    pub fn runtime(&self) -> tokio::runtime::Handle {
+        self.runtime.handle().clone()
+    }
+
     /// Starts again from `config` (after Settings are saved, or Reload data),
     /// and brings the currency icons up to date.
     pub fn reload(self: &Arc<Self>, config: &Config) {

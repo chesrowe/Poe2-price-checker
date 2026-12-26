@@ -1,0 +1,21 @@
+# The bug report relay's settings on Cloudflare (see README.md). The GitHub
+# token is not here: `wrangler secret put GITHUB_TOKEN` keeps it there.
+name = "poe2-pricer-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+REPO = "chesrowe/Poe2-price-checker"
+
+[observability]
+enabled = true
+
+# Three reports a minute from one address (10 or 60 seconds are the only
+# periods Cloudflare takes).
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 3
+  period = 60

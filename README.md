@@ -59,6 +59,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
 - **[My shop](#my-shop).** Everything you have for sale, checked against
   today's prices: what asks too little, too much or has sat too long, and
   what to ask instead.
+- **[Ask Claude](#ask-claude).** A chat with an AI that looks at your
+  character, tries changes and checks prices with the app's own tools. Needs
+  an Anthropic key of your own.
 - **[Flips](#flips).** Told when something is for sale well under what others
   ask for much the same item, and which currency costs less in one market
   than another pays for it.
@@ -496,7 +499,7 @@ game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
 windows: Market at a glance, My character, Upgrades, Crafting simulator,
-Progress and Settings. A row opens its window, or closes it when it is open (the row is
+Progress, Ask Claude and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
 its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
@@ -2066,6 +2069,41 @@ priority, and not when the PC is short of memory (the line under the box says
 so). `poe2-pricer upgrades --budget "3 divine" --looks 3` does a few looks
 from the command line, for agents.
 
+### Ask Claude
+
+A chat about your character, an item, a price or the app: "What should I fix
+first?", "Would this ring be better?", "What's the best upgrade for 5 divine?".
+Open it from the menu button, the tray, or with a hotkey (`ask_hotkey`).
+
+Claude is an AI made by Anthropic. Here it can use the app's own tools, so its
+numbers are the app's: Path of Building's for damage and survival, the trade
+site's and poe.ninja's for prices. The chat shows which one it is using. It can
+still be wrong about what they mean.
+
+- **You need a key from Anthropic**, and pay them for what you use. The window
+  has the link: make an account, add a little credit, create a key, paste it.
+  A question usually costs a few cents, up to about 25 cents for one that takes
+  a lot of looking up. The chat's cost so far is always shown (Anthropic's bill
+  is what counts). A long chat costs more per question: **New chat** starts over.
+- **Two models**: the best one, and a cheaper one for about half as much.
+- **It asks before it changes anything.** A change to your build is shown with
+  what it does to your damage and survival. Say yes and it goes into the build's
+  plan, which you can undo, save or drop in My character. A skill rotation is added
+  beside your own. It can't touch the game, buy anything or message anyone.
+- **Found a fault in the app?** Tell Claude to report it. You see the whole
+  report, can change it, and choose. Keys, email addresses, account and character
+  names and build codes are taken out first. (The service that receives reports
+  isn't set up yet; until then you copy the report and pass it on yourself.)
+
+**What goes where:** your key is stored encrypted on your PC (`claude.dat`
+beside the cache folder, readable only by your Windows user) and is sent only to
+Anthropic. Your questions, and what the tools say about your character while
+answering them, go to Anthropic too. Chats aren't kept when the app closes.
+**Key..., Forget my key** deletes the key.
+
+For agents: `poe2-pricer ask "question"`, with the key in `ANTHROPIC_API_KEY`;
+what it would change is printed, never done.
+
 ### Progress
 
 "Progress" in the menu button's list or the tray has five tabs: Campaign
@@ -2446,7 +2484,8 @@ key (`alert_move_pct: invalid type …`).
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `ask_cheaper` | `false` | Ask Claude uses the cheaper model; picked in its window |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `road_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `ask_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `build_history_damage` | `""` | The skill rotation the build history's damage is of, by name, or `main skill` (picked in My character's History tab); empty = a boss rotation, if there is one |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
@@ -2466,7 +2505,7 @@ key (`alert_move_pct: invalid type …`).
 
 ## Building and testing
 
-Rust 1.88 or newer.
+Rust 1.94.1 or newer.
 
 ```sh
 cargo build --release

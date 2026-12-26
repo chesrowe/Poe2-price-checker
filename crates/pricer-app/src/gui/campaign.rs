@@ -181,6 +181,16 @@ impl Campaign {
         self.shown(&k.tracker).map(|c| c.name.clone())
     }
 
+    /// The player's characters the log knows, by name.
+    pub fn characters(&self) -> Vec<String> {
+        let k = self.known.lock().unwrap();
+        k.tracker
+            .characters
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    }
+
     /// The rewards the character of a build went past, for the Check-up
     /// (`hash`: whose build it is).
     pub fn missed(&self, hash: Option<&str>) -> Vec<pricer_core::checkup::Missed> {

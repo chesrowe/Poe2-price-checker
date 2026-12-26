@@ -690,7 +690,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
         egui::Grid::new("window hotkeys")
             .num_columns(2)
             .show(ui, |ui| {
-                let boxes: [(&str, &mut String); 17] = [
+                let boxes: [(&str, &mut String); 18] = [
                     ("Market at a glance", &mut c.market_hotkey),
                     ("Settings: Loot filter", &mut c.loot_filter_hotkey),
                     ("Progress: Campaign", &mut c.campaign_hotkey),
@@ -707,6 +707,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                     ("Upgrades: Optimizer", &mut c.optimizer_hotkey),
                     ("Upgrades: Trade for items", &mut c.trader_hotkey),
                     ("Crafting simulator", &mut c.craft_hotkey),
+                    (super::ask::WINDOW_TITLE, &mut c.ask_hotkey),
                     ("Settings", &mut c.settings_hotkey),
                 ];
                 for (name, keys) in boxes {

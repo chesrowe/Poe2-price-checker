@@ -71,6 +71,13 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    in, and the user chose on 2026-12-16 that these go signed in, as PoB's
    own Trader's do. Never to a stand-in. Everything else (price checks'
    searches and fetches, the exchange) stays anonymous.
+   "Ask Claude" uses the user's own Anthropic API key (each friend's their
+   own, Ches 2026-12-26): kept with DPAPI in `claude.dat`, never in the
+   config, a log, a test, a fixture or a bug report, sent only to
+   Anthropic, and never handed to the tools' processes. Claude gets only
+   the tools in `ask/tools.rs`; one that would change a build or a
+   rotation, or send a report, waits for the player's press. No GitHub
+   token is ever in the app: reports go through `relay/`.
 8. **Per price check:** at most three searches (the first; again as
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
@@ -142,6 +149,11 @@ crates/
     kalguuran.rs                       the Market's Kalguuran gems: the search, the price, which is
                                        due, the kept scan (gui/gem_scan.rs looks one up a minute)
     alerts.rs                          price-move alerts on favourites
+    ask/                               "Ask Claude": instructions.md (what Claude is told; frozen,
+                                       so it stays cached), tools.rs (each tool -> the app's own
+                                       command, or a Proposal to put to the player), compact.rs (its
+                                       answer made short), cost.rs, report.rs (bug reports, what's
+                                       taken out of them)
     links.rs                           poe2db and wiki links
     debuffs.rs                         enemy debuffs and the game's symbol for each (drawn
                                        beside the words); skills' icons are items::skill_art
@@ -225,6 +237,9 @@ crates/
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
     pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
+    claude.rs                          the chat with Claude: its API (the anthropic crate), the loop
+                                       over tools (Hands), cost, errors in plain words
+    report.rs                          a bug report sent to the relay (RELAY: empty until set up)
     pob_share.rs                       a build code shared on pobb.in / poe.ninja (PoB's Share)
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
     bundle.rs, index.rs                Oodle bundles; the index (path hash -> file,
@@ -244,6 +259,10 @@ crates/
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
                                        scan (one search a minute), which to use, when to sweep
+    ask.rs                             "Ask Claude"'s tools, run as the app's own commands in
+                                       processes of their own; `ask`
+    build_part.rs                      `build-part`: one part of the build as JSON (skills, items,
+                                       stats, passives, configuration), for agents and the chat
     build_history.rs                   the build history's files (cache build-history/<character>/:
                                        each import that changed something, whole) and the numbers
                                        for them, worked out on a helper of its own while the
@@ -365,6 +384,8 @@ crates/
                                        rotation.rs: the Skill rotation window
                                        (pack_grid.rs: its layout picker and grid picture);
                                        dropdown.rs: long drop-down lists with a search box;
+                                       ask.rs: the Ask Claude window (the key's screen, the
+                                       chat, the boxes that ask before a change or a report);
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; upgrade_watch.rs: its strip
@@ -403,7 +424,10 @@ docs/             spec.md, manual-checks.md; coverage.md: the running list of pa
                   uniques the app counts, partly counts or misses (made by
                   scripts/coverage.py), coverage-notes.toml: what a person adds to it;
                   ui-art.md: the game's art for windows: how to use it, its colours
+relay/            the bug report relay (a Cloudflare Worker holding the GitHub token;
+                  not deployed yet: its README), `npm test`
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
+                  mock_claude.py: a stand-in Claude (told what to do in the question);
                   preview_mock.py: `preview` pictures against them;
                   harness_mock.py: a `harness` script against them;
                   harness_suite.py: every script in harness/, each
@@ -431,7 +455,7 @@ rest still builds on Linux (and `check`, `parse` and `query` run there).
 cargo test --workspace                                  # all tests (no network)
 cargo clippy --workspace --all-targets -- -D warnings   # must be clean
 cargo fmt --all -- --check                              # default rustfmt
-cargo +1.88 check --workspace --all-targets             # MSRV (rust-version = 1.88)
+cargo +1.94.1 check --workspace --all-targets           # MSRV (rust-version = 1.94.1, the anthropic crate's)
 cargo run -p pricer-app -- check --file fixtures/items/ee2_rare_item.txt
 cargo run --release -p pricer-app                       # the overlay (Windows)
 cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_item.txt --out panel.png --hover 0
@@ -517,6 +541,9 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   to use instead of the played character's. `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_LOGIN_URL` points a "live" harness
   run's login window at a stand-in login page (ignored outside one);
+  `POE2_PRICER_CLAUDE_URL` points Ask Claude at a stand-in Claude
+  (`mock_claude.py`, served at `/claude`), `POE2_PRICER_REPORT_URL` its bug
+  reports at a stand-in relay (`/report`);
   `POE2_PRICER_SHARE_URL` points Share at a
   stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_NEVERSINK_URL`
   points the loot filter at a stand-in NeverSink (`/neversink/`), and

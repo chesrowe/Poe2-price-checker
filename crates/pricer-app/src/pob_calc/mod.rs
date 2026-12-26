@@ -59,7 +59,7 @@ mod native;
 mod next_buys;
 mod optimize;
 mod plan;
-mod process;
+pub(crate) mod process;
 mod service;
 pub mod stopped;
 
