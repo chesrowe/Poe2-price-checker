@@ -86,6 +86,10 @@ jobs:
   pob:
     runs-on: ubuntu-latest
     # About 20 minutes of work, so in parts at once, done before the harness is.
+    # Two tests of the long search take 12 and 17 minutes each on one
+    # processor, which no sharing out shortens, and every pull request would
+    # wait for them: they run in the weekly check of main (and by "Run
+    # workflow"), where a failure is mailed to the repository's owner.
     strategy:
       fail-fast: false
       matrix:
@@ -95,6 +99,9 @@ jobs:
       # nextest, as cargo's own runner can't run a part of the tests, nor say
       # how long each took. Pinned, and checked against its hash.
       NEXTEST: 0.9.100
+      WEEKLY: >-
+        and not test(the_long_search_goes_singles_pairs_then_candidates)
+        and not test(the_long_search_aims_at_the_skill_rotation)
       NEXTEST_SHA256: de8843f9d4cd72ba7ff3995679536b8a5638ebc8f94848cb988c7549d9dc4e7d
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +136,8 @@ jobs:
               and not test(a_copy_of_pobs_source_undoes_a_tree_put_in_at_once)
               and not test(the_apps_pob_answers_for_an_item)
               and not test(a_missing_picture_is_looked_for_once)
-              and not test(the_real_latest_pob_is_fetched_and_passes_its_checks)'
+              and not test(the_real_latest_pob_is_fetched_and_passes_its_checks)
+              ${{ github.event_name == 'pull_request' && env.WEEKLY || '' }}'
 
   clippy:
     runs-on: windows-latest
