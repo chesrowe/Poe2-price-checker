@@ -1553,8 +1553,8 @@ impl Optimizer {
 /// panel's price gold, so "on" reads the same everywhere in the app.
 const ON_EDGE: Color32 = Color32::from_rgb(184, 149, 74);
 const ON_FILL: Color32 = Color32::from_rgb(45, 42, 32);
-const OFF_FILL: Color32 = Color32::from_rgb(36, 37, 46);
-const CARD_FILL: Color32 = Color32::from_rgb(31, 32, 40);
+const OFF_FILL: Color32 = Color32::from_rgb(38, 33, 26);
+const CARD_FILL: Color32 = Color32::from_rgb(32, 28, 22);
 const DONE_FILL: Color32 = Color32::from_rgb(30, 42, 30);
 const WARN_FILL: Color32 = Color32::from_rgb(46, 36, 26);
 

@@ -445,13 +445,11 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32, beside: Beside) {
                                             } else if let Some(icon) =
                                                 stat_icon(&plain(&line.label))
                                             {
-                                                // Bigger than a debuff's symbol:
-                                                // these have an empty edge, and
-                                                // look as big with it.
-                                                let side = (ui
-                                                    .text_style_height(&egui::TextStyle::Body)
-                                                    * 1.45)
-                                                    .round();
+                                                // As big as a debuff's.
+                                                let side = super::gem_icons::size_for(
+                                                    ui,
+                                                    egui::TextStyle::Body,
+                                                );
                                                 super::look::art_icon(ui, icon, side);
                                             }
                                             label

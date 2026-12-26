@@ -98,6 +98,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import mock_claude
+
 ROOT = Path(__file__).resolve().parent.parent / "fixtures" / "http"
 # When the stand-in MrW scan was "taken": this run's start, so it's current.
 MRW_STAMP = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -998,6 +1000,13 @@ class Mock:
                 mock.note("POST", self.path, body)
                 if self.faulted("POST"):
                     return
+                if self.path == "/claude/v1/messages":
+                    # Claude's API (POE2_PRICER_CLAUDE_URL = <url>/claude).
+                    return mock_claude.handle(self, body)
+                if self.path == "/report":
+                    # The bug report relay (POE2_PRICER_REPORT_URL = <url>/report).
+                    return self.send({"url": "https://github.com/mock/app/issues/1"},
+                                     status=201, trade=False)
                 if self.path == "/share/pob/":
                     # pobb.in's stand-in (POE2_PRICER_SHARE_URL = <url>/share/):
                     # a shared build's id.

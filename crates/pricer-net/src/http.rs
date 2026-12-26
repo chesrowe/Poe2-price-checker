@@ -46,7 +46,10 @@ pub fn client_with_timeout(
         })
 }
 
-fn builder(contact_email: &str, timeout: Duration) -> Result<reqwest::ClientBuilder, NetError> {
+/// Puts in the TLS crypto the app is built with. Every client is made after
+/// this, Anthropic's too (`claude`): reqwest and its SDK are built without
+/// any, and would panic at the first request.
+pub(crate) fn install_crypto() {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
         // reqwest is built without a crypto provider; ring needs no C toolchain
@@ -55,6 +58,10 @@ fn builder(contact_email: &str, timeout: Duration) -> Result<reqwest::ClientBuil
         let provider = rustls::crypto::ring::default_provider();
         let _ = provider.install_default();
     });
+}
+
+fn builder(contact_email: &str, timeout: Duration) -> Result<reqwest::ClientBuilder, NetError> {
+    install_crypto();
     Ok(reqwest::Client::builder()
         .user_agent(user_agent(contact_email)?)
         .timeout(timeout))

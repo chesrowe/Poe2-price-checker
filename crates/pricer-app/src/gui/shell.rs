@@ -877,9 +877,13 @@ pub(super) fn strip(ui: &mut egui::Ui, tabs: &[Tab], lift: bool) -> Option<(menu
     let mut asked = None;
     let art = look::current(ui.ctx()).is_some();
     let row = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+        // The game's tab is clear at both its ends: closer, so that they
+        // stand as they do in the stash.
+        let between = if art { -8.0 } else { 2.0 };
+        ui.spacing_mut().item_spacing = egui::vec2(between, 2.0);
+        let size = TabSize::to_fit(ui, tabs, lift, art, between);
         for tab in tabs {
-            asked = one_tab(ui, tab, lift).or(asked);
+            asked = one_tab(ui, tab, lift, size).or(asked);
         }
     });
     if art {
@@ -896,14 +900,96 @@ pub(super) fn strip(ui: &mut egui::Ui, tabs: &[Tab], lift: bool) -> Option<(menu
     asked
 }
 
-fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act)> {
+/// How big the tabs of a row are drawn.
+#[derive(Clone, Copy)]
+struct TabSize {
+    font: f32,
+    icon: f32,
+    pad: f32,
+}
+
+impl TabSize {
+    const PLAIN: Self = Self {
+        font: 14.0,
+        icon: 0.0,
+        pad: PAD,
+    };
+
+    /// With the game's art, its words `font` points high.
+    fn art(font: f32) -> Self {
+        let scale = font / 16.0;
+        Self {
+            font,
+            icon: ICON * scale,
+            // The art's own rounded ends take some of the room.
+            pad: (PAD + 3.0) * scale,
+        }
+    }
+
+    /// As big as lets all of `tabs` stand in one row, down to words that
+    /// still read well: My character's nine don't fit the window's usual
+    /// width full size. In less room yet they take a second row.
+    fn to_fit(ui: &egui::Ui, tabs: &[Tab], lift: bool, art: bool, between: f32) -> Self {
+        if !art {
+            return Self::PLAIN;
+        }
+        let room = ui.available_width();
+        // Half a point at a time: the font is drawn anew for each size.
+        (25..=32)
+            .rev()
+            .map(|half| Self::art(half as f32 / 2.0))
+            .find(|size| {
+                let wide = tabs.iter().map(|t| size.width(ui, t, lift) + between);
+                wide.sum::<f32>() <= room
+            })
+            .unwrap_or(Self::art(12.5))
+    }
+
+    fn font(self) -> egui::FontId {
+        if self.icon > 0.0 {
+            egui::FontId::new(self.font, look::small_caps())
+        } else {
+            egui::FontId::proportional(self.font)
+        }
+    }
+
+    fn width(self, ui: &egui::Ui, tab: &Tab, lift: bool) -> f32 {
+        let wide = |text: &str, font| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
+                .size()
+                .x
+        };
+        let mut width = 2.0 * self.pad + wide(tab.entry.tab_label(), self.font());
+        width += if self.icon > 0.0 {
+            self.icon + GAP
+        } else {
+            0.0
+        };
+        if let Some(note) = tab.note.filter(|_| !tab.current) {
+            width += GAP + wide(note, egui::FontId::proportional(NOTE_FONT));
+        }
+        width += if tab.news > 0 { GAP + ARROW } else { 0.0 };
+        width += if has_arrow(tab, lift) {
+            GAP + ARROW
+        } else {
+            0.0
+        };
+        width
+    }
+}
+
+/// What a tab is doing ("working"), in small words.
+const NOTE_FONT: f32 = 11.0;
+
+/// Moves it out, or (muted, on one already out) says it is.
+fn has_arrow(tab: &Tab, lift: bool) -> bool {
+    tab.out || (lift && tab.current)
+}
+
+fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool, size: TabSize) -> Option<(menu::Entry, Act)> {
     let name = tab.entry.tab_label();
     let art = look::current(ui.ctx()).is_some();
-    let font = if art {
-        egui::FontId::new(16.0, look::small_caps())
-    } else {
-        egui::FontId::proportional(14.0)
-    };
     // On the game's art, the colours it writes on its stash tabs: dark on
     // the open one, which is light.
     let colour = if art && tab.current {
@@ -917,24 +1003,19 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
     } else {
         panel::PRICE
     };
-    let words = ui.painter().layout_no_wrap(name.to_owned(), font, colour);
+    let words = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), size.font(), colour);
     // What it is doing is only news while it isn't the one looked at.
     let note = tab.note.filter(|_| !tab.current).map(|note| {
         ui.painter().layout_no_wrap(
             note.to_owned(),
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(NOTE_FONT),
             panel::PRICE,
         )
     });
-    // Moves it out, or (muted, on one already out) says it is.
-    let arrow = tab.out || (lift && tab.current);
-    let mut width = 2.0 * PAD + words.size().x;
-    // The art's own rounded ends take some of that room.
-    width += if art { 6.0 } else { 0.0 };
-    width += if art { ICON + GAP } else { 0.0 };
-    width += note.as_ref().map_or(0.0, |n| GAP + n.size().x);
-    width += if tab.news > 0 { GAP + ARROW } else { 0.0 };
-    width += if arrow { GAP + ARROW } else { 0.0 };
+    let arrow = has_arrow(tab, lift);
+    let width = size.width(ui, tab, lift);
     let height = if art { ART_TAB_HEIGHT } else { TAB_HEIGHT };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, tab.current, name));
@@ -957,7 +1038,7 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
     if tab.current && !art {
         painter.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(2.0, LINE));
     }
-    let mut x = rect.left() + PAD;
+    let mut x = rect.left() + size.pad;
     let y = rect.center().y;
     if art {
         // Dark on the light tab, as its words are.
@@ -966,9 +1047,12 @@ fn one_tab(ui: &mut egui::Ui, tab: &Tab, lift: bool) -> Option<(menu::Entry, Act
         } else {
             Color32::WHITE
         };
-        let at = egui::Rect::from_min_size(egui::pos2(x, y - ICON / 2.0), egui::Vec2::splat(ICON));
+        let at = egui::Rect::from_min_size(
+            egui::pos2(x, y - size.icon / 2.0),
+            egui::Vec2::splat(size.icon),
+        );
         look::paint_piece(ui, tab.entry.icon(), "normal", at, tint);
-        x += ICON + GAP;
+        x += size.icon + GAP;
     }
     let mut put = |galley: std::sync::Arc<egui::Galley>| {
         let size = galley.size();

@@ -133,6 +133,7 @@ mod tests {
             omens: vec![],
             essences: vec![],
             currencies: vec![],
+            blood: Default::default(),
         };
         let mut coe = CoeData::default();
         coe.base_class

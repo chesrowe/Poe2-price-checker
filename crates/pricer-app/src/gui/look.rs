@@ -61,6 +61,14 @@ pub fn set_fonts(ctx: &egui::Context, cache_dir: &Path, on: bool) -> bool {
         .unwrap_or_default();
     fonts.families.insert(small_caps(), proportional);
     ctx.set_fonts(fonts);
+    // Small capitals at egui's small size (9 points) were hard to read, and
+    // the hints and headings of every screen are written in it.
+    let small = if used { 10.5 } else { 9.0 };
+    ctx.all_styles_mut(|style| {
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(small));
+    });
     used
 }
 

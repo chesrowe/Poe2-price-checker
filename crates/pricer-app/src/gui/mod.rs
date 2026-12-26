@@ -11,6 +11,7 @@
 //! running and shows again without the window library activating it.
 
 mod app_windows;
+mod ask;
 mod boss_timer;
 mod build;
 mod build_history;
@@ -103,6 +104,7 @@ const MAP: u64 = 1 << 47;
 const _: () = {
     let bits = [
         MAP,
+        ask::ASK,
         checkup::CHECKUP,
         rotation::ROTATION,
         optimizer::OPTIMIZER,
@@ -368,6 +370,10 @@ struct App {
     upgrades_build_at: Option<Instant>,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The "Ask Claude" window.
+    ask: ask::AskWindow,
+    ask_iconed: bool,
+    ask_window: Placed,
     /// The Check-up window: what's wrong with the character playing.
     checkup: checkup::Checkup,
     checkup_build: crate::build_asks::Seen<app_windows::Mark>,
@@ -607,6 +613,12 @@ impl App {
         } else {
             tray(&ctx)
         };
+        let ask = ask::AskWindow::new(
+            paths.config_file.clone(),
+            paths.cache_dir.clone(),
+            !paths.user_data_read_only,
+            worker.runtime(),
+        );
         let (cache_dir, read_only) = (paths.cache_dir.clone(), paths.user_data_read_only);
         let icons = textures::Icons::new(paths.cache_dir.clone());
         gem_icons::set_cache_dir(paths.cache_dir.clone());
@@ -672,6 +684,9 @@ impl App {
             upgrades: upgrade_watch::Upgrades::new(&cache_dir, scripted, !read_only),
             upgrades_build_at: None,
             trader_build: None,
+            ask,
+            ask_iconed: false,
+            ask_window: Placed::default(),
             checkup,
             checkup_build: crate::build_asks::Seen::new(),
             checkup_missed: None,
@@ -2056,6 +2071,7 @@ impl App {
                                             .show(ui, |ui| {
                                                 self.settings_clicked = Some(settings::contents(
                                                     ui,
+                                                    true,
                                                     s,
                                                     &self.paths,
                                                     &status,
@@ -2101,6 +2117,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             let press = flips::note(ui, &mut self.market.flips, &mut self.icons);
                             self.market.flips.pressed(press);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Ask) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(ask::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            ask::contents(ui, &mut self.ask, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Craft) {
@@ -2793,6 +2819,9 @@ impl eframe::App for App {
                 if id & craft::CRAFT_PLAN != 0 {
                     self.craft.edit_answered(&answer);
                 }
+                if id & ask::ASK != 0 {
+                    self.ask.edit_answered(answer.as_ref().err().cloned());
+                }
                 if id & build::BUILD != 0 {
                     self.build_win.set_answered(&answer);
                 }
@@ -2939,6 +2968,7 @@ impl eframe::App for App {
                     Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
+                    Content::Ask => self.ask.settled(),
                     Content::Checkup => self.checkup.settled(),
                     Content::Sheet => self.sheet.settled(),
                     Content::Calcs => self.calcs.settled(),
@@ -2981,6 +3011,7 @@ impl eframe::App for App {
         self.show_trader(&ctx);
         self.show_upgrades(&ctx);
         self.show_flips(&ctx);
+        self.show_ask(&ctx);
         self.show_checkup(&ctx);
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
@@ -3289,6 +3320,7 @@ impl App {
             menu::Entry::Optimizer => (self.optimizer.open, true, 0),
             menu::Entry::Trader => (self.trader.open, true, self.upgrades.unseen()),
             menu::Entry::Craft => (self.craft.open, true, 0),
+            menu::Entry::Ask => (self.ask.open, true, 0),
             menu::Entry::Settings => (self.settings.is_some(), true, 0),
             menu::Entry::Maps
             | menu::Entry::Deaths
@@ -3373,6 +3405,10 @@ impl App {
                     self.craft.open = true;
                     Content::Craft
                 }
+                menu::Entry::Ask => {
+                    self.ask.open = true;
+                    Content::Ask
+                }
                 menu::Entry::Checkup => {
                     self.checkup.open = true;
                     Content::Checkup
@@ -3442,6 +3478,7 @@ impl App {
         match entry {
             menu::Entry::Market => self.market.open = !self.market.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
+            menu::Entry::Ask => self.ask.open = !self.ask.open,
             // Above: windows with tabs.
             _ => {}
         }
@@ -3588,7 +3625,10 @@ impl App {
                     return;
                 };
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    outcome = Some(settings::contents(ui, s, &app.paths, &status));
+                    outcome = Some(settings::contents(
+                        ui, // Its window's title says it.
+                        false, s, &app.paths, &status,
+                    ));
                 });
             });
             outcome

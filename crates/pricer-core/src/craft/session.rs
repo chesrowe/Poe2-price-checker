@@ -10,6 +10,7 @@
 use super::abyss::{self, Bone, Veil};
 use super::coe::{CoeData, CoeEssence, ModKind};
 use super::desc::Descriptions;
+use super::forge::{self, ForgeSlot, Mark, Material};
 use super::omens::{OmenKind, Rule, Target};
 use super::orbs::{CraftItem, Orb, OrbKind, Rarity, Step};
 use super::pool::{self, Entry};
@@ -76,6 +77,12 @@ pub enum Ask {
     /// Pick the mod revealed (of [`Session::reveal_offers`], or of the
     /// options rolled), or roll the options.
     Reveal,
+    /// Pick the modifier a reforging material marks (of
+    /// [`Session::markable`]). Never rolled: the game lets the person pick.
+    Mark,
+    /// Pick what the next mark became at the Reforging Bench (of
+    /// [`Session::forge_offers`]), or roll it.
+    Forge,
 }
 
 /// A desecration in use.
@@ -159,6 +166,8 @@ pub struct Session {
     pub used: Vec<(String, u32)>,
     desecration: Option<DesecrationUse>,
     reveal: Option<RevealUse>,
+    /// The reforging material in use.
+    material: Option<Material>,
 }
 
 impl Session {
@@ -183,6 +192,7 @@ impl Session {
             used: Vec::new(),
             desecration: None,
             reveal: None,
+            material: None,
         }
     }
 
@@ -199,6 +209,8 @@ impl Session {
             Some(Step::Enchant) => Ask::Enchant,
             Some(Step::Side) => Ask::Side,
             Some(Step::Reveal) => Ask::Reveal,
+            Some(Step::Mark) => Ask::Mark,
+            Some(Step::Forge) => Ask::Forge,
             // Done as soon as they come up (`advance`).
             Some(Step::Become(_) | Step::Clear | Step::Veil | Step::Corrupt | Step::Socket) => {
                 Ask::Orb
@@ -544,6 +556,20 @@ impl Session {
                         self.note(&format!("added an Unrevealed {}", side_word(side)));
                     }
                 }
+                Some(Step::Forge) => {
+                    let Some(at) = self.next_mark() else {
+                        self.steps.remove(0);
+                        continue;
+                    };
+                    if !self.forge_offers(data, pool).is_empty() {
+                        return;
+                    }
+                    // Not seen in the game; the mark goes rather than stop
+                    // the bench.
+                    self.item.mods.remove(at);
+                    self.note("a mark had nothing it could become");
+                    self.steps.remove(0);
+                }
                 Some(Step::Corrupt) => {
                     self.item.corrupted = true;
                     self.steps.remove(0);
@@ -560,6 +586,7 @@ impl Session {
                     self.essence_use = None;
                     self.desecration = None;
                     self.reveal = None;
+                    self.material = None;
                     self.rule = Rule::default();
                     return;
                 }
@@ -876,6 +903,7 @@ impl Session {
         self.essence_use = None;
         self.desecration = None;
         self.reveal = None;
+        self.material = None;
         self.rule = Rule::default();
         self.steps.clear();
         self.log.pop();
@@ -1290,6 +1318,293 @@ impl Session {
         Some(side)
     }
 
+    /// The modifiers `material` can mark now: none already marked; a
+    /// suffix for a Bloodvial; one with a higher tier for an Upgrading
+    /// Forgemark.
+    pub fn markable(&self, material: Material, pool: &[Entry]) -> Vec<usize> {
+        self.item
+            .removable()
+            .into_iter()
+            .filter(|&i| {
+                let m = &self.item.mods[i];
+                m.forge.is_none()
+                    && match material.mark {
+                        Mark::Forge(_) => true,
+                        Mark::Blood(_) => m.affix == forge::BLOOD_SIDE,
+                        Mark::Upgrade => {
+                            m.id.as_deref()
+                                .is_some_and(|id| next_tier(id, pool).is_some())
+                        }
+                    }
+            })
+            .collect()
+    }
+
+    /// Why a reforging material can't be used now, or `None`.
+    pub fn material_refuses(
+        &self,
+        material: Material,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+    ) -> Option<String> {
+        if self.item.destroyed {
+            return Some("The item was destroyed".into());
+        }
+        if self.item.corrupted {
+            return Some("The item is corrupted".into());
+        }
+        let cant = || Some(format!("Can't be used on {}", self.base.class));
+        match material.mark {
+            Mark::Blood(vial) => {
+                if data.blood.is_empty() {
+                    return Some("The app's list of bloodforged modifiers isn't in yet".into());
+                }
+                if data.blood.pool(&self.base.id, Some(vial)).is_empty() {
+                    return cant();
+                }
+            }
+            _ if material.slot != ForgeSlot::of(&self.base, coe) => return cant(),
+            _ => {}
+        }
+        if self.item.rarity != Rarity::Rare {
+            return Some("Needs a Rare item".into());
+        }
+        if self.item.mods.iter().any(|m| m.fractured) {
+            return Some("The item already has a fractured modifier".into());
+        }
+        if let Some(why) = material.level_refuses(self.item.item_level) {
+            return Some(why);
+        }
+        if let Mark::Blood(vial) = material.mark {
+            if self
+                .item
+                .mods
+                .iter()
+                .any(|m| matches!(m.forge, Some(Mark::Blood(_))))
+            {
+                return Some("The item already has a Bloodmark".into());
+            }
+            // All of them are of level 65: asked of the game's files, not
+            // written here.
+            if self.blood_offers(vial, None, data).is_empty() {
+                return Some("The item's level is too low for its bloodforged modifiers".into());
+            }
+        }
+        self.markable(material, pool).is_empty().then(|| {
+            match material.mark {
+                Mark::Forge(_) => "No modifier can be marked",
+                Mark::Upgrade => "No modifier has a higher tier",
+                Mark::Blood(_) => "No suffix can be marked",
+            }
+            .into()
+        })
+    }
+
+    /// Uses a reforging material (`def`, the game's): the person then picks
+    /// the modifier it marks.
+    pub fn use_material(
+        &mut self,
+        def: &CurrencyDef,
+        material: Material,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+    ) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        if let Some(why) = self.material_refuses(material, data, coe, pool) {
+            return Err(why);
+        }
+        self.keep_for_undo();
+        self.essence = Some(def.name.clone());
+        self.material = Some(material);
+        self.spend(def.name.clone(), &[], data);
+        self.steps = vec![Step::Mark];
+        Ok(())
+    }
+
+    /// Marks modifier `index` with the material in use.
+    pub fn mark(&mut self, index: usize, data: &CraftData, pool: &[Entry]) -> Result<(), String> {
+        let Some(material) = self.material.filter(|_| self.ask() == Ask::Mark) else {
+            return Err("No modifier is being marked".into());
+        };
+        if !self.markable(material, pool).contains(&index) {
+            return Err("That modifier can't be marked".into());
+        }
+        let was = described(&self.item.mods[index]);
+        if material.mark == Mark::Upgrade {
+            self.item.mods[index].forge = Some(Mark::Upgrade);
+        } else {
+            self.item.mods[index] = marked(self.item.mods[index].affix, material.mark);
+        }
+        self.note(&format!("marked {was}"));
+        self.steps.remove(0);
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// The reforging material in use.
+    pub fn material(&self) -> Option<Material> {
+        self.material
+    }
+
+    /// The mark the bench is turning.
+    pub fn forging(&self) -> Option<Mark> {
+        (self.ask() == Ask::Forge)
+            .then(|| self.item.mods[self.next_mark()?].forge)
+            .flatten()
+    }
+
+    /// Whether the item has a mark to take to the Reforging Bench (and
+    /// nothing is in use).
+    pub fn can_reforge(&self) -> bool {
+        self.steps.is_empty()
+            && !self.item.destroyed
+            && !self.item.corrupted
+            && self.next_mark().is_some()
+    }
+
+    /// The Reforging Bench: every mark becomes a Fractured modifier, one
+    /// after the other. (The game does them at once; none can be of a
+    /// family another has, so which goes first hardly matters.)
+    pub fn start_reforge(&mut self, data: &CraftData, pool: &[Entry]) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        if !self.can_reforge() {
+            return Err("The item has no Forgemark or Bloodmark".into());
+        }
+        self.keep_for_undo();
+        self.spend_counting("Reforging Bench".into(), false, &[], data);
+        let marks = self.item.mods.iter().filter(|m| m.forge.is_some()).count();
+        self.steps = vec![Step::Forge; marks];
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// The mark the bench turns next: Upgrading ones first, as what they
+    /// become is certain and leaves their family taken.
+    fn next_mark(&self) -> Option<usize> {
+        let mods = &self.item.mods;
+        mods.iter()
+            .position(|m| m.forge == Some(Mark::Upgrade))
+            .or_else(|| mods.iter().position(|m| m.forge.is_some()))
+    }
+
+    /// What the next mark can become, with weights: Craft of Exile's
+    /// estimates for a Forgemark, even for a Bloodmark (nobody knows
+    /// better), the one next tier for an Upgrading Forgemark.
+    pub fn forge_offers<'a>(&self, data: &'a CraftData, pool: &[Entry<'a>]) -> Vec<Entry<'a>> {
+        let Some(at) = self.next_mark() else {
+            return Vec::new();
+        };
+        let m = &self.item.mods[at];
+        match m.forge {
+            Some(Mark::Upgrade) => {
+                m.id.as_deref()
+                    .and_then(|id| next_tier(id, pool))
+                    .into_iter()
+                    .collect()
+            }
+            Some(Mark::Blood(vial)) => self.blood_offers(vial, Some(at), data),
+            Some(mark @ Mark::Forge(_)) => {
+                // The mark's own slot is free for what takes its place.
+                let mut others = self.item.mods.clone();
+                others.remove(at);
+                let mut out =
+                    pool::addable(pool, self.item.item_level, mark.min_level(), true, &others);
+                out.retain(|e| e.m.affix == m.affix);
+                out
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// `vial`'s modifiers the item can take, but for `except`'s family.
+    fn blood_offers<'a>(
+        &self,
+        vial: forge::Vial,
+        except: Option<usize>,
+        data: &'a CraftData,
+    ) -> Vec<Entry<'a>> {
+        let taken: Vec<&str> = self
+            .item
+            .mods
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| Some(i) != except)
+            .flat_map(|(_, m)| m.families.iter().map(String::as_str))
+            .collect();
+        data.blood
+            .pool(&self.base.id, Some(vial))
+            .into_iter()
+            .filter_map(|id| data.mod_by_id(id))
+            .filter(|m| {
+                m.level <= self.item.item_level
+                    && !m.families.iter().any(|f| taken.contains(&f.as_str()))
+            })
+            .map(|m| Entry {
+                m,
+                weight: 1,
+                tags: &[],
+            })
+            .collect()
+    }
+
+    /// The next mark becomes `m` (one of [`Session::forge_offers`]), its
+    /// values rolled, Fractured.
+    pub fn forge(
+        &mut self,
+        m: &ModDef,
+        data: &CraftData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Result<(), String> {
+        if self.ask() != Ask::Forge {
+            return Err("Nothing is being reforged".into());
+        }
+        if !self.forge_offers(data, pool).iter().any(|e| e.m.id == m.id) {
+            return Err(format!("The mark can't become {}", m.name));
+        }
+        let Some(at) = self.next_mark() else {
+            return Err("Nothing is being reforged".into());
+        };
+        self.item.mods.remove(at);
+        let values: Vec<i64> = m.stats.iter().map(|s| dice.roll(s.min, s.max)).collect();
+        self.item.add(m, &values, d);
+        let mut shown = m.name.clone();
+        if let Some(x) = self
+            .item
+            .mods
+            .iter_mut()
+            .find(|x| x.id.as_deref() == Some(m.id.as_str()))
+        {
+            x.fractured = true;
+            shown = described(x);
+        }
+        self.note(&format!("reforged into {shown}"));
+        self.steps.remove(0);
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// The next mark becomes one picked by the weights.
+    pub fn roll_forge(
+        &mut self,
+        data: &CraftData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Option<String> {
+        let offers = self.forge_offers(data, pool);
+        let picked = pool::pick(&offers, dice.below(pool::total_weight(&offers)))?;
+        self.forge(picked.m, data, pool, d, dice).ok()?;
+        Some(picked.m.id.clone())
+    }
+
     /// Whether a mod is waiting to be revealed (and nothing is in use).
     pub fn can_reveal(&self) -> bool {
         self.steps.is_empty()
@@ -1530,7 +1845,34 @@ fn unrevealed(side: Affix, veil: Veil) -> pool::ItemMod {
         crafted: false,
         desecrated: true,
         veil: Some(veil),
+        forge: None,
     }
+}
+
+/// A mark in a modifier's place, on its side.
+pub(super) fn marked(side: Affix, mark: Mark) -> pool::ItemMod {
+    pool::ItemMod {
+        id: None,
+        affix: side,
+        name: String::new(),
+        families: Vec::new(),
+        lines: vec![mark.label()],
+        values: Vec::new(),
+        fractured: false,
+        crafted: false,
+        desecrated: false,
+        veil: None,
+        forge: Some(mark),
+    }
+}
+
+/// The pool's next tier up from the modifier `id`.
+fn next_tier<'a>(id: &str, pool: &[Entry<'a>]) -> Option<Entry<'a>> {
+    let now = pool.iter().find(|e| e.m.id == id)?.m;
+    pool.iter()
+        .filter(|e| pool::kind(e.m) == pool::kind(now) && e.m.level > now.level)
+        .min_by_key(|e| e.m.level)
+        .copied()
 }
 
 fn side_word(a: Affix) -> &'static str {
@@ -1554,6 +1896,7 @@ fn enchant_mod(m: &ModDef, dice: &mut Dice, d: &Descriptions) -> pool::ItemMod {
         crafted: false,
         desecrated: false,
         veil: None,
+        forge: None,
     }
 }
 
@@ -1660,6 +2003,7 @@ mod tests {
             omens: vec![],
             essences: vec![],
             currencies: vec![],
+            blood: Default::default(),
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -2475,6 +2819,147 @@ mod tests {
             .find(|m| m.id.as_deref() == Some("Fire1"))
             .unwrap();
         assert!(fire.crafted && fire.fractured);
+    }
+
+    /// The ring setup with a second tier of strength, and a Bloodforged
+    /// suffix of level 65 that rings take from Rithva's vial.
+    fn forging() -> (CraftData, CoeData, Descriptions) {
+        let (mut data, mut coe, d) = setup();
+        for (id, level) in [("Str2", 40), ("Blood1", 65)] {
+            let mut m = data.mods[4].clone();
+            assert_eq!(m.id, "Str1");
+            m.id = id.into();
+            m.name = id.into();
+            m.level = level;
+            if id == "Blood1" {
+                m.families = vec!["Blood".into()];
+            } else {
+                coe.class_mods.get_mut(&1).unwrap().push((id.into(), 50));
+            }
+            data.mods.push(m);
+        }
+        coe.class_group.insert(1, 5);
+        data.blood = forge::Blood::parse_pob(
+            r#"["Blood1"] = { weightKey = { "ring", "default", }, weightVal = { 1, 0 }, modTags = { "conquerors_maraketh_mod" }, }"#,
+            ["itemBases[\"Ring1\"] = {\n\ttags = { ring = true, },\n}"],
+        );
+        (data, coe, d)
+    }
+
+    fn material(id: &str) -> (CurrencyDef, Material) {
+        let id = format!("Metadata/Items/Currency/ConquerorsReforge{id}");
+        let m = Material::from_id(&id).unwrap();
+        let name = m.mark.label();
+        let text = String::new();
+        (CurrencyDef { id, name, text }, m)
+    }
+
+    /// A rare ring with these of the setup's modifiers.
+    fn rare(data: &CraftData, d: &Descriptions, ids: &[&str]) -> Session {
+        let mut s = session(data);
+        s.item.rarity = Rarity::Rare;
+        for id in ids {
+            s.item.add(data.mod_by_id(id).unwrap(), &[], d);
+        }
+        s
+    }
+
+    #[test]
+    fn marks_become_fractured_modifiers_of_their_side_at_the_bench() {
+        let (data, coe, d) = forging();
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(3);
+        let mut s = rare(&data, &d, &["Life1", "Str1", "Fire1"]);
+        assert!(!s.can_reforge());
+        let (greater, m) = material("Jewellery");
+        s.use_material(&greater, m, &data, &coe, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Mark);
+        s.mark(1, &data, &pool).unwrap();
+        assert_eq!(s.item.mods[1].lines, ["Greater Forgemark"]);
+        // A second one: there is no limit to them.
+        s.use_material(&greater, m, &data, &coe, &pool).unwrap();
+        assert!(s.mark(1, &data, &pool).is_err(), "marked already");
+        s.mark(0, &data, &pool).unwrap();
+        assert_eq!(s.used, [("Greater Forgemark".to_owned(), 2)]);
+
+        s.start_reforge(&data, &pool).unwrap();
+        let ids = |s: &Session| -> Vec<String> {
+            s.forge_offers(&data, &pool)
+                .iter()
+                .map(|e| e.m.id.clone())
+                .collect()
+        };
+        // The marked prefix's place: any prefix, life again too.
+        assert_eq!(ids(&s), ["Armour1", "Life1", "Mana1", "Rarity1"]);
+        s.roll_forge(&data, &pool, &d, &mut dice).unwrap();
+        // The suffix's: level 35 or more leaves out the low strength; fire
+        // is on the item.
+        assert_eq!(ids(&s), ["Cold1", "Light1", "Str2"]);
+        let str2 = data.mod_by_id("Str2").unwrap();
+        s.forge(str2, &data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        let fractured: Vec<bool> = s.item.mods.iter().map(|m| m.fractured).collect();
+        assert_eq!(fractured, [true, false, true], "fire was never marked");
+        // Reforged once: a fractured modifier refuses more marks.
+        assert_eq!(
+            s.material_refuses(m, &data, &coe, &pool).as_deref(),
+            Some("The item already has a fractured modifier")
+        );
+        assert!(s.undo() && s.can_reforge(), "back to the marks");
+    }
+
+    #[test]
+    fn a_bloodvial_marks_one_suffix_and_an_upgrade_keeps_its_modifier() {
+        let (data, coe, d) = forging();
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(5);
+        let mut s = rare(&data, &d, &["Life1", "Str1", "Fire1"]);
+        let (rithva, blood) = material("Maraketh");
+        s.use_material(&rithva, blood, &data, &coe, &pool).unwrap();
+        assert!(s.mark(0, &data, &pool).is_err(), "a prefix");
+        s.mark(1, &data, &pool).unwrap();
+        assert_eq!(
+            s.material_refuses(blood, &data, &coe, &pool).as_deref(),
+            Some("The item already has a Bloodmark")
+        );
+        s.start_reforge(&data, &pool).unwrap();
+        assert_eq!(
+            s.roll_forge(&data, &pool, &d, &mut dice).as_deref(),
+            Some("Blood1")
+        );
+        assert!(
+            s.item
+                .mods
+                .iter()
+                .any(|m| m.fractured && m.name == "Blood1")
+        );
+
+        // Sevira's vial isn't for rings, and level 65 is needed.
+        let (_, sevira) = material("VampireJewellery");
+        let mut s = rare(&data, &d, &["Str1", "Fire1"]);
+        assert_eq!(
+            s.material_refuses(sevira, &data, &coe, &pool).as_deref(),
+            Some("Can't be used on Rings")
+        );
+        s.item.item_level = 64;
+        assert!(s.material_refuses(blood, &data, &coe, &pool).is_some());
+
+        // An Upgrading Forgemark: only what has a higher tier, which it gets.
+        s.item.item_level = 35;
+        let (oil, up) = material("JewelleryModTier");
+        s.use_material(&oil, up, &data, &coe, &pool).unwrap();
+        assert!(s.mark(1, &data, &pool).is_err(), "fire has one tier");
+        s.mark(0, &data, &pool).unwrap();
+        assert_eq!(s.item.mods[0].id.as_deref(), Some("Str1"), "kept");
+        s.start_reforge(&data, &pool).unwrap();
+        assert_eq!(s.forge_offers(&data, &pool).len(), 1);
+        s.roll_forge(&data, &pool, &d, &mut dice).unwrap();
+        assert!(
+            s.item
+                .mods
+                .iter()
+                .any(|m| m.fractured && m.id.as_deref() == Some("Str2"))
+        );
     }
 }
 

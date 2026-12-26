@@ -1,11 +1,13 @@
 //! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
 //! same pipeline from a saved item text on any OS.
 
+mod ask;
 mod backtest;
 mod boss_times;
 #[cfg_attr(not(windows), allow(dead_code, unused_imports, unused_macros))]
 mod build_asks;
 mod build_history;
+mod build_part;
 mod campaign;
 mod check;
 mod checkup;
@@ -491,6 +493,39 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// One part of the build as short JSON, with the numbers changes to it
+    /// are made by (groups, gems, passives, items), for the chat with Claude
+    /// and for agents. Only the build is read.
+    BuildPart {
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Which part.
+        #[arg(long)]
+        part: build_part::Part,
+        /// Only what has all these words. For passives, a search of the
+        /// whole tree; without, the allocated notables and keystones.
+        #[arg(long)]
+        words: Option<String>,
+        /// With `--part changes`: a JSON list of changes (as `pob-edit`
+        /// takes them; `-` for standard input), said in words.
+        #[arg(long, value_name = "PATH")]
+        changes: Option<PathBuf>,
+    },
+    /// Asks Claude a question, with the app's own commands as its tools, as
+    /// the "Ask Claude" window does. The API key is read from
+    /// ANTHROPIC_API_KEY and each question costs money. What Claude would
+    /// change is printed, never done.
+    Ask {
+        /// The question.
+        question: String,
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The cheaper of the two models.
+        #[arg(long)]
+        cheaper: bool,
     },
     /// The build's history, as the Build window's History tab has it: the
     /// character at each import that changed it, with its damage and
@@ -1716,6 +1751,44 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 file,
                 all,
                 json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::BuildPart {
+            file,
+            part,
+            words,
+            changes,
+        }) => {
+            build_part::run(build_part::Request {
+                config: load_config(&config_path)?.config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                part,
+                words,
+                changes,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Ask {
+            question,
+            file,
+            cheaper,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            ask::run(ask::Request {
+                contact: config.contact_email.clone(),
+                tools: ask::Tools {
+                    config: config_path.clone(),
+                    cache_dir: paths.cache_dir.clone(),
+                    build: file,
+                },
+                question,
+                brain: if cheaper {
+                    pricer_core::ask::cost::Brain::Cheaper
+                } else {
+                    pricer_core::ask::cost::Brain::Best
+                },
             })?;
             Ok(ExitCode::SUCCESS)
         }

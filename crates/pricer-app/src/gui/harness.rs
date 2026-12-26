@@ -38,6 +38,7 @@
 //!   "close_window",                 // the window shown in the panel closed: drawn there it has
 //!                                     // no x of its own to click (a notice's x is real: click it)
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
+//!   "ask",                            // the "Ask Claude" window, in the panel
 //!   "checkup",                        // the Check-up window, in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
@@ -260,6 +261,8 @@ pub enum Step {
     /// The window drawn in the panel closed, as its own x would. Here it
     /// has a title but no x: that one belongs to the real window's frame.
     CloseWindow,
+    /// The "Ask Claude" window, drawn in the panel.
+    Ask,
     /// The Check-up window, drawn in the panel.
     Checkup,
     /// The Character window, drawn in the panel.
@@ -1366,6 +1369,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Ask => {
+                app.ask.open = true;
+                app.open = Some(Open::new(0, None, Content::Ask, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Checkup => {
                 app.checkup.open = true;
                 app.open = Some(Open::new(0, None, Content::Checkup, self.anchor()));
@@ -2338,6 +2347,7 @@ fn ready(app: &App) -> bool {
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
+        Content::Ask => app.ask.settled(),
         Content::Checkup => app.checkup.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
@@ -2419,6 +2429,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
+            Content::Ask => json!({ "kind": "ask" }),
             Content::Checkup => json!({ "kind": "checkup" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
@@ -2601,6 +2612,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "news": r.news,
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
+        "ask": app.ask.state(),
         "checkup": app.checkup.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),

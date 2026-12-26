@@ -595,7 +595,10 @@ pub const MIN_SIZE: [f32; 2] = [440.0, 320.0];
 /// points. In less (the tab lifted into a small window) only the list is
 /// shown, which says the same in words.
 const INVENTORY_LEAST: f32 = 330.0;
-const LIST_LEAST: f32 = 470.0;
+const LIST_LEAST: f32 = 550.0;
+/// What a row of the list takes beside the item's name, in the game's font:
+/// the slot, "Wear...", "Take off" and "Edit", the gaps and the scroll bar.
+const ROW_BESIDE_NAME: f32 = 415.0;
 
 /// The inventory as the game shows it, left of the list of slots: hover for
 /// PoB's tooltip, click to light the slot's row and bring it into view.
@@ -764,6 +767,7 @@ fn list(
     hovered: &mut Option<TipKey>,
     edits: &mut Vec<TraderAsk>,
 ) {
+    let width = ui.available_width();
     egui::ScrollArea::vertical()
         .max_height(height)
         .auto_shrink([false, true])
@@ -773,6 +777,7 @@ fn list(
                 .spacing([10.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
+                    let name_most = (width - ROW_BESIDE_NAME).max(120.0);
                     for s in &info.slots {
                         let lit = it.slot_lit.as_deref() == Some(s.slot.as_str());
                         let name = RichText::new(&s.slot);
@@ -788,10 +793,20 @@ fn list(
                         }
                         match &s.item {
                             Some(item) => {
-                                let r = ui.label(
-                                    RichText::new(&item.name)
-                                        .color(rarity_colour(item.rarity.as_deref())),
-                                );
+                                // A long name is cut, not the buttons after
+                                // it: PoB's tooltip has it whole.
+                                let r = ui
+                                    .vertical(|ui| {
+                                        ui.set_max_width(name_most);
+                                        let name = RichText::new(&item.name)
+                                            .color(rarity_colour(item.rarity.as_deref()));
+                                        ui.add(
+                                            egui::Label::new(name)
+                                                .truncate()
+                                                .show_tooltip_when_elided(false),
+                                        )
+                                    })
+                                    .inner;
                                 let key = (item.id, s.slot.clone());
                                 if r.hovered() {
                                     *hovered = Some(key.clone());
