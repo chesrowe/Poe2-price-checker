@@ -25,6 +25,7 @@ pub mod death;
 pub mod debuffs;
 pub mod drivers;
 pub mod estimate;
+pub mod evolution;
 pub mod filler;
 pub mod find;
 pub mod flips;

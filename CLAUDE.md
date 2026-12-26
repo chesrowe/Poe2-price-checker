@@ -181,6 +181,8 @@ crates/
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
+    evolution.rs                       build evolution: every idea of a long search in short, as a family
+                                       tree; the best build kept for each price; what's new since a look
     next_buys.rs                       "Next five buys": a search's result in the order to buy it,
                                        nothing broken after any step (PoB behind the Bench trait)
     steps.rs                           the optimizer's steps in order and by name, and the groups
@@ -379,7 +381,8 @@ crates/
                                        optimizer_long.rs: its long searches (the strip, their finds'
                                        rows, the others kept);
                                        optimizer_compare.rs: "Compare with my build";
-                                       optimizer_buys.rs: "Next five buys");
+                                       optimizer_buys.rs: "Next five buys";
+                                       optimizer_evolution.rs: "How your build could evolve");
                                        no_build.rs: what a build window shows with no build;
                                        rotation.rs: the Skill rotation window
                                        (pack_grid.rs: its layout picker and grid picture);

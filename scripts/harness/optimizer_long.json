@@ -1,5 +1,5 @@
 {
-  "about": "The long search (Ches, 2026-12-19): folded into the optimizer (Ches, 2026-12-24): \"Keep searching\" in the set-up's last step starts it (uniques alone, quick to find) and shows its own two ticks; it runs as its own program, a strip at the top shows it running, and its finds and the quick answer are rows of one list, one open at a time, on the inventory (Ches, 2026-12-21); a find is sent to the in-game planner in one press, your build and its plan left alone; a find goes in the plan while it keeps searching; Stop stops it and Continue is offered; 'Compare with my build' (Ches, 2026-12-24) lists every stat a find changes, now and with it (once stopped: a running search's new finds push the one compared down the window). A find shown on the tree and sent from there is optimizer_trees': these finds are uniques, with no passives to show. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever. The stun rule is unticked: with it the quick answer on the fixture is already so good (1,187 against 978) that no better find comes within minutes, and this script needs one.",
+  "about": "The long search (Ches, 2026-12-19): folded into the optimizer (Ches, 2026-12-24): \"Keep searching\" in the set-up's last step starts it (uniques alone, quick to find) and shows its own two ticks; it runs as its own program, a strip at the top shows it running, and its finds and the quick answer are rows of one list, one open at a time, on the inventory (Ches, 2026-12-21); a find is sent to the in-game planner in one press, your build and its plan left alone; a find goes in the plan while it keeps searching; Stop stops it and Continue is offered; 'Compare with my build' (Ches, 2026-12-24) lists every stat a find changes, now and with it (once stopped: a running search's new finds push the one compared down the window). A find shown on the tree and sent from there is optimizer_trees': these finds are uniques, with no passives to show. \"How your build could evolve\" (Ches, 2026-12-26) is over the list, with the amount to spend typed in. A window title of its own: the long search pauses while the game is in front, so with the game open on the same PC the run would wait for ever. The stun rule is unticked: with it the quick answer on the fixture is already so good (1,187 against 978) that no better find comes within minutes, and this script needs one.",
   "config": "window_title = \"poe2-pricer harness\"",
   "needs": [
     "pob"
@@ -77,6 +77,17 @@
     {"expect_state": {"path": "/optimizer/rows_closed", "equals": true}},
     {"expect_no_text": "Put in plan"},
     {"shot": "optimizer-long-rows.png"},
+    {"expect_text": "How your build could evolve"},
+    {"expect_text": "Type what you have to see the best build it buys"},
+    {"expect_state": {"path": "/optimizer/evolution/tree/0", "exists": true}},
+    {"expect_state": {"path": "/optimizer/evolution/since", "equals": 0}},
+    {"expect_state": {"path": "/optimizer/evolution/purse", "equals": null}},
+    {"click": {"role": "SpinButton", "nth": 0}},
+    {"type": "100000"},
+    {"key": "Enter"},
+    {"expect_state": {"path": "/optimizer/evolution/purse", "equals": 100000.0}},
+    {"expect_no_text": "Type what you have"},
+    {"shot": "optimizer-long-evolution.png"},
     {"click": {"label": "Open", "role": "Button", "exact": true, "nth": 0}},
     {"expect": {"label": "Put in plan", "role": "Button"}},
     {"click": {"label": "Edit", "role": "Button", "exact": true}},

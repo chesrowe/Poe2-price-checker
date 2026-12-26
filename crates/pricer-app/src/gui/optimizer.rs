@@ -69,6 +69,8 @@ mod buys;
 // The build history has its table of stats too.
 #[path = "optimizer_compare.rs"]
 pub(super) mod compare;
+#[path = "optimizer_evolution.rs"]
+mod evolution;
 #[path = "optimizer_long.rs"]
 pub mod long;
 
@@ -138,6 +140,12 @@ pub struct Kept {
     /// the build file's path (its skill is the build's own). Per build,
     /// unlike the slots: a skill is a build's.
     pub weapon_sets: BTreeMap<String, pricer_core::optimize::WeaponSets>,
+    /// What there is to spend on upgrades in all, in `budget_currency`
+    /// (none: not said). Typed in: the game tells no app what's in a stash.
+    pub purse: Option<f64>,
+    /// When each long search's family tree was last looked at, by its
+    /// file's name.
+    pub looked: BTreeMap<String, pricer_core::evolution::Looked>,
 }
 
 impl Kept {
@@ -376,6 +384,8 @@ pub struct Optimizer {
     pub averages: pricer_core::boss_times::Averages,
     /// The long searches.
     pub long: long::LongPage,
+    /// The family tree of the one shown.
+    evolution: evolution::Evolution,
     /// The set-up's last step: keep searching (a long search) rather than
     /// one quick answer. Not kept between runs: it opens on Quick, which
     /// can't leave a search running for days by a wrong click.
@@ -479,6 +489,7 @@ impl Optimizer {
             fight_set: None,
             averages: Default::default(),
             long: long::LongPage::default(),
+            evolution: evolution::Evolution::default(),
             keep_searching: false,
             view: None,
             row: None,
@@ -720,6 +731,7 @@ impl Optimizer {
             .map(|(slot, b)| (slot.clone(), convert(*b)))
             .collect();
         let every = convert(self.every_budget);
+        self.kept.purse = self.kept.purse.map(convert);
         self.kept.slot_budgets = budgets;
         self.every_budget = every;
         self.kept.budget_currency = Some(to.to_owned());
@@ -1464,6 +1476,7 @@ impl Optimizer {
         }));
         v["rows_closed"] = json!(self.rows_closed);
         v["next_buys"] = self.buying.state();
+        v["evolution"] = self.evolution.state(self.kept.purse);
         // Only while it's ticked, as a harness check can ask whether it's
         // there, not whether it's null.
         if let Some(seconds) = self.recovery() {
@@ -3884,6 +3897,9 @@ fn results(
         .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            if let Some((file, state)) = &shown.long {
+                evolution::show(ui, o, file, state);
+            }
             if shown.quick || shown.long.is_some() {
                 list(ui, o, facts, &shown, unsaved);
             }
@@ -3912,6 +3928,19 @@ fn rows(o: &Optimizer, shown: &Shown) -> Vec<RowId> {
     if let Some((file, state)) = &shown.long {
         for f in &state.top {
             all.push((RowId::Find(long::find_id(file, f)), f.score));
+        }
+        // One opened from the family tree that isn't among the best ten: a
+        // cheaper build kept for its price. Listed while it's open.
+        if let Some(row @ RowId::Find((of, found_at, score))) = &o.row
+            && of == file
+            && !o.rows_closed
+            && state
+                .priced
+                .iter()
+                .any(|p| p.find.found_at == *found_at && p.find.score.to_bits() == *score)
+            && all.iter().all(|(id, _)| id != row)
+        {
+            all.push((row.clone(), f64::from_bits(*score)));
         }
     }
     match o.best().filter(|b| shown.quick && !b.moves.is_empty()) {
@@ -3990,6 +4019,9 @@ fn list(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, shown: &Shown, uns
             (CARD_FILL, edge(ui))
         };
         ui.add_space(4.0);
+        if open && std::mem::take(&mut o.evolution.bring) {
+            ui.scroll_to_cursor(Some(egui::Align::Min));
+        }
         card(ui, fill, line, |ui| {
             let pressed = match (id, &quick, &shown.long) {
                 (RowId::Quick, Some(best), _) => {

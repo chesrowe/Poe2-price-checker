@@ -118,6 +118,11 @@ pub(super) fn find_id(file: &Path, find: &Find) -> FindId {
 }
 
 impl LongPage {
+    /// When the files were last read: what they say is the same until then.
+    pub(super) fn read_at(&self) -> Option<Instant> {
+        self.read_at
+    }
+
     pub(super) fn sending(&self) -> bool {
         self.sending.is_some()
     }
@@ -1214,12 +1219,8 @@ pub(super) fn find_card(
     open: bool,
     hold: Option<&str>,
 ) -> bool {
-    let Some(find) = state
-        .top
-        .iter()
-        .chain(&state.seed)
-        .find(|f| find_id(file, f) == *id)
-    else {
+    // (Of this file: the rows are.)
+    let Some(find) = state.kept_find(id.1, f64::from_bits(id.2)) else {
         return false;
     };
     let sides = pricer_core::build_compare::find_sides(state, find);

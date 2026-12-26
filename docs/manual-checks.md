@@ -1828,6 +1828,13 @@ Its list is a tab of Progress, beside the Road to 100.
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
+- [ ] On your own character, with a long search left running overnight: the
+      optimizer says how many ideas are new since you last looked, the
+      family tree is open, and each line reads as one step from the line it
+      hangs from. Type what you have under "I can spend": the build named
+      costs no more than that, item by item on its inventory, and "Open it"
+      brings it into view. (Harness, `optimizer_long`: the amount is typed
+      in; the tree itself is tested in `evolution.rs`.)
 - [ ] (Harness, `optimizer_keep_searching`) A finished quick search offers
       "Keep searching from here": a long search starts from its answer, and
       the two share one list, each build a row with its DPS and EHP change
