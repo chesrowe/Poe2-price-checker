@@ -981,11 +981,14 @@ and lists what's wrong, worst first:
   cap, a skill none of your weapons can use, a gear slot with nothing in it,
   a skill you can't pay for.
 - **Worth fixing:** passive or ascendancy points not spent, support gems
-  that do nothing, empty support, rune, jewel, charm and flask slots, Spirit
-  left over, an amulet with no anoint, campaign rewards you went past.
-- **Small improvements:** gems well below what your level allows, quality
-  under 20%, items that could have another rune socket, free weapon set
-  passives. (Quality, sockets and anoints only from level 65.)
+  that do nothing, empty support, rune, jewel, charm and flask slots (a
+  support socket on a skill that reserves Spirit only if you have some
+  left), Spirit left over, an amulet with no anoint, campaign rewards you
+  went past.
+- **Small improvements:** gems well below what your level and attributes
+  allow (the gem's own level, and beside it the one the game shows with your
+  bonuses), quality under 20%, items that could have another rune socket,
+  free weapon set passives. (Quality, sockets and anoints only from level 65.)
 
 Each has a button that opens the window to fix it in, and **Hide**, for
 what you mean to be so (kept for that build; "Show" at the bottom brings
