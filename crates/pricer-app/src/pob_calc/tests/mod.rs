@@ -34,6 +34,10 @@ fn the_driver_and_its_patches_compile() {
         .set_name("=poe2-pricer-trees")
         .into_function()
         .unwrap_or_else(|e| panic!("the tree search doesn't compile: {e}"));
+    lua.load(COVERAGE)
+        .set_name("=poe2-pricer-coverage")
+        .into_function()
+        .unwrap_or_else(|e| panic!("the coverage list doesn't compile: {e}"));
     for (name, source) in PATCHES {
         lua.load(*source)
             .set_name(format!("={name}"))

@@ -1,0 +1,168 @@
+# What a person has to say about the running list of passives and unique
+# effects (docs/coverage.md, made by scripts/coverage.py): the script reads
+# the rest off the app itself. Lines are matched by regular expressions, in
+# any case, anywhere in the line; numbers can roll, so write \d+ or leave
+# them out.
+
+# Lines with nothing to work out: loot, flavour, what may be socketed or
+# worn, and when a charm is used. They are listed as such, and don't count
+# against a passive or a unique.
+nothing = [
+  "Rarity of Items", "Quantity of Gold", "Experience g", "^Used when ", "^Extra (gore|blood)$", "Carry a Chest",
+  "^Enables a set of passives", "^Select a ", "^Select 1 free", "^Choose a culture", "^Unlocks: ", "^Unique Bosses drop",
+  "^You (discovered|infiltrated|secretly entered)", "You can only Socket", "Can only be Socketed", "^(Feral|Wayfarer|Packleader|Bejewelled|Raven-Touched|Historic)$",
+  "Tame Beast can capture", "Desecration makes this item unstable", "Incubating a new Modifier", "Can be modified while Corrupted",
+  "Totem Placement range", "^For each colour of Socketed", "^Gain immunity to an Elemental Ailment if", "^additional Rune-only sockets",
+  "^Cannot be Used manually$", "Requires no charge to use", "Remnants can be collected from", "^$", "^Runic Influx$",
+  "^Traps Triggered by breaking Stealth (gain|grant) bonuses",
+]
+
+# Lines the app reads as having no effect of their own ("empty"). Most are
+# handled elsewhere (sockets, granted skills, conquered passives, a roll of
+# zero), so they count unless named here.
+empty_not_counted = [
+  "Consecrated Ground on use", "Leviathan Scales", "^Dodge Roll cannot Avoid", "Trigger Ancestral Spirits",
+]
+
+# Names of mods PoB's code speaks of without working anything out from them,
+# found by reading its code (0.28.1, 2026-12-26): the search for names can't
+# tell a label or a list of ailments from a calculation.
+#   DazeChance: only shown on the Calcs tab; ExposureImmune: matched as
+#   "<something>Immune", never asked for; CannotStun, CanElectrocution and
+#   LightningCanElectrocution: PoB's calculations say HeavyStun and
+#   Electrocute, so these never match; HeavyStunnedImmune the same way.
+# (CanExplode: PoB hangs a skill called EnemyExplode on it, left over from its
+# PoE1 code. PoE2's data has no such skill, so exploding enemies add nothing.)
+unused = ["DazeChance", "ExposureImmune", "CannotStun", "CanElectrocution", "LightningCanElectrocution", "HeavyStunnedImmune", "EnemyKnockbackChance", "CanExplode"]
+
+# Names no calculation asks for that still aren't a gap: they only mark or
+# steer something PoB does (another slot switched off, a doubling's limit, a
+# flame colour that is the default).
+# (ViperPledgeFirstHalf: the first half of a line the app's corrupted_blood
+# patch reads together with its second.)
+fine = ["^CanNotUse", "^Multiplier:.*Doubled$", "^BreachFlameOnlyPurple$", "^Condition:Have", "^ViperPledgeFirstHalf$"]
+
+# Being worked on now: moved out of "model first" until merged.
+[[working]]
+title = "Traps set off by breaking Stealth, in order"
+match = ["^(First|Second|Third) Trap: "]
+why = "In work (2026-12-26): the first, second and third trap each get their own bonus."
+
+# What to model first, best first: common, a plain rule, and a real effect on
+# damage or survival. `effort` is easy, medium or hard. When everything an
+# entry matches is counted, the script says so: take the entry out.
+[[first]]
+title = "Numbers the app already knows"
+match = ["Chaos Damage over Time per 1% Capped Chaos Resistance", "Spell Damage per 10 Unreserved Spirit", "Damage as Chaos Damage per Undead Minion", "Block per Undead Minion", "Armour per Undead Minion", "Block chance per 10% of maximum Mana", "Life per Charm$", "^Increases Movement Speed by 25%, plus"]
+effort = "easy"
+kind = "damage and survival"
+why = "Each is so much per resistance, Spirit, minion or Mana, which the app has worked out by then."
+
+[[first]]
+title = "Withered enemies deal less damage"
+match = ["Withered also causes enemies to deal"]
+effort = "easy"
+kind = "survival"
+shadow = true
+why = "1% less for each Withered, and the app already counts those."
+
+[[first]]
+title = "Extra damage after using up a Frenzy Charge"
+match = ["consumed a Frenzy Charge Gain"]
+effort = "easy"
+kind = "damage"
+why = "Three passives with 15% extra damage each. They need one tick box, or the rotation to know when a charge is used."
+
+[[first]]
+title = "Empowered attacks gain extra damage"
+match = ["^Empowered Attacks Gain", "^Hits with Empowered Attacks Impale"]
+effort = "easy"
+kind = "damage"
+why = "The rotation already knows which attacks a warcry empowers."
+
+[[first]]
+title = "More damage for each different skill used"
+match = ["for each different (Non-Instant|Spell|Warcry|Attack)"]
+effort = "easy"
+kind = "damage"
+why = "The rotation knows every skill used in the last seconds, so it can count them exactly."
+
+[[first]]
+title = "Impales growing with the ones already pulled out"
+match = ["Impale Magnitude per Impale you have extracted", "Impales inflicted on targets Pinned", "Magnitude of Curses you inflict on targets per Impale"]
+effort = "medium"
+kind = "damage"
+shadow = true
+why = "The rotation follows every Impale put on and pulled out. This adds a count over the last 8 seconds."
+
+[[first]]
+title = "Withered from hits"
+match = ["to Wither on Hit for \\d+ seconds"]
+effort = "medium"
+kind = "damage"
+shadow = true
+why = "The app counts Withered on the enemy, but not from these passives, so they show no gain."
+
+[[first]]
+title = "Enemy damage is Unlucky"
+match = ["Damage of Enemies Hitting you (is|to be) Unlucky"]
+effort = "medium"
+kind = "survival"
+why = "Lowers an average hit a good deal and leaves the biggest hit as it is, so effective life has to take both."
+
+[[first]]
+title = "Shades taking part of your hits"
+match = ["taken from your nearest Shade's Life before you"]
+effort = "medium"
+kind = "survival"
+shadow = true
+why = "The app can already share hits with totems and companions. A Shade works the same way."
+
+[[first]]
+title = "Extra projectiles from bow attacks"
+match = ["Surpassing chance to fire an additional Projectile"]
+effort = "easy"
+kind = "damage"
+why = "Chance over 100% gives more than one arrow. Death's Harp alone adds up to three."
+
+[[first]]
+title = "Bleeding that grows as you hit"
+match = ["Magnitude of Bleeding for each time you have Hit", "Magnitude of Bleeding you inflict if you have consumed Bleeding"]
+effort = "easy"
+kind = "damage"
+why = "Up to 50% more bleeding from Strike Fast on any boss that lives a few seconds."
+
+[[first]]
+title = "Spells that use up a Power Charge"
+match = ["consume a Power Charge if able to deal"]
+effort = "medium"
+kind = "damage"
+why = "40% more damage while the charges last, so it needs the rotation to follow them."
+
+[[first]]
+title = "Damage to enemies low on Concentration"
+match = ["based on their missing Concentration", "enemy Concentration on Hit", "have Maximum Concentration equal", "regain \\d+% of Concentration"]
+effort = "medium"
+kind = "damage"
+why = "Up to 40% more damage. The rules are written on the passives, so nothing has to be guessed."
+
+[[first]]
+title = "Intimidate from passives and uniques"
+match = ["Intimidate(d)? ", "effect of Intimidate"]
+effort = "easy"
+kind = "damage"
+why = "Many lines cause it. The app has the effect but none of these lines switch it on."
+
+[[first]]
+title = "Fire damage growing while an enemy burns"
+match = ["permanently take 1% increased Fire Damage"]
+effort = "easy"
+kind = "damage"
+why = "10% more fire damage after ten seconds of burning."
+
+[[first]]
+title = "Invoked spells' critical damage"
+match = ["Invocation Spells have \\d+% increased Critical Damage Bonus"]
+effort = "easy"
+kind = "damage"
+why = "A plain bonus to one kind of skill the app already tells apart."

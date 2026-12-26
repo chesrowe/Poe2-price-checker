@@ -13749,6 +13749,18 @@ function ops.rotation(req)
 	})
 end
 
+-- What the app counts of every passive and unique (coverage.lua), for the
+-- running list in docs/coverage. The tree is the loaded build's, so a new,
+-- empty build is loaded first when there is none.
+function ops.coverage()
+	local b = build()
+	return {
+		ok = true,
+		passives = POE2_PRICER_COVERAGE.passives(b.spec.tree),
+		uniques = POE2_PRICER_COVERAGE.uniques(unique_db()),
+	}
+end
+
 reply({ ok = true, ready = true })
 for line in io.lines() do
 	local req = json.decode(line)

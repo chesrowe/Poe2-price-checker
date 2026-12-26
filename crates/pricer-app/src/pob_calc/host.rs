@@ -16,6 +16,11 @@ pub const TREE_SEARCH: &str = include_str!("tree_search.lua");
 /// `POE2_PRICER_COMBOS`), a module of its own for the same reasons.
 pub const COMBOS: &str = include_str!("combos.lua");
 
+/// What the app counts of every notable, keystone, ascendancy passive and
+/// unique (the driver's global `POE2_PRICER_COVERAGE`), for the running
+/// list in `docs/coverage`; a module of its own for the same reasons.
+pub const COVERAGE: &str = include_str!("coverage.lua");
+
 /// The app's patches to PoB (`patches/*.lua`): mod lines and options PoB
 /// doesn't have yet, each used only where PoB's own reading fails. Name,
 /// what it is (for the Configuration window), source.
@@ -163,11 +168,12 @@ pub fn host(dir: &Path) -> Result<()> {
 }
 
 /// The parts of the search that need no PoB ([`TREE_SEARCH`],
-/// [`COMBOS`]), as the driver's globals.
+/// [`COMBOS`], [`COVERAGE`]), as the driver's globals.
 fn install_search_parts(lua: &mlua::Lua) -> mlua::Result<()> {
     for (global, name, source) in [
         ("POE2_PRICER_TREES", "=poe2-pricer-trees", TREE_SEARCH),
         ("POE2_PRICER_COMBOS", "=poe2-pricer-combos", COMBOS),
+        ("POE2_PRICER_COVERAGE", "=poe2-pricer-coverage", COVERAGE),
     ] {
         let module: mlua::Table = lua.load(source).set_name(name).eval()?;
         lua.globals().set(global, module)?;
