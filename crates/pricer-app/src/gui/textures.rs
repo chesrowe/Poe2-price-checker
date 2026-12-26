@@ -93,8 +93,10 @@ pub(crate) fn png_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
     let rgba = match (info.color_type, info.bit_depth) {
         (png::ColorType::Rgba, png::BitDepth::Eight) => buf,
         (png::ColorType::Rgb, png::BitDepth::Eight) => buf
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
             .collect(),
         (color, depth) => return Err(format!("{color:?} {depth:?}, not 8-bit RGB or RGBA")),
     };
