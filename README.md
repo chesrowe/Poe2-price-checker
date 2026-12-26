@@ -1079,7 +1079,9 @@ two melee attacks set off its Shockwave. Impale, as
 PoE2 has it (PoB has none): a skill that Impales (Ethereal Knives: every
 knife that hits, all of the fan unless "Projectiles hitting one enemy"
 says fewer) leaves Impales storing 30% of its hit's physical damage
-(times its Impale magnitude), at most 20 on an enemy; each later attack
+(times its Impale magnitude, Necrosectomy's increase counted for the
+Necrotic Poisons on the enemy as the Impale lands), at most 20 on an enemy;
+each later attack
 hit that can't Impale Extracts the strongest for that damage (counted to
 the Impaling skill), which is part of that hit, so its Poison grows with
 it. Spectral Impales (Ethereal Knives from Stealth, its
@@ -1270,7 +1272,8 @@ extra traps land apart, so an enemy is hit by one). Found by a scan of every lin
 can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
 while dual wielding; Impale lines (magnitude, maximum Impales, extra
 Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
-with a "# of Impales on the enemy" option); Find Weakness and other lines
+with a "# of Impales on the enemy" option, Necrosectomy's magnitude per
+Necrotic Poison, and Weak Points' damage after Extracting one); Find Weakness and other lines
 that inflict Critical Weakness (PoB's "Is the enemy Critically Weak" now
 shows); cooldown uses for non-instant skills and traps (Expert Planning,
 Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);

@@ -2378,6 +2378,7 @@ fn an_attack_hit_extracts_one_impale_a_hit() {
             magnitude: 30.0,
             spectral: false,
             limit: None,
+            ..ImpaleNumbers::default()
         }),
         ..numbers(1.0, 0.0, vec![])
     };
@@ -2424,6 +2425,7 @@ fn impales_stop_at_twenty_and_the_strongest_goes_first() {
             magnitude: 10.0,
             spectral: false,
             limit: None,
+            ..ImpaleNumbers::default()
         },
         0,
     );
@@ -2433,6 +2435,7 @@ fn impales_stop_at_twenty_and_the_strongest_goes_first() {
             magnitude: 50.0,
             spectral: false,
             limit: None,
+            ..ImpaleNumbers::default()
         },
         1,
     );
@@ -2455,6 +2458,7 @@ fn impale_lines_raise_the_limit_and_extract_more() {
             magnitude: 10.0,
             spectral: false,
             limit: Some(25.0),
+            ..ImpaleNumbers::default()
         },
         0,
     );
@@ -2465,6 +2469,7 @@ fn impale_lines_raise_the_limit_and_extract_more() {
             magnitude: 30.0,
             spectral: false,
             limit: None,
+            ..ImpaleNumbers::default()
         }),
         ..numbers(1.0, 0.0, vec![])
     };
@@ -2495,6 +2500,7 @@ fn an_extracted_impale_feeds_the_poison_of_the_hit() {
             magnitude: 100.0,
             spectral: false,
             limit: None,
+            ..ImpaleNumbers::default()
         }),
         ..numbers(1.0, 0.0, vec![])
     };
@@ -2520,6 +2526,89 @@ fn an_extracted_impale_feeds_the_poison_of_the_hit() {
         .unwrap();
     assert!(close(r.dps, 60.0 + 100.0 / 2.0), "{}", r.dps);
     assert!(close(s.ailment_dps, 60.0), "{}", s.ailment_dps);
+}
+
+/// Necrosectomy ("15% increased Impale Magnitude per Necrotic Poison on
+/// target, up to a maximum of 45%") counted for nothing (Ches,
+/// 2026-12-26). An Impale is stronger by the Necrotic Poisons on the enemy
+/// as it is inflicted, up to the line's maximum; a regular Poison doesn't
+/// count, and neither does one that turns Necrotic later.
+#[test]
+fn impales_grow_with_the_necrotic_poisons_already_on_the_enemy() {
+    let knives = ImpaleNumbers {
+        per_use: 1.0,
+        magnitude: 100.0,
+        necrotic: Some(NecroticImpale {
+            each: 15.0,
+            most: 45.0,
+        }),
+        ..ImpaleNumbers::default()
+    };
+    let strike = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 60.0, None)]);
+    let magnitude = |poisons: u32, turned: bool| {
+        let mut t = Target::default();
+        for _ in 0..poisons {
+            t.inflict(&strike, 0.0, 0, 0.0);
+        }
+        if turned {
+            t.turn_necrotic(0.0);
+        }
+        t.impale(&knives, 0);
+        // Turned after the Impale: it keeps what it was inflicted with.
+        t.turn_necrotic(0.0);
+        t.extract(1.0)[0].magnitude
+    };
+    assert!(close(magnitude(0, true), 100.0));
+    assert!(close(magnitude(2, false), 100.0), "regular Poisons");
+    assert!(close(magnitude(2, true), 130.0));
+    assert!(close(magnitude(3, true), 145.0));
+    assert!(close(magnitude(8, true), 145.0), "the maximum");
+}
+
+/// Weak Points' "16% increased Damage if your Hits have Extracted Impale in
+/// the past 8 seconds" counted for nothing (Ches, 2026-12-26): a use within
+/// 8 s after a hit that Extracted one is worked out under it, the hit
+/// itself (which had Extracted none yet) and a later one aren't.
+#[test]
+fn hits_after_an_extraction_count_as_extracted_in_the_past_8_seconds() {
+    let knives = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 1.0,
+            magnitude: 100.0,
+            ..ImpaleNumbers::default()
+        }),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let strike = |time: f64| StepNumbers {
+        attack_hit: true,
+        ..numbers(time, 10.0, vec![])
+    };
+    // What the play-out asked for, for step `at`: whether the condition
+    // was ever on.
+    let ever = |steps: &[Step], answers: &[StepAnswer], at: usize| {
+        let r = sim(steps, answers, None).unwrap();
+        r.missing
+            .iter()
+            .any(|(i, s)| *i == at && s.get(IMPALE_EXTRACTED) == Some(&true.into()))
+    };
+    let steps = [step("Ethereal Knives"), step("Viper Strike"), step("Bite")];
+    // Knives (1 s), a strike that Extracts, 1 s, then a Bite: under it. The
+    // next cycle's strike comes 3 s after the last one Extracted.
+    let quick = [one(knives.clone()), one(strike(1.0)), one(strike(1.0))];
+    assert!(ever(&steps, &quick, 2));
+    assert!(ever(&steps, &quick, 1));
+    // Nothing Impales: nothing is Extracted.
+    let none = [
+        one(numbers(1.0, 0.0, vec![])),
+        one(strike(1.0)),
+        one(strike(1.0)),
+    ];
+    assert!(!ever(&steps, &none, 2));
+    // A 9 s use after the strike: the Bite, and the next strike 11 s on,
+    // are too late.
+    let slow = [one(knives), one(strike(9.0)), one(strike(1.0))];
+    assert!(!ever(&steps, &slow, 2));
+    assert!(!ever(&steps, &slow, 1));
 }
 
 /// Each Impale Extracted from an enemy already Poisoned leaves a Festering
@@ -2561,6 +2650,7 @@ fn spectral_impales_explode_and_poisoned_ones_erupt_on_the_pack() {
             magnitude: 100.0,
             spectral: true,
             limit: None,
+            ..ImpaleNumbers::default()
         }),
         ..numbers(1.0, 0.0, vec![])
     };
@@ -2588,6 +2678,7 @@ fn spectral_impales_explode_and_poisoned_ones_erupt_on_the_pack() {
             magnitude: 100.0,
             spectral: false,
             limit: None,
+            ..ImpaleNumbers::default()
         }),
         ..numbers(1.0, 0.0, vec![poison(1.0, 0.0001, 10.0, Some(1.0))])
     };
