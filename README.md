@@ -2030,7 +2030,7 @@ How long your bosses take to die.
   optimizer's rotation goal). The fight's length then keeps up with your
   average, in whole seconds, once it has moved by a second or more.
 
-- **By itself:** Settings > "Start and stop the boss timer by itself"
+- **By itself:** Settings > "Boss timer runs by itself (new)"
   (`boss_timer_auto`, off to start with; new, and still being tested).
   While you're in a map or a pinnacle boss's arena, the app looks at the
   boss's health bar at the top of the screen four times a second. The time

@@ -417,24 +417,24 @@ pub(super) fn contents(
                  average are in the Endgame tracker's Boss times.",
             );
             ui.end_row();
-            ui.label("");
-            ui.checkbox(
-                &mut c.boss_timer_auto,
-                "Start and stop the boss timer by itself (new, still being tested)",
-            )
-            .on_hover_text(
-                "Starts at the first hit on a boss and stops when it dies. In maps, the app looks \
-                 at the boss's health bar at the top of the screen four times a second, and \
-                 counts the fight only if \"Map Completed\" follows. No picture is kept. The \
-                 game has to be in English. Pressing by hand still works.",
-            );
-            ui.end_row();
             ui.label("Boss timer key");
-            ui.add(egui::TextEdit::singleline(&mut c.boss_timer_hotkey).desired_width(140.0))
-                .on_hover_text(
-                    "Starts and stops the boss timer, e.g. F6 or Ctrl+T, while the game is in \
-                     front. Pick one the game doesn't use. Empty: only the hourglass.",
-                );
+            // One row for both ways to start it: a row more would push Save
+            // off the bottom of the window.
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut c.boss_timer_hotkey).desired_width(140.0))
+                    .on_hover_text(
+                        "Starts and stops the boss timer, e.g. F6 or Ctrl+T, while the game is in \
+                         front. Pick one the game doesn't use. Empty: only the hourglass.",
+                    );
+                ui.checkbox(&mut c.boss_timer_auto, "Boss timer runs by itself (new)")
+                    .on_hover_text(
+                        "Still being tested. Starts at the first hit on a boss and stops when it \
+                         dies. In maps, the app looks at the boss's health bar at the top of the \
+                         screen four times a second, and counts the fight only if \"Map \
+                         Completed\" follows. No picture is kept. The game has to be in English. \
+                         Pressing by hand still works.",
+                    );
+            });
             ui.end_row();
             ui.label("");
             ui.checkbox(
