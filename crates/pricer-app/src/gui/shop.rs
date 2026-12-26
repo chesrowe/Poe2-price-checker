@@ -1,16 +1,16 @@
-//! The "My shop" window: everything the user has for sale, each asking
-//! price judged against today's, with a better one where there is one; and
-//! what left the shop since, asked about ("Did it sell?"), so that the
+//! The Market window's "My shop" tab: everything the user has for sale,
+//! each asking price judged against today's, with a better one where there
+//! is one; and what left the shop since, asked about ("Did it sell?"), so that the
 //! suggestions learn from real sales (`pricer_core::shop` has the rules
 //! and the reasons).
 //!
 //! The trade site's limits shape it. A whole shop is far more searches than
 //! a price check, and both draw on the same limits, so: nothing is sent
-//! while the window is closed; the shop is read when it opens (if the last
-//! reading is old) and then its items are priced one by one, half a minute
+//! while the tab isn't on screen; the shop is read when it is shown (if the
+//! last reading is old) and then its items are priced one by one, half a minute
 //! apart, dearest first, each kept half a day. As with the Market's gems
-//! (`gem_scan`), every step is started by the app's own tick, so a closed
-//! window simply stops and an opened one carries on.
+//! (`gem_scan`), every step is started by the app's own tick, so a tab
+//! left simply stops and one shown again carries on.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,10 +25,9 @@ use pricer_net::NetError;
 use pricer_net::pricer::ShopQuote;
 use serde_json::{Value, json};
 
+use super::market::MarketUse;
 use super::panel::{BAD, Failure, MUTED, PRICE, RISING};
 use super::textures::Icons;
-
-pub const WINDOW_TITLE: &str = "My shop";
 
 /// The pause before the next item is priced: the pace the gem scan settled
 /// on after faster ones drew penalties, and room for the user's own checks.
@@ -48,18 +47,7 @@ pub enum Ask {
     Price(Box<FetchResult>),
 }
 
-/// Something pressed that only the app can do.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Press {
-    /// Open this page in the browser.
-    Open(String),
-    /// Keep this account name (empty: go by the sign-in).
-    Account(String),
-    Settings,
-}
-
-pub struct ShopWindow {
-    pub open: bool,
+pub struct ShopTab {
     /// Whose shop: typed, or the account signed in. `None`: neither.
     account: Option<String>,
     /// The name box, and whether it is shown to change a known name.
@@ -90,10 +78,9 @@ pub struct ShopWindow {
     /// Whether what is learnt is written (not on a trial run over the
     /// user's own files).
     keep: bool,
-    press: Option<Press>,
 }
 
-impl ShopWindow {
+impl ShopTab {
     pub fn new(cache_dir: &Path, scripted: bool, keep: bool) -> Self {
         let file = cache_dir.join(shop::FILE);
         let stand_in = crate::check::trade_is_a_stand_in();
@@ -112,7 +99,6 @@ impl ShopWindow {
             Err(_) => Shops::default(),
         };
         Self {
-            open: false,
             account: None,
             typed: String::new(),
             changing: false,
@@ -130,11 +116,10 @@ impl ShopWindow {
             may_ask: !scripted || stand_in,
             file,
             keep,
-            press: None,
         }
     }
 
-    /// Whose shop and which league, from the app, each frame it is open.
+    /// Whose shop and which league, from the app, each frame it is on screen.
     pub fn configure(&mut self, account: Option<String>, league: &str) {
         if self.account != account || self.league.as_deref() != Some(league) {
             // Another shop: shown as last read, then read.
@@ -149,16 +134,6 @@ impl ShopWindow {
             self.not_before = None;
             self.wanted.clear();
         }
-    }
-
-    pub fn knows_account(&self) -> bool {
-        self.account.is_some()
-    }
-
-    /// The name box is on screen, so the window must be able to take the
-    /// keyboard.
-    pub fn typing(&self) -> bool {
-        self.account.is_none() || self.changing
     }
 
     fn shop(&self) -> Option<&Shop> {
@@ -192,9 +167,10 @@ impl ShopWindow {
             .is_none_or(|s| since_epoch.saturating_sub(s.read) >= shop::READ_AGAIN.as_secs())
     }
 
-    /// The request to send now, if any (marked as asked for).
+    /// The request to send now, if any (marked as asked for). Called only
+    /// while the tab is on screen.
     pub fn next_ask(&mut self, now: SystemTime) -> Option<Ask> {
-        if !self.open || !self.may_ask || self.reading.is_some() || self.pricing.is_some() {
+        if !self.may_ask || self.reading.is_some() || self.pricing.is_some() {
             return None;
         }
         let account = self.account.clone()?;
@@ -232,8 +208,12 @@ impl ShopWindow {
 
     /// When to look again (an idle overlay doesn't redraw by itself).
     pub fn wake(&self) -> Option<Duration> {
-        if !self.open || !self.may_ask || self.account.is_none() {
+        if !self.may_ask {
             return None;
+        }
+        if self.account.is_none() {
+            // The user may be signing in just now.
+            return Some(Duration::from_secs(5));
         }
         // The ages and a countdown shown move on meanwhile.
         let most = if self.failed.as_ref().is_some_and(Failure::counting) {
@@ -352,11 +332,6 @@ impl ShopWindow {
         }
     }
 
-    /// What was pressed, for the app.
-    pub fn take_press(&mut self) -> Option<Press> {
-        self.press.take()
-    }
-
     /// Whether nothing is under way or about to be (a harness's "ready").
     pub fn settled(&self) -> bool {
         let now = SystemTime::now();
@@ -377,7 +352,6 @@ impl ShopWindow {
         let now = SystemTime::now();
         let shop = self.shop();
         json!({
-            "open": self.open,
             "account": self.account,
             "league": shop.map(|s| &s.league),
             "failed": self.failed.as_ref().map(Failure::text),
@@ -396,47 +370,6 @@ impl ShopWindow {
     }
 }
 
-/// The window's least size, in points.
-pub const MIN_SIZE: [f32; 2] = [320.0, 220.0];
-
-/// Draws the window; a drag begun on its bar or an edge, for the app to
-/// follow (it doesn't take the keyboard, so Windows won't move it).
-pub fn window(
-    ctx: &egui::Context,
-    s: &mut ShopWindow,
-    icons: &mut Icons,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard.
-        .with_active(false)
-        .with_inner_size([480.0, 600.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("shop"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    s.open = false;
-                    return;
-                }
-                if bar.folded {
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, s, icons, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-            },
-        )
-    });
-    hold
-}
-
 /// What a row's buttons were pressed for.
 enum Used {
     PriceAgain(String),
@@ -444,12 +377,10 @@ enum Used {
     Answer(String, bool),
 }
 
-/// The window's contents: in its window, or in the panel for a harness
-/// run. The list is at most `height` tall.
-pub fn contents(ui: &mut Ui, s: &mut ShopWindow, icons: &mut Icons, height: f32) {
-    if s.typing() {
-        name_box(ui, s);
-        return;
+/// The tab's contents; the list is at most `height` tall.
+pub fn contents(ui: &mut Ui, s: &mut ShopTab, icons: &mut Icons, height: f32) -> Option<MarketUse> {
+    if s.account.is_none() || s.changing {
+        return name_box(ui, s);
     }
     let now = SystemTime::now();
     head(ui, s, icons, now);
@@ -463,7 +394,7 @@ pub fn contents(ui: &mut Ui, s: &mut ShopWindow, icons: &mut Icons, height: f32)
                 ui.label("Looking up what you have for sale...");
             });
         }
-        return;
+        return None;
     };
     if shop.missing > 0 {
         ui.label(
@@ -518,7 +449,7 @@ pub fn contents(ui: &mut Ui, s: &mut ShopWindow, icons: &mut Icons, height: f32)
             s.skip.remove(&id);
             s.wanted.push(id);
         }
-        Some(Used::Open(url)) => s.press = Some(Press::Open(url)),
+        Some(Used::Open(url)) => return Some(MarketUse::Open(url)),
         Some(Used::Answer(id, sold)) => {
             if let Some(shop) = s.shop_mut() {
                 shop.answer(&id, sold);
@@ -527,10 +458,12 @@ pub fn contents(ui: &mut Ui, s: &mut ShopWindow, icons: &mut Icons, height: f32)
         }
         None => {}
     }
+    None
 }
 
 /// Whose shop it is, when the app doesn't know (or is told another).
-fn name_box(ui: &mut Ui, s: &mut ShopWindow) {
+fn name_box(ui: &mut Ui, s: &mut ShopTab) -> Option<MarketUse> {
+    let mut used = None;
     ui.label("Whose shop? Type your account name, with its number:");
     let mut enter = false;
     ui.horizontal(|ui| {
@@ -548,7 +481,7 @@ fn name_box(ui: &mut Ui, s: &mut ShopWindow) {
             .clicked()
             || (enter && whole)
         {
-            s.press = Some(Press::Account(s.typed.trim().to_owned()));
+            used = Some(MarketUse::ShopAccount(s.typed.trim().to_owned()));
             s.changing = false;
         }
         if s.changing && ui.button("Cancel").clicked() {
@@ -558,7 +491,7 @@ fn name_box(ui: &mut Ui, s: &mut ShopWindow) {
     ui.horizontal_wrapped(|ui| {
         if s.changing {
             if ui.button("Use the account signed in").clicked() {
-                s.press = Some(Press::Account(String::new()));
+                used = Some(MarketUse::ShopAccount(String::new()));
                 s.changing = false;
             }
         } else {
@@ -567,10 +500,11 @@ fn name_box(ui: &mut Ui, s: &mut ShopWindow) {
                     .color(MUTED),
             );
             if ui.small_button("Open Settings").clicked() {
-                s.press = Some(Press::Settings);
+                used = Some(MarketUse::Settings);
             }
         }
     });
+    used
 }
 
 /// `Name#1234`.
@@ -581,7 +515,7 @@ fn whole_name(name: &str) -> bool {
 }
 
 /// The first lines: whose shop, how much is in it, when it was read.
-fn head(ui: &mut Ui, s: &mut ShopWindow, icons: &mut Icons, now: SystemTime) {
+fn head(ui: &mut Ui, s: &mut ShopTab, icons: &mut Icons, now: SystemTime) {
     let account = s.account.clone().unwrap_or_default();
     let mut read_again = false;
     ui.horizontal_wrapped(|ui| {
@@ -622,7 +556,7 @@ fn head(ui: &mut Ui, s: &mut ShopWindow, icons: &mut Icons, now: SystemTime) {
             if left > 0 {
                 ui.label(RichText::new(format!("{left} still to price.")).color(MUTED))
                     .on_hover_text(
-                        "One every half minute while this window is open, to leave the trade site's limits to your own price checks",
+                        "One every half minute while this tab is open, to leave the trade site's limits to your own price checks",
                     );
             }
         });
@@ -845,24 +779,19 @@ mod tests {
         }
     }
 
-    fn opened(dir: &Path) -> ShopWindow {
-        let mut s = ShopWindow::new(dir, false, true);
+    fn opened(dir: &Path) -> ShopTab {
+        let mut s = ShopTab::new(dir, false, true);
         s.pause = Duration::ZERO;
-        s.open = true;
         s.configure(Some("Me#1".into()), "");
         s
     }
 
-    /// Nothing is sent while the window is closed, or for no account; then
-    /// the shop once, then an item at a time.
+    /// The shop is read once, then an item at a time.
     #[test]
     fn the_shop_is_read_then_priced_one_item_at_a_time() {
         let dir = tempfile::tempdir().unwrap();
         let now = SystemTime::now();
         let mut s = opened(dir.path());
-        s.open = false;
-        assert_eq!(s.next_ask(now), None);
-        s.open = true;
         assert_eq!(s.next_ask(now), Some(Ask::Read("Me#1".into())));
         assert_eq!(s.next_ask(now), None, "one at a time");
         s.read("Me#1", "", Ok(quote(&["a", "bb"])), now);
@@ -930,9 +859,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(shop::FILE);
         std::fs::write(&file, "{ not json").unwrap();
-        ShopWindow::new(dir.path(), false, false);
+        ShopTab::new(dir.path(), false, false);
         assert!(file.exists());
-        ShopWindow::new(dir.path(), false, true);
+        ShopTab::new(dir.path(), false, true);
         assert!(dir.path().join("shop.json.bad").exists());
     }
 

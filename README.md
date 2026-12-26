@@ -465,7 +465,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, My shop, Loot filter, Campaign tracker, Check-up, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -475,31 +475,6 @@ keys only while the game or one of its windows is in front, so they don't
 reach the game then but work as usual in other programs; one that is the
 price hotkey's or another window's is refused. The tray's menu opens the
 same windows except the simulator.
-
-### My shop
-
-"My shop" in the menu button's list or the tray lists everything you have
-for sale on the trade site, the ones worth changing first:
-
-- **Too cheap, too dear, or sitting too long** (up three days or more and
-  still above what buys fast), each with a price to ask instead. The price
-  is changed in the game, in your shop tab: the app only looks.
-- **Compare** opens the trade search the item was priced by, and **Price
-  again** prices it now.
-- **Did these sell?** When an item leaves your shop, the window asks. A
-  **Sold** is kept as a real sale; from five sales on, the prices suggested
-  here move towards what your items really go for. (The price panel's own
-  numbers don't change.)
-
-It finds your shop by the account you're signed in to GGG with (Settings,
-"Character import"), or asks for your account name, like `Name#1234`. The
-search is a public one, so it needs no password or session, and works while
-you're offline. An item just put up can take a few minutes to show.
-
-It is slow on purpose, as it shares the trade site's limits with your price
-checks: only while the window is open, the shop is read at most every 15
-minutes by itself, and one item is priced each half minute, the dearest
-first, each good for 12 hours. Optional hotkey: `shop_hotkey`.
 
 ### Market at a glance
 
@@ -575,6 +550,31 @@ newly starred row starts from its price then. Prices are measured in your
 display currency, so the divine's own moves don't flag every favourite, and
 a new league starts every mark again (so does the first run of this
 version: marks saved before it had no currency).
+
+### My shop
+
+The Market window's **My shop** tab lists everything you have for sale on
+the trade site, the ones worth changing first:
+
+- **Too cheap, too dear, or sitting too long** (up three days or more and
+  still above what buys fast), each with a price to ask instead. The price
+  is changed in the game, in your shop tab: the app only looks.
+- **Compare** opens the trade search the item was priced by, and **Price
+  again** prices it now.
+- **Did these sell?** When an item leaves your shop, the tab asks. A
+  **Sold** is kept as a real sale; from five sales on, the prices suggested
+  here move towards what your items really go for. (The price panel's own
+  numbers don't change.)
+
+It finds your shop by the account you're signed in to GGG with (Settings,
+"Character import"), or asks for your account name, like `Name#1234`. The
+search is a public one, so it needs no password or session, and works while
+you're offline. An item just put up can take a few minutes to show.
+
+It is slow on purpose, as it shares the trade site's limits with your price
+checks: only while the tab is open, the shop is read at most every 15
+minutes by itself, and one item is priced each half minute, the dearest
+first, each good for 12 hours.
 
 ### Loot filter
 
@@ -2089,8 +2089,7 @@ key (`alert_move_pct: invalid type …`).
 | `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
-| `shop_window_x`, `shop_window_y`, `shop_window_width`, `shop_window_height` | `560`, `130`, `0`, `0` | The same for the My shop window |
-| `shop_account` | `""` | Whose shop My shop shows (`Name#1234`); empty = the account signed in to GGG |
+| `shop_account` | `""` | Whose shop the Market's My shop tab shows (`Name#1234`); empty = the account signed in to GGG |
 | `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
 | `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `calcs_window_x`, `calcs_window_y`, `calcs_window_width`, `calcs_window_height` | `620`, `100`, `0`, `0` | The same for the Calcs window |
@@ -2107,7 +2106,7 @@ key (`alert_move_pct: invalid type …`).
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `shop_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |

@@ -1630,7 +1630,9 @@ async fn a_shop_is_only_the_seller_s_and_a_failed_fetch_is_counted() {
         .respond_with(json(
             serde_json::json!({"id": "Q1", "total": 12, "result": ids}).to_string(),
         ))
-        .expect(1)
+        // Read again, it is asked again: an answer from memory would show
+        // what has sold since as still there.
+        .expect(2)
         .mount(&sites.trade)
         .await;
     // Nine of the user's and one that isn't.
@@ -1643,6 +1645,7 @@ async fn a_shop_is_only_the_seller_s_and_a_failed_fetch_is_counted() {
     Mock::given(method("GET"))
         .and(path(format!("/api/trade2/fetch/{}", ids[..10].join(","))))
         .respond_with(json(serde_json::json!({ "result": first }).to_string()))
+        .expect(2)
         .mount(&sites.trade)
         .await;
     Mock::given(method("GET"))
@@ -1658,6 +1661,8 @@ async fn a_shop_is_only_the_seller_s_and_a_failed_fetch_is_counted() {
     assert_eq!(shop.listings.len(), 9);
     assert_eq!((shop.total, shop.others, shop.missing), (12, 1, 2));
     assert!(shop.stopped.is_some());
+    let again = pricer.shop("Me#1", std::time::Duration::ZERO).await;
+    assert_eq!(again.unwrap().listings.len(), 9);
 }
 
 /// An item of the user's own is priced by the others' listings, never by

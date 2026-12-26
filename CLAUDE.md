@@ -274,9 +274,9 @@ crates/
                                        the Market window; app_windows.rs: what each window
                                        asks for and does with an answer, called every frame;
                                        placed.rs: windows kept where they were left; sheet.rs: the Character window
-                                       (PoB's sidebar); shop.rs: the My shop
-                                       window (read, then priced an item each half
-                                       minute, only while open); calcs.rs: the Calcs window; checkup.rs:
+                                       (PoB's sidebar); shop.rs: the Market's My
+                                       shop tab (read, then priced an item each half
+                                       minute, only while shown); calcs.rs: the Calcs window; checkup.rs:
                                        the Check-up window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gem_icons.rs: gems'

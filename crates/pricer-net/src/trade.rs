@@ -855,6 +855,34 @@ impl HttpTradeClient {
         self.fetch_as(search_id, ids, auth).await
     }
 
+    /// [`Self::search_value`], anonymous and never from memory: what the
+    /// site says now. For the user's own shop, where an answer some minutes
+    /// old would show what has sold since as still there, and miss a price
+    /// changed because the app said to.
+    pub async fn search_now(
+        &self,
+        league: &str,
+        request: &serde_json::Value,
+    ) -> Result<SearchResult, NetError> {
+        self.send_as(
+            Policy::Search,
+            Method::POST,
+            self.url(SEARCH_PATH, &[league]),
+            Some(request.to_string()),
+            Auth::Anonymous,
+        )
+        .await
+    }
+
+    /// The fetch for [`Self::search_now`]'s ids, never from memory either.
+    pub async fn fetch_now(
+        &self,
+        search_id: &str,
+        ids: &[String],
+    ) -> Result<Vec<FetchResult>, NetError> {
+        self.fetch_sent(search_id, ids, Auth::Anonymous).await
+    }
+
     async fn fetch_as(
         &self,
         search_id: &str,
@@ -870,14 +898,25 @@ impl HttpTradeClient {
         if let Some(hit) = self.fetches.lock().unwrap().get(&key) {
             return Ok(hit);
         }
+        let results = self.fetch_sent(search_id, ids, auth).await?;
+        self.fetches.lock().unwrap().insert(key, results.clone());
+        Ok(results)
+    }
+
+    /// The fetch itself, of at most [`FETCH_BATCH`] ids.
+    async fn fetch_sent(
+        &self,
+        search_id: &str,
+        ids: &[String],
+        auth: Auth<'_>,
+    ) -> Result<Vec<FetchResult>, NetError> {
+        let joined = ids[..ids.len().min(FETCH_BATCH)].join(",");
         let mut url = self.url(FETCH_PATH, &[&joined]);
         url.query_pairs_mut().append_pair("query", search_id);
         let response: FetchResponse = self
             .send_as(Policy::Fetch, Method::GET, url, None, auth)
             .await?;
-        let results: Vec<FetchResult> = response.result.into_iter().flatten().collect();
-        self.fetches.lock().unwrap().insert(key, results.clone());
-        Ok(results)
+        Ok(response.result.into_iter().flatten().collect())
     }
 
     /// "Travel to Hideout"'s first step: `result`'s listing found again

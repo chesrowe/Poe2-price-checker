@@ -22,6 +22,7 @@ use pricer_core::runeshape;
 use pricer_net::pricer::MarketQuote;
 
 use super::panel::{BAD, MUTED, PRICE, RISING, chart, money};
+use super::shop::ShopTab;
 use super::textures::Icons;
 
 /// The width of a recent check's name.
@@ -34,6 +35,8 @@ pub const RECENT: usize = TABS.len();
 pub const FAVOURITES: usize = TABS.len() + 1;
 /// The Live alerts tab's index.
 pub const LIVE: usize = TABS.len() + 2;
+/// The My shop tab's index: the user's own listings (`super::shop`).
+pub const SHOP: usize = TABS.len() + 3;
 /// How many new listings an alert keeps.
 const HITS_KEPT: usize = 30;
 
@@ -170,6 +173,8 @@ pub enum MarketUse {
     RemoveLive(u64),
     /// Open this in the browser.
     Open(String),
+    /// Show this account's shop (empty: the one signed in).
+    ShopAccount(String),
     /// Open the Settings (the gear in the Market window's title bar).
     Settings,
 }
@@ -224,6 +229,8 @@ pub struct Market {
     pub convert_amount: f64,
     pub convert_from: String,
     pub convert_to: String,
+    /// The My shop tab.
+    pub shop: ShopTab,
     /// The recent checks, for the Recent tab.
     pub history: History,
     /// The Runeshape Rewards tab: only this kind of reward
@@ -255,8 +262,9 @@ impl BoardsFor {
 }
 
 impl Market {
-    pub fn new() -> Self {
+    pub fn new(shop: ShopTab) -> Self {
         Self {
+            shop,
             open: false,
             tab: 0,
             favourites: Vec::new(),
@@ -497,6 +505,11 @@ impl Market {
                 .is_some_and(|t| t.kind == kalguuran::KIND)
     }
 
+    /// Whether the My shop tab is on screen.
+    pub fn shows_shop(&self) -> bool {
+        self.open && !self.searching() && self.tab == SHOP
+    }
+
     /// Whether the Kalguuran gems' tab has an answer that a newly found
     /// price should replace. While one is on its way it may have missed the
     /// price, so the caller waits.
@@ -561,6 +574,9 @@ impl Market {
         }
         if self.tab == FAVOURITES {
             return self.favourite_tabs().into_iter().all(done);
+        }
+        if self.tab == SHOP {
+            return self.shop.settled();
         }
         if self.tab == LIVE {
             return self
@@ -628,6 +644,7 @@ fn tab_name(tab: usize) -> &'static str {
         RECENT => "Recent checks",
         FAVOURITES => "Favourites",
         LIVE => "Live",
+        SHOP => "My shop",
         i => TABS.get(i).map_or("Market at a glance", |t| t.label),
     }
 }
@@ -665,6 +682,13 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             .clicked()
         {
             m.show_tab(FAVOURITES);
+        }
+        if ui
+            .selectable_label(picked(SHOP), "My shop")
+            .on_hover_text("What you have for sale, checked against today's prices")
+            .clicked()
+        {
+            m.show_tab(SHOP);
         }
         for (i, tab) in TABS.iter().enumerate() {
             if ui.selectable_label(picked(i), tab.label).clicked() {
@@ -704,6 +728,9 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             a.unseen = 0;
         }
         return live(ui, &m.live, icons, height).or(used);
+    }
+    if m.tab == SHOP {
+        return super::shop::contents(ui, &mut m.shop, icons, height).or(used);
     }
     if m.tab == FAVOURITES {
         return favourites(ui, m, &filter, icons, height).or(used);
@@ -1491,6 +1518,11 @@ fn board_grid(
 mod tests {
     use super::*;
 
+    /// A market whose My shop tab keeps nothing and asks for nothing.
+    fn market() -> Market {
+        Market::new(ShopTab::new(std::path::Path::new("no-such"), true, false))
+    }
+
     #[test]
     fn news_from_a_stopped_or_replaced_run_is_dropped() {
         use pricer_net::live::Event;
@@ -1566,7 +1598,7 @@ mod tests {
 
     #[test]
     fn a_board_asked_again_or_a_search_isnt_settled_yet() {
-        let mut m = Market::new();
+        let mut m = market();
         let ritual = market::tab("Ritual").unwrap();
         m.tab = TABS.iter().position(|t| t == ritual).unwrap();
         let got = |asking| Loaded::Got {
@@ -1586,7 +1618,7 @@ mod tests {
     #[test]
     fn the_live_tab_settles_once_each_alert_has_news_or_ended() {
         use pricer_net::live::Event;
-        let mut m = Market::new();
+        let mut m = market();
         m.tab = LIVE;
         assert!(m.settled(), "no alerts");
         let mut a = LiveAlert::new(1, "t".into(), "Q".into(), "u".into());
@@ -1610,7 +1642,7 @@ mod tests {
 
     #[test]
     fn seen_makes_today_s_prices_the_marks() {
-        let mut m = Market::new();
+        let mut m = market();
         m.favourites = vec!["Ritual:omen-of-light".to_owned()];
         m.alert_pct = 15;
         m.baselines.league = "Standard".to_owned();
@@ -1633,7 +1665,7 @@ mod tests {
 
     #[test]
     fn only_the_shown_tab_or_a_due_favourite_is_asked_for() {
-        let mut m = Market::new();
+        let mut m = market();
         assert!(m.wanted().is_none(), "window shut, no alerts: nothing");
         m.open = true;
         m.tab = 0;
@@ -1655,7 +1687,7 @@ mod tests {
 
     #[test]
     fn a_search_asks_for_every_tab_one_at_a_time_the_shown_one_first() {
-        let mut m = Market::new();
+        let mut m = market();
         m.open = true;
         m.tab = 2;
         m.filter = "  ".to_owned();
@@ -1673,7 +1705,7 @@ mod tests {
         every.sort_unstable();
         assert_eq!(asked, every, "each tab once");
         // From Recent checks too: the search is the same wherever it starts.
-        let mut m = Market::new();
+        let mut m = market();
         m.open = true;
         m.show_tab(RECENT);
         m.filter = "omen".to_owned();
@@ -1682,7 +1714,7 @@ mod tests {
 
     #[test]
     fn a_search_finds_rows_on_any_tab_and_picking_a_tab_ends_it() {
-        let mut m = Market::new();
+        let mut m = market();
         m.open = true;
         m.tab = 0;
         m.answered(market::tab("Ritual").unwrap(), Ok(omen_board(2.0)));
@@ -1702,7 +1734,7 @@ mod tests {
     /// each once, and starring one there doesn't start the gems' look-ups.
     #[test]
     fn a_runeshape_reward_is_no_second_find_and_no_reason_to_price_gems() {
-        let mut m = Market::new();
+        let mut m = market();
         let rewards = market::tab(kalguuran::KIND).unwrap();
         let mut quote = omen_board(2.0);
         let one = &mut quote.board.rows[0];
@@ -1815,7 +1847,7 @@ mod tests {
     /// start new marks, with no move flagged. Fifth audit, finding 7.
     #[test]
     fn another_league_drops_the_boards_and_flags_no_move() {
-        let mut m = Market::new();
+        let mut m = market();
         m.favourites = vec!["Ritual:omen-of-light".to_owned()];
         m.alert_pct = 15;
         m.use_settings(settings("Old"));
@@ -1859,7 +1891,7 @@ mod tests {
 
     #[test]
     fn a_refresh_keeps_the_board_and_its_moves_even_when_it_fails() {
-        let mut m = Market::new();
+        let mut m = market();
         m.favourites = vec!["Ritual:omen-of-light".to_owned()];
         m.alert_pct = 15;
         m.baselines.league = "Standard".to_owned();
@@ -1885,7 +1917,7 @@ mod tests {
         let got = Instant::now();
         let failed_at = got + STALE + Duration::from_secs(2);
         let now = failed_at + Duration::from_secs(1);
-        let mut tried = Market::new();
+        let mut tried = market();
         tried.boards.insert(
             "Ritual",
             Loaded::Got {
@@ -1908,7 +1940,7 @@ mod tests {
 
     #[test]
     fn a_favourite_tab_that_failed_is_asked_for_again_later() {
-        let mut m = Market::new();
+        let mut m = market();
         m.favourites = vec!["Ritual:omen-of-light".to_owned()];
         m.alert_pct = 15;
         let tab = m
@@ -1937,7 +1969,7 @@ mod tests {
     /// again at once, not 15 minutes later. Sixth audit, finding 2.
     #[test]
     fn a_tab_that_failed_without_a_pricer_is_asked_again_once_one_is_made() {
-        let mut m = Market::new();
+        let mut m = market();
         m.open = true;
         m.tab = TABS.iter().position(|t| t.kind == "Ritual").unwrap();
         let tab = m.wanted().unwrap();

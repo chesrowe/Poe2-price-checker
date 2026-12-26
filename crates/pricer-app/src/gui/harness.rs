@@ -30,7 +30,6 @@
 //!   "passives",                       // the passive tree (Next passives beside it), in the panel
 //!   "close_tree",                     // the passive tree closed (its x), the menu's list shown
 //!   "checkup",                        // the Check-up window, in the panel
-//!   "shop",                           // the My shop window, in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "rotation",                       // the Skill rotation window, in the panel
@@ -234,8 +233,6 @@ pub enum Step {
     CloseTree,
     /// The Check-up window, drawn in the panel.
     Checkup,
-    /// The My shop window, drawn in the panel.
-    Shop,
     /// The Character window, drawn in the panel.
     Sheet,
     /// The Calcs window, drawn in the panel.
@@ -1337,12 +1334,6 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
-            Step::Shop => {
-                app.shop.open = true;
-                app.open = Some(Open::new(0, None, Content::Shop, self.anchor()));
-                self.stale = AFTER_INPUT_FRAMES;
-                self.next("");
-            }
             Step::Sheet => {
                 app.sheet.open = true;
                 app.open = Some(Open::new(0, None, Content::Sheet, self.anchor()));
@@ -2196,6 +2187,7 @@ fn market_tab(name: &str) -> Option<usize> {
         "recent" => Some(super::market::RECENT),
         "favourites" | "favorites" => Some(super::market::FAVOURITES),
         "live" => Some(super::market::LIVE),
+        "my shop" => Some(super::market::SHOP),
         _ => tabs
             .iter()
             .position(|t| Some(t) == pricer_core::market::tab(name)),
@@ -2229,7 +2221,6 @@ fn ready(app: &App) -> bool {
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
         Content::Checkup => app.checkup.settled(),
-        Content::Shop => app.shop.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::Rotation => app.rotation.settled(),
@@ -2307,7 +2298,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
             Content::Checkup => json!({ "kind": "checkup" }),
-            Content::Shop => json!({ "kind": "shop" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::Rotation => json!({ "kind": "rotation" }),
@@ -2438,7 +2428,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
         "checkup": app.checkup.state(),
-        "shop": app.shop.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
         "rotation": app.rotation.state(),
@@ -2469,6 +2458,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "board_errors": m.board_errors(),
             // The Kalguuran gems' background look-ups.
             "gem_scan": app.gem_scan.state(),
+            // The My shop tab: the user's own listings, judged.
+            "shop": m.shop.state(),
             "live_alerts": m.live.len(),
             "live": live,
             "session": app.session.is_some(),

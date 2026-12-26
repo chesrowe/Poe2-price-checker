@@ -908,7 +908,7 @@ impl Pricer {
             let before = found.ids.len();
             match self
                 .trade
-                .search_value(&league, &shop::request(account, part), None)
+                .search_now(&league, &shop::request(account, part))
                 .await
             {
                 Ok(answer) => {
@@ -930,7 +930,7 @@ impl Pricer {
         let mut fetched = 0;
         for (search, ids) in &batches {
             tokio::time::sleep(pause).await;
-            match self.trade.fetch_signed_in(search, ids, None).await {
+            match self.trade.fetch_now(search, ids).await {
                 Ok(results) => {
                     fetched += ids.len() as u64;
                     for r in results {

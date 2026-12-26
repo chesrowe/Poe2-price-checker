@@ -77,12 +77,8 @@ pub struct Config {
     pub checkup_window_y: i32,
     pub checkup_window_width: i32,
     pub checkup_window_height: i32,
-    /// Where the My shop window opens, and its size.
-    pub shop_window_x: i32,
-    pub shop_window_y: i32,
-    pub shop_window_width: i32,
-    pub shop_window_height: i32,
-    /// Whose shop it shows (`Name#1234`); empty: the account signed in.
+    /// Whose shop the Market's My shop tab shows (`Name#1234`); empty: the
+    /// account signed in.
     pub shop_account: String,
     /// Where the Character window opens, and its size.
     pub sheet_window_x: i32,
@@ -163,7 +159,6 @@ pub struct Config {
     pub market_hotkey: String,
     pub campaign_hotkey: String,
     pub checkup_hotkey: String,
-    pub shop_hotkey: String,
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
     pub rotation_hotkey: String,
@@ -241,10 +236,6 @@ impl Default for Config {
             checkup_window_y: 140,
             checkup_window_width: 0,
             checkup_window_height: 0,
-            shop_window_x: 560,
-            shop_window_y: 130,
-            shop_window_width: 0,
-            shop_window_height: 0,
             shop_account: String::new(),
             sheet_window_x: 580,
             sheet_window_y: 120,
@@ -291,7 +282,6 @@ impl Default for Config {
             market_hotkey: String::new(),
             campaign_hotkey: String::new(),
             checkup_hotkey: String::new(),
-            shop_hotkey: String::new(),
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
             rotation_hotkey: String::new(),
@@ -449,18 +439,8 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("checkup_window_height", ""),
     (
-        "shop_window_x",
-        "where the My shop window opens (pixels); move it to change",
-    ),
-    ("shop_window_y", ""),
-    (
-        "shop_window_width",
-        "its size (pixels; 0 = its own); resize it to change",
-    ),
-    ("shop_window_height", ""),
-    (
         "shop_account",
-        "whose shop it shows, like Name#1234; empty = the account signed in to GGG",
+        "whose shop the Market's My shop tab shows, like Name#1234; empty = the account signed in to GGG",
     ),
     (
         "sheet_window_x",
@@ -583,7 +563,6 @@ const KEYS: &[(&str, &str)] = &[
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("checkup_hotkey", "the Check-up window"),
-    ("shop_hotkey", "the My shop window"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -847,13 +826,12 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 17] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 16] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("checkup_hotkey", &self.checkup_hotkey),
-            ("shop_hotkey", &self.shop_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
             ("rotation_hotkey", &self.rotation_hotkey),
@@ -1013,10 +991,6 @@ mod tests {
             checkup_window_y: 70,
             checkup_window_width: 440,
             checkup_window_height: 640,
-            shop_window_x: 55,
-            shop_window_y: 75,
-            shop_window_width: 480,
-            shop_window_height: 600,
             shop_account: "Me#1234".into(),
             sheet_window_x: 40,
             sheet_window_y: 60,
@@ -1063,7 +1037,6 @@ mod tests {
             market_hotkey: "Ctrl+M".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
             checkup_hotkey: "Ctrl+F8".into(),
-            shop_hotkey: "Ctrl+F9".into(),
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),
             rotation_hotkey: "Ctrl+F5".into(),
