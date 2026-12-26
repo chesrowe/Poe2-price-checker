@@ -256,11 +256,12 @@ enum Squeeze {
     Bits(usize),
 }
 
-const SQUEEZES: [Squeeze; 4] = [
+const SQUEEZES: [Squeeze; 3] = [
     Squeeze::Words,
     Squeeze::Bits(6),
+    // No shorter: four characters ("ed c") turn up in a rare's name or by
+    // chance across two words of another line.
     Squeeze::Bits(5),
-    Squeeze::Bits(4),
 ];
 
 /// The search text for waystones; empty when nothing is asked for. It can
@@ -683,7 +684,12 @@ mod tests {
     fn every_line_is_one_the_game_writes() {
         let index = crate::stats::index();
         for line in MODS.iter().copied().chain(GEAR.iter().map(|g| g.line)) {
-            assert!(index.has_reference(line), "{line:?} isn't in stats.ndjson");
+            // By its wording, not its stat's name: "less" is the "more"
+            // stat's other way round.
+            assert!(
+                index.lookup(line).next().is_some(),
+                "{line:?} isn't in stats.ndjson"
+            );
         }
     }
 
