@@ -1146,11 +1146,13 @@ fn a_copy_of_pobs_source_sends_a_find_beside_the_plan() {
         "one with no steps"
     );
 
-    // A change PoB refuses: nothing half done is written.
+    // A change PoB refuses: nothing half done is written. (A slot there
+    // isn't; taking the gloves off twice, as here before, is no error since
+    // #287: an empty slot already is as asked.)
     std::fs::remove_file(&sent.path).unwrap();
     let mut bad = result.clone();
     bad.changes.push(Change::Unequip {
-        slot: "Gloves".into(),
+        slot: "Third Glove".into(),
     });
     let helper = Calc::start(&pob, cache.path()).unwrap();
     assert!(bad.send(helper, Some(games.path())).is_err());

@@ -22,9 +22,18 @@ keys of its own beside the steps:
 Without "fails" or "refused" a script must pass. Each script's pictures,
 dumps and transcript go to `<out-dir>/<name>/`. Exits non-zero if any
 script didn't end as it should. Put the out-dir outside the repository.
+
+GitHub runs the suite in parts at once (`--shard`), shared out by how long
+each script took last time (`scripts/harness_times.json`). Those times only
+even the parts out: a script with none, or an old one, still runs. When the
+parts drift apart, take new times from the harness jobs' logs:
+
+    gh api repos/<owner>/<repo>/actions/jobs/<id>/logs > part1.log   (each part)
+    python scripts/harness_suite.py --times-from part1.log part2.log ...
 """
 import argparse
 import json
+import re
 import shutil
 import sys
 import time
@@ -37,6 +46,37 @@ from preview_mock import REPO, app_pob  # noqa: E402
 SUITE = REPO / "scripts" / "harness"
 # The trade site's own lists, recorded: without them few mods match.
 LISTS = REPO / "fixtures" / "http" / "lists"
+# How long each script took on GitHub, in seconds. Beside the folder, not in
+# it: every .json in there is a script.
+TIMES = REPO / "scripts" / "harness_times.json"
+# What a script not timed yet is taken to need: about the middle of the ones
+# that open a window. A wrong guess only makes one part a little longer.
+UNTIMED = 12.0
+
+
+def share_out(names: list, parts: int, times: dict) -> list:
+    """`names` in `parts` lists that take about as long as each other: the
+    longest script first, each to the list with the least to do so far.
+
+    By time and not by count: a few optimizer scripts take two minutes and
+    most take a few seconds, so parts of equal count ran 5 to 11 minutes, and
+    a pull request waits for the slowest. Every part works the whole split
+    out for itself from the same files, so together they always run every
+    script exactly once (ties go by name, to come out the same everywhere)."""
+    lists = [[] for _ in range(parts)]
+    load = [0.0] * parts
+    for name in sorted(names, key=lambda n: (-times.get(n, UNTIMED), n)):
+        least = load.index(min(load))
+        lists[least].append(name)
+        load[least] += times.get(name, UNTIMED)
+    return lists
+
+
+def times_in(log: str) -> dict:
+    """The seconds each script took, from what a run of the suite printed (a
+    GitHub job's log has a time in front of each line). Failed ones are left
+    out: they stopped early, or waited for something that never came."""
+    return {name: float(took) for name, took in re.findall(r"(?:^|\s)ok   ?(\w+) +(\d+\.\d)s", log)}
 
 
 def transcript(out: Path):
@@ -88,7 +128,9 @@ def judge(meta: dict, done, steps: list) -> str | None:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*", help="only these scripts (file names without .json)")
-    ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--out-dir", type=Path, help="where the output goes (needed to run anything)")
+    ap.add_argument("--times-from", type=Path, nargs="+", metavar="LOG",
+                    help="run nothing: take the scripts' times from these logs of the suite")
     ap.add_argument("--lists", default=LISTS,
                     help="a trade cache folder with stats-*.json and static-*.json (default: the recorded ones)")
     ap.add_argument("--shard", metavar="I/N",
@@ -101,6 +143,18 @@ def main():
                     help="where the panel shows: other (a monitor besides the main one, or off every screen), off, main")
     a = ap.parse_args()
 
+    if a.times_from:
+        known = {s.stem for s in SUITE.glob("*.json")}
+        times = json.loads(TIMES.read_text(encoding="utf-8"))
+        for log in a.times_from:
+            times.update(times_in(log.read_text(encoding="utf-8", errors="replace")))
+        times = {name: times[name] for name in sorted(times) if name in known}
+        TIMES.write_text(json.dumps(times, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"{TIMES.name}: {len(times)} of {len(known)} scripts timed")
+        return
+    if a.out_dir is None:
+        ap.error("--out-dir is needed")
+
     out_root = a.out_dir.resolve()
     if out_root == REPO or REPO in out_root.parents:
         sys.exit("put --out-dir outside the repository")
@@ -111,13 +165,25 @@ def main():
         if missing:
             sys.exit(f"no such script: {', '.join(sorted(missing))}")
 
+    # What can't run here, before the parts are shared out.
+    skipped = []
+    for script in scripts:
+        needs = set(json.loads(script.read_text(encoding="utf-8")).get("needs", []))
+        if "pob" in needs and a.no_pob:
+            skipped.append((script.stem, "needs PoB"))
+        elif "game" in needs and a.no_game:
+            skipped.append((script.stem, "needs the game's files"))
+    scripts = [s for s in scripts if s.stem not in dict(skipped)]
+
     if a.shard:
         part, parts = (int(n) for n in a.shard.split("/"))
         if not 1 <= part <= parts:
             sys.exit(f"--shard {a.shard}: there is no such part")
-        # Every N-th script rather than a run of them: the slow ones (the
-        # optimizer's) sit next to each other in the alphabet.
-        scripts = scripts[part - 1::parts]
+        # Only what will run is shared out: a script skipped for want of the
+        # game would count for time it doesn't take.
+        times = json.loads(TIMES.read_text(encoding="utf-8"))
+        mine = set(share_out([s.stem for s in scripts], parts, times)[part - 1])
+        scripts = [s for s in scripts if s.stem in mine]
 
     # What's on the screen has signs (a gear, arrows) that a Windows console's
     # own code page lacks: printing one ended the whole run at the first
@@ -127,16 +193,9 @@ def main():
     # Said up front: PoB's numbers, and so some checks, go by its version.
     pob = a.pob_dir or app_pob()
     print(f"PoB: {pob or 'no copy of the app found: give one with --pob-dir'}", flush=True)
-    bad, skipped = [], []
+    bad = []
     for script in scripts:
         meta = json.loads(script.read_text(encoding="utf-8"))
-        needs = set(meta.get("needs", []))
-        if "pob" in needs and a.no_pob:
-            skipped.append((script.stem, "needs PoB"))
-            continue
-        if "game" in needs and a.no_game:
-            skipped.append((script.stem, "needs the game's files"))
-            continue
         out = out_root / script.stem
         # This run's output only: the folder is the suite's own.
         shutil.rmtree(out, ignore_errors=True)
@@ -155,7 +214,7 @@ def main():
                 print(f"     on the screen: {screen}", flush=True)
     for name, why in skipped:
         print(f"skip {name:<28}        {why}")
-    print(f"\n{len(scripts) - len(bad) - len(skipped)} as they should, "
+    print(f"\n{len(scripts) - len(bad)} as they should, "
           f"{len(bad)} not, {len(skipped)} skipped")
     sys.exit(1 if bad else 0)
 

@@ -367,6 +367,8 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   harness_mock.py: a `harness` script against them;
                   harness_suite.py: every script in harness/, each
                   checked to pass, fail where it says, or be refused;
+                  harness_times.json: how long each takes on GitHub, to
+                  share them out evenly over its machines;
                   fake_client_log.py: lines in Client.txt's format;
                   draw_icon.py: draws the icon (Pillow), every size;
                   coverage.py: makes docs/coverage.md, and its page
@@ -495,8 +497,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **CI on pull requests** (back since 2026-12-24, at the user's OK, so builds
   no longer queue on their PC). `.github/workflows/ci.yml` checks every pull
   request (docs aside) on GitHub: fmt, clippy and tests on Linux and
-  Windows, the MSRV, and the harness suite on Windows (all but the scripts
-  that need the game's files). So: open the pull request early, let GitHub do
+  Windows, the MSRV, the harness suite on Windows (all but the scripts
+  that need the game's files), and the `--ignored` tests that run PoB itself
+  (all but those needing a player's own build, and two slow ones of the
+  long search that run weekly: run those by hand after changing it). So: open the pull request early, let GitHub do
   the Windows building and testing, and merge once it is green. Don't build
   on the user's PC for what CI covers. For what's left there (the `"game"`
   scripts, the user's own build, real monitors), download the pull request's
@@ -506,6 +510,13 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `python scripts/harness_suite.py --exe target/ci/poe2-pricer.exe ...`.
   A failed harness job keeps its pictures and dumps as `harness-output-N`.
   CI's PoB and Mesa are pinned in `ci.yml`: raise PoB's when a new one is out.
+  **Keep it fast** (Ches, 2026-12-26): a push cancels the checks going on and
+  starts them over, so push finished work, not each step of it. Merge `main`
+  into a branch when they conflict or `main` changed what the branch builds
+  on, not merely to be up to date: a push's checks already run on the branch
+  merged with `main` as it is then, and a release tests the mix it publishes.
+  The harness's parts are shared out by `scripts/harness_times.json`; when
+  they end minutes apart, take new times (`harness_suite.py --times-from`).
   Releases are `.github/workflows/release.yml`'s: every push to `main` (docs
   aside) raises the patch version, commits that bump to `main`, and
   publishes a release; pull from `main` before branching. Don't bump the
