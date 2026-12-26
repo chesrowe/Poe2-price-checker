@@ -39,6 +39,7 @@ mod self_update;
 mod trade_search;
 mod trader;
 mod tree_art;
+mod waystone;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -784,6 +785,20 @@ enum Command {
         /// window shows them); with --name, that rotation is picked.
         #[arg(long)]
         save: bool,
+        /// Print the answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// What a waystone's mods do to the build, by Path of Building: the
+    /// hits survived, recovery and killing time in a map without mods and
+    /// in this one, and what each mod does (the panel's waystone check).
+    Waystone {
+        /// The waystone's text, as the game copies it (Ctrl+Alt+C).
+        #[arg(long, value_name = "PATH")]
+        file: PathBuf,
+        /// The build file (default: your character's, else the newest).
+        #[arg(long, value_name = "PATH")]
+        build: Option<PathBuf>,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
@@ -1687,6 +1702,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 save,
                 json,
             })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Waystone { file, build, json }) => {
+            let config = load_config(&config_path)?.config;
+            waystone::run(&config, &paths.cache_dir, &parse_file(&file)?, build, json)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Compare {

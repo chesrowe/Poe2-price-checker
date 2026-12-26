@@ -1020,6 +1020,21 @@ impl Calc {
         Ok((edited, Some(backup)))
     }
 
+    /// The build in a map with each of these sets of mods, for the skill
+    /// `main` (plan included); the build stays as it is.
+    pub fn map_effect(
+        &mut self,
+        runs: &[pricer_core::map_effect::Knobs],
+        main: Option<SkillAt>,
+    ) -> Result<pricer_core::map_effect::Answer> {
+        let mut request = json!({ "op": "map_effect", "runs": runs });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's map answer")
+    }
+
     /// PoB's Calcs tab for the skill `main` (plan included).
     pub fn calcs(&mut self, main: Option<SkillAt>) -> Result<CalcsInfo> {
         let mut request = json!({ "op": "calcs" });

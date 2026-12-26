@@ -78,6 +78,11 @@ use worker::{Anchor, ToUi, Worker};
 /// beside; with [`crate::pob_calc::TRADER`], so no panel job replaces it).
 const PLAN: u64 = crate::pob_calc::TRADER | 1 << 59;
 
+/// The bit set in the id of a waystone check's ask (what its mods do to the
+/// character). Each has a count of its own after it, so an answer about the
+/// build before a change, or for a panel since closed, is told apart.
+const MAP: u64 = 1 << 48;
+
 /// The height, in points, the panel is laid out in (the window then fits it).
 const PANEL_ROOM: f32 = 4000.0;
 /// The name the build optimizer's "Open on trade site" goes by, where the
@@ -204,6 +209,8 @@ struct Open {
     pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
+    /// A waystone's mods on the character, once asked.
+    map: Option<panel::MapCheck>,
     /// The build compared with has a plan (edits not saved).
     pob_plan: bool,
     /// Why the last save or drop of that plan failed.
@@ -407,6 +414,8 @@ struct App {
     pob: crate::pob::Watched,
     /// Path of Building's own calculations (a helper process).
     calc: crate::pob_calc::Service,
+    /// How many waystone checks PoB was asked for ([`MAP`]).
+    map_asks: u64,
     /// Importing the character into the PoB build (signed in to GGG).
     importer: crate::pob_import::Importer,
     /// The app's first copy of PoB just came in ([`App::first_pob_copy`]).
@@ -659,6 +668,7 @@ impl App {
             exe: None,
             restart_pending: false,
             restart_now: false,
+            map_asks: 0,
             calc: {
                 let waker = ctx.clone();
                 crate::pob_calc::Service::new(move || waker.request_repaint())
@@ -1439,6 +1449,9 @@ impl App {
     fn first_pob_copy(&mut self, ctx: &egui::Context) {
         self.pob_windows_changed();
         if let Some(open) = self.open.as_mut() {
+            // All of what is asked of PoB goes with the gear compared: it
+            // is what has it asked again.
+            open.yours = None;
             open.pob = None;
         }
         let config = self.config();
@@ -1665,6 +1678,29 @@ impl App {
                     skill: config.pob_skill.clone(),
                     trader: None,
                 });
+            }
+            // A waystone: what its mods do to the character, asked again
+            // (as the gear above) whenever the build or the skill changes.
+            open.map = None;
+            if let (Some(check), true, Some(path)) = (&waystone, build.is_some(), self.pob.path()) {
+                let asked = pricer_core::map_effect::Asked::new(item, check);
+                if !asked.is_empty() {
+                    self.map_asks += 1;
+                    let id = crate::pob_calc::TRADER | MAP | self.map_asks;
+                    self.calc.ask(crate::pob_calc::Job {
+                        id,
+                        calc_dir: self.paths.cache_dir.join("pob-calc"),
+                        build: path.to_owned(),
+                        item: None,
+                        skill: config.pob_skill.clone(),
+                        trader: Some(crate::pob_calc::TraderAsk::MapEffect(asked.runs.clone())),
+                    });
+                    open.map = Some(panel::MapCheck {
+                        id,
+                        asked,
+                        effect: None,
+                    });
+                }
             }
         }
 
@@ -1950,6 +1986,7 @@ impl App {
                                 triage: open.triage.as_ref(),
                                 sockets: open.sockets.as_ref(),
                                 waystone: waystone.as_ref(),
+                                map: open.map.as_ref(),
                                 yours: open.yours.as_deref().unwrap_or_default(),
                                 pob_saved: open.pob_saved.as_deref(),
                                 pob: open.pob.as_ref(),
@@ -2216,6 +2253,7 @@ impl Open {
             yours: None,
             pob_saved: None,
             pob: None,
+            map: None,
             pob_plan: false,
             pob_plan_failed: None,
             triage,
@@ -2612,7 +2650,16 @@ impl eframe::App for App {
                 }
                 continue;
             }
-            if id & build::BUILD != 0 {
+            if id & MAP != 0 {
+                if let Some(map) = self
+                    .open
+                    .as_mut()
+                    .and_then(|o| o.map.as_mut())
+                    .filter(|m| m.id == id)
+                {
+                    map.answered(answer);
+                }
+            } else if id & build::BUILD != 0 {
                 self.build_win.answered(id, answer);
             } else if id & optimizer::OPTIMIZER != 0 {
                 self.optimizer.answered(id, answer);
@@ -2706,10 +2753,10 @@ impl eframe::App for App {
                 .open
                 .as_ref()
                 .is_some_and(|o| !matches!(o.art, Art::Waiting))
-                && !self
-                    .open
-                    .as_ref()
-                    .is_some_and(|o| matches!(o.pob, Some(panel::PobCalc::Asking)))
+                && !self.open.as_ref().is_some_and(|o| {
+                    matches!(o.pob, Some(panel::PobCalc::Asking))
+                        || o.map.as_ref().is_some_and(panel::MapCheck::asking)
+                })
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),

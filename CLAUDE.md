@@ -137,6 +137,8 @@ crates/
                                        beside the words); skills' icons are items::skill_art
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
+    map_effect.rs                      a waystone's mods on the character: each mod -> what PoB
+                                       changes (Knobs), its answers -> "You in this map"
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
@@ -261,6 +263,7 @@ crates/
     trade_search.rs                    `trade-search`: a quick trade search by hand, for agents
     compare.rs                         `compare`: the build and named variants (pob-edit changes,
                                        own rotation) side by side, on a scratch copy; for agents
+    waystone.rs                        `waystone`: what a waystone's mods do to the build
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; app_windows.rs: what each window
