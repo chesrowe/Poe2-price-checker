@@ -3802,6 +3802,19 @@ impl App {
                 }
                 self.settings = Some(settings);
             }
+            settings::Outcome::OpenCredits => {
+                match crate::credits::write(&self.paths.cache_dir) {
+                    Ok(file) => {
+                        if let Some(harness) = &mut self.harness {
+                            harness.opened(file.display().to_string());
+                        } else if let Err(e) = open::that_detached(&file) {
+                            tracing::warn!(error = %e, "could not open the credits");
+                        }
+                    }
+                    Err(e) => settings.status = format!("Could not show the credits: {e}"),
+                }
+                self.settings = Some(settings);
+            }
             settings::Outcome::ForgetSession => {
                 // Forgotten for this run whatever happens to the file.
                 self.session = None;
