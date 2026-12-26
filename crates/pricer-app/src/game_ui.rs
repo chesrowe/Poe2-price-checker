@@ -22,10 +22,14 @@
 //! - `ui/skill-<piece>.png`: the game's skill menu (its Skills panel): a
 //!   skill's row, collapsed and opened, plain and lit, and the sockets its
 //!   gems sit in, untrimmed so the sockets stay where the rows cut them.
+//! - `ui/art/<piece>.<state>[.<part>].png`: every piece of the list any
+//!   window can draw with (`ui_art.txt`): buttons, tabs, frames, icons. New
+//!   art goes there and not here: a line of that list is all it takes.
 //!
 //! Like the icons they are read from the install, never shipped, and are
 //! extracted again when the game's index changes (`ui/source.txt`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -36,7 +40,10 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "skills-inventory";
+const VERSION: &str = "ui-art";
+/// The game's own list of its interface pictures: which part of each file
+/// is the picture (the files are padded).
+const CROPS_IN_GAME: &str = "art/uiimages1.txt";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
 const HUD_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/";
@@ -186,8 +193,60 @@ pub fn skill_file(cache_dir: &Path, piece: &str) -> PathBuf {
     dir(cache_dir).join(format!("skill-{piece}.png"))
 }
 
-/// Every file taken: its path in the game, and the file it becomes.
-fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
+/// A file of a piece of the list ([`crate::ui_art`]), by its name there.
+pub fn piece_file(cache_dir: &Path, name: &str) -> PathBuf {
+    dir(cache_dir).join("art").join(name)
+}
+
+/// What is kept of a file of the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// Its bytes as they are (a font).
+    Bytes,
+    /// The whole picture: every state the same size, what is measured in it
+    /// (the gear, the sockets) in place.
+    Whole,
+    /// The picture without its clear edges ([`trim`]).
+    Trimmed,
+    /// This part of it: x, y, width, height.
+    Part([usize; 4]),
+    /// The part the game itself draws ([`CROPS_IN_GAME`]). Better than
+    /// trimming where a piece has several looks: a glow that reaches further
+    /// when hovered would make that look a little larger than the others,
+    /// and a button would jump under the pointer.
+    GamesCrop,
+}
+
+/// Every file taken: its path in the game, the file it becomes, and what
+/// of it is kept.
+fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf, Keep)> {
+    let pieces = crate::ui_art::pieces().iter().flat_map(|piece| {
+        piece
+            .files()
+            .into_iter()
+            .map(|f| (f.in_game, piece_file(cache_dir, &f.name), Keep::GamesCrop))
+    });
+    own_art(cache_dir)
+        .into_iter()
+        .map(|(path, file)| {
+            let keep = if path == HUD_LEFT_FRONT {
+                Keep::Part(MENU_SURROUND)
+            } else if path.contains(OPTIONS_FILE) || path.starts_with(SKILL_PANEL) {
+                Keep::Whole
+            } else if path.ends_with(".dds") {
+                Keep::Trimmed
+            } else {
+                Keep::Bytes
+            };
+            (path, file, keep)
+        })
+        .chain(pieces)
+        .collect()
+}
+
+/// What this file names itself: the game's path of each, and the file it
+/// becomes.
+fn own_art(cache_dir: &Path) -> Vec<(String, PathBuf)> {
     let fonts = FONTS
         .iter()
         .map(|f| (format!("{FONTS_IN_GAME}{f}.ttf"), font_file(cache_dir, f)));
@@ -260,11 +319,13 @@ pub struct Outcome {
 
 /// Makes sure the fonts and tooltip art are in the cache, extracting them
 /// from the install `game_dir` names (empty: the Steam install found):
-/// quick when they are up to date, about a second when not.
+/// quick when they are up to date, a few seconds when not (some 550 files,
+/// once per patch of the game, in the background).
 pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     let game_dir = install(game_dir)?;
     let dir = dir(cache_dir);
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let art = dir.join("art");
+    std::fs::create_dir_all(&art).with_context(|| format!("creating {}", art.display()))?;
     let stamp = format!("{}{VERSION}\n", stamp(&game_dir)?);
     let wanted = wanted(cache_dir);
     let stamped = std::fs::read_to_string(dir.join(STAMP)).ok();
@@ -275,7 +336,7 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     if let Some(known_failed) = &known_failed
         && wanted
             .iter()
-            .all(|(path, file)| known_failed.contains(path) || file.is_file())
+            .all(|(path, file, _)| known_failed.contains(path) || file.is_file())
     {
         return Ok(Outcome {
             game_dir,
@@ -283,35 +344,53 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
             failed: Vec::new(),
         });
     }
-    let paths: Vec<&str> = wanted.iter().map(|(path, _)| path.as_str()).collect();
-    let files = GameFiles::open_for(&game_dir, &paths)
+    // One picture can be wanted twice (the options gear, in two cuts): it is
+    // read once.
+    let mut by_path: HashMap<&str, Vec<(&Path, Keep)>> = HashMap::new();
+    for (path, file, keep) in &wanted {
+        by_path.entry(path).or_default().push((file, *keep));
+    }
+    let paths: Vec<&str> = by_path.keys().copied().collect();
+    let with_crops: Vec<&str> = paths.iter().copied().chain([CROPS_IN_GAME]).collect();
+    let files = GameFiles::open_for(&game_dir, &with_crops)
         .with_context(|| format!("reading the game's index in {}", game_dir.display()))?;
+    let crops = files
+        .read(CROPS_IN_GAME)
+        .map(|bytes| crops(&bytes, |path| by_path.contains_key(path)))
+        .inspect_err(|e| tracing::warn!(error = %e, "the game's crops not read: trimming"))
+        .unwrap_or_default();
     let mut written = 0;
     let mut failed = Vec::new();
-    for (path, file) in &wanted {
-        let bytes = files.read(path).and_then(|bytes| {
-            if path == HUD_LEFT_FRONT {
-                dds::to_png(&crop(&dds::decode(&bytes)?, MENU_SURROUND)?)
-            } else if path.contains(OPTIONS_FILE) || path.starts_with(SKILL_PANEL) {
-                // Untrimmed: each state the same size, the gear (the
-                // sockets) in place.
-                dds::to_png(&dds::decode(&bytes)?)
-            } else if path.ends_with(".dds") {
-                dds::to_png(&trim(&dds::decode(&bytes)?))
-            } else {
-                Ok(bytes)
+    // The first file that couldn't be written: the disk's fault, not the
+    // game's, so it ends the update instead of counting as not in the game.
+    let mut disk = None;
+    // Bundle by bundle: read one at a time, each of some 550 files would
+    // unpack its whole bundle over again.
+    files.read_each(&paths, |path, bytes| {
+        for &(file, keep) in &by_path[path] {
+            if disk.is_some() {
+                return;
             }
-        });
-        match bytes {
-            Ok(bytes) => {
-                write_atomically(file, &bytes)?;
-                written += 1;
-            }
-            Err(e) => {
-                tracing::warn!(path, error = %e, "not taken from the game");
-                failed.push(path.clone());
+            let kept = bytes
+                .as_ref()
+                .map_err(ToString::to_string)
+                .and_then(|bytes| {
+                    kept(bytes, keep, crops.get(path).copied()).map_err(|e| e.to_string())
+                });
+            match kept {
+                Ok(bytes) => match write_atomically(file, &bytes) {
+                    Ok(()) => written += 1,
+                    Err(e) => disk = Some(e),
+                },
+                Err(e) => {
+                    tracing::warn!(path, error = %e, "not taken from the game");
+                    failed.push(path.to_owned());
+                }
             }
         }
+    });
+    if let Some(e) = disk {
+        return Err(e);
     }
     write_atomically(
         &dir.join(STAMP),
@@ -322,6 +401,59 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
         written,
         failed,
     })
+}
+
+/// What the cache keeps of a game file's `bytes`. `games_crop` is the part
+/// the game draws, when its list has one.
+fn kept(
+    bytes: &[u8],
+    keep: Keep,
+    games_crop: Option<[usize; 4]>,
+) -> std::result::Result<Vec<u8>, pricer_bundle::Error> {
+    if keep == Keep::Bytes {
+        return Ok(bytes.to_vec());
+    }
+    let image = dds::decode(bytes)?;
+    dds::to_png(&match (keep, games_crop) {
+        (Keep::Part(part), _) | (Keep::GamesCrop, Some(part)) => crop(&image, part)?,
+        (Keep::GamesCrop, None) | (Keep::Trimmed, _) => trim(&image),
+        (Keep::Whole | Keep::Bytes, _) => image,
+    })
+}
+
+/// The game's crops (x, y, width, height) of the pictures `wanted` asks for,
+/// by path in lowercase, out of its `uiimages1.txt`: UTF-16 lines of
+/// `"name" "path" left top right bottom`, the last two included.
+fn crops(bytes: &[u8], wanted: impl Fn(&str) -> bool) -> HashMap<String, [usize; 4]> {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    String::from_utf16_lossy(&units)
+        .lines()
+        .filter_map(|line| {
+            // `"name" "path" numbers`: the path is between the third quote
+            // and the fourth.
+            let mut quoted = line.split('"').skip(3);
+            let path = quoted.next()?.to_lowercase();
+            if !wanted(&path) {
+                return None;
+            }
+            let numbers: Vec<usize> = quoted
+                .next()?
+                .split_whitespace()
+                .map(|n| n.parse().ok())
+                .collect::<Option<_>>()?;
+            let [left, top, right, bottom] = numbers[..] else {
+                return None;
+            };
+            let width = (right + 1).checked_sub(left)?;
+            let height = (bottom + 1).checked_sub(top)?;
+            Some((path, [left, top, width, height]))
+        })
+        .collect()
 }
 
 /// The part of `image` at x, y, width, height; an error when it isn't all
@@ -418,9 +550,44 @@ mod tests {
     }
 
     #[test]
-    fn every_piece_has_its_own_file_in_the_ui_folder() {
+    fn the_games_crops_are_read_for_what_is_wanted() {
+        let text = "\"Art/2DArt/A\" \"Art/Textures/A.dds\" 8 0 50 77\r\n\
+                    \"Art/2DArt/B\" \"Art/Textures/B.dds\" 0 0 9 9\r\n\
+                    \"Art/2DArt/C\" \"Art/Textures/C.dds\" 9 9 0 0\r\n\
+                    nonsense\r\n";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let crops = crops(&bytes, |p| p != "art/textures/b.dds");
+        assert_eq!(
+            crops,
+            HashMap::from([("art/textures/a.dds".to_owned(), [8, 0, 43, 78])])
+        );
+    }
+
+    #[test]
+    fn the_list_of_pieces_is_taken_with_the_rest() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
+        assert!(wanted.contains(&(
+            "art/textures/interface/2d/2dart/uiimages/common/4k/buttongenerichoverleft.dds".into(),
+            cache.join("ui").join("art").join("button.hover.left.png"),
+            Keep::GamesCrop,
+        )));
+        // What was taken before the list keeps its own cut.
+        let gear = "ingame/4k/hudoptionspanelnormal.dds";
+        let cuts: Vec<Keep> = wanted
+            .iter()
+            .filter(|(path, ..)| path.ends_with(gear))
+            .map(|(_, _, keep)| *keep)
+            .collect();
+        assert_eq!(cuts, [Keep::Whole, Keep::GamesCrop]);
+        let files: std::collections::HashSet<_> = wanted.iter().map(|(_, f, _)| f).collect();
+        assert_eq!(files.len(), wanted.len(), "no two share a file");
+    }
+
+    #[test]
+    fn every_piece_has_its_own_file_in_the_ui_folder() {
+        let cache = Path::new("cache");
+        let wanted = own_art(cache);
         assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 3 + 14 + 2);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
