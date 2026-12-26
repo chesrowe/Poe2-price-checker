@@ -1,10 +1,10 @@
 {
   "about": "The upgrade watch's strip in the Trader: one box until it is ticked, then it asks for a budget; with one, a single search and a single fetch find crossbows PoB scores better, listed with their price, what they change and \"Travel to hideout\" (the stand-in's instant buyouts only). Seen there, they don't count on the menu. A slot can be left out, the x puts one away for good, and what is ticked is kept in the config.",
   "needs": ["pob"],
+  "config": "trader_uniques = false\nupgrade_skip = [\"Weapon 2\", \"Helmet\", \"Body Armour\", \"Gloves\", \"Boots\", \"Amulet\", \"Ring 1\", \"Ring 2\", \"Belt\", \"Charm 1\", \"Charm 2\", \"Charm 3\", \"Flask 1\", \"Flask 2\"]",
   "live": true,
   "steps": [
     {"session": "harnessstandin1"},
-    {"config": {"trader_uniques": false, "upgrade_skip": ["Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt", "Charm 1", "Charm 2", "Charm 3", "Flask 1", "Flask 2"]}},
     "trader",
     {"wait": "ready"},
     {"expect_no_text": "Better by"},
