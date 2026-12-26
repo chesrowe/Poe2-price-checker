@@ -3,7 +3,9 @@
   "steps": [
     "menu",
     {"wait": "ready"},
-    {"click": {"label": "Loot filter", "role": "Button"}},
+    {"click": {"label": "Settings", "role": "Button"}},
+    {"wait": "ready"},
+    {"click": {"label": "Loot filter", "role": "Tab"}},
     {"wait": "ready"},
     {"expect_state": {"path": "/panel/content/kind", "equals": "loot_filter"}},
     {"expect_state": {"path": "/loot_filter/open", "equals": true}},

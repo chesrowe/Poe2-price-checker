@@ -6,7 +6,7 @@
 //!
 //! - **The runs, their time and deaths** come from the game's log, by way of
 //!   the Road to 100 ([`crate::road::Road::take_runs`]): the log is read once
-//!   for all of the Endgame tracker's tabs. The log goes back further than
+//!   for all of Progress's tabs. The log goes back further than
 //!   the app, so the list is there from the first start.
 //! - **The experience** is GGG's number, which moves only now and then. What
 //!   it moved by is shared over the maps played since ([`Run::gained`]), and

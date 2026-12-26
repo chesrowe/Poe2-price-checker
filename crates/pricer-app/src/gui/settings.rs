@@ -41,7 +41,6 @@ pub struct Settings {
 
 pub enum Outcome {
     Open,
-    Closed,
     Saved(Box<Config>),
     /// Price this item text.
     Price(String),
@@ -148,60 +147,9 @@ const STATUSES: [(ListingStatus, &str); 4] = [
     (ListingStatus::Any, "any"),
 ];
 
-/// The Settings window's viewport (to bring it to the front).
-pub const VIEWPORT: &str = "settings";
-/// The window's title (found by it, to fold it).
-pub const WINDOW_TITLE: &str = "poe2-pricer settings";
-
-/// How the Settings window is made.
-///
-/// Always on top, as every other window of ours is (Market, Campaign,
-/// Character...). It used to be a plain window, and that is why the menu's
-/// Settings row took two clicks (Ches, 2026-12-21): the menu is used with
-/// the game in front, and Windows won't let a window of a program that isn't
-/// in front take the foreground, so a plain window opened *behind* the
-/// game, unseen. Only the second click, which finds the Settings open and
-/// sends them a Focus, brought them up. On top, they show over the game on
-/// the first click, like the rest.
-fn viewport_builder(fold: &mut super::title_bar::Fold) -> egui::ViewportBuilder {
-    super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        .with_inner_size([560.0, 680.0])
-        .with_min_inner_size(fold.least([420.0, 360.0]))
-}
-
-pub fn show(
-    ctx: &egui::Context,
-    s: &mut Settings,
-    paths: &Paths,
-    hotkey_status: &str,
-    fold: &mut super::title_bar::Fold,
-) -> Outcome {
-    let builder = viewport_builder(fold);
-    ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of(VIEWPORT),
-        builder,
-        |ui, _class| {
-            let mut outcome = Outcome::Open;
-            let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-            if bar.closed {
-                return Outcome::Closed;
-            }
-            if bar.folded {
-                return Outcome::Open;
-            }
-            egui::CentralPanel::default().show(ui, |ui| {
-                // Both ways: at a high UI scale, rows can be wider than the window.
-                egui::ScrollArea::both().show(ui, |ui| {
-                    outcome = contents(ui, s, paths, hotkey_status);
-                });
-            });
-            super::title_bar::resize_edges(ui);
-            outcome
-        },
-    )
-}
+/// The title of the window they have when lifted out of Settings.
+pub const WINDOW_TITLE: &str = "General settings";
+pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
 
 pub(super) fn contents(
     ui: &mut egui::Ui,
@@ -414,7 +362,7 @@ pub(super) fn contents(
             )
             .on_hover_text(
                 "Click it when the boss can first be hurt and again at the kill. The times and your \
-                 average are in the Endgame tracker's Boss times.",
+                 average are in the Boss times, in Progress.",
             );
             ui.end_row();
             ui.label("Boss timer key");
@@ -744,23 +692,20 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
             .show(ui, |ui| {
                 let boxes: [(&str, &mut String); 17] = [
                     ("Market at a glance", &mut c.market_hotkey),
-                    ("Loot filter", &mut c.loot_filter_hotkey),
-                    ("Campaign tracker", &mut c.campaign_hotkey),
-                    ("Check-up", &mut c.checkup_hotkey),
-                    ("Endgame tracker", &mut c.road_hotkey),
-                    ("Character (PoB)", &mut c.sheet_hotkey),
-                    ("Calcs (PoB)", &mut c.calcs_hotkey),
-                    ("Skill rotation (PoB)", &mut c.rotation_hotkey),
-                    ("Configuration (PoB)", &mut c.pob_config_hotkey),
-                    ("Skills (PoB)", &mut c.skills_hotkey),
-                    ("Items (PoB)", &mut c.items_hotkey),
-                    (
-                        "Passive tree and next passives (PoB)",
-                        &mut c.pob_tree_hotkey,
-                    ),
-                    ("Build (PoB)", &mut c.build_hotkey),
-                    ("Build optimizer (PoB)", &mut c.optimizer_hotkey),
-                    ("Trade for items (PoB)", &mut c.trader_hotkey),
+                    ("Settings: Loot filter", &mut c.loot_filter_hotkey),
+                    ("Progress: Campaign", &mut c.campaign_hotkey),
+                    ("My character: Check-up", &mut c.checkup_hotkey),
+                    ("Progress: Road to 100", &mut c.road_hotkey),
+                    ("My character: stats", &mut c.sheet_hotkey),
+                    ("My character: Calcs", &mut c.calcs_hotkey),
+                    ("My character: Skill rotation", &mut c.rotation_hotkey),
+                    ("My character: Configuration", &mut c.pob_config_hotkey),
+                    ("My character: Skills", &mut c.skills_hotkey),
+                    ("My character: Items", &mut c.items_hotkey),
+                    ("My character: Passive tree", &mut c.pob_tree_hotkey),
+                    ("My character: Notes and share", &mut c.build_hotkey),
+                    ("Upgrades: Optimizer", &mut c.optimizer_hotkey),
+                    ("Upgrades: Trade for items", &mut c.trader_hotkey),
                     ("Crafting simulator", &mut c.craft_hotkey),
                     ("Settings", &mut c.settings_hotkey),
                 ];
@@ -798,16 +743,6 @@ pub fn pob_copy_line(cache_dir: &std::path::Path) -> PobCopyLine {
 
 #[cfg(test)]
 mod tests {
-    /// The menu's Settings row opened the window behind the game until a
-    /// second click (Ches, 2026-12-21): it must be on top, as the others are.
-    #[test]
-    fn the_settings_window_stays_on_top_of_the_game() {
-        assert_eq!(
-            super::viewport_builder(&mut Default::default()).window_level,
-            Some(egui::WindowLevel::AlwaysOnTop)
-        );
-    }
-
     use super::*;
 
     #[test]

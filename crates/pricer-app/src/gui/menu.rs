@@ -64,7 +64,7 @@ const TIP_IDLE: &str = "Hover a row to see what it opens";
 const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button";
 
 /// A window the menu opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Entry {
     Market,
     LootFilter,
@@ -83,10 +83,29 @@ pub enum Entry {
     Trader,
     Craft,
     Settings,
+    /// The build's history: a tab beside `Build`, with no hotkey.
+    History,
+    /// The rest of the log's screens: tabs beside `Road`, with no hotkeys.
+    Maps,
+    Deaths,
+    BossTimes,
+    /// The window with what the game's log tells: the campaign, then the
+    /// endgame. (Ches's plan names it: the campaign made "Endgame tracker",
+    /// what the last four tabs were called, a poor fit.)
+    Progress,
+    /// The window with the app's settings and the loot filter as its tabs.
+    /// `Settings` is the first of them.
+    Setup,
+    /// The window about the character playing: its build's screens as tabs,
+    /// its sheet (`Sheet`) beside them.
+    Character,
+    /// The window with the optimizer and the Trader as its tabs. It has no
+    /// hotkey of its own: each tab's opens it there.
+    Upgrades,
 }
 
 impl Entry {
-    /// Every entry, in the list's order.
+    /// Every screen with a hotkey, in the order of `Config::window_hotkeys`.
     pub const ALL: [Entry; 17] = [
         Entry::Market,
         Entry::LootFilter,
@@ -107,13 +126,82 @@ impl Entry {
         Entry::Settings,
     ];
 
+    /// The list's rows (and the tray's), in order: the windows. What is a
+    /// tab of one has no row of its own (Ches, 2026-12-26: as few windows
+    /// as possible).
+    pub const ROWS: [Entry; 6] = [
+        Entry::Market,
+        Entry::Character,
+        Entry::Upgrades,
+        Entry::Craft,
+        Entry::Progress,
+        Entry::Setup,
+    ];
+
+    /// The windows with tabs, and theirs in order.
+    pub const TABBED: [(Entry, &'static [Entry]); 4] = [
+        (
+            Entry::Character,
+            &[
+                // What to fix first, then what the character has, then how
+                // the numbers come about.
+                Entry::Checkup,
+                Entry::Items,
+                Entry::Skills,
+                Entry::Tree,
+                Entry::Rotation,
+                Entry::PobConfig,
+                Entry::Calcs,
+                Entry::History,
+                Entry::Build,
+            ],
+        ),
+        (Entry::Upgrades, &[Entry::Optimizer, Entry::Trader]),
+        (
+            Entry::Progress,
+            &[
+                Entry::Campaign,
+                Entry::Road,
+                Entry::Maps,
+                Entry::Deaths,
+                Entry::BossTimes,
+            ],
+        ),
+        (Entry::Setup, &[Entry::Settings, Entry::LootFilter]),
+    ];
+
+    /// Its name on its tab, where the window's title says the rest.
+    pub fn tab_label(self) -> &'static str {
+        match self {
+            Entry::Optimizer => "Optimizer",
+            Entry::Trader => "Trade for items",
+            Entry::Checkup => "Check-up",
+            Entry::Items => "Items",
+            Entry::Skills => "Skills",
+            Entry::Tree => "Passive tree",
+            Entry::Rotation => "Skill rotation",
+            Entry::PobConfig => "Configuration",
+            Entry::Calcs => "Calcs",
+            Entry::Build => "Notes and share",
+            Entry::History => "History",
+            Entry::Campaign => "Campaign",
+            Entry::Settings => "General",
+            other => other.label(),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Entry::Market => "Market at a glance",
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Checkup => "Check-up: what to fix",
-            Entry::Road => "Endgame tracker",
+            Entry::Road => "Road to 100",
+            Entry::Maps => "Maps",
+            Entry::Deaths => "Death journal",
+            Entry::BossTimes => "Boss times",
+            Entry::Progress => "Progress",
+            Entry::Setup => "Settings",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
             Entry::Rotation => "Skill rotation (PoB)",
@@ -121,15 +209,18 @@ impl Entry {
             Entry::Skills => "Skills (PoB)",
             Entry::Items => "Items (PoB)",
             Entry::Tree => "Passive tree and next passives (PoB)",
+            Entry::History => "Build history",
             Entry::Build => "Build (PoB)",
             Entry::Optimizer => "Build optimizer (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Settings => "Settings",
+            Entry::Character => "My character",
+            Entry::Upgrades => "Upgrades",
         }
     }
 
-    fn tip(self) -> &'static str {
+    pub fn tip(self) -> &'static str {
         match self {
             Entry::Market => "poe.ninja's prices by category, your favourites and recent checks",
             Entry::LootFilter => {
@@ -140,9 +231,15 @@ impl Entry {
             Entry::Checkup => {
                 "What's wrong with the character you're playing, worst first, and how to fix each"
             }
-            Entry::Road => {
-                "Your pace to level 100, what killed you before, and how long your bosses take"
+            Entry::Road => "Your XP an hour, the maps to your next level, what a death costs",
+            Entry::Maps => "Which maps and waystone mods suit you: time, deaths and XP",
+            Entry::Deaths => "Every death: when, where, and what killed you",
+            Entry::BossTimes => "How long your bosses take to die, by the hourglass timer",
+            Entry::Progress => {
+                "What you've done and what's next: the campaign's rewards, the road to \
+                 100, your maps, deaths and boss times"
             }
+            Entry::Setup => "The app's settings and the loot filter",
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
             }
@@ -158,6 +255,7 @@ impl Entry {
                 "Let Path of Building search support gems, uniques and passives for the \
                  most damage, defence or any of its stats (it runs in the background)"
             }
+            Entry::History => "How your damage and toughness grew, and what changed when",
             Entry::Build => {
                 "The build's notes, its build code, and a pobb.in or \
                  poe.ninja link to share it"
@@ -182,6 +280,14 @@ impl Entry {
                 "The crafting simulator: the item last opened in it, or one from any base"
             }
             Entry::Settings => "The app's settings",
+            Entry::Character => {
+                "Your character: what to fix, items, skills, passives, the skill \
+                 rotation, and every number behind them"
+            }
+            Entry::Upgrades => {
+                "What to change next: the build optimizer, and the best items on \
+                 the trade site for each slot"
+            }
         }
     }
 }
@@ -614,9 +720,26 @@ mod tests {
         assert!(outside((5, 5), &[]), "nothing found: anywhere is outside");
     }
 
+    /// Folding windows into tabs loses none: each screen with a hotkey is a
+    /// row of its own or a tab of one, never both (the character's sheet is
+    /// beside the tabs).
+    #[test]
+    fn every_screen_is_a_row_or_a_tab_of_one() {
+        for entry in Entry::ALL {
+            let windows = Entry::TABBED
+                .iter()
+                .filter(|(window, tabs)| Entry::ROWS.contains(window) && tabs.contains(&entry))
+                .count();
+            let rows = Entry::ROWS.iter().filter(|e| **e == entry).count();
+            // Beside My character's tabs, whichever is shown.
+            let sheet = usize::from(entry == Entry::Sheet);
+            assert_eq!(windows + rows + sheet, 1, "{entry:?}");
+        }
+    }
+
     /// Every row, as the list shows them, with a hotkey on each.
     fn every_row() -> Vec<Row> {
-        Entry::ALL
+        Entry::ROWS
             .iter()
             .map(|&entry| Row {
                 entry,
@@ -667,11 +790,6 @@ mod tests {
                 );
             }
         });
-        assert!(
-            m.width > 260.0,
-            "the optimizer's label alone needs more: {}",
-            m.width
-        );
     }
 
     /// Every description fits the area under the rows, wrapped at its
@@ -680,10 +798,10 @@ mod tests {
     fn every_description_fits_under_the_rows() {
         let ctx = egui::Context::default();
         let mut rows = every_row();
-        rows[12].enabled = false;
+        rows[3].enabled = false;
         let m = measure(&ctx, &rows, &egui::FontId::proportional(16.0));
         ctx.fonts_mut(|fonts| {
-            for tip in Entry::ALL
+            for tip in Entry::ROWS
                 .iter()
                 .map(|e| e.tip())
                 .chain([TIP_DISABLED, TIP_IDLE])

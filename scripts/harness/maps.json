@@ -1,5 +1,5 @@
 {
-  "about": "The map tracker (Ches, 2026-12-26), a tab of the Endgame tracker: maps from the game's log with their time and deaths, by map, by waystone mod and one by one. A waystone price checked inside a map is a drop and goes with nothing; one checked in the hideout is shown as the next map's, goes with that map alone, and can be taken off. A map can be taken out of the averages.",
+  "about": "The map tracker (Ches, 2026-12-26), a tab of Progress: maps from the game's log with their time and deaths, by map, by waystone mod and one by one. A waystone price checked inside a map is a drop and goes with nothing; one checked in the hideout is shown as the next map's, goes with that map alone, and can be taken off. A map can be taken out of the averages.",
   "config": "omen_reminders = false\ndeath_pictures = false",
   "steps": [
     "maps",

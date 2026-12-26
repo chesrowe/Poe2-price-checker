@@ -202,43 +202,6 @@ impl Sheet {
 /// The window's least size, in points.
 pub const MIN_SIZE: [f32; 2] = [300.0, 300.0];
 
-/// Draws the window; a drag begun on its bar or an edge, for the app to
-/// follow (it never takes the keyboard, so Windows won't move it).
-pub fn window(
-    ctx: &egui::Context,
-    s: &mut Sheet,
-    fold: &mut super::title_bar::Fold,
-) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard.
-        .with_active(false)
-        .with_inner_size([360.0, 800.0])
-        .with_min_inner_size(fold.least(MIN_SIZE));
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("sheet"),
-            builder,
-            |ui, _class| {
-                let bar = super::title_bar::show(ui, WINDOW_TITLE, fold);
-                if bar.closed {
-                    s.open = false;
-                    return;
-                }
-                if bar.folded {
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, s, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-            },
-        )
-    });
-    hold
-}
-
 /// PoB's coloured text, as one label (`^7`, white in PoB, is the
 /// ordinary text colour here).
 pub(super) fn coloured(ui: &Ui, text: &str) -> egui::text::LayoutJob {
@@ -333,7 +296,17 @@ pub(super) fn breakdown_tip(ui: &mut Ui, b: Option<&Result<Breakdown, String>>) 
 
 /// The window's contents: in its window, or in the panel for a harness
 /// run. The stats are at most `height` tall.
-pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
+/// What the character's stats are drawn beside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beside {
+    /// Nothing: a window of their own.
+    Nothing,
+    /// A tab of My character, which says whose build it is; `plan`: and has
+    /// the plan's Save and Drop, which are then not drawn twice.
+    Tab { plan: bool },
+}
+
+pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32, beside: Beside) {
     if let Some(problem) = &s.problem {
         super::no_build::show(ui, problem);
         return;
@@ -363,10 +336,10 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
             ui.spinner();
         }
     });
-    if let Some(whose) = &s.whose {
+    if let Some(whose) = s.whose.as_ref().filter(|_| beside == Beside::Nothing) {
         ui.label(RichText::new(format!("Path of Building's numbers for {whose}.")).color(MUTED));
     }
-    if let Some(m) = &s.mismatch {
+    if let Some(m) = s.mismatch.as_ref().filter(|_| beside == Beside::Nothing) {
         ui.colored_label(BAD, m);
     }
     if let Some(points) = info.points_text() {
@@ -376,7 +349,7 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
         }
     }
     let mut plan = None;
-    if info.edits.unsaved {
+    if info.edits.unsaved && beside != (Beside::Tab { plan: true }) {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(BAD, "Planned changes not saved; the numbers include them.");
             if ui

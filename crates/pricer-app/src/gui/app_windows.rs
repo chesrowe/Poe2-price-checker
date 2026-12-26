@@ -96,10 +96,7 @@ impl App {
     pub(super) fn show_trader(&mut self, ctx: &egui::Context) {
         let config = self.config();
         self.trader.configure(&config);
-        if !self.trader.open {
-            self.trader_iconed = false;
-            self.trader_window = Placed::default();
-        } else {
+        if self.trader.open {
             let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(_), Some(path)) => {
@@ -186,18 +183,9 @@ impl App {
         if !self.trader.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        trader::window(
-            ctx,
-            &mut self.trader,
-            &mut self.upgrades,
-            &mut self.trader_window.fold,
-        );
-        self.trader_window.follow_fold(trader::WINDOW_TITLE);
-        if !self.trader_iconed
-            && let Some(window) = win::find(trader::WINDOW_TITLE)
-        {
-            self.trader_iconed = win::use_exe_icon(window);
-        }
+        self.draw_window(ctx, menu::Entry::Trader, None, |app, ui| {
+            trader::contents(ui, &mut app.trader, &mut app.upgrades, f32::INFINITY);
+        });
     }
 
     /// The upgrade watch: its settings kept, a look started when one is due
@@ -275,8 +263,7 @@ impl App {
         if press == upgrade_watch::Press::Open {
             // As from the menu: a harness run shows the window in the
             // panel the note was in, which so mustn't close first.
-            self.trader.open = false;
-            self.menu_pick(menu::Entry::Trader);
+            self.show_entry(menu::Entry::Trader);
         } else if in_panel {
             self.open = None;
         }
@@ -473,8 +460,6 @@ impl App {
             self.open_place(place);
         }
         if !self.checkup.open {
-            self.checkup_iconed = false;
-            self.checkup_window = Placed::default();
             self.checkup_missed = None;
         } else {
             let mark = Mark::Saved(self.pob.saved());
@@ -495,52 +480,24 @@ impl App {
         if !self.checkup.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = checkup::window(ctx, &mut self.checkup, &mut self.checkup_window.fold);
-        self.checkup_window.follow_fold(checkup::WINDOW_TITLE);
-        let saved = [
-            config.checkup_window_x,
-            config.checkup_window_y,
-            config.checkup_window_width,
-            config.checkup_window_height,
-        ];
-        let min = points_to_pixels(ctx, checkup::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.checkup_window
-                .keep(self.checkup.open, checkup::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Check-up window is", |c| {
-                (c.checkup_window_x, c.checkup_window_y) = (x, y);
-                (c.checkup_window_width, c.checkup_window_height) = (w, h);
-            });
-        }
-        if self.checkup_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(checkup::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.checkup_iconed {
-                self.checkup_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::Checkup, None, |app, ui| {
+            checkup::contents(ui, &mut app.checkup, f32::INFINITY);
+        });
     }
 
-    /// Opens the window a Check-up finding is fixed in. One open already is
-    /// left as it is (the menu's row, which this goes by, would close it).
+    /// Opens the window a Check-up finding is fixed in, on its tab. One open
+    /// already stays open.
     fn open_place(&mut self, place: pricer_core::checkup::Place) {
         use pricer_core::checkup::Place;
-        let (entry, open) = match place {
-            Place::Tree => (menu::Entry::Tree, self.pob_tree.open),
-            Place::Skills => (menu::Entry::Skills, self.skills.open),
-            Place::Items => (menu::Entry::Items, self.items.open),
-            Place::Optimizer => (menu::Entry::Optimizer, self.optimizer.open),
-            Place::Trader => (menu::Entry::Trader, self.trader.open),
-            Place::Campaign => (menu::Entry::Campaign, self.campaign.open),
+        let entry = match place {
+            Place::Tree => menu::Entry::Tree,
+            Place::Skills => menu::Entry::Skills,
+            Place::Items => menu::Entry::Items,
+            Place::Optimizer => menu::Entry::Optimizer,
+            Place::Trader => menu::Entry::Trader,
+            Place::Campaign => menu::Entry::Campaign,
         };
-        // A harness run shows one window at a time, in the panel.
-        if !open || self.harness.is_some() {
-            self.menu_pick(entry);
-        }
+        self.show_entry(entry);
     }
 
     /// The Character window, while open (in the panel for a harness run):
@@ -556,10 +513,7 @@ impl App {
         {
             tracing::warn!("no PoB build for the plan");
         }
-        if !self.sheet.open {
-            self.sheet_iconed = false;
-            self.sheet_window = Placed::default();
-        } else {
+        if self.sheet.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.sheet, &mut a.sheet_build));
         }
@@ -568,34 +522,9 @@ impl App {
         if !self.sheet.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = sheet::window(ctx, &mut self.sheet, &mut self.sheet_window.fold);
-        self.sheet_window.follow_fold(sheet::WINDOW_TITLE);
-        let saved = [
-            config.sheet_window_x,
-            config.sheet_window_y,
-            config.sheet_window_width,
-            config.sheet_window_height,
-        ];
-        let min = points_to_pixels(ctx, sheet::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.sheet_window
-                .keep(self.sheet.open, sheet::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Character window is", |c| {
-                (c.sheet_window_x, c.sheet_window_y) = (x, y);
-                (c.sheet_window_width, c.sheet_window_height) = (w, h);
-            });
-        }
-        if self.sheet_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(sheet::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.sheet_iconed {
-                self.sheet_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::Sheet, None, |app, ui| {
+            sheet::contents(ui, &mut app.sheet, f32::INFINITY, sheet::Beside::Nothing);
+        });
     }
 
     /// The Calcs window, while open (in the panel for a harness run):
@@ -606,10 +535,7 @@ impl App {
         if let Some(skill) = self.calcs.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
         }
-        if !self.calcs.open {
-            self.calcs_iconed = false;
-            self.calcs_window = Placed::default();
-        } else {
+        if self.calcs.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.calcs, &mut a.calcs_build));
         }
@@ -618,54 +544,18 @@ impl App {
         if !self.calcs.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = calcs::window(ctx, &mut self.calcs, &mut self.calcs_window.fold);
-        self.calcs_window.follow_fold(calcs::WINDOW_TITLE);
-        let saved = [
-            config.calcs_window_x,
-            config.calcs_window_y,
-            config.calcs_window_width,
-            config.calcs_window_height,
-        ];
-        let min = points_to_pixels(ctx, calcs::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.calcs_window
-                .keep(self.calcs.open, calcs::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Calcs window is", |c| {
-                (c.calcs_window_x, c.calcs_window_y) = (x, y);
-                (c.calcs_window_width, c.calcs_window_height) = (w, h);
-            });
-        }
-        if self.calcs_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(calcs::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.calcs_iconed {
-                self.calcs_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::Calcs, None, |app, ui| {
+            calcs::contents(ui, &mut app.calcs, f32::INFINITY);
+        });
     }
 
     /// The Skill rotation window, while open (in the panel for a harness run):
     /// asked again when the build is saved, switched or planned on.
     pub(super) fn show_rotation(&mut self, ctx: &egui::Context) {
-        let config = self.config();
         self.rotation_clipboard();
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));
-        if !self.rotation.open {
-            self.rotation_iconed = false;
-            self.rotation_window = Placed::default();
-            // Closed while its name box was typed in: the keyboard goes
-            // back to the game, as from the other windows.
-            if std::mem::take(&mut self.rotation.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        } else {
+        if self.rotation.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.rotation, &mut a.rotation_build));
         }
@@ -674,39 +564,9 @@ impl App {
         if !self.rotation.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = rotation::window(ctx, &mut self.rotation, &mut self.rotation_window.fold);
-        self.rotation_window.follow_fold(rotation::WINDOW_TITLE);
-        let saved = [
-            config.rotation_window_x,
-            config.rotation_window_y,
-            config.rotation_window_width,
-            config.rotation_window_height,
-        ];
-        let min = points_to_pixels(ctx, rotation::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.rotation_window
-                .keep(self.rotation.open, rotation::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Skill rotation window is", |c| {
-                (c.rotation_window_x, c.rotation_window_y) = (x, y);
-                (c.rotation_window_width, c.rotation_window_height) = (w, h);
-            });
-        }
-        if self.rotation_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(rotation::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while the rotation's name box is typed in: then the
-            // window takes the keyboard (and gives it back after), or the
-            // keys would go to the game and the box couldn't be renamed.
-            self.keyboard_while_typing(window, self.rotation.typing, |me| {
-                &mut me.rotation.keyboard
-            });
-            if !self.rotation_iconed {
-                self.rotation_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::Rotation, None, |app, ui| {
+            rotation::contents(ui, &mut app.rotation, f32::INFINITY);
+        });
     }
 
     /// The Skill rotation window's Copy rotation and Paste rotation.
@@ -745,17 +605,12 @@ impl App {
     /// A window of the app's that leaves the keyboard with the game takes
     /// it while one of its text boxes is typed in (as the panel does), and
     /// gives it back to the game after. `given`: whether it has it now.
-    pub(super) fn keyboard_while_typing(
-        &mut self,
-        window: Window,
-        typing: bool,
-        given: impl Fn(&mut Self) -> &mut bool,
-    ) {
+    pub(super) fn keyboard_while_typing(&self, window: Window, typing: bool, given: &mut bool) {
         win::set_styles(window, !typing);
-        if *given(self) == typing {
+        if *given == typing {
             return;
         }
-        *given(self) = typing;
+        *given = typing;
         let in_front = win::foreground().map(|(w, _)| w);
         if let Some(to) = hand_keyboard(typing, window, self.game, in_front) {
             win::activate(to);
@@ -810,15 +665,7 @@ impl App {
                 self.pob_config.failed = Some("no build yet".into());
             }
         }
-        if !self.pob_config.open {
-            self.pob_config_iconed = false;
-            self.pob_config_window = Placed::default();
-            if std::mem::take(&mut self.pob_config.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        } else {
+        if self.pob_config.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.pob_config, &mut a.pob_config_build));
         }
@@ -827,40 +674,9 @@ impl App {
         if !self.pob_config.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = pob_config::window(ctx, &mut self.pob_config, &mut self.pob_config_window.fold);
-        self.pob_config_window.follow_fold(pob_config::WINDOW_TITLE);
-        let saved = [
-            config.pob_config_window_x,
-            config.pob_config_window_y,
-            config.pob_config_window_width,
-            config.pob_config_window_height,
-        ];
-        let min = points_to_pixels(ctx, pob_config::MIN_SIZE);
-        if let Some([x, y, w, h]) = self.pob_config_window.keep(
-            self.pob_config.open,
-            pob_config::WINDOW_TITLE,
-            saved,
-            hold,
-            min,
-        ) {
-            self.change_config("where the Configuration window is", |c| {
-                (c.pob_config_window_x, c.pob_config_window_y) = (x, y);
-                (c.pob_config_window_width, c.pob_config_window_height) = (w, h);
-            });
-        }
-        if self.pob_config_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(pob_config::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while Find or a Custom Modifiers box is typed in.
-            self.keyboard_while_typing(window, self.pob_config.typing, |me| {
-                &mut me.pob_config.keyboard
-            });
-            if !self.pob_config_iconed {
-                self.pob_config_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::PobConfig, None, |app, ui| {
+            pob_config::contents(ui, &mut app.pob_config, f32::INFINITY);
+        });
     }
 
     /// The Skills window, while open (in the panel for a harness run):
@@ -879,15 +695,7 @@ impl App {
                 self.skills.failed = Some("no build yet".into());
             }
         }
-        if !self.skills.open {
-            self.skills_iconed = false;
-            self.skills_window = Placed::default();
-            if std::mem::take(&mut self.skills.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        } else {
+        if self.skills.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.skills, &mut a.skills_build));
         }
@@ -896,35 +704,9 @@ impl App {
         if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = skills::window(ctx, &mut self.skills, &mut self.skills_window.fold);
-        self.skills_window.follow_fold(skills::WINDOW_TITLE);
-        let saved = [
-            config.skills_window_x,
-            config.skills_window_y,
-            config.skills_window_width,
-            config.skills_window_height,
-        ];
-        let min = points_to_pixels(ctx, skills::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.skills_window
-                .keep(self.skills.open, skills::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Skills window is", |c| {
-                (c.skills_window_x, c.skills_window_y) = (x, y);
-                (c.skills_window_width, c.skills_window_height) = (w, h);
-            });
-        }
-        if self.skills_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(skills::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while a gem's name or a label is typed in.
-            self.keyboard_while_typing(window, self.skills.typing, |me| &mut me.skills.keyboard);
-            if !self.skills_iconed {
-                self.skills_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::Skills, None, |app, ui| {
+            skills::contents(ui, &mut app.skills, f32::INFINITY);
+        });
     }
 
     /// The Items window, while open (in the panel for a harness run):
@@ -950,15 +732,7 @@ impl App {
                 self.items.failed = Some("no build yet".into());
             }
         }
-        if !self.items.open {
-            self.items_iconed = false;
-            self.items_window = Placed::default();
-            if std::mem::take(&mut self.items.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        } else {
+        if self.items.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.items, &mut a.items_build));
         }
@@ -967,35 +741,9 @@ impl App {
         if !self.items.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = items::window(ctx, &mut self.items, &mut self.items_window.fold);
-        self.items_window.follow_fold(items::WINDOW_TITLE);
-        let saved = [
-            config.items_window_x,
-            config.items_window_y,
-            config.items_window_width,
-            config.items_window_height,
-        ];
-        let min = points_to_pixels(ctx, items::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.items_window
-                .keep(self.items.open, items::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Items window is", |c| {
-                (c.items_window_x, c.items_window_y) = (x, y);
-                (c.items_window_width, c.items_window_height) = (w, h);
-            });
-        }
-        if self.items_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(items::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while an item is pasted in.
-            self.keyboard_while_typing(window, self.items.typing, |me| &mut me.items.keyboard);
-            if !self.items_iconed {
-                self.items_iconed = win::use_exe_icon(window);
-            }
-        }
+        self.draw_window(ctx, menu::Entry::Items, None, |app, ui| {
+            items::contents(ui, &mut app.items, f32::INFINITY);
+        });
     }
 
     /// The build optimizer: its window while open (in the panel for a
@@ -1124,7 +872,8 @@ impl App {
         if let Some(preview) = self.optimizer.take_show_tree() {
             self.pob_tree.show(Some(preview));
             self.pob_tree.open = true;
-            self.pob_tree_window.fold.open_out();
+            // Not `show_entry`: a harness run stays on the optimizer.
+            self.window_asks.push((menu::Entry::Tree, shell::Act::Show));
         }
         if self.optimizer.take_prices_ask() {
             self.worker.unique_prices();
@@ -1171,15 +920,7 @@ impl App {
             }
         }
         self.optimizer.build_now = self.pob.path().map(std::path::Path::to_owned);
-        if !self.optimizer.open {
-            self.optimizer_iconed = false;
-            self.optimizer_window = Placed::default();
-            if std::mem::take(&mut self.optimizer.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        } else {
+        if self.optimizer.open {
             let build = self.pob.current(&crate::pob::place());
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
@@ -1230,40 +971,10 @@ impl App {
         if !self.optimizer.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = optimizer::window(ctx, &mut self.optimizer, &mut self.optimizer_window.fold);
-        self.optimizer_window.follow_fold(optimizer::WINDOW_TITLE);
-        let saved = [
-            config.optimizer_window_x,
-            config.optimizer_window_y,
-            config.optimizer_window_width,
-            config.optimizer_window_height,
-        ];
-        let min = points_to_pixels(ctx, optimizer::MIN_SIZE);
-        if let Some([x, y, w, h]) = self.optimizer_window.keep(
-            self.optimizer.open,
-            optimizer::WINDOW_TITLE,
-            saved,
-            hold,
-            min,
-        ) {
-            self.change_config("where the build optimizer is", |c| {
-                (c.optimizer_window_x, c.optimizer_window_y) = (x, y);
-                (c.optimizer_window_width, c.optimizer_window_height) = (w, h);
-            });
-        }
-        if self.optimizer_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(optimizer::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while a passive is looked for.
-            self.keyboard_while_typing(window, self.optimizer.typing, |me| {
-                &mut me.optimizer.keyboard
-            });
-            if !self.optimizer_iconed {
-                self.optimizer_iconed = win::use_exe_icon(window);
-            }
-        }
+        let folded = self.optimizer.bar_title();
+        self.draw_window(ctx, menu::Entry::Optimizer, Some(folded), |app, ui| {
+            optimizer::contents(ui, &mut app.optimizer, f32::INFINITY);
+        });
     }
 
     /// The Build window, while open (in the panel for a harness run):
@@ -1289,15 +1000,7 @@ impl App {
                 tracing::warn!(error = %e, "could not open the browser");
             }
         }
-        if !self.build_win.open {
-            self.build_win_iconed = false;
-            self.build_win_window = Placed::default();
-            if std::mem::take(&mut self.build_win.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        } else {
+        if self.build_win.open {
             let mark = Mark::Saved(self.pob.saved());
             self.follow_build(mark, |a| (&mut a.build_win, &mut a.build_win_build));
         }
@@ -1306,7 +1009,12 @@ impl App {
                 c.build_history_damage = of.clone();
             });
         }
-        if self.build_win.open && self.build_win.tab == build::Tab::History {
+        let history = if self.harness.is_some() {
+            self.build_win.open && self.build_win.tab == build::Tab::History
+        } else {
+            self.on_screen(menu::Entry::History)
+        };
+        if history {
             let character = self
                 .pob
                 .current(&crate::pob::place())
@@ -1327,35 +1035,12 @@ impl App {
         if !self.build_win.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = build::window(ctx, &mut self.build_win, &mut self.build_win_window.fold);
-        self.build_win_window.follow_fold(build::WINDOW_TITLE);
-        let saved = [
-            config.build_window_x,
-            config.build_window_y,
-            config.build_window_width,
-            config.build_window_height,
-        ];
-        let min = points_to_pixels(ctx, build::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.build_win_window
-                .keep(self.build_win.open, build::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Build window is", |c| {
-                (c.build_window_x, c.build_window_y) = (x, y);
-                (c.build_window_width, c.build_window_height) = (w, h);
-            });
-        }
-        if self.build_win_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(build::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while the notes are typed in.
-            self.keyboard_while_typing(window, self.build_win.typing, |me| {
-                &mut me.build_win.keyboard
-            });
-            if !self.build_win_iconed {
-                self.build_win_iconed = win::use_exe_icon(window);
+        for entry in [menu::Entry::Build, menu::Entry::History] {
+            if self.on_screen(entry) {
+                self.draw_window(ctx, entry, None, |app, ui| {
+                    let tab = build::Tab::of(entry);
+                    build::contents(ui, &mut app.build_win, tab, f32::INFINITY);
+                });
             }
         }
     }
@@ -1395,15 +1080,6 @@ impl App {
         if self.pob_tree.take_import() {
             self.import_pressed(ctx, &config);
         }
-        if !self.pob_tree.open {
-            self.pob_tree_iconed = false;
-            self.pob_tree_window = Placed::default();
-            if std::mem::take(&mut self.pob_tree.keyboard)
-                && let Some(game) = self.game
-            {
-                win::activate(game);
-            }
-        }
         // Closed too, while Next passives are still being worked out.
         if self.pob_tree.watching() {
             // By what it says, not when it was saved: the import writes an
@@ -1418,37 +1094,10 @@ impl App {
         if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = tree::window(ctx, &mut self.pob_tree, &mut self.pob_tree_window.fold);
-        self.pob_tree_window.follow_fold(tree::WINDOW_TITLE);
-        let saved = [
-            config.pob_tree_window_x,
-            config.pob_tree_window_y,
-            config.pob_tree_window_width,
-            config.pob_tree_window_height,
-        ];
-        let min = points_to_pixels(ctx, tree::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.pob_tree_window
-                .keep(self.pob_tree.open, tree::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the passive tree is", |c| {
-                (c.pob_tree_window_x, c.pob_tree_window_y) = (x, y);
-                (c.pob_tree_window_width, c.pob_tree_window_height) = (w, h);
-            });
-        }
-        if self.pob_tree_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(tree::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard,
-            // but while a passive is looked for.
-            self.keyboard_while_typing(window, self.pob_tree.typing, |me| {
-                &mut me.pob_tree.keyboard
-            });
-            if !self.pob_tree_iconed {
-                self.pob_tree_iconed = win::use_exe_icon(window);
-            }
-        }
+        let folded = self.pob_tree.bar_title();
+        self.draw_window(ctx, menu::Entry::Tree, Some(folded), |app, ui| {
+            tree::contents(ui, &mut app.pob_tree, f32::INFINITY);
+        });
     }
 
     /// The Loot filter: kept written on its schedule, open or not; its
@@ -1474,22 +1123,10 @@ impl App {
         if self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        if !self.loot_filter.open {
-            self.loot_filter_iconed = false;
-            self.loot_filter_window = Placed::default();
-            return;
-        }
-        loot_filter::window(
-            ctx,
-            &mut self.loot_filter,
-            &mut self.loot_filter_window.fold,
-        );
-        self.loot_filter_window
-            .follow_fold(loot_filter::WINDOW_TITLE);
-        if !self.loot_filter_iconed
-            && let Some(window) = win::find(loot_filter::WINDOW_TITLE)
-        {
-            self.loot_filter_iconed = win::use_exe_icon(window);
+        if self.loot_filter.open {
+            self.draw_window(ctx, menu::Entry::LootFilter, None, |app, ui| {
+                loot_filter::contents(ui, &mut app.loot_filter, f32::INFINITY);
+            });
         }
     }
 
@@ -1505,17 +1142,10 @@ impl App {
             return;
         }
         self.campaign.notice_open();
-        if !self.campaign.open {
-            self.campaign_iconed = false;
-            self.campaign_window = Placed::default();
-            return;
-        }
-        campaign::window(ctx, &mut self.campaign, &mut self.campaign_window.fold);
-        self.campaign_window.follow_fold(campaign::WINDOW_TITLE);
-        if !self.campaign_iconed
-            && let Some(window) = win::find(campaign::WINDOW_TITLE)
-        {
-            self.campaign_iconed = win::use_exe_icon(window);
+        if self.campaign.open {
+            self.draw_window(ctx, menu::Entry::Campaign, None, |app, ui| {
+                campaign::contents(ui, &mut app.campaign, f32::INFINITY);
+            });
         }
     }
 
@@ -1566,8 +1196,7 @@ impl App {
             Some(deaths::Press::Close) => self.deaths.close_note(),
             Some(deaths::Press::Journal) => {
                 self.deaths.close_note();
-                self.road.open = true;
-                self.road.tab = road::Tab::Deaths;
+                self.show_entry(menu::Entry::Deaths);
             }
             None => {}
         }
@@ -1620,7 +1249,7 @@ impl App {
         }
     }
 
-    /// The Endgame tracker, while open, and the omen's reminders on screen,
+    /// Progress's screens from the game's log, while open, and the omen's reminders on screen,
     /// open or not.
     pub(super) fn show_road(&mut self, ctx: &egui::Context) {
         if let Some(remind) = self.road.take_remind() {
@@ -1645,51 +1274,24 @@ impl App {
         if self.road.wants_price() {
             self.worker.omen_price();
         }
-        if !self.road.open {
-            self.road_iconed = false;
-            self.road_window = Placed::default();
-            return;
-        }
-        // A preview or harness run shows it in the panel.
+        // A preview or harness run shows them in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let config = self.config();
-        let hold = road::window(
-            ctx,
-            &mut self.road,
-            &mut self.deaths,
-            &mut self.boss_timer,
-            &mut self.maps,
-            &mut self.icons,
-            &mut self.road_window.fold,
-        );
-        self.road_window.follow_fold(road::WINDOW_TITLE);
-        let saved = [
-            config.road_window_x,
-            config.road_window_y,
-            config.road_window_width,
-            config.road_window_height,
-        ];
-        let min = points_to_pixels(ctx, road::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.road_window
-                .keep(self.road.open, road::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where the Endgame tracker is", |c| {
-                (c.road_window_x, c.road_window_y) = (x, y);
-                (c.road_window_width, c.road_window_height) = (w, h);
-            });
-        }
-        if self.road_window.busy() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(road::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.road_iconed {
-                self.road_iconed = win::use_exe_icon(window);
+        use menu::Entry::{BossTimes, Deaths, Maps, Road};
+        for entry in [Road, Maps, Deaths, BossTimes] {
+            if !self.on_screen(entry) {
+                continue;
             }
+            self.draw_window(ctx, entry, None, |app, ui| {
+                let height = f32::INFINITY;
+                match entry {
+                    Maps => maps::contents(ui, &mut app.maps, height),
+                    Deaths => deaths::contents(ui, &mut app.deaths, height),
+                    BossTimes => boss_timer::contents(ui, &mut app.boss_timer, height),
+                    _ => road::contents(ui, &mut app.road, &mut app.icons, height),
+                }
+            });
         }
     }
 
