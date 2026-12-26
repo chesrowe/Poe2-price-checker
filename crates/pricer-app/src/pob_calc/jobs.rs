@@ -122,6 +122,8 @@ pub enum TraderAsk {
     },
     /// PoB's sidebar (the Character window's).
     Sheet,
+    /// The facts the Check-up window judges.
+    Checkup,
     /// PoB's Calcs tab (the Calcs window's).
     Calcs,
     /// The skill rotation worked out (the Skill rotation window's).
@@ -231,6 +233,7 @@ impl TraderAsk {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
+            TraderAsk::Checkup => "Check-up",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Rotation(_) => "Skill rotation",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
@@ -273,6 +276,7 @@ pub enum TraderAnswer {
     Passives(PassivesInfo),
     Sheet(SheetInfo),
     Breakdown(Breakdown),
+    Checkup(Box<checkup::Facts>),
     Calcs(CalcsInfo),
     Rotation(Box<pricer_core::rotation::RotationWorked>),
     Config(ConfigInfo),

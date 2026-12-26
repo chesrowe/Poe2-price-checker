@@ -52,7 +52,9 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   gems as a plan) and its Items tab (try other gear as a plan), where to spend your
   next passive points, which support gems to use, and PoB's "Trade for
   these items" (weighted searches for upgrades, put into your build).
-  Planned changes are kept as a plan until you save or drop them.
+  Planned changes are kept as a plan until you save or drop them. The
+  **Check-up** window goes through all of it for you and lists what's
+  wrong with your character, worst first, with how to fix each.
 - **[Campaign tracker](#campaign-tracker-and-the-games-log).** Every
   missable permanent reward and quest item, act by act, ticked by itself
   from the game's log.
@@ -460,7 +462,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Loot filter, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Check-up, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -947,6 +949,30 @@ For a minion skill, the window also lists PoB's minion stats, and lets you
 pick which minion (for skills with a choice) and which of its skills PoB
 works out, as PoB's sidebar does. That pick is a plan change, kept in the
 skill's gem when saved. Optional hotkey: `sheet_hotkey`.
+
+**Check-up (what's wrong, and how to fix it):** "Check-up: what to fix" in
+the menu button's list or the tray goes over the character you're playing
+and lists what's wrong, worst first:
+
+- **Fix first:** too little Strength, Dexterity or Intelligence (with the
+  gems and items it switches off, and the cheapest way out: often one
+  attribute passive set to another attribute), a resistance well under its
+  cap, a skill none of your weapons can use, a gear slot with nothing in it,
+  a skill you can't pay for.
+- **Worth fixing:** passive or ascendancy points not spent, support gems
+  that do nothing, empty support, rune, jewel, charm and flask slots, Spirit
+  left over, an amulet with no anoint, campaign rewards you went past.
+- **Small improvements:** gems well below what your level allows, quality
+  under 20%, items that could have another rune socket, free weapon set
+  passives. (Quality, sockets and anoints only from level 65.)
+
+Each has a button that opens the window to fix it in, and **Hide**, for
+what you mean to be so (kept for that build; "Show" at the bottom brings
+them back). The last line says what was looked at and is fine. It goes by
+the character as last imported, with the build's plan on top. The support
+sockets are known only for an imported character. It names only
+things that are off, empty or under a limit, never how your build should be
+played. Optional hotkey: `checkup_hotkey`.
 
 **Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
 the tray opens Path of Building's Calcs tab for the character you're
@@ -2034,6 +2060,7 @@ key (`alert_move_pct: invalid type …`).
 | `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
+| `checkup_window_x`, `checkup_window_y`, `checkup_window_width`, `checkup_window_height` | `540`, `140`, `0`, `0` | The same for the Check-up window |
 | `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `calcs_window_x`, `calcs_window_y`, `calcs_window_width`, `calcs_window_height` | `620`, `100`, `0`, `0` | The same for the Calcs window |
 | `rotation_window_x`, `rotation_window_y`, `rotation_window_width`, `rotation_window_height` | `640`, `120`, `0`, `0` | The same for the Skill rotation window |
@@ -2049,7 +2076,7 @@ key (`alert_move_pct: invalid type …`).
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_import_minutes` | `15` | Once signed in, import the character at start and this often while the game is open; 0 = only "Import now" |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `checkup_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
