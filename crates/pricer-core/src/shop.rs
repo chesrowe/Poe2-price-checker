@@ -205,6 +205,10 @@ pub struct Worth {
     pub unsure: bool,
     /// The listings compared are of lesser items: worth at least this.
     pub at_least: bool,
+    /// `fair` is what a better one asks right now, for anyone to buy: a
+    /// firm top, however far apart the other prices are.
+    #[serde(default)]
+    pub capped: bool,
     /// Hardly sells at all, whatever it asks.
     pub worthless: bool,
     /// What it rests on: "7 sellers", "poe.ninja".
@@ -217,16 +221,25 @@ pub struct Worth {
 /// (2026-12-26). A little under, since the user's own are taken off.
 const TOO_MANY: u64 = 9_900;
 
+/// A fair price this many times what sells soon isn't known well, though
+/// each seller's price may be a normal one: a real coin came out at "139 to
+/// 341 exalted" from 6 sellers (2026-12-26).
+const WIDE: f64 = 2.0;
+
 impl Worth {
     /// From a trade search's listings; `None` when they say nothing (none
     /// found, or no rates).
     pub fn from_summary(summary: &Summary, rates: &Rates) -> Option<Worth> {
         let e = summary.estimate.as_ref()?;
+        let (fast, fair) = (exalted(&e.fast, rates)?, exalted(&e.fair, rates)?);
         Some(Worth {
-            fast: exalted(&e.fast, rates)?,
-            fair: exalted(&e.fair, rates)?,
-            unsure: e.confidence == Confidence::Low || summary.total >= TOO_MANY,
+            fast,
+            fair,
+            unsure: e.confidence == Confidence::Low
+                || summary.total >= TOO_MANY
+                || fair >= fast * WIDE,
             at_least: e.at_least,
+            capped: e.capped,
             worthless: summary.worthless,
             basis: e.basis(),
         })
@@ -241,6 +254,7 @@ impl Worth {
             fair: value,
             unsure: thin,
             at_least: false,
+            capped: false,
             worthless: false,
             basis: "poe.ninja".into(),
         })
@@ -578,6 +592,8 @@ impl Shop {
         let lean = self.lean().map_or(1.0, |(share, _)| share);
         let (fast, fair) = (worth.fast * lean, worth.fair * lean);
         let margin = if worth.unsure { MARGIN_UNSURE } else { MARGIN };
+        // A better one on sale for less is no guess, whatever the rest ask.
+        let margin_dear = if worth.capped { MARGIN } else { margin };
         let sitting = item.up_for(unix(now)) >= SITTING;
         let verdict = if worth.worthless && !worth.at_least {
             // A suggestion would only move it from one price it won't sell
@@ -588,19 +604,25 @@ impl Shop {
         } else if worth.at_least {
             // Compared with lesser items: nothing says it is too dear.
             return only(Verdict::Unknown);
-        } else if ask > fair * margin {
+        } else if ask > fair * margin_dear {
             Verdict::TooDear
+        } else if ask * MARGIN < fast || ask > fair * MARGIN {
+            // Off by enough to say so, were the figures sure: calling it a
+            // good price would be as much of a guess.
+            return only(Verdict::Unknown);
         } else if sitting && ask > fast {
             Verdict::Sitting
         } else {
             return only(Verdict::Fine);
         };
-        // One that nobody bought for days goes to what sells soon.
-        let target = if sitting && verdict != Verdict::TooCheap {
-            fast
-        } else {
-            fair
+        // One that nobody bought for days goes to what sells soon. So does
+        // one far too cheap by an unsure figure: that is already a gain, and
+        // the top of a guess may never sell.
+        let soon = match verdict {
+            Verdict::TooCheap => worth.unsure,
+            _ => sitting,
         };
+        let target = if soon { fast } else { fair };
         let suggest = tidy(target, self.divine);
         // "Sitting" at the very price that sells: rounding left no better.
         let better = match verdict {
@@ -765,6 +787,7 @@ mod tests {
             fair,
             unsure: false,
             at_least: false,
+            capped: false,
             worthless: false,
             basis: "7 sellers".into(),
         }
@@ -862,8 +885,20 @@ mod tests {
             unsure: true,
             ..worth(40.0, 50.0)
         };
-        assert_eq!(ring(30.0, unsure.clone(), 0).verdict, Verdict::Fine);
-        assert_eq!(ring(10.0, unsure, 0).verdict, Verdict::TooCheap);
+        // Off, but not by enough to say so on such figures: not "good".
+        assert_eq!(ring(30.0, unsure.clone(), 0).verdict, Verdict::Unknown);
+        assert_eq!(ring(80.0, unsure.clone(), 0).verdict, Verdict::Unknown);
+        assert_eq!(ring(45.0, unsure.clone(), 0).verdict, Verdict::Fine);
+        // Far too cheap even so: up to what sells soon, not to the top.
+        let j = ring(10.0, unsure.clone(), 0);
+        assert_eq!((j.verdict, j.suggest), (Verdict::TooCheap, Some(40.0)));
+        // A better one on sale for the fair price settles "too dear".
+        let capped = Worth {
+            capped: true,
+            ..unsure
+        };
+        let j = ring(80.0, capped, 0);
+        assert_eq!((j.verdict, j.suggest), (Verdict::TooDear, Some(50.0)));
         let least = Worth {
             at_least: true,
             ..worth(40.0, 50.0)
@@ -998,7 +1033,7 @@ mod tests {
 
     /// A search that found more than the site sorts is no sure price.
     #[test]
-    fn a_search_that_found_too_many_is_unsure() {
+    fn too_many_found_or_far_apart_is_unsure() {
         let rates = crate::price::tests::rates();
         let found: Vec<FetchResult> = (0..10)
             .map(|i| {
@@ -1013,8 +1048,8 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        let unsure = |total| {
-            let s = crate::price::summarize(
+        let summary = |total| {
+            crate::price::summarize(
                 &found,
                 total,
                 false,
@@ -1022,11 +1057,23 @@ mod tests {
                 "exalted",
                 at(NOW),
                 Default::default(),
-            );
-            Worth::from_summary(&s, &rates).unwrap().unsure
+            )
         };
+        let unsure = |total| Worth::from_summary(&summary(total), &rates).unwrap().unsure;
         assert!(!unsure(40));
         assert!(unsure(10_000));
+
+        // Six sellers whose prices each look normal, yet the fair price is
+        // far over what sells soon.
+        let wide = |fast: f64| {
+            let mut s = summary(40);
+            let e = s.estimate.as_mut().unwrap();
+            e.fast.amount = fast;
+            e.fair.amount = 341.0;
+            Worth::from_summary(&s, &rates).unwrap().unsure
+        };
+        assert!(wide(139.0));
+        assert!(!wide(200.0));
     }
 
     #[test]
