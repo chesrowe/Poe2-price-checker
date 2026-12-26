@@ -35,6 +35,8 @@ pub const PATCHES: &[(&str, &str)] = &[
     ),
     ("glory", include_str!("patches/glory.lua")),
     ("withered", include_str!("patches/withered.lua")),
+    ("perfect_crime", include_str!("patches/perfect_crime.lua")),
+    ("bat_storm", include_str!("patches/bat_storm.lua")),
     ("vipers", include_str!("patches/vipers.lua")),
     ("impale", include_str!("patches/impale.lua")),
     ("gas_traps", include_str!("patches/gas_traps.lua")),

@@ -12,6 +12,35 @@ pub(super) struct Impale {
     /// when, and the chance each did. For [`IMPALE_EXTRACTED`] (Weak
     /// Points). Any enemy's: the line asks what your hits did, not to whom.
     extracted: Vec<(f64, f64)>,
+    /// The same hits, as how many Impales each took, off every enemy
+    /// together: what Torturer's Thrill counts ("per Impale you have
+    /// extracted in the past 8 seconds").
+    taken: Vec<(f64, f64)>,
+    /// Whether any step Impales: only then is PoB told how many are on the
+    /// enemy ([`IMPALES_ON_ENEMY`]). Without one, a number typed in the
+    /// Configuration stands.
+    counts: bool,
+}
+
+impl Impale {
+    pub(super) fn new(numbers: &[StepAnswer]) -> Self {
+        Impale {
+            counts: numbers
+                .iter()
+                .flat_map(|a| &a.variants)
+                .any(|n| n.impales.is_some()),
+            ..Impale::default()
+        }
+    }
+
+    /// The Impales Extracted in the past 8 seconds.
+    fn taken_lately(&self, now: f64) -> f64 {
+        self.taken
+            .iter()
+            .filter(|(at, _)| now - at <= IMPALE_EXTRACTED_SECONDS)
+            .map(|(_, n)| n)
+            .sum()
+    }
 }
 
 impl Mechanic for Impale {
@@ -24,11 +53,29 @@ impl Mechanic for Impale {
         }
     }
 
+    /// How many Impales are on the main target ([`impales_told`]), for
+    /// lines "per Impale on target": Festering Wounds' Poison, Blighted
+    /// Barbs' Curses. Not told when the step was given a number by hand.
+    fn settings(
+        &mut self,
+        play: &Play<'_>,
+        step: usize,
+        _now: f64,
+        _on: &[&str],
+        settings: &mut Settings,
+    ) {
+        if self.counts && !play.steps[step].settings.contains_key(IMPALES_ON_ENEMY) {
+            let on: f64 = play.enemies[0].impales.iter().map(|i| i.weight).sum();
+            settings.insert(IMPALES_ON_ENEMY.into(), impales_told(on).into());
+        }
+    }
+
     /// A use that Impales leaves its Impales on each enemy it reached.
     fn landed(&mut self, play: &mut Play<'_>, u: &Use<'_>, landing: &Landing) {
         if let Some(imp) = &u.numbers.impales {
+            let extracted = self.taken_lately(u.now);
             for &k in &landing.targets {
-                play.enemies[k].impale(imp, u.step);
+                play.enemies[k].impale(imp, extracted, u.step);
             }
         }
     }
@@ -51,13 +98,16 @@ impl Mechanic for Impale {
     /// the enemy's armour and resistances aren't taken off.
     fn adds(&mut self, play: &mut Play<'_>, u: &Use<'_>, targets: &[usize]) -> Vec<f64> {
         let (n, now) = (u.numbers, u.now);
-        if n.impales.is_some() || !n.attack_hit {
+        // (A use that does both strikes with two weapons, one of which
+        // Impales: driver.lua says so only then.)
+        if !n.attack_hit {
             return Vec::new();
         }
         let mut added = Vec::with_capacity(targets.len());
         // The most any one enemy gave up: averages, so under one Impale is
         // the chance that there was one.
         let mut most: f64 = 0.0;
+        let mut all = 0.0;
         for &k in targets {
             let mut to_hit = 0.0;
             let mut taken = 0.0;
@@ -102,12 +152,15 @@ impl Mechanic for Impale {
             }
             added.push(to_hit);
             most = most.max(taken);
+            all += taken;
         }
         if most > 1e-9 {
             self.extracted.push((now, most.min(1.0)));
+            self.taken.push((now, all));
         }
-        self.extracted
-            .retain(|(at, _)| now - at <= IMPALE_EXTRACTED_SECONDS);
+        for list in [&mut self.extracted, &mut self.taken] {
+            list.retain(|(at, _)| now - at <= IMPALE_EXTRACTED_SECONDS);
+        }
         added
     }
 }

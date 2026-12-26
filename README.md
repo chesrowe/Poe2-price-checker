@@ -1125,7 +1125,12 @@ the Impaling skill), which is part of that hit, so its Poison grows with
 it. Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
 from a Poisoned enemy erupts for 20% on the pack and leaves each a
-Festering Wound (2% more from Poison, 8 s, up to 20). Weapon sets: a step
+Festering Wound (2% more from Poison, 8 s, up to 20). Belmund's Bane
+Impales 5 times a hit, and its Strikes then Extract none; the storm of the
+Batwing Brume it grants hits by itself every 0.33 s while you use other
+skills, and Extracts one a hit. Withered builds up during the fight, from
+Withering Presence and from hits (Blighted Blade, Instilled Venom), up to
+10, instead of counting in full from the first second. Weapon sets: a step
 whose skill is only in your other weapon set (a trap in weapon set 2:
 its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
 first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap
@@ -1324,7 +1329,9 @@ can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
 while dual wielding; Impale lines (magnitude, maximum Impales, extra
 Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
 with a "# of Impales on the enemy" option, Necrosectomy's magnitude per
-Necrotic Poison, and Weak Points' damage after Extracting one); Find Weakness and other lines
+Necrotic Poison, Torturer's Thrill's per Impale Extracted lately, and Weak
+Points' damage after Extracting one); Dark Entropy's Withered; Perfect
+Crime's Shade taking part of each hit; Find Weakness and other lines
 that inflict Critical Weakness (PoB's "Is the enemy Critically Weak" now
 shows); cooldown uses for non-instant skills and traps (Expert Planning,
 Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);

@@ -1406,6 +1406,18 @@ Its list is the Endgame tracker's second tab, beside the Road to 100.
 - [ ] Necrosectomy (2026-12-26): not yet checked against the game: whether
       its Impale Magnitude counts the Necrotic Poisons on the enemy when
       the Impale is inflicted (as taken) or when it is Extracted.
+- [ ] Withered building up (2026-12-26): not yet checked against the game:
+      that Withering Presence doesn't Wither a boss while it is immune, that
+      its first stack comes after half its time on average, and that at 10
+      stacks a new one replaces the one soonest to run out.
+- [ ] Belmund's Bane (2026-12-26): not yet checked against the game: that a
+      Strike with it never Extracts (its hits "can inflict Impale"), and
+      that Batwing Brume's storm, which cannot Impale, Extracts one Impale
+      a hit. Impale strength (Torturer's Thrill) is taken as fixed when the
+      Impale is inflicted.
+- [ ] Perfect Crime (2026-12-26): not yet checked against the game: one
+      Shade at a time (the nearest) takes its 20% of each hit until its
+      Life is gone.
 - [ ] PoB gap patches (2026-12-19), checked against a clone of PoB 0.26
       by ignored tests only. Check in game: Viper Strike's poison count with
       two daggers (2 stacks); Find Weakness's crit with "Is the enemy

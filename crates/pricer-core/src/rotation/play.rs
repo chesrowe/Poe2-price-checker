@@ -454,6 +454,7 @@ impl<'a> Play<'a> {
                 None => self.opens_at.each,
             },
             at,
+            born: self.now,
             id: self.next_id,
             ..Target::default()
         };

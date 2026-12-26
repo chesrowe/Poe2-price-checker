@@ -39,6 +39,12 @@ pub struct AilmentNumbers {
     /// not a Poison, or an answer from before the app read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_damage: Option<f64>,
+    /// What each Withered on the enemy past those PoB counted adds, as a
+    /// share of these numbers (0.03: 3%): the 5% "increased Damage over
+    /// Time taken" of one over the sum it adds to. None: nothing in the
+    /// build Withers, or the count was typed in and stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withered: Option<f64>,
     /// Seconds each lasts.
     pub duration: f64,
     /// How many can affect the target at once (the strongest count);
@@ -245,6 +251,14 @@ pub struct StepNumbers {
     /// cannot Extract it" (so never a step with `impales`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub attack_hit: bool,
+    /// It leaves a storm that hits by itself ([`StormNumbers`]): the other
+    /// numbers here (hit, ailments, what it Extracts) are one of its hits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storm: Option<StormNumbers>,
+    /// Withered: what the build puts on enemies and how many PoB counted
+    /// in these numbers ([`WitheredNumbers`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withered: Option<WitheredNumbers>,
     /// Impales an attack hit Extracts on average, past one ("N% Surpassing
     /// chance to extract an additional Impale": 1 + N/100; the impale
     /// patch's lines). None: one, the game's.
@@ -379,24 +393,88 @@ pub struct ImpaleNumbers {
     /// How much stronger each is for the Necrotic Poisons on the enemy as
     /// it is inflicted (Necrosectomy). None: the build has no such line.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub necrotic: Option<NecroticImpale>,
+    pub necrotic: Option<PerCount>,
+    /// The same for the Impales Extracted in the past 8 seconds
+    /// (Torturer's Thrill).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extracted: Option<PerCount>,
 }
 
 /// "15% increased Impale Magnitude per Necrotic Poison on target, up to a
-/// maximum of 45%" (Necrosectomy), as stored damage added to
-/// [`ImpaleNumbers::magnitude`]. Worked out by the driver, since it is an
+/// maximum of 45%" (Necrosectomy), or "4% ... per Impale you have extracted
+/// in the past 8 seconds, up to 40%" (Torturer's Thrill), as stored damage
+/// added to [`ImpaleNumbers::magnitude`]. Worked out by the driver, since it is an
 /// "increased" that adds to the build's others before the skill's "more";
 /// left as two amounts rather than told to PoB as a count, because the
 /// count is each enemy's own and moves on nearly every use, and every count
 /// told to PoB is a calculation of its own ([`POISONS_ON_ENEMY`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct NecroticImpale {
-    /// For one Necrotic Poison.
+pub struct PerCount {
+    /// For one of what is counted.
     pub each: f64,
     /// At most.
     pub most: f64,
 }
+
+impl PerCount {
+    pub(super) fn of(&self, count: f64) -> f64 {
+        (self.each * count).min(self.most)
+    }
+}
+
+/// What a build does with Withered, for the rotation to build it up on each
+/// enemy (the `withered` patch; [`super::mechanics`]'s `withered`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WitheredNumbers {
+    /// The Withered PoB had on the enemy as it worked these numbers out
+    /// (what the aura keeps up, at most 10).
+    pub told: f64,
+    /// Withering Presence's. None: the build hasn't got it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aura: Option<WitherAura>,
+    /// Hits one use lands on each enemy, on average.
+    pub hits: f64,
+    /// The chance each Withers (Blighted Blade's, while it counts), and
+    /// what each Necrotic Poison on the enemy adds (Instilled Venom).
+    pub chance: f64,
+    pub chance_per_necrotic: f64,
+    /// Seconds a hit's Withered lasts, unless "Withered you inflict has
+    /// infinite Duration" (Cospri's Will).
+    pub seconds: f64,
+    pub endless: bool,
+}
+
+/// An aura that Withers each enemy near you every so often.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WitherAura {
+    /// Seconds between two.
+    pub every: f64,
+    /// Seconds each lasts, unless `endless`. (Two fields, as JSON has no
+    /// infinity.)
+    pub seconds: f64,
+    pub endless: bool,
+}
+
+/// A storm a skill leaves where it was used (Batwing Brume's bats), which
+/// goes on hitting while other skills are used ([`super::mechanics`]'s
+/// `storm`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StormNumbers {
+    /// Seconds between its hits, and how long it lasts.
+    pub every: f64,
+    pub seconds: f64,
+    /// How many can stand at once: one more ends the oldest.
+    pub limit: f64,
+    /// How much longer it lasts used from Stealth (0.5: 50% more).
+    pub from_stealth: f64,
+}
+
+/// The most Withered on an enemy.
+pub const WITHERED_LIMIT: f64 = 10.0;
 
 /// The most Impales an enemy can have at once (the game's default; PoB's
 /// `ImpaleMaximumStacks`).

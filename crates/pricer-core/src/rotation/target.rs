@@ -27,6 +27,22 @@ pub(super) struct Instance {
     pub(super) reinflict: Option<Reinflict>,
     /// Spread by a gas cloud (one at a time on a target).
     pub(super) gas: bool,
+    pub(super) withering: Withering,
+}
+
+/// How an ailment's damage goes by the Withered on its enemy.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Withering {
+    /// [`AilmentNumbers::withered`], and [`WitheredNumbers::told`].
+    pub(super) each: f64,
+    pub(super) told: f64,
+}
+
+impl Withering {
+    /// What the ailment's damage is multiplied by with `on` Withered.
+    fn times(&self, on: f64) -> f64 {
+        (1.0 + self.each * (on - self.told)).max(0.0)
+    }
 }
 
 /// What one use's ailments came to on one enemy ([`Target::inflict`]).
@@ -61,6 +77,13 @@ pub(super) struct Target {
     /// Its Festering Wounds, as (when they run out, how many: averages
     /// make fractions), the soonest to run out first.
     pub(super) wounds: Vec<(f64, f64)>,
+    /// Its Withered, as (when they run out, how many), the soonest to run
+    /// out first; the aura that adds to them, and when it next does.
+    pub(super) withered: Vec<(f64, f64)>,
+    pub(super) wither_aura: Option<WitherAura>,
+    pub(super) wither_next: f64,
+    /// When it joined the fight.
+    pub(super) born: f64,
     pub(super) limits: BTreeMap<String, f64>,
     /// Damage dealt, by source step and by ailment name.
     pub(super) by_step: Vec<f64>,
@@ -194,6 +217,7 @@ impl Target {
     /// already there too: they are on the enemy, not on the hit.
     pub(super) fn rates(&self) -> Vec<f64> {
         let wounded = 1.0 + WOUND_POISON * self.wounds.iter().map(|w| w.1).sum::<f64>();
+        let withers = self.withers();
         let mut overlap: BTreeMap<(&str, usize), f64> = BTreeMap::new();
         for i in self.on.iter().filter(|i| !i.necrotic) {
             *overlap.entry((i.kind.as_str(), i.source)).or_insert(0.0) += i.weight;
@@ -201,7 +225,8 @@ impl Target {
         self.on
             .iter()
             .map(|i| {
-                let more = if i.kind == "Poison" { wounded } else { 1.0 };
+                let more =
+                    if i.kind == "Poison" { wounded } else { 1.0 } * i.withering.times(withers);
                 if i.necrotic {
                     return i.single_dps * more;
                 }
@@ -283,6 +308,7 @@ impl Target {
     /// Necrotic (from when each ran out).
     pub(super) fn expire(&mut self, now: f64) {
         self.wounds.retain(|w| w.0 > now + 1e-12);
+        self.withered.retain(|w| w.0 > now + 1e-12);
         let mut back = Vec::new();
         self.on.retain(|i| {
             if i.ends > now + 1e-12 {
@@ -318,12 +344,16 @@ impl Target {
         }
         self.expire(now);
         while now < until {
+            self.wither_by_aura(now);
             let next = self
                 .on
                 .iter()
                 .map(|i| i.ends)
                 // The rates change as a Festering Wound runs out.
                 .chain(self.wounds.iter().map(|w| w.0))
+                // And as Withered comes and goes.
+                .chain(self.withered.iter().map(|w| w.0))
+                .chain(self.wither_aura.iter().map(|_| self.wither_next))
                 .filter(|&e| e > now && e < until)
                 .fold(until, f64::min);
             let share = self.counted();
@@ -490,6 +520,10 @@ impl Target {
                     // would only take a cloud's slot again).
                     reinflict: if gas { None } else { numbers.reinflict },
                     gas,
+                    withering: Withering {
+                        each: a.withered.unwrap_or(0.0),
+                        told: numbers.withered.as_ref().map_or(0.0, |w| w.told),
+                    },
                 });
             }
         }
@@ -510,7 +544,8 @@ impl Target {
     }
 
     /// A use leaves its Impales, each stronger for the Necrotic Poisons on
-    /// this enemy now ([`NecroticImpale`]); past the limit ([`IMPALE_LIMIT`], or the
+    /// this enemy now and for the `extracted` Impales taken lately
+    /// ([`PerCount`]); past the limit ([`IMPALE_LIMIT`], or the
     /// use's own when lines raise it) the weakest go.
     ///
     /// Counted as the Impale is inflicted, not as it is Extracted: an
@@ -518,14 +553,16 @@ impl Target {
     /// it stores. So Impales thrown before the first Necrotic Poison get
     /// nothing from the line. That is a reading of the game's text, not
     /// yet checked in the game (docs/manual-checks.md).
-    pub(super) fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
+    pub(super) fn impale(&mut self, n: &ImpaleNumbers, extracted: f64, source: usize) {
         if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
             return;
         }
+        // Both are "increased": they add up.
         let stronger = n
             .necrotic
             .as_ref()
-            .map_or(0.0, |l| (l.each * self.necrotic_poisons()).min(l.most));
+            .map_or(0.0, |l| l.of(self.necrotic_poisons()))
+            + n.extracted.as_ref().map_or(0.0, |l| l.of(extracted));
         self.impales.push(Impale {
             weight: n.per_use,
             magnitude: n.magnitude + stronger,
@@ -566,6 +603,56 @@ impl Target {
         out
     }
 
+    /// How many Withered are on it, as an average.
+    pub(super) fn withers(&self) -> f64 {
+        self.withered.iter().map(|w| w.1).sum()
+    }
+
+    /// `count` Withered land on it, each for `seconds`; past the limit
+    /// ([`WITHERED_LIMIT`]) the ones soonest to run out make room.
+    pub(super) fn wither(&mut self, count: f64, seconds: f64, now: f64) {
+        if count <= 1e-12 {
+            return;
+        }
+        self.expire(now);
+        self.withered
+            .push((now + seconds, count.min(WITHERED_LIMIT)));
+        // The aura's last longer than a hit's, so the newest needn't run
+        // out last.
+        self.withered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut over = self.withers() - WITHERED_LIMIT;
+        for w in &mut self.withered {
+            let gone = w.1.min(over.max(0.0));
+            w.1 -= gone;
+            over -= gone;
+        }
+        self.withered.retain(|w| w.1 > 1e-12);
+    }
+
+    /// The aura's Withered due by `now`.
+    fn wither_by_aura(&mut self, now: f64) {
+        let Some(aura) = self.wither_aura.clone() else {
+            return;
+        };
+        while self.wither_next <= now + 1e-12 {
+            let seconds = if aura.endless {
+                f64::INFINITY
+            } else {
+                aura.seconds
+            };
+            self.wither(1.0, seconds, now);
+            self.wither_next += aura.every;
+        }
+        // Full for good: nothing left to look out for, and one event fewer
+        // in every stretch of a long play-out.
+        if aura.endless
+            && self.withers() >= WITHERED_LIMIT - 1e-9
+            && self.withered.iter().all(|w| w.0.is_infinite())
+        {
+            self.wither_aura = None;
+        }
+    }
+
     /// `count` Festering Wounds land on it; past the limit
     /// ([`WOUND_LIMIT`]) the ones soonest to run out make room.
     pub(super) fn wound(&mut self, count: f64, now: f64) {
@@ -593,11 +680,12 @@ impl Target {
     /// Necrotic Poison inflicted, which Viper's Bite's serpent asks for.
     pub(super) fn turn_necrotic(&mut self, now: f64) -> f64 {
         let mut predicted = 0.0;
+        let withers = self.withers();
         for i in &mut self.on {
             if i.kind == "Poison" && !i.necrotic {
                 i.necrotic = true;
                 i.ends = now + i.duration;
-                predicted += i.single_dps * i.weight * i.duration;
+                predicted += i.single_dps * i.withering.times(withers) * i.weight * i.duration;
             }
         }
         predicted
