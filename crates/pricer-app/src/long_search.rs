@@ -810,7 +810,6 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         mut main,
         mut spare_points,
         mut used_points,
-        held_passives,
     }) = crate::optimize::prepare(&req)?
     else {
         return Ok(());
@@ -927,12 +926,10 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
         }
         _ => fresh(),
     };
-    // Finds of a version that would refund Giant's Blood under two
-    // two-handers. The rest of the search is kept: starting everyone's again
-    // (VERSION) would cost days of it for a fault few builds can have.
-    let dropped = state.drop_refunds_of(&held_passives, started_at);
-    if dropped > 0 {
-        eprintln!("{dropped} finds refunded a passive your off-hand needs: worked out again");
+    // Finds of a version that knew less of what the game allows.
+    let again = state.check_rules(started_at);
+    if again > 0 {
+        eprintln!("{again} finds of an older version are tried again by this one's rules");
     }
     state.ask = ask.clone();
     state.goal_label = goal_label.clone();
@@ -2085,7 +2082,7 @@ mod tests {
         let mut wrong = seed.clone();
         wrong.tree_alloc.retain(|id| *id != giants_blood);
         wrong.score = WRONG;
-        s.refunds_checked = false;
+        s.rules = 0;
         s.seed = Some(wrong.clone());
         wrong.stage = "trees".into();
         wrong.score = WRONG * 2.0;

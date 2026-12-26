@@ -80,13 +80,15 @@ end
 -- The points a tree costs, and each set's passives.
 function S:used(tree)
 	local free = self.g.free or {}
-	local shared, n1, n2 = 0, 0, 0
+	local shared, n1, n2, n3 = 0, 0, 0, 0
 	for id, m in pairs(tree) do
 		if not free[id] then
-			if m == 0 then shared = shared + 1 elseif m == 1 then n1 = n1 + 1 else n2 = n2 + 1 end
+			if m == 0 then shared = shared + 1 elseif m == 1 then n1 = n1 + 1
+			elseif m == 2 then n2 = n2 + 1 else n3 = n3 + 1 end
 		end
 	end
-	return shared + math.max(n1, n2), n1, n2
+	-- (Three for a Master at Arms, whose sets share the points alike.)
+	return shared + math.max(n1, n2, n3), n1, n2, n3
 end
 
 -- The build's own passives a tree doesn't have (or has as another
@@ -134,9 +136,9 @@ function S:valid(tree)
 		if not got[id] and not self.loose[id] then return false, "not joined up" end
 		if m ~= 0 and self.g.global[id] then return false, "a shared passive in one set" end
 	end
-	local used, n1, n2 = self:used(tree)
+	local used, n1, n2, n3 = self:used(tree)
 	if used > self.start_used + self.g.points then return false, "too many points" end
-	if math.max(n1, n2) > self.g.cap then return false, "too many of one weapon set" end
+	if math.max(n1, n2, n3) > self.g.cap then return false, "too many of one weapon set" end
 	if self:refunds(tree) > self.g.respec then return false, "too many refunds" end
 	return true
 end
@@ -147,7 +149,7 @@ function S:key(tree)
 	return k
 end
 function S:stamp_of(id, m)
-	local at = id * 3 + m
+	local at = id * 4 + m
 	local v = self.stamp[at]
 	if not v then
 		-- Any well-spread fixed function of (id, set): the same tree has
@@ -403,7 +405,9 @@ function S:fill(m, tree, noise)
 	-- first (each may be worth nothing alone).
 	local lean = rand() < 0.5
 	for _ = 1, 60 do
-		local used, n1, n2 = self:used(tree)
+		local used, n1, n2, n3 = self:used(tree)
+		local n_of = { n1, n2, n3 }
+		local most = math.max(n1, n2, n3)
 		local left = self.start_used + g.points - used
 		local best, best_per, best_set, best_from
 		local _, _, slack = self:guess(m, tree)
@@ -412,8 +416,7 @@ function S:fill(m, tree, noise)
 			-- The longest way affordable in this set: one set's passives
 			-- cost nothing while the other set has more.
 			local reach = left
-			if set == 1 then reach = math.min(g.cap - n1, left + math.max(0, n2 - n1)) end
-			if set == 2 then reach = math.min(g.cap - n2, left + math.max(0, n1 - n2)) end
+			if set ~= 0 then reach = math.min(g.cap - n_of[set], left + most - n_of[set]) end
 			reach = math.min(reach, FAR)
 			if reach > 0 then
 				-- Layer by layer from the tree; each passive keeps the
@@ -468,8 +471,7 @@ function S:fill(m, tree, noise)
 						end
 					end
 					local cost = d
-					if set == 1 then cost = math.max(n1 + d, n2) - math.max(n1, n2) end
-					if set == 2 then cost = math.max(n2 + d, n1) - math.max(n1, n2) end
+					if set ~= 0 then cost = math.max(n_of[set] + d, most) - most end
 					for _, o in ipairs(next_layer) do
 						if val[o] > 1e-9 then
 							local per = val[o] / math.max(cost, 0.5) * (1 + noise * (rand() - 0.5))

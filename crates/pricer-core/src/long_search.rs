@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::optimize::{Move, Numbers, OptimizeRequest};
-use crate::pob::Change;
 
 /// How many distinct finds are kept (the window and `--status` show them).
 pub const TOP: usize = 10;
@@ -302,11 +301,10 @@ impl FocusNote {
 pub struct LongState {
     #[serde(default)]
     pub version: u32,
-    /// Its finds are known to keep the passives an off-hand needs
-    /// ([`LongState::drop_refunds_of`]). Missing: a search kept from before
-    /// 2026-12-26, whose finds may not.
+    /// The rules its finds were made by ([`RULES`]). Missing: a search kept
+    /// from before they were counted (2026-12-26).
     #[serde(default)]
-    pub refunds_checked: bool,
+    pub rules: u32,
     /// The build file searched.
     #[serde(default)]
     pub build: String,
@@ -397,11 +395,22 @@ pub struct LongState {
 /// window called his running search ended and offered to start it again.
 pub const HEARTBEAT_STALE: u64 = 300;
 
+/// The rules by which the search holds a build to what the game allows.
+/// Raise it when one is added: a find kept from before may be of a build
+/// that can't be, scored higher than any that can, and would stay the best,
+/// and where the search starts from, for good
+/// ([`LongState::check_rules`]). Unlike [`VERSION`], nothing else of a kept
+/// search is lost, which would cost everyone days of theirs.
+///
+/// 1: Giant's Blood isn't refunded under two two-handers (v0.1.242). 2: Spirit,
+/// skills and hands that go with an item, and the rest of the audit after it.
+pub const RULES: u32 = 2;
+
 impl LongState {
     pub fn new(build: String, build_hash: String, ask: OptimizeRequest, now: u64) -> LongState {
         LongState {
             version: VERSION,
-            refunds_checked: true,
+            rules: RULES,
             build,
             build_hash,
             ask,
@@ -544,57 +553,33 @@ impl LongState {
         self.to_retry()
     }
 
-    /// Drops the finds that refunded one of `held`: the build's passives a
-    /// worn off-hand can't be held without. Until v0.1.240 the search took
-    /// such a refund (Giant's Blood under two two-handers) for free, and the
-    /// score it gave is of a build the game empties a hand of. Kept, it would
-    /// stay the best for good, as no real build reaches it, and where the
-    /// search starts from: a friend of Ches's was told to refund it
-    /// (2026-12-26). Their combinations are tried again. How many went.
-    ///
-    /// Once per search (`refunds_checked`): later finds are made by the rule
-    /// itself, and one that swapped the off-hand may have refunded the
-    /// passive rightly. Dropping that too, this once, only costs a retry.
-    pub fn drop_refunds_of(&mut self, held: &[u32], now: u64) -> usize {
-        if std::mem::replace(&mut self.refunds_checked, true) {
+    /// Has the finds of a search kept from older [`RULES`] tried again, once,
+    /// by the rules now: their combinations again, whole trees from the
+    /// workers' cursors, as after a change to the build
+    /// ([`LongState::build_changed`]). All of them, as nothing in a find says
+    /// which rule it broke: a friend of Ches's was told to refund Giant's
+    /// Blood by a search he had gone on with after the update that stopped
+    /// it (2026-12-26). How many are tried again.
+    pub fn check_rules(&mut self, now: u64) -> usize {
+        if std::mem::replace(&mut self.rules, RULES) >= RULES {
             return 0;
         }
-        let gone = |f: &Find| {
-            held.iter().any(|id| {
-                if f.tree_alloc.is_empty() {
-                    // A find with no tree kept says it by its changes alone.
-                    f.moves
-                        .iter()
-                        .any(|m| matches!(m.change, Change::Dealloc { node, .. } if node == *id))
-                } else {
-                    !f.tree_alloc.contains(id)
-                }
-            })
-        };
-        let mut dropped = 0;
+        let found = self.top.len();
         for f in std::mem::take(&mut self.top) {
-            if gone(&f) {
-                dropped += 1;
-                self.try_again(f);
-            } else {
-                self.top.push(f);
-            }
+            self.try_again(f);
         }
-        for start in [&mut self.seed, &mut self.base] {
-            if start.as_ref().is_some_and(gone) {
-                *start = None;
-                dropped += 1;
-            }
+        if found == 0 && self.seed.is_none() && self.base.is_none() {
+            return 0;
         }
-        if dropped > 0 {
-            // The workers measure against the best they had, gone with it.
-            self.forget_scores();
-            self.note(
-                "Finds that refunded a passive your off-hand needs were dropped, and are worked out again",
-                now,
-            );
-        }
-        dropped
+        self.seed = None;
+        self.base = None;
+        // The workers measure against the best they had, gone with it.
+        self.forget_scores();
+        self.note(
+            "This version checks more of what the game allows: what was found is tried again",
+            now,
+        );
+        found
     }
 
     /// Puts a find among those to try again: its combination, if it has one.
@@ -973,47 +958,34 @@ mod tests {
         LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 100)
     }
 
-    /// A search kept from before the off-hand rule: what refunded Giant's
-    /// Blood goes, from the list and from where the search starts, and so do
-    /// the scores the workers would hold everything else to.
+    /// A search kept from older rules: its finds are tried again, with the
+    /// scores the workers would hold everything else to gone and their
+    /// places kept. Once; and one of these rules loses nothing.
     #[test]
-    fn finds_that_refunded_what_the_off_hand_needs_are_dropped() {
-        const HELD: u32 = 7;
-        let with = |mut f: Find, tree: &[u32]| {
-            f.tree_alloc = tree.to_vec();
-            f
-        };
+    fn finds_made_by_older_rules_are_tried_again() {
         let mut s = state();
         s.workers.entry(0).or_default().at(
             None,
             serde_json::json!({"stage": "trees", "best": 200.0, "seed_score": 180.0,
                 "trees": {"round": 2}}),
         );
-        s.add_find(with(find("seed", 180.0, &[]), &[1, 2]), 1);
-        s.add_find(with(find("trees", 200.0, &[]), &[1, 3]), 2);
-        s.add_find(with(find("pairs", 190.0, &["Ring A"]), &[1, 2]), 3);
-        s.add_find(with(find("pairs", 185.0, &["Ring B"]), &[1, HELD]), 4);
+        s.add_find(find("seed", 180.0, &[]), 1);
+        s.add_find(find("trees", 200.0, &[]), 2);
+        s.add_find(find("pairs", 190.0, &["Ring A"]), 3);
         let before = s.clone();
-        // A search of this version has nothing to drop.
-        assert_eq!(s.drop_refunds_of(&[HELD], 5), 0);
+        assert_eq!(s.check_rules(5), 0);
         assert_eq!(s, before);
         // One of an older version: its file doesn't say.
-        s.refunds_checked = false;
-        assert_eq!(s.drop_refunds_of(&[HELD], 5), 3);
-        assert_eq!(s.best(), Some(185.0));
-        assert!(s.seed.is_none());
+        s.rules = 0;
+        assert_eq!(s.check_rules(5), before.top.len());
+        assert_eq!(s.best(), None);
+        assert!(s.seed.is_none() && s.base.is_none());
         assert_eq!(s.to_retry().len(), 1, "Ring A's combination again");
         let cursor = s.workers[&0].cursor.as_object().unwrap();
         assert!(!cursor.contains_key("best") && !cursor.contains_key("seed_score"));
         assert_eq!(cursor["trees"]["round"], 2);
         assert!(s.tally.last().unwrap().note.is_some());
-        // Once: and a build that needs no such passive loses nothing.
-        assert_eq!(s.drop_refunds_of(&[HELD], 6), 0);
-        let mut s = before;
-        s.refunds_checked = false;
-        assert_eq!(s.drop_refunds_of(&[], 5), 0);
-        assert_eq!(s.best(), Some(200.0));
-        assert!(s.seed.is_some());
+        assert_eq!(s.check_rules(6), 0);
     }
 
     /// Kept to the passives, then to every kind again (Ches, 2026-12-24):
