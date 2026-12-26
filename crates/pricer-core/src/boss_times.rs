@@ -3,13 +3,15 @@
 //! start and at the kill), and the average of them that a boss rotation
 //! can be worked out over ([`crate::rotation::Rotation::follow_timer`]).
 //!
-//! By hand on purpose. The game's log never says that a boss fight began,
+//! By hand unless asked. The game's log never says that a boss fight began,
 //! that the boss died or that the map was completed (Ches's log of
 //! 2026-12-22 to 25, 90 maps, looked through for any line that comes once a
 //! map near its end). Some bosses speak, but many talk for ten seconds
 //! before they can be hurt, which would pad the average with time no damage
 //! could be done in (Ches, 2026-12-26). The time is from when the boss can
 //! first be hurt to the kill.
+//! The screen does show both ends, and with the player's leave the app
+//! watches for them ([`crate::boss_watch`], off by default).
 //! What the log does tell is where the fight was, and that the player died
 //! or left, which ends a clock nobody stopped.
 
@@ -296,6 +298,23 @@ impl Timer {
         matches!(self.state, State::Running { .. })
     }
 
+    /// Stops a running clock at the kill, with no press: its seconds. No
+    /// bounce to mind, so a boss that died at once counts too.
+    pub fn finish(&mut self, at: Instant) -> Option<f64> {
+        let State::Running { since } = self.state else {
+            return None;
+        };
+        let seconds = at.saturating_duration_since(since).as_secs_f64();
+        self.state = State::Done { seconds, at };
+        Some(seconds)
+    }
+
+    /// A clock that started by itself was wrong to: gone, with nothing said
+    /// (the player pressed nothing to be answered).
+    pub fn forget(&mut self) {
+        self.state = State::Idle;
+    }
+
     /// Ends a running clock with no kill; whether one was.
     pub fn drop_it(&mut self, why: Dropped, now: Instant) -> bool {
         let State::Running { since } = self.state else {
@@ -365,6 +384,19 @@ mod tests {
         t.press(after(t0, 35.0));
         assert_eq!(t.press(after(t0, 37.0)), None);
         assert!(t.running());
+    }
+
+    #[test]
+    fn a_clock_ends_without_a_press() {
+        let t0 = Instant::now();
+        let mut t = Timer::default();
+        assert_eq!(t.finish(t0), None);
+        t.press(t0);
+        assert_eq!(t.finish(after(t0, 0.5)), Some(0.5), "no bounce here");
+        assert_eq!(t.showing(after(t0, 1.0)), Showing::Done(0.5));
+        t.press(after(t0, 5.0));
+        t.forget();
+        assert_eq!(t.showing(after(t0, 6.0)), Showing::Idle);
     }
 
     #[test]

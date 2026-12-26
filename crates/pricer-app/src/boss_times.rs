@@ -47,6 +47,32 @@ pub fn run(cache_dir: &Path, character: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// `poe2-pricer boss-times --picture FILE`: what the timer sees in a picture
+/// of the whole screen, for trying it on screenshots and recordings.
+#[cfg(windows)]
+pub fn read_picture(file: &Path) -> Result<()> {
+    let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+    let ([width, height], rgba) = crate::gui::png_rgba(&bytes).map_err(anyhow::Error::msg)?;
+    let (life, completed) = crate::recap::boss_fight(&crate::recap::Picture {
+        width,
+        height,
+        rgba,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "life_left": life,
+            "map_completed": completed,
+        }))?
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn read_picture(_file: &Path) -> Result<()> {
+    anyhow::bail!("reading a picture needs Windows' own text reading")
+}
+
 #[cfg(test)]
 mod tests {
     use pricer_core::boss_times::{Kill, Kind};
