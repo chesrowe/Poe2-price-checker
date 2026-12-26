@@ -16,6 +16,7 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::price::Money;
 use pricer_core::road::{self, Omen, Reminder, View};
 
+use super::boss_timer::BossTimer;
 use super::deaths::DeathJournal;
 use super::panel::{BAD, MUTED, PRICE};
 use super::textures::Icons;
@@ -34,6 +35,8 @@ pub enum Tab {
     Road,
     /// The death journal (`deaths.rs`).
     Deaths,
+    /// The boss timer's list (`boss_timer.rs`).
+    Bosses,
 }
 
 /// What is as it should be: the omen active, what it leaves of a death.
@@ -111,6 +114,7 @@ impl RoadWindow {
     /// Starts following the log (once). `save`: whether to keep what was
     /// read (not on a run on the user's own cache that must not write it).
     /// `deaths`: the death journal, told of the deaths in the same lines.
+    /// `bosses`: the boss timer, told where the player is.
     pub fn start(
         &mut self,
         ctx: &egui::Context,
@@ -118,6 +122,7 @@ impl RoadWindow {
         cache_dir: PathBuf,
         save: bool,
         deaths: super::deaths::Teller,
+        bosses: super::boss_timer::Teller,
     ) {
         if std::mem::replace(&mut self.started, true) {
             return;
@@ -126,7 +131,7 @@ impl RoadWindow {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("road".into())
-            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, &deaths));
+            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, &deaths, &bosses));
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "the Road to 100 didn't start");
         }
@@ -252,6 +257,7 @@ fn follow(
     cache_dir: &std::path::Path,
     save: bool,
     deaths: &super::deaths::Teller,
+    bosses: &super::boss_timer::Teller,
 ) {
     let mut kept = crate::road::load(cache_dir);
     let account_file = crate::campaign::account_file(cache_dir);
@@ -292,6 +298,12 @@ fn follow(
         }
         let read = kept.catch_up(&log);
         let died = kept.road.take_deaths();
+        bosses.tell(
+            kept.playing(),
+            kept.road.place(),
+            kept.road.moves(),
+            !first && !died.is_empty(),
+        );
         if first {
             // The journal is younger than the reading of the log: the
             // deaths before its first line are read for it, once.
@@ -361,6 +373,7 @@ pub fn window(
     ctx: &egui::Context,
     r: &mut RoadWindow,
     deaths: &mut DeathJournal,
+    bosses: &mut BossTimer,
     icons: &mut Icons,
     fold: &mut super::title_bar::Fold,
 ) -> Option<super::title_bar::Hold> {
@@ -385,7 +398,9 @@ pub fn window(
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, r, deaths, icons, f32::INFINITY))
+                    super::look::across(ui, |ui| {
+                        contents(ui, r, deaths, bosses, icons, f32::INFINITY)
+                    })
                 });
                 super::title_bar::resize_edges(ui);
             },
@@ -400,6 +415,7 @@ pub fn contents(
     ui: &mut Ui,
     r: &mut RoadWindow,
     deaths: &mut DeathJournal,
+    bosses: &mut BossTimer,
     icons: &mut Icons,
     height: f32,
 ) {
@@ -408,11 +424,14 @@ pub fn contents(
             .on_hover_text("Your XP an hour, the maps to your next level, what a death costs");
         ui.selectable_value(&mut r.tab, Tab::Deaths, "Death journal")
             .on_hover_text("Every death: when, where, and what killed you");
+        ui.selectable_value(&mut r.tab, Tab::Bosses, "Boss times")
+            .on_hover_text("How long your bosses take to die, by the hourglass timer");
     });
     super::look::separator(ui);
     match r.tab {
         Tab::Road => pace_to_100(ui, r, icons, height),
         Tab::Deaths => super::deaths::contents(ui, deaths, height),
+        Tab::Bosses => super::boss_timer::contents(ui, bosses, height),
     }
 }
 

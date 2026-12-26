@@ -11,6 +11,7 @@
 //! running and shows again without the window library activating it.
 
 mod app_windows;
+mod boss_timer;
 mod build;
 mod calcs;
 mod campaign;
@@ -217,6 +218,10 @@ struct Shared {
     /// whether it was pressed.
     recap_key: AtomicU32,
     recap_pressed: AtomicBool,
+    /// The boss timer's key while it is held (0: none), and when it was
+    /// pressed: the thread's time, as a frame can come a little later.
+    timer_key: AtomicU32,
+    timer_pressed: Mutex<Vec<Instant>>,
 }
 
 /// The item's picture, as far as the worker got.
@@ -471,6 +476,11 @@ struct App {
     next_alert: u64,
     /// The menu button's window and drag.
     menu_button: Floating,
+    /// The boss timer, its floating hourglass and its key.
+    boss_timer: boss_timer::BossTimer,
+    boss_button: Floating,
+    timer_key: Option<HotKey>,
+    timer_key_for: Option<String>,
     /// The menu's list is open.
     menu_open: bool,
     /// A row of the list drawn in the panel (a harness run), done after
@@ -589,6 +599,8 @@ impl App {
             hotkey_id: AtomicU32::new(0),
             recap_key: AtomicU32::new(0),
             recap_pressed: AtomicBool::new(false),
+            timer_key: AtomicU32::new(0),
+            timer_pressed: Mutex::new(Vec::new()),
             game_in_front: AtomicBool::new(false),
             clip: Arc::clone(&clip),
             window_keys: Mutex::new(Vec::new()),
@@ -745,6 +757,10 @@ impl App {
             renewed: None,
             next_alert: 1,
             menu_button: Floating::default(),
+            boss_timer: boss_timer::BossTimer::new(&ctx, &cache_dir, !read_only),
+            boss_button: Floating::default(),
+            timer_key: None,
+            timer_key_for: None,
             menu_open: false,
             menu_clicked: None,
             menu_pressed: false,
@@ -816,6 +832,7 @@ impl App {
             app.paths.cache_dir.clone(),
             !app.paths.user_data_read_only,
             app.deaths.teller(),
+            app.boss_timer.teller(),
         );
         if harness.is_some() {
             app.harness = harness;
@@ -1007,7 +1024,6 @@ impl App {
         }
     }
 
-    /// Uses this config from now on, in memory (a harness `config` step).
     /// Holds the Death Summary's picture key while the note after a death
     /// asks for a picture and the game is in front, and only then: the
     /// game has its own use for it (F8 takes a screenshot), as for any key.
@@ -1051,6 +1067,49 @@ impl App {
         self.recap_key_for = wanted;
     }
 
+    /// Holds the boss timer's key while the game is in front, as the
+    /// windows' keys are.
+    fn keep_timer_key(&mut self) {
+        let Some(manager) = &self.hotkeys else {
+            return;
+        };
+        let in_front = self.shared.game_in_front.load(Ordering::Relaxed);
+        let wanted = in_front
+            .then(|| self.config().boss_timer_hotkey.trim().to_owned())
+            .filter(|keys| !keys.is_empty());
+        if wanted == self.timer_key_for {
+            return;
+        }
+        if let Some(old) = self.timer_key.take() {
+            let _ = manager.unregister(old);
+        }
+        self.shared.timer_key.store(0, Ordering::Relaxed);
+        if let Some(keys) = &wanted {
+            let held = keys
+                .parse::<HotKey>()
+                .map_err(|e| format!("not understood: {e}"))
+                .and_then(|key| match manager.register(key) {
+                    Ok(()) => Ok(key),
+                    Err(e) => Err(format!("in use already: {e}")),
+                });
+            self.boss_timer.key_problem = match held {
+                Ok(key) => {
+                    self.shared.timer_key.store(key.id(), Ordering::Relaxed);
+                    self.timer_key = Some(key);
+                    None
+                }
+                // The tab says so: a key that does nothing in the middle of
+                // a fight would be a mystery.
+                Err(e) => {
+                    tracing::warn!(%keys, error = %e, "no key for the boss timer");
+                    Some(format!("The key {keys} doesn't work ({e})"))
+                }
+            };
+        }
+        self.timer_key_for = wanted;
+    }
+
+    /// Uses this config from now on, in memory (a harness `config` step).
     fn set_config(&mut self, config: Config) {
         crate::pob_calc::set_patches_off(&config.pob_patches_off);
         *self.shared.config.lock().unwrap() = config.clone();
@@ -2141,6 +2200,7 @@ impl App {
                                 ui,
                                 &mut self.road,
                                 &mut self.deaths,
+                                &mut self.boss_timer,
                                 &mut self.icons,
                                 CRAFT_PANEL_HEIGHT,
                             );
@@ -2718,6 +2778,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.keep_window_hotkeys();
         self.keep_recap_key();
+        self.keep_timer_key();
         // The PoB build in use is the character playing's, when there is one.
         self.pob.playing = self.campaign.playing();
         {
@@ -3033,6 +3094,7 @@ impl eframe::App for App {
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
         self.show_deaths(&ctx);
+        self.show_boss_timer(&ctx);
         self.show_road(&ctx);
         self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
@@ -3466,9 +3528,12 @@ impl App {
         let shown = config.menu_button && self.shared.game_in_front.load(Ordering::Relaxed);
         let at = (config.menu_x, config.menu_y);
         let news = self.market_news() + self.upgrades.unseen();
+        let lit = self.menu_open;
         let used = self
             .menu_button
-            .show(ctx, shown, &menu::MENU_BUTTON, at, self.menu_open, news);
+            .show(ctx, shown, menu::MENU_BUTTON.title, || {
+                menu::button(ctx, &menu::MENU_BUTTON, at, lit, news)
+            });
         if used.clicked {
             self.menu_open = !self.menu_open;
         }
@@ -3834,7 +3899,7 @@ fn hotkeys_status(price: &str, windows: &str) -> String {
 /// How often an open menu looks for a press outside it.
 const MENU_LOOK_EVERY: Duration = Duration::from_millis(80);
 
-/// A floating button over the game (the menu's): its window, once found (to keep it from taking the keyboard from the game),
+/// A floating button over the game (the menu's, the boss timer's): its window, once found (to keep it from taking the keyboard from the game),
 /// and its drag.
 #[derive(Default)]
 struct Floating {
@@ -3846,21 +3911,20 @@ struct Floating {
 #[derive(Default)]
 struct FloatingUse {
     clicked: bool,
+    right_clicked: bool,
     /// Let go after a drag here, in unscaled points (as the config keeps it).
     dropped: Option<(i32, i32)>,
 }
 
 impl Floating {
-    /// Draws the button `which` at `at` when `shown`; while it is dragged it
-    /// follows the cursor.
+    /// Has `draw` draw the button titled `title` when `shown`; while it is
+    /// dragged it follows the cursor.
     fn show(
         &mut self,
         ctx: &egui::Context,
         shown: bool,
-        which: &menu::Floating,
-        at: (i32, i32),
-        open: bool,
-        alerts: usize,
+        title: &'static str,
+        draw: impl FnOnce() -> menu::ButtonUse,
     ) -> FloatingUse {
         let mut out = FloatingUse::default();
         if !shown {
@@ -3870,15 +3934,16 @@ impl Floating {
             self.grab = None;
             return out;
         }
-        let used = menu::button(ctx, which, at, open, alerts);
+        let used = draw();
         out.clicked = used.clicked;
+        out.right_clicked = used.right_clicked;
         if self.window.is_none() {
-            self.window = win::find(which.title);
+            self.window = win::find(title);
         }
         if used.drag_started
             && let Some(button) = self.window
         {
-            self.grab = win::Grab::start(button, which.title);
+            self.grab = win::Grab::start(button, title);
         }
         match self.grab.as_ref().map(win::Grab::follow) {
             None => {}
@@ -4011,6 +4076,13 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Cont
                 if event.id() == shared.recap_key.load(Ordering::Relaxed) {
                     if event.state() == HotKeyState::Pressed {
                         shared.recap_pressed.store(true, Ordering::Relaxed);
+                        ctx.request_repaint();
+                    }
+                    continue;
+                }
+                if event.id() == shared.timer_key.load(Ordering::Relaxed) {
+                    if event.state() == HotKeyState::Pressed {
+                        shared.timer_pressed.lock().unwrap().push(Instant::now());
                         ctx.request_repaint();
                     }
                     continue;

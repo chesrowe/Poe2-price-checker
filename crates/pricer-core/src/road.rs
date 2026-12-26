@@ -440,6 +440,10 @@ pub struct Road {
     /// Another area was entered (or the game left) since the last death.
     #[serde(skip)]
     moved_on: bool,
+    /// Counts up whenever an area is entered or the game left: the boss
+    /// timer's sign that a fight is over ([`Road::moves`]).
+    #[serde(skip)]
+    moves: u64,
 }
 
 impl Road {
@@ -464,6 +468,7 @@ impl Road {
                 self.away = false;
                 self.reminded = false;
                 self.moved_on = true;
+                self.moves += 1;
             }
             Event::Afk { on } => self.away = *on,
             Event::AreaGenerated { id, level, seed } => {
@@ -532,6 +537,21 @@ impl Road {
         self.place.as_ref().map(|p| is_rest(&p.id))
     }
 
+    /// How many times an area was entered or the game left, since the app
+    /// started. A number rather than the place itself: the same map gone
+    /// back into is a move too.
+    pub fn moves(&self) -> u64 {
+        self.moves
+    }
+
+    /// The area the player is in: its id, and its name once the log gave
+    /// it.
+    pub fn place(&self) -> Option<(&str, Option<&str>)> {
+        self.place
+            .as_ref()
+            .map(|p| (p.id.as_str(), p.name.as_deref()))
+    }
+
     /// The level of the endgame area the player is in, if in one.
     pub fn area_level(&self) -> Option<u32> {
         self.place
@@ -596,6 +616,7 @@ impl Road {
             rested: 0,
         });
         self.moved_on = true;
+        self.moves += 1;
         if level < ENDGAME && !is_rest(id) {
             return;
         }
@@ -1059,6 +1080,9 @@ mod tests {
         feed(&mut road, &lines);
         let once = road.clone();
         feed(&mut road, &lines);
+        // An area's line read again is a move like any (the last line has
+        // the clock's own time): it counts nothing.
+        road.moves = once.moves;
         assert_eq!(road, once);
     }
 

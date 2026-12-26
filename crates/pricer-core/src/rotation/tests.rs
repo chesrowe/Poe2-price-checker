@@ -4711,6 +4711,64 @@ fn a_fights_length_is_the_rotations_and_not_for_enemies_that_die() {
     assert!(!serde_json::to_string(&old).unwrap().contains("fight"));
 }
 
+/// A fight's length typed by hand.
+fn given(seconds: f64) -> FightLength {
+    FightLength {
+        seconds: Some(seconds),
+        timed: false,
+    }
+}
+
+#[test]
+fn a_rotation_follows_the_boss_timer_by_whole_seconds() {
+    use crate::boss_times::{Average, Averages};
+    let average = |seconds, kills| {
+        Some(Average {
+            seconds,
+            kills,
+            fastest: seconds,
+            slowest: seconds,
+        })
+    };
+    let timer = |map, pinnacle| Averages { map, pinnacle };
+    let mut r = Rotation {
+        fight: Some(12.0),
+        ..Rotation::default()
+    };
+    // Not unless it's told to.
+    assert!(!r.follow_timer(&timer(average(8.2, 5), None)));
+    assert_eq!(r.fight, Some(12.0));
+    r.fight_timed = true;
+    assert!(!r.follow_timer(&timer(average(8.2, 2), None)), "too few");
+    assert!(!r.follow_timer(&timer(None, average(60.0, 9))), "not its");
+    assert!(r.follow_timer(&timer(average(8.2, 5), None)));
+    assert_eq!(r.fight, Some(8.0));
+    // A small move isn't worth working everything out again.
+    assert!(!r.follow_timer(&timer(average(8.9, 6), None)));
+    assert!(r.follow_timer(&timer(average(9.1, 7), None)));
+    assert_eq!(r.fight, Some(9.0));
+    // Out of what a fight can be: its end, and no change after that.
+    assert!(r.follow_timer(&timer(average(1.5, 7), None)));
+    assert_eq!(r.fight, Some(FIGHT_RANGE.0));
+    assert!(!r.follow_timer(&timer(average(1.5, 7), None)));
+    // Against a pinnacle boss, the pinnacle bosses' time.
+    r.enemy = Some(Enemy::Pinnacle);
+    assert!(r.follow_timer(&timer(average(9.0, 9), average(61.4, 4))));
+    assert_eq!(r.fight, Some(61.0));
+    // Sent to someone else, it's a length and nothing about a timer.
+    r.steps = vec![Step::new("Viper Strike")];
+    let sent = Rotation::from_code(&r.code().unwrap()).unwrap();
+    assert_eq!((sent.fight, sent.fight_timed), (Some(61.0), false));
+    // Kept: every rotation of the build's that follows, the picked or not.
+    let mut kept = Kept::default();
+    r.name = "Pinnacle".into();
+    kept.set_picked("b", &r);
+    kept.add("b");
+    assert!(kept.follow_timer("b", &timer(None, average(40.0, 4))));
+    assert_eq!(kept.named("b", Some("Pinnacle")).unwrap().fight, Some(40.0));
+    assert!(!kept.follow_timer("b", &timer(None, average(40.0, 4))));
+}
+
 #[test]
 fn a_fights_length_is_set_by_name_wherever_the_rotation_is_kept() {
     let named = |name: &str| Rotation {
@@ -4720,10 +4778,10 @@ fn a_fights_length_is_set_by_name_wherever_the_rotation_is_kept() {
     let mut kept = Kept::default();
     kept.builds.insert("b".into(), named("Bossing"));
     kept.others.insert("b".into(), vec![named("Mapping")]);
-    assert!(kept.set_fight("b", "Mapping", Some(20.0)));
-    assert!(kept.set_fight("b", "Bossing", Some(10.0)));
-    assert!(!kept.set_fight("b", "Gone", Some(5.0)));
-    assert!(!kept.set_fight("other build", "Bossing", Some(5.0)));
+    assert!(kept.set_fight("b", "Mapping", given(20.0)));
+    assert!(kept.set_fight("b", "Bossing", given(10.0)));
+    assert!(!kept.set_fight("b", "Gone", given(5.0)));
+    assert!(!kept.set_fight("other build", "Bossing", given(5.0)));
     assert_eq!(kept.builds["b"].fight, Some(10.0));
     assert_eq!(kept.others["b"][0].fight, Some(20.0));
     assert_eq!(kept.names("b"), ["Bossing", "Mapping"]);

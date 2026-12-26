@@ -1465,6 +1465,48 @@ impl App {
         }
     }
 
+    /// The boss timer: its key's presses, the averages for the rotations
+    /// that follow it, and its hourglass over the game.
+    pub(super) fn show_boss_timer(&mut self, ctx: &egui::Context) {
+        let pressed = std::mem::take(&mut *self.shared.timer_pressed.lock().unwrap());
+        for at in pressed {
+            self.boss_timer.press(at);
+        }
+        let averages = self.boss_timer.averages();
+        self.optimizer.averages = averages;
+        self.rotation
+            .follow_timer(averages, !self.paths.user_data_read_only);
+        let config = self.config();
+        self.boss_timer.key = config.boss_timer_hotkey.trim().to_owned();
+        self.boss_timer.tick(ctx);
+        // A preview or harness run has it in the Boss times tab.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        // While it runs it's shown even if turned off: with the key alone
+        // there would be no telling whether the press was taken.
+        let shown = (config.boss_timer_button || self.boss_timer.showing_something())
+            && self.shared.game_in_front.load(Ordering::Relaxed);
+        let at = (config.boss_timer_x, config.boss_timer_y);
+        let timer = &mut self.boss_timer;
+        let used = self
+            .boss_button
+            .show(ctx, shown, boss_timer::BUTTON.title, || {
+                timer.floating(ctx, at)
+            });
+        if used.clicked {
+            self.boss_timer.press(Instant::now());
+        }
+        if used.right_clicked {
+            self.boss_timer.cancel();
+        }
+        if let Some((x, y)) = used.dropped {
+            self.change_config("the boss timer's place", |c| {
+                (c.boss_timer_x, c.boss_timer_y) = (x, y);
+            });
+        }
+    }
+
     /// The Endgame tracker, while open, and the omen's reminders on screen,
     /// open or not.
     pub(super) fn show_road(&mut self, ctx: &egui::Context) {
@@ -1504,6 +1546,7 @@ impl App {
             ctx,
             &mut self.road,
             &mut self.deaths,
+            &mut self.boss_timer,
             &mut self.icons,
             &mut self.road_window.fold,
         );

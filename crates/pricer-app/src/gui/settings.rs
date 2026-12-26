@@ -409,6 +409,23 @@ pub(super) fn contents(
             ui.end_row();
             ui.label("");
             ui.checkbox(
+                &mut c.boss_timer_button,
+                "Show the boss timer's hourglass (drag it to move it)",
+            )
+            .on_hover_text(
+                "Click it when the boss can first be hurt and again at the kill. The times and your \
+                 average are in the Endgame tracker's Boss times.",
+            );
+            ui.end_row();
+            ui.label("Boss timer key");
+            ui.add(egui::TextEdit::singleline(&mut c.boss_timer_hotkey).desired_width(140.0))
+                .on_hover_text(
+                    "Starts and stops the boss timer, e.g. F6 or Ctrl+T, while the game is in \
+                     front. Pick one the game doesn't use. Empty: only the hourglass.",
+                );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
                 &mut c.death_pictures,
                 "After a death, ask for a picture of the death summary",
             )

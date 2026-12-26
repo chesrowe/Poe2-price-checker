@@ -454,6 +454,10 @@ fn plain_ask(ask: &OptimizeRequest) -> String {
     // same search, not a new one beside it.
     r.points = 0;
     r.respec = 0;
+    // Where the fight's length came from changes nothing about the search.
+    if let Some(rotation) = &mut r.rotation {
+        rotation.fight_timed = false;
+    }
     serde_json::to_string(&r).unwrap_or_default()
 }
 

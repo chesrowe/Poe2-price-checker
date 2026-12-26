@@ -141,7 +141,7 @@ impl Entry {
                 "What's wrong with the character you're playing, worst first, and how to fix each"
             }
             Entry::Road => {
-                "Your pace to level 100, what a death costs you, and what killed you before"
+                "Your pace to level 100, what killed you before, and how long your bosses take"
             }
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
@@ -207,6 +207,8 @@ pub struct Row {
 #[derive(Default)]
 pub struct ButtonUse {
     pub clicked: bool,
+    /// A right click: on the boss timer, a fight not to count.
+    pub right_clicked: bool,
     /// A drag began: the app moves the window from here (`win::Grab`).
     pub drag_started: bool,
     /// The button window's pixels per point without the UI scale (the
@@ -224,6 +226,34 @@ pub fn button(
     lit: bool,
     news: usize,
 ) -> ButtonUse {
+    let tip = if news > 0 { which.tip_news } else { which.tip };
+    floating(ctx, which, at, BUTTON_SIZE, tip, |ui, rect, response| {
+        paint_button(ui, rect, response, lit);
+        // How many favourites moved: a dot with the count.
+        if news > 0 {
+            let at = pos2(rect.right() - 7.0, rect.top() + 7.0);
+            ui.painter()
+                .circle_filled(at, 6.5, Color32::from_rgb(196, 64, 48));
+            ui.painter().text(
+                at,
+                egui::Align2::CENTER_CENTER,
+                news.min(9).to_string(),
+                egui::FontId::proportional(10.0),
+                Color32::WHITE,
+            );
+        }
+    })
+}
+
+/// A floating button's window, `size` points big, drawn by `paint`.
+pub fn floating(
+    ctx: &egui::Context,
+    which: &Floating,
+    at: (i32, i32),
+    size: [f32; 2],
+    tip: &str,
+    paint: impl Fn(&Ui, Rect, &egui::Response),
+) -> ButtonUse {
     let zoom = ctx.zoom_factor();
     let builder = egui::ViewportBuilder::default()
         .with_title(which.title)
@@ -233,7 +263,7 @@ pub fn button(
         .with_taskbar(false)
         .with_active(false)
         .with_resizable(false)
-        .with_inner_size(BUTTON_SIZE)
+        .with_inner_size(size)
         // Its place is kept in unscaled points, so the UI scale doesn't
         // move it.
         .with_position([at.0 as f32 / zoom, at.1 as f32 / zoom]);
@@ -242,7 +272,7 @@ pub fn button(
     // UI scale resizes it here.
     let scaled_at = egui::Id::unique((which.id, "zoom"));
     if ctx.data(|d| d.get_temp::<f32>(scaled_at)) != Some(zoom) {
-        ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(BUTTON_SIZE.into()));
+        ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(size.into()));
         ctx.data_mut(|d| d.insert_temp(scaled_at, zoom));
     }
     ctx.show_viewport_immediate(id, builder, |ui, _class| {
@@ -258,23 +288,11 @@ pub fn button(
                         ui.scope_id().with(which.id),
                         egui::Sense::click_and_drag(),
                     )
-                    .on_hover_text(if news > 0 { which.tip_news } else { which.tip });
-                paint_button(ui, rect, &response, lit);
-                // How many favourites moved: a dot with the count.
-                if news > 0 {
-                    let at = pos2(rect.right() - 7.0, rect.top() + 7.0);
-                    ui.painter()
-                        .circle_filled(at, 6.5, Color32::from_rgb(196, 64, 48));
-                    ui.painter().text(
-                        at,
-                        egui::Align2::CENTER_CENTER,
-                        news.min(9).to_string(),
-                        egui::FontId::proportional(10.0),
-                        Color32::WHITE,
-                    );
-                }
+                    .on_hover_text(tip);
+                paint(ui, rect, &response);
                 used.drag_started = response.drag_started();
                 used.clicked = response.clicked();
+                used.right_clicked = response.secondary_clicked();
             });
         used.ppp = ctx.pixels_per_point() / ctx.zoom_factor();
         used
