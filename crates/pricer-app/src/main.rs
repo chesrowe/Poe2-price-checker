@@ -461,7 +461,8 @@ enum Command {
         /// The least one must make (default: the config's).
         #[arg(long)]
         profit: Option<String>,
-        /// How many looks, one after the other.
+        /// How many looks, a minute and a half apart: faster, and the trade
+        /// site blocks the player's price checks too.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=20))]
         looks: u8,
         /// The currency exchange's gaps instead (poe.ninja only).
