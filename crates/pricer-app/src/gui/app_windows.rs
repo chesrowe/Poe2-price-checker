@@ -1239,16 +1239,113 @@ impl App {
         }
     }
 
+    /// The Death journal's window, while open, and the note after a death,
+    /// open or not.
+    pub(super) fn show_deaths(&mut self, ctx: &egui::Context) {
+        if let Some(ask) = self.deaths.take_ask() {
+            self.change_config("the death pictures", |c| c.death_pictures = ask);
+        }
+        let config = self.config();
+        // The Settings have the box too.
+        self.deaths.set_ask(config.death_pictures);
+        self.show_death_note(ctx, &config);
+        if !self.deaths.open {
+            self.deaths_iconed = false;
+            self.deaths_window = Placed::default();
+            return;
+        }
+        // A preview or harness run shows it in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = deaths::window(ctx, &mut self.deaths, &mut self.deaths_window.fold);
+        self.deaths_window.follow_fold(deaths::WINDOW_TITLE);
+        let saved = [
+            config.deaths_window_x,
+            config.deaths_window_y,
+            config.deaths_window_width,
+            config.deaths_window_height,
+        ];
+        let min = points_to_pixels(ctx, deaths::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.deaths_window
+                .keep(self.deaths.open, deaths::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Death journal is", |c| {
+                (c.deaths_window_x, c.deaths_window_y) = (x, y);
+                (c.deaths_window_width, c.deaths_window_height) = (w, h);
+            });
+        }
+        if self.deaths_window.busy() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(deaths::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.deaths_iconed {
+                self.deaths_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
+    /// The note that asks for a picture of the Death Summary, while there
+    /// is one and the game (or a window of ours) is in front.
+    fn show_death_note(&mut self, ctx: &egui::Context, config: &Config) {
+        let scripted = self.preview.is_some() || self.harness.is_some();
+        let mut press = self.death_note_press.take();
+        if self.shared.recap_pressed.swap(false, Ordering::Relaxed) {
+            press = Some(deaths::Press::Picture);
+        }
+        if !self.deaths.noting() {
+            self.deaths.no_note();
+            if matches!(&self.open, Some(o) if matches!(o.content, Content::DeathNote)) {
+                self.open = None;
+            }
+            return;
+        }
+        if scripted {
+            // In the panel, unless that is in use.
+            if self.open.is_none() {
+                self.open = Some(Open::new(
+                    0,
+                    None,
+                    Content::DeathNote,
+                    Anchor {
+                        area: win::work_area_at(0, 0),
+                    },
+                ));
+            }
+        } else if self.shared.game_in_front.load(Ordering::Relaxed) {
+            press = deaths::note_window(ctx, &mut self.deaths, &config.window_title).or(press);
+        }
+        match press {
+            Some(deaths::Press::Picture) => self.deaths.take_picture(&config.window_title),
+            Some(deaths::Press::Close) => self.deaths.close_note(),
+            Some(deaths::Press::Journal) => {
+                self.deaths.close_note();
+                self.deaths.open = true;
+            }
+            None => {}
+        }
+    }
+
     /// The Road to 100 window, while open, and its reminders on screen,
     /// open or not.
     pub(super) fn show_road(&mut self, ctx: &egui::Context) {
         if let Some(remind) = self.road.take_remind() {
             self.change_config("the omen's reminders", |c| c.omen_reminders = remind);
         }
-        // One at a time: a reminder never takes a price panel away.
-        let free = self.open.is_none();
-        if let Some(text) = self.road.take_reminder(free) {
-            self.notice(text, None);
+        // One note at a time: after a death the reminder goes in the death
+        // journal's, and otherwise it never takes a price panel away.
+        if self.deaths.wants_omen() {
+            if let Some(text) = self.road.take_reminder(true) {
+                self.deaths.say_omen(text);
+            }
+        } else {
+            let free = self.open.is_none() && !self.deaths.noting();
+            if let Some(text) = self.road.take_reminder(free) {
+                self.notice(text, None);
+            }
         }
         self.road.notice_open();
         if self.road.take_ask() {

@@ -72,6 +72,10 @@ pub enum Content {
     Trader,
     /// The Road to 100, for a harness run.
     Road,
+    /// The Death journal, for a harness run.
+    Deaths,
+    /// The note after a death, for a harness run.
+    DeathNote,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
     /// The Character window, for a harness run.
@@ -440,6 +444,8 @@ pub fn draw(
         | Content::Trader
         | Content::Menu
         | Content::Road
+        | Content::Deaths
+        | Content::DeathNote
         | Content::Sheet
         | Content::Calcs
         | Content::Rotation

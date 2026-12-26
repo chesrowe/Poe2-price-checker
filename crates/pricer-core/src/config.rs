@@ -77,6 +77,11 @@ pub struct Config {
     pub road_window_y: i32,
     pub road_window_width: i32,
     pub road_window_height: i32,
+    /// Where the Death journal opens, and its size.
+    pub deaths_window_x: i32,
+    pub deaths_window_y: i32,
+    pub deaths_window_width: i32,
+    pub deaths_window_height: i32,
     /// Where the Character window opens, and its size.
     pub sheet_window_x: i32,
     pub sheet_window_y: i32,
@@ -156,6 +161,7 @@ pub struct Config {
     pub market_hotkey: String,
     pub campaign_hotkey: String,
     pub road_hotkey: String,
+    pub deaths_hotkey: String,
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
     pub rotation_hotkey: String,
@@ -175,6 +181,12 @@ pub struct Config {
     /// Whether to remind of the Omen of Amelioration on screen (the Road
     /// to 100 window's box).
     pub omen_reminders: bool,
+    /// Whether a death brings up the note that asks for a picture of the
+    /// game's Death Summary (the Death journal's box).
+    pub death_pictures: bool,
+    /// The key that takes that picture, held only while the note asks for
+    /// it. F8 unless changed: the game's own key for a screenshot.
+    pub recap_hotkey: String,
     /// What the Trader's searches and scores are told by: PoB's power
     /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
     pub trader_weights: String,
@@ -236,6 +248,10 @@ impl Default for Config {
             road_window_y: 160,
             road_window_width: 0,
             road_window_height: 0,
+            deaths_window_x: 540,
+            deaths_window_y: 140,
+            deaths_window_width: 0,
+            deaths_window_height: 0,
             sheet_window_x: 580,
             sheet_window_y: 120,
             sheet_window_width: 0,
@@ -281,6 +297,7 @@ impl Default for Config {
             market_hotkey: String::new(),
             campaign_hotkey: String::new(),
             road_hotkey: String::new(),
+            deaths_hotkey: String::new(),
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
             rotation_hotkey: String::new(),
@@ -298,6 +315,8 @@ impl Default for Config {
             passives_rotation: String::new(),
             campaign_hide_done: false,
             omen_reminders: true,
+            death_pictures: true,
+            recap_hotkey: "F8".into(),
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_uniques: true,
@@ -439,6 +458,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("road_window_height", ""),
     (
+        "deaths_window_x",
+        "where the Death journal opens (pixels); move it to change",
+    ),
+    ("deaths_window_y", ""),
+    (
+        "deaths_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("deaths_window_height", ""),
+    (
         "sheet_window_x",
         "where the Character window opens (pixels); move it to change",
     ),
@@ -559,6 +588,7 @@ const KEYS: &[(&str, &str)] = &[
     ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("road_hotkey", "the Road to 100 window"),
+    ("deaths_hotkey", "the Death journal"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("rotation_hotkey", "the Skill rotation window (PoB)"),
@@ -586,6 +616,14 @@ const KEYS: &[(&str, &str)] = &[
     (
         "omen_reminders",
         "remind on screen when no Omen of Amelioration is active (true/false); the Road to 100 window's box sets it",
+    ),
+    (
+        "death_pictures",
+        "after a death, ask for a picture of the game's Death Summary (true/false); the Death journal's box sets it",
+    ),
+    (
+        "recap_hotkey",
+        "the key that takes it, held only while asked for; empty = only the note's button",
     ),
     (
         "trader_weights",
@@ -801,6 +839,15 @@ impl Config {
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
         }
+        // One another key of the app holds isn't refused: F8 may be a
+        // window's in a config older than this key. That one keeps it, and
+        // the note has its button.
+        if is_copy_keys(&self.recap_hotkey) {
+            return invalid(
+                "recap_hotkey",
+                "can't be Ctrl+Alt+C, the keys the app sends to copy the item",
+            );
+        }
         let mut taken = vec![("hotkey", self.hotkey.as_str())];
         for (key, keys) in self.window_hotkeys() {
             if keys.trim().is_empty() {
@@ -826,12 +873,13 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 16] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 17] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("road_hotkey", &self.road_hotkey),
+            ("deaths_hotkey", &self.deaths_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
             ("rotation_hotkey", &self.rotation_hotkey),
@@ -991,6 +1039,10 @@ mod tests {
             road_window_y: 65,
             road_window_width: 390,
             road_window_height: 480,
+            deaths_window_x: 46,
+            deaths_window_y: 66,
+            deaths_window_width: 470,
+            deaths_window_height: 580,
             sheet_window_x: 40,
             sheet_window_y: 60,
             sheet_window_width: 360,
@@ -1036,6 +1088,7 @@ mod tests {
             market_hotkey: "Ctrl+M".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
             road_hotkey: "Ctrl+F9".into(),
+            deaths_hotkey: "Ctrl+F10".into(),
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),
             rotation_hotkey: "Ctrl+F5".into(),
@@ -1053,6 +1106,8 @@ mod tests {
             passives_rotation: "Bossing".into(),
             campaign_hide_done: true,
             omen_reminders: false,
+            death_pictures: false,
+            recap_hotkey: "Ctrl+F8".into(),
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_uniques: false,

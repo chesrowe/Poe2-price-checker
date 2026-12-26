@@ -77,6 +77,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     # The Road to 100 too.
     for name in ("road.json", "account_xp.json"):
         (cache / name).unlink(missing_ok=True)
+    # And the death journal.
+    shutil.rmtree(cache / "deaths", ignore_errors=True)
     # The loot filter starts from its defaults, and writes only to the
     # run's own folder (never the game's).
     (out / "loot_filter.json").unlink(missing_ok=True)

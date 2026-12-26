@@ -142,6 +142,8 @@ crates/
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
     road.rs                            the Road to 100: experience per level, the log's maps, deaths and
                                        omens joined with GGG's experience: pace, a death's cost, reminders
+    death.rs                           the death journal: deaths, the Death Summary read out of a
+                                       picture's words (checked: the kinds add up), what they share
     game_data.rs                       what's read from the game's tables (areas, exchange,
                                        gems' pictures)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
@@ -220,6 +222,10 @@ crates/
                                        the log followed into cache campaign.json; `campaign`
     road.rs                            the Road to 100's files: GGG's experience kept (cache
                                        account_xp.json), the log followed into cache road.json; `road`
+    deaths.rs                          the death journal's files (cache deaths/: journal.json, the
+                                       pictures); `deaths`, `deaths --picture`
+    recap.rs                           a picture of the screen (GDI) and Windows' own text reading
+                                       (Windows.Media.Ocr) of the game's Death Summary in it
     pob.rs                             the PoB build in use: found, read again when saved; `pob`,
                                        `pob-edit` (edits, undo, save: Calc::edit/undo/save)
     pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
@@ -295,7 +301,8 @@ crates/
                                        login window (its own process, `login-window`) that
                                        renews the POESESSID; craft.rs:
                                        the crafting simulator's window; road.rs: the Road to 100
-                                       window and the omen's reminders; campaign.rs:
+                                       window and the omen's reminders; deaths.rs: the Death
+                                       journal and the note after a death; campaign.rs:
                                        the Campaign window; loot_filter.rs: the Loot
                                        filter window; look.rs:
                                        the game's look (game_look); clip.rs:
@@ -312,6 +319,7 @@ fixtures/items/   item texts copied from the game (EE2's, plus a few hand-writte
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/http/lists/ the trade site's own mod and currency lists (recorded, whole), for the harness
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
+fixtures/recap/   the game's Death Summary, cut from Ches's screenshot (recorded)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
 docs/             spec.md, manual-checks.md

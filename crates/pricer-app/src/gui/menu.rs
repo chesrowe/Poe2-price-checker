@@ -70,6 +70,7 @@ pub enum Entry {
     LootFilter,
     Campaign,
     Road,
+    Deaths,
     Sheet,
     Calcs,
     Rotation,
@@ -86,11 +87,12 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 16] = [
+    pub const ALL: [Entry; 17] = [
         Entry::Market,
         Entry::LootFilter,
         Entry::Campaign,
         Entry::Road,
+        Entry::Deaths,
         Entry::Sheet,
         Entry::Calcs,
         Entry::Rotation,
@@ -111,6 +113,7 @@ impl Entry {
             Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Road => "Road to 100",
+            Entry::Deaths => "Death journal",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
             Entry::Rotation => "Skill rotation (PoB)",
@@ -137,6 +140,7 @@ impl Entry {
             Entry::Road => {
                 "Your XP an hour, the maps to your next level, and what a death would cost you"
             }
+            Entry::Deaths => "Every death: when, where, and what killed you",
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
             }

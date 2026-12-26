@@ -408,6 +408,23 @@ pub(super) fn contents(
             );
             ui.end_row();
             ui.label("");
+            ui.checkbox(
+                &mut c.death_pictures,
+                "After a death, ask for a picture of the death summary",
+            )
+            .on_hover_text(
+                "The app reads what killed you off it, for the Death journal. Off: the \
+                 journal still has when and where you died.",
+            );
+            ui.end_row();
+            ui.label("Death picture key");
+            ui.add(egui::TextEdit::singleline(&mut c.recap_hotkey).desired_width(140.0))
+                .on_hover_text(
+                    "Takes that picture. The app holds this key only while its note after a \
+                     death is up. Empty: use the note's button.",
+                );
+            ui.end_row();
+            ui.label("");
             ui.checkbox(&mut c.game_look, "Use the game's fonts and tooltip frames")
                 .on_hover_text("Read from the game's files, like the icons. Off: the plain look.");
             ui.end_row();
@@ -696,11 +713,12 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
         egui::Grid::new("window hotkeys")
             .num_columns(2)
             .show(ui, |ui| {
-                let boxes: [(&str, &mut String); 16] = [
+                let boxes: [(&str, &mut String); 17] = [
                     ("Market at a glance", &mut c.market_hotkey),
                     ("Loot filter", &mut c.loot_filter_hotkey),
                     ("Campaign tracker", &mut c.campaign_hotkey),
                     ("Road to 100", &mut c.road_hotkey),
+                    ("Death journal", &mut c.deaths_hotkey),
                     ("Character (PoB)", &mut c.sheet_hotkey),
                     ("Calcs (PoB)", &mut c.calcs_hotkey),
                     ("Skill rotation (PoB)", &mut c.rotation_hotkey),

@@ -185,6 +185,14 @@ pub fn work_area_of(window: Window) -> Option<Area> {
     unsafe { monitor_area(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST)) }
 }
 
+/// A window's own rectangle.
+pub fn area_of(window: Window) -> Option<Area> {
+    let mut r = RECT::default();
+    // SAFETY: a valid out pointer.
+    unsafe { GetWindowRect(window.hwnd(), &mut r) }.ok()?;
+    Some(r.into())
+}
+
 /// The work area of the monitor under a point.
 pub fn work_area_at(x: i32, y: i32) -> Option<Area> {
     // SAFETY: as above.

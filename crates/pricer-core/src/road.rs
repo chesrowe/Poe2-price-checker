@@ -23,7 +23,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::client_log::{Event, Line};
+use crate::client_log::{Event, Line, LogTime};
+use crate::death::Death;
 
 /// The last level.
 pub const MAX_LEVEL: u32 = 100;
@@ -375,6 +376,9 @@ impl Walker {
 struct Place {
     id: String,
     level: u32,
+    /// Its name, once the log gave it (for the death journal).
+    #[serde(default)]
+    name: Option<String>,
     /// How much of this visit's rest has counted already.
     #[serde(default)]
     rested: i64,
@@ -428,6 +432,14 @@ pub struct Road {
     reminded: bool,
     #[serde(skip)]
     reminder: Option<Reminder>,
+    /// Deaths the death journal hasn't taken yet. Told from here, since
+    /// this already knows who is playing, where, and what a death costs:
+    /// the log is read once for both.
+    #[serde(skip)]
+    deaths: Vec<Death>,
+    /// Another area was entered (or the game left) since the last death.
+    #[serde(skip)]
+    moved_on: bool,
 }
 
 impl Road {
@@ -451,10 +463,18 @@ impl Road {
                 self.place = None;
                 self.away = false;
                 self.reminded = false;
+                self.moved_on = true;
             }
             Event::Afk { on } => self.away = *on,
             Event::AreaGenerated { id, level, seed } => {
                 self.enter(id, *level, *seed, playing);
+            }
+            Event::AreaNamed { name } => {
+                // The first after an area's line is the area's own; the
+                // loading screen's line repeats it.
+                if let Some(place) = self.place.as_mut().filter(|p| p.name.is_none()) {
+                    place.name = Some(name.clone());
+                }
             }
             Event::LevelUp { name, level, .. } if Some(name.as_str()) == playing => {
                 self.walker(name).read(Reading {
@@ -464,7 +484,9 @@ impl Road {
                 });
             }
             Event::Notice { text } if is_omen_used(text) => self.omen_used = self.clock,
-            Event::Slain { name } if Some(name.as_str()) == playing => self.death(name),
+            Event::Slain { name } if Some(name.as_str()) == playing => {
+                self.death(name, line.time);
+            }
             _ => {}
         }
     }
@@ -493,6 +515,16 @@ impl Road {
     /// What there is to remind the player of, once.
     pub fn take_reminder(&mut self) -> Option<Reminder> {
         self.reminder.take()
+    }
+
+    /// The deaths since last asked, for the death journal.
+    pub fn take_deaths(&mut self) -> Vec<Death> {
+        std::mem::take(&mut self.deaths)
+    }
+
+    /// Whether the player has left the area of the last death.
+    pub fn moved_on(&self) -> bool {
+        self.moved_on
     }
 
     /// The level of the endgame area the player is in, if in one.
@@ -555,8 +587,10 @@ impl Road {
         self.place = Some(Place {
             id: id.to_owned(),
             level,
+            name: None,
             rested: 0,
         });
+        self.moved_on = true;
         if level < ENDGAME && !is_rest(id) {
             return;
         }
@@ -584,7 +618,7 @@ impl Road {
         }
     }
 
-    fn death(&mut self, name: &str) {
+    fn death(&mut self, name: &str, when: Option<LogTime>) {
         // The log writes the omen's line right before the death's, in the
         // same instant (all 11 in Ches's log, 2026-12-26).
         let omen = self
@@ -603,6 +637,22 @@ impl Road {
             Some(level) if costs => death_loss(level, omen),
             _ => 0,
         };
+        self.moved_on = false;
+        if let Some(when) = when {
+            let place = self.place.as_ref();
+            self.deaths.push(Death {
+                when,
+                character: name.to_owned(),
+                level,
+                area: place.map_or_else(String::new, |p| p.id.clone()),
+                area_name: place.and_then(|p| p.name.clone()),
+                area_level: place.map_or(0, |p| p.level),
+                omen,
+                lost,
+                recap: None,
+                picture: None,
+            });
+        }
         self.add(Some(name), |span| {
             span.deaths += 1;
             span.lost += lost;
@@ -753,6 +803,36 @@ mod tests {
         assert_eq!(level_size(99), 317_515_914);
         assert_eq!(level_size(100), 0);
         assert_eq!(level_start(100), 4_250_334_444);
+    }
+
+    #[test]
+    fn a_death_is_told_with_its_place_and_cost() {
+        let mut road = Road::default();
+        feed(
+            &mut road,
+            &[
+                "10:00:00 : Hero (Assassin) is now level 92",
+                "10:00:10 Generating level 79 area \"MapOasis\" with seed 5",
+                "10:00:12 [SCENE] Set Source [Oasis]",
+                "10:00:13 [SCENE] Set Source [Something Else]",
+                "10:05:00 : Pal has been slain.",
+                "10:06:00 : <colour:ancestralblue>{Omen of Amelioration in your inventory has been consumed}",
+                "10:06:00 : Hero has been slain.",
+            ],
+        );
+        assert!(!road.moved_on(), "still on the ground");
+        let deaths = road.take_deaths();
+        assert_eq!(deaths.len(), 1, "a party member's isn't ours");
+        let d = &deaths[0];
+        assert_eq!((d.place(), d.area_level, d.level), ("Oasis", 79, Some(92)));
+        assert_eq!((d.omen, d.lost), (true, death_loss(92, true)));
+        assert_eq!(d.when.to_string(), "2026-12-25 10:06:00");
+        assert!(road.take_deaths().is_empty(), "told once");
+        feed(
+            &mut road,
+            &["10:07:00 Generating level 65 area \"HideoutFelled\" with seed 1"],
+        );
+        assert!(road.moved_on());
     }
 
     #[test]

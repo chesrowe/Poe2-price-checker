@@ -89,7 +89,15 @@ impl RoadWindow {
 
     /// Starts following the log (once). `save`: whether to keep what was
     /// read (not on a run on the user's own cache that must not write it).
-    pub fn start(&mut self, ctx: &egui::Context, game_dir: String, cache_dir: PathBuf, save: bool) {
+    /// `deaths`: the death journal, told of the deaths in the same lines.
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        game_dir: String,
+        cache_dir: PathBuf,
+        save: bool,
+        deaths: super::deaths::Teller,
+    ) {
         if std::mem::replace(&mut self.started, true) {
             return;
         }
@@ -97,7 +105,7 @@ impl RoadWindow {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("road".into())
-            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save));
+            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, &deaths));
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "the Road to 100 didn't start");
         }
@@ -209,6 +217,7 @@ fn follow(
     game_dir: &str,
     cache_dir: &std::path::Path,
     save: bool,
+    deaths: &super::deaths::Teller,
 ) {
     let mut kept = crate::road::load(cache_dir);
     let account_file = crate::campaign::account_file(cache_dir);
@@ -227,10 +236,12 @@ fn follow(
                     "No Path of Exile 2 log found: set the game folder in Settings.".to_owned(),
                 );
             }
+            deaths.log_found(false);
             ctx.request_repaint();
             std::thread::sleep(POLL * 10);
             continue;
         };
+        deaths.log_found(true);
         let mut changed = false;
         // Whose log it is, before its lines: a party member's level-up is
         // told apart from the player's by the account's own names. The
@@ -246,6 +257,23 @@ fn follow(
             }
         }
         let read = kept.catch_up(&log);
+        let died = kept.road.take_deaths();
+        if first {
+            // The journal is younger than the reading of the log: the
+            // deaths before its first line are read for it, once.
+            if deaths.wants_history() {
+                let all = crate::deaths::from_log(&log, cache_dir).unwrap_or_else(|e| {
+                    tracing::warn!(error = format!("{e:#}"), "no older deaths read");
+                    Vec::new()
+                });
+                deaths.history(all);
+            }
+            deaths.history(died);
+        } else {
+            // Before the reminder is given out below: a death's reminder
+            // goes in its note, which must be up by then.
+            deaths.tell(died, kept.road.moved_on());
+        }
         changed |= matches!(read, Ok(true));
         // After the lines: an answer is newer than what led up to it.
         let now = modified(&told_file);

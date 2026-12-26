@@ -24,6 +24,9 @@
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
 //!   "road",                           // the Road to 100, in the panel
+//!   "deaths",                         // the Death journal, in the panel
+//!   {"recap_picture": "summary.png"}, // the screen the Death Summary is read off (path from
+//!                                     // the script's folder), in place of the real one
 //!   {"account_xp": {"name": "Hero", "level": 92, "experience": 2268549086}}, // as GGG would answer
 //!   "campaign",                       // the Campaign window, drawn in the panel
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
@@ -227,6 +230,10 @@ pub enum Step {
     /// A character answer with this name, level and total experience, as
     /// if GGG had just given it (a scripted run is never signed in).
     AccountXp(serde_json::Value),
+    /// The Death journal, drawn in the panel.
+    Deaths,
+    /// A PNG to read the Death Summary off, in place of the screen.
+    RecapPicture(PathBuf),
     /// The Trader, drawn in the panel.
     Trader,
     /// The menu button's list, drawn in the panel: a row clicked there
@@ -1416,6 +1423,16 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Deaths => {
+                app.deaths.open = true;
+                app.open = Some(Open::new(0, None, Content::Deaths, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::RecapPicture(path) => {
+                app.deaths.picture_from = Some(self.input_path(&path));
+                self.next("");
+            }
             Step::AccountXp(character) => {
                 match crate::road::keep_told(&app.paths.cache_dir, &character) {
                     Ok(()) => self.next(""),
@@ -2227,6 +2244,7 @@ fn ready(app: &App) -> bool {
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
         Content::Road => app.road.settled(),
+        Content::Deaths | Content::DeathNote => app.deaths.settled(),
         Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
@@ -2304,6 +2322,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
             Content::Road => json!({ "kind": "road" }),
+            Content::Deaths => json!({ "kind": "deaths" }),
+            Content::DeathNote => json!({ "kind": "death_note" }),
             Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
@@ -2418,7 +2438,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             })
         })
         .collect();
-    json!({
+    let mut state = json!({
         "panel": panel,
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
@@ -2498,7 +2518,10 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         // The config file on disk (`--config` runs only).
         "config_file": saved,
         "hotkey": hotkey,
-    })
+    });
+    // Apart: `json!` takes only so many keys at once.
+    state["deaths"] = app.deaths.state();
+    state
 }
 
 /// Drops the OS's own pointer events, so only the script's pointer counts.

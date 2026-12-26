@@ -15,6 +15,7 @@ pub mod client_log;
 pub mod config;
 pub mod craft;
 pub mod data;
+pub mod death;
 pub mod debuffs;
 pub mod drivers;
 pub mod estimate;
